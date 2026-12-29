@@ -12,9 +12,10 @@ function fixture(initial=emptyHostAlerts()){
  const save=vi.fn(async(expected:number,next:HostAlertDocument)=>{expect(expected).toBe(sequence);document=structuredClone(next);return {ok:true,value:{sequence:++sequence,document:structuredClone(document)}};});
  let callback:((ok:boolean)=>void)|undefined;const deliver=vi.fn((_:any,ack:(ok:boolean)=>void)=>{callback=ack;return true;});
  const settings={...defaultHostAlertSettings(),general:true};
- const service=new HostMonitoringAlerts({persistence:{incidentRead:read,incidentSave:save},now:()=>now,monotonic:()=>mono,token:()=> (++token).toString(16).padStart(32,'0'),deliver});
+ const failed=vi.fn();
+ const service=new HostMonitoringAlerts({failed,persistence:{incidentRead:read,incidentSave:save},now:()=>now,monotonic:()=>mono,token:()=> (++token).toString(16).padStart(32,'0'),deliver});
  function sample(free:number|null=20*GiB){const s=disabledHostHealth();s.enabled=true;s.state='sampling';s.disks={status:free===null?'unavailable':'ok',sampledAt:now,attemptedAt:now,value:{volumes:[{id:'a'.repeat(16),roles:['wsl-backing'],totalBytes:500*GiB,availableBytes:free,usedPercent:10,sampledAt:now}]}};return s;}
- return {service,settings,read,save,deliver,sample,stored:()=>document,ack:(ok:boolean)=>callback!(ok),advance(ms=60000){now+=ms;mono+=ms;},async start(){service.configure(true,settings);service.ready();await tick();},async observe(free?:number|null){service.ingest(sample(free));await tick();}};
+ return {service,settings,read,save,deliver,failed,sample,stored:()=>document,ack:(ok:boolean)=>callback!(ok),advance(ms=60000){now+=ms;mono+=ms;},async start(){service.configure(true,settings);service.ready();await tick();},async observe(free?:number|null){service.ingest(sample(free));await tick();}};
 }
 async function diskSample(f:ReturnType<typeof fixture>,device:string,used:number){
  const snapshot=f.sample(),now=snapshot.disks.sampledAt!;
@@ -121,4 +122,56 @@ describe('durable owner-fenced host alerts',()=>{
  it('fails visibly on persistence refusal without calling delivery',async()=>{
   const f=fixture();await f.start();f.save.mockResolvedValueOnce({ok:false} as any);await f.observe();expect(f.service.snapshot().state).toBe('failed');expect(f.deliver).not.toHaveBeenCalled();
  });
+});
+
+describe('incident recovery on collector ticks',()=>{
+ it('rebuilds the failed transition from the committed bank before delivering once',async()=>{
+  const f=fixture();await f.start();
+  f.save.mockRejectedValueOnce(Error('interrupted'));
+  await f.observe();
+  expect(f.service.snapshot()).toMatchObject({state:'failed',reason:'incident_save_failed',failedAt:1000000});
+  expect(f.deliver).not.toHaveBeenCalled();
+  f.advance(59999);await f.observe();expect(f.read).toHaveBeenCalledTimes(1);
+  f.advance(1);await f.observe();
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(f.stored().active).toHaveLength(1);
+  expect(f.deliver).toHaveBeenCalledTimes(1);
+  expect(f.service.snapshot().failedAt).toBeUndefined();
+  expect(f.service.snapshot().state).toBe('ready');
+ });
+ it('keeps the first failure time through failed reads and cancels recovery when off',async()=>{
+  const f=fixture();f.read.mockRejectedValue(Error('unsafe_incident_file'));await f.start();
+  f.advance();await f.observe();
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(f.failed).toHaveBeenCalledExactlyOnceWith('incident_load_failed','unsafe_incident_file');
+  expect(f.service.snapshot()).toMatchObject({state:'failed',reason:'incident_load_failed',failedAt:1000000});
+  f.service.stop();f.advance();await f.observe();expect(f.read).toHaveBeenCalledTimes(2);
+  expect(f.service.snapshot().failedAt).toBeUndefined();
+ });
+ it('never retries invalid settings or lets an older read clear their failure',async()=>{
+  const f=fixture();f.service.configure(true,f.settings);f.service.ready();f.service.unavailable();
+  await tick();f.advance();await f.observe();
+  expect(f.read).toHaveBeenCalledTimes(1);
+  expect(f.service.snapshot()).toMatchObject({state:'failed',reason:'incident_settings_invalid',failedAt:1000000});
+ });
+ it.each([true,false])('reconciles an acknowledged notification without repeating it (commit reached disk: %s)',async committed=>{
+  const f=fixture();await f.start();await f.observe();
+  const save=f.save.getMockImplementation()!;
+  f.save.mockImplementationOnce(async(seq,doc)=>{if(committed)await save(seq,doc);throw Error('lost response');});
+  f.ack(true);await tick();
+  expect(f.service.snapshot().state).toBe('failed');
+  f.advance();await f.observe();
+  expect(f.service.snapshot().state).toBe('ready');
+  expect(f.stored().pending).toEqual([]);
+  expect(f.deliver).toHaveBeenCalledTimes(1);
+  expect(f.save).toHaveBeenCalledTimes(committed?2:3);
+ });
+});
+
+it('keeps a persistent write failure visible at the original time even when the read works',async()=>{
+ const f=fixture();await f.start();f.save.mockRejectedValue(Error('read only'));
+ await f.observe();f.advance();await f.observe();
+ expect(f.save).toHaveBeenCalledTimes(2);
+ expect(f.service.snapshot()).toMatchObject({state:'failed',reason:'incident_save_failed',failedAt:1000000});
+ expect(f.deliver).not.toHaveBeenCalled();
 });

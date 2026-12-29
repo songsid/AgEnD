@@ -58,3 +58,11 @@ it.each(['dismiss','enable'])('keeps an earlier off until a decision and remembe
   expect(host).toHaveBeenCalledTimes(decision==='dismiss'?0:1);
  } finally {fm?.hostMonitor?.stop();vi.restoreAllMocks();vi.useRealTimers();rmSync(root,{recursive:true,force:true});}
 });
+
+it('dates unavailable host alerts from the failure, not the epoch or the latest page refresh',()=>{
+ const items=()=> (FleetManager.prototype as any).hostNeedsYouItems.call({
+  hostMonitoringSuggested:()=>false,
+  hostAlerts:{snapshot:()=>({state:'failed',needsYou:true,failedAt:1798500000000})},
+ });
+ expect(items()).toMatchObject([{id:'host:unavailable',since:1798500000000}]);
+});

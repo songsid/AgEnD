@@ -14,11 +14,13 @@ interface Options {
  now?:()=>number;monotonic?:()=>number;token?:()=>string;
  deliver(records:Array<{transition:HostAlertPending['transition'];record:HostAlertRecord}>,ack:(delivered:boolean)=>void):boolean;
  changed?():void;
+ failed?(reason:string,cause:string):void;
 }
-export interface HostAlertsSnapshot {state:'off'|'starting'|'ready'|'failed';reason?:string;needsYou:boolean;general:boolean;active:HostAlertRecord[];resolved:HostAlertRecord[];pending:number}
+export interface HostAlertsSnapshot {state:'off'|'starting'|'ready'|'failed';reason?:string;failedAt?:number;needsYou:boolean;general:boolean;active:HostAlertRecord[];resolved:HostAlertRecord[];pending:number}
 /** Queue bounds: one running operation, at most four explicit edits, one latest sample, one delivery receipt. */
 export class HostMonitoringAlerts {
  private enabled=false;private workerReady=false;private epoch=0;private loaded=false;private failure:string|undefined;
+ private failureCause?:string;private failedAt?:number;private retryAt=Infinity;
  private settings=defaultHostAlertSettings();private sequence=0;private document=emptyHostAlerts();private windows=new Map<string,HostAlertWindow>();
  private absent=new Map<string,{inventory:string;sample:number;since:number;last:number}>();
  private busy=false;private edits:Array<{run:()=>Promise<void>;resolve:(ok:boolean)=>void}>=[];private latest:HostHealthSnapshot|null=null;
@@ -28,18 +30,22 @@ export class HostMonitoringAlerts {
  configure(enabled:boolean,settings:HostAlertSettings=this.settings):void {
   const next=parseHostAlertSettings(settings),changed=JSON.stringify(next)!==JSON.stringify(this.settings);this.settings=next;
   if(enabled===this.enabled&&!changed)return;
-  this.enabled=enabled;if(!enabled)this.workerReady=false;this.epoch++;this.loaded=false;this.failure=undefined;this.document=emptyHostAlerts();this.windows.clear();this.absent.clear();this.latest=null;this.receipt=null;
+  this.enabled=enabled;if(!enabled)this.workerReady=false;this.epoch++;this.loaded=false;this.failure=undefined;this.failureCause=undefined;this.failedAt=undefined;this.retryAt=Infinity;this.document=emptyHostAlerts();this.windows.clear();this.absent.clear();this.latest=null;this.receipt=null;
   for(const edit of this.edits.splice(0))edit.resolve(false);this.publish();if(enabled&&this.workerReady)this.ready();
  }
- unavailable(reason='incident_settings_invalid'):void {if(this.enabled)this.fail(reason);}
+ unavailable(reason='incident_settings_invalid'):void {if(this.enabled){this.epoch++;this.fail(reason);}}
  stop():void {this.workerReady=false;this.configure(false);}
  /** Called after the persistence worker is ready. No retries or extra timers while off. */
  ready():void {
-  this.workerReady=true;if(!this.enabled||this.loaded||this.busy||this.failure)return;
+  this.workerReady=true;
+  if(!this.enabled||this.loaded||this.busy||this.failure&&this.monotonic()<this.retryAt)return;
   const epoch=this.epoch;this.busy=true;
   void this.options.persistence.incidentRead().then(async answer=>{
    if(!this.current(epoch))return;
-   if(!answer.ok||!answer.value)throw Error('incident_load_failed');validateHostAlertDocument(answer.value.document);
+   if(!answer.ok||!answer.value)throw Error(answer.reason??'incident_load_failed');validateHostAlertDocument(answer.value.document);
+   // A failed commit may have made it to disk. Rebuild from the winning
+   // bank, never from the speculative windows or a stale sequence.
+   this.windows.clear();this.absent.clear();
    this.sequence=answer.value.sequence;this.document=answer.value.document;
    // Reconcile saved warnings before publishing Ready or dispatching their outbox.
    // Retire by policy change, without sending a false pressure-recovery message.
@@ -52,11 +58,32 @@ export class HostMonitoringAlerts {
     await this.save(document,epoch);if(!this.current(epoch))return;
    }
    for(const record of this.document.active)this.windows.set(record.key,new HostAlertWindow(record.key,hostAlertRuleFor(this.settings,record.key,record.kind,this.platform),record));
-   this.loaded=true;this.publish();
-  }).catch(()=>{if(this.current(epoch))this.fail('incident_load_failed');}).finally(()=>{this.busy=false;this.drain();});
+   // A successful read alone does not prove that a failed notification
+   // receipt or sample can be saved. Keep the original timestamp until settled.
+   if(this.failure){
+    const receipt=this.receipt,sample=this.latest;
+    this.receipt=null;this.latest=null;
+    try {
+     if(receipt)await this.received(receipt);
+     if(sample&&this.current(epoch))await this.observe(sample,epoch);
+    } catch(error) {
+     if(this.current(epoch))this.fail('incident_save_failed',error);
+     return;
+    }
+    if(!this.current(epoch))return;
+   }
+   this.failure=undefined;this.failureCause=undefined;this.failedAt=undefined;this.retryAt=Infinity;this.loaded=true;this.publish();
+  }).catch(error=>{if(this.current(epoch))this.fail('incident_load_failed',error);}).finally(()=>{this.busy=false;this.drain();});
  }
- snapshot():HostAlertsSnapshot {return {state:!this.enabled?'off':this.failure?'failed':this.loaded?'ready':'starting',...(this.failure?{reason:this.failure}:{}),needsYou:this.settings.needsYou,general:this.settings.general,active:this.document.active.map(record=>{const live=this.windows.get(record.key)?.snapshot();return live?.revision===record.revision?{...structuredClone(record),value:live.value,updatedAt:live.updatedAt}:structuredClone(record);}),resolved:structuredClone(this.document.resolved.slice(-50)),pending:this.document.pending.length};}
- ingest(snapshot:HostHealthSnapshot):void {if(!this.enabled||this.failure||!snapshot.enabled)return;this.latest=structuredClone(snapshot);this.drain();}
+ snapshot():HostAlertsSnapshot {return {state:!this.enabled?'off':this.failure?'failed':this.loaded?'ready':'starting',...(this.failure?{reason:this.failure,failedAt:this.failedAt}:{}),needsYou:this.settings.needsYou,general:this.settings.general,active:this.document.active.map(record=>{const live=this.windows.get(record.key)?.snapshot();return live?.revision===record.revision?{...structuredClone(record),value:live.value,updatedAt:live.updatedAt}:structuredClone(record);}),resolved:structuredClone(this.document.resolved.slice(-50)),pending:this.document.pending.length};}
+ ingest(snapshot:HostHealthSnapshot):void {
+  if(!this.enabled||!snapshot.enabled)return;
+  // Only collector ticks drive recovery. Reading Needs you never starts I/O.
+  if(this.failure&&(this.busy||this.monotonic()<this.retryAt))return;
+  this.latest=structuredClone(snapshot);
+  if(this.failure){if(this.workerReady)this.ready();return;}
+  this.drain();
+ }
  act(key:string,revision:number,actor:string,snoozeMs?:number):Promise<boolean> {
   if(!this.enabled||!this.loaded||this.failure||this.edits.length>=4||!this.windows.has(key)||this.windows.get(key)!.snapshot()?.revision!==revision)return Promise.resolve(false);
   if(!/^[a-zA-Z0-9:_-]{1,128}$/.test(actor)||(snoozeMs!==undefined&&(!Number.isSafeInteger(snoozeMs)||snoozeMs<60000||snoozeMs>86400000)))return Promise.resolve(false);
@@ -68,11 +95,23 @@ export class HostMonitoringAlerts {
  }
  private current(epoch:number){return this.enabled&&this.epoch===epoch;}
  private publish(){try{this.options.changed?.();}catch{/* Notification consumers cannot disrupt collection. */}}
- private fail(reason:string){this.failure=reason;this.latest=null;for(const edit of this.edits.splice(0))edit.resolve(false);this.publish();}
+ private fail(reason:string,error?:unknown){
+  const message=error instanceof Error?error.message:'';
+  const cause=/^(?:incident|history|invalid|unsafe|unbound|duplicate|incomplete)_[a-z_]{1,64}$/.test(message)?message:'unknown';
+  if(this.failure!==reason||this.failureCause!==cause){
+   try{this.options.failed?.(reason,cause);}catch{/* Logging must not block recovery. */}
+  }
+  this.failureCause=cause;
+  this.failedAt??=this.now();
+  this.failure=reason;this.loaded=false;this.latest=null;
+  this.retryAt=reason==='incident_load_failed'||reason==='incident_save_failed'?this.monotonic()+60_000:Infinity;
+  for(const edit of this.edits.splice(0))edit.resolve(false);
+  this.publish();
+ }
  private async save(document:HostAlertDocument,epoch:number):Promise<void>{
   validateHostAlertDocument(document);const answer=await this.options.persistence.incidentSave(this.sequence,document);
   if(!this.current(epoch))throw Error('incident_epoch_changed');
-  if(!answer.ok||!answer.value)throw Error('incident_save_failed');validateHostAlertDocument(answer.value.document);
+  if(!answer.ok||!answer.value)throw Error(answer.reason??'incident_save_failed');validateHostAlertDocument(answer.value.document);
   this.sequence=answer.value.sequence;this.document=answer.value.document;this.publish();
  }
  private drain():void {
@@ -81,7 +120,7 @@ export class HostMonitoringAlerts {
   if(receipt)this.receipt=null;else if(sample)this.latest=null;
   if(!receipt&&!edit&&!sample){this.dispatch();return;}
   this.busy=true;
-  void (receipt?this.received(receipt):edit?edit.run():this.observe(sample!,epoch)).then(()=>edit?.resolve(true),error=>{edit?.resolve(false);if(this.current(epoch)&&(error as Error)?.message!=='stale_incident')this.fail('incident_save_failed');}).finally(()=>{this.busy=false;this.drain();});
+  void (receipt?this.received(receipt):edit?edit.run():this.observe(sample!,epoch)).then(()=>edit?.resolve(true),error=>{edit?.resolve(false);if(this.current(epoch)&&(error as Error)?.message!=='stale_incident')this.fail('incident_save_failed',error);}).finally(()=>{this.busy=false;this.drain();});
  }
  private pending(record:HostAlertRecord,transition:HostAlertPending['transition']):HostAlertPending {
   return {key:record.key,revision:record.revision,transition,token:(this.options.token??(()=>randomBytes(16).toString('hex')))(),attempts:0,nextAttemptAt:this.now()};
@@ -164,11 +203,19 @@ export class HostMonitoringAlerts {
  }
  private async received({flight,delivered}:{flight:Flight;delivered:boolean}):Promise<void>{
   if(!this.current(flight.epoch))return;const document=structuredClone(this.document);let changed=false;
-  for(const entry of flight.entries){const p=document.pending.find(p=>p.token===entry.token&&p.revision===entry.revision);if(!p)continue;changed=true;
+  for(const entry of flight.entries){const p=document.pending.find(p=>p.token===entry.token&&p.revision===entry.revision&&p.attempts===entry.attempts&&p.nextAttemptAt===entry.nextAttemptAt);if(!p)continue;changed=true;
    if(delivered){document.pending=document.pending.filter(q=>q.token!==p.token);const records=p.transition==='resolved'?document.resolved:document.active;const record=records.find(r=>r.key===p.key&&r.revision===p.revision);if(record){record.lastSentAt=this.now();this.windows.get(p.key)?.delivered(p.revision,this.now());}}
    else{p.attempts=Math.min(100,p.attempts+1);p.nextAttemptAt=this.now()+Math.min(60*60_000,30_000*2**Math.min(7,p.attempts-1));}
   }
-  if(changed)await this.save(document,flight.epoch);
+  if(changed) {
+   try {await this.save(document,flight.epoch);}
+   catch(error){
+    // Reconcile the acknowledgement by token after reloading. If the save
+    // actually committed, its token is already gone or the attempt advanced.
+    if(this.current(flight.epoch))this.receipt={flight,delivered};
+    throw error;
+   }
+  }
  }
 }
 interface Flight {epoch:number;entries:HostAlertPending[]}

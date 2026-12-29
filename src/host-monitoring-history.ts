@@ -35,6 +35,7 @@ export class HostMonitoringHistory {
   private stopped=false;
   private cleanupFailed=false;
   private failed=false;
+  private retryWorkerAt=Infinity;
   private watermark=new HistoryWatermark();
   private worker:HistoryIsolate|null=null;
   private control:Int32Array|null=null;
@@ -65,7 +66,15 @@ export class HostMonitoringHistory {
   /** Shutdown retains enabled history; disabling removes it only after physical worker exit. */
   shutdown():void {this.stopped=true;void this.finish(!this.enabled);}
   ingest(snapshot:HostHealthSnapshot):void {
-    if(!this.enabled||this.stopped||this.blocked()||this.failed)return;
+    if(!this.enabled||this.stopped||this.blocked())return;
+    // Only incident monitoring needs an owner even while SQLite is paused.
+    // Wait for physical exit and a later sample. Never reissue a timed-out write.
+    if(this.failed){
+      if(!this.options.incidents||this.worker||this.monotonic()<this.retryWorkerAt)return;
+      this.failed=false;this.permitted=false;this.current={state:'waiting'};
+      this.start();
+      if(this.failed)return;
+    }
     const at=this.now();
     if(at<this.lastWall){this.permitted=false;if(this.control)Atomics.store(this.control,1,0);this.permitGeneration++;this.pending.clear();this.current={...this.current,state:'paused',reason:'clock_changed'};return;}
     this.lastWall=at;
@@ -103,7 +112,7 @@ export class HostMonitoringHistory {
     this.startupTimer=setTimeout(()=>{this.ready=false;this.fail('history_timeout');void worker.terminate();},2000);this.startupTimer.unref?.();
   }
   private clearStartup(){if(this.startupTimer)clearTimeout(this.startupTimer);this.startupTimer=null;}
-  private fail(reason:string){this.failed=true;this.pending.clear();this.current={...this.current,state:'failed',reason};this.clearStartup();}
+  private fail(reason:string){this.failed=true;this.retryWorkerAt=this.monotonic()+60_000;this.pending.clear();this.current={...this.current,state:'failed',reason};this.clearStartup();}
   private complete(value:any){const flight=this.flight;if(!flight)return;this.flight=null;clearTimeout(flight.timer);flight.resolve(value);this.drainIncident();}
   private request(message:Record<string,unknown>):Promise<any> {
     if(!this.worker||!this.ready||this.flight||this.closing||!this.enabled||this.stopped)return Promise.resolve({ok:false,reason:'history_busy'});
@@ -111,7 +120,7 @@ export class HostMonitoringHistory {
     return new Promise(resolve=>{
       const timer=setTimeout(()=>{if(this.flight?.id===id){this.ready=false;this.fail('history_timeout');this.complete({ok:false,reason:'history_timeout'});void worker.terminate();}},2000);timer.unref?.();
       this.flight={id,timer,resolve};
-      try{worker.postMessage({...message,id});}catch{this.ready=false;this.fail('history_io_failed');this.complete({ok:false,reason:'history_unavailable'});}
+      try{worker.postMessage({...message,id});}catch{this.ready=false;this.fail('history_io_failed');this.complete({ok:false,reason:'history_unavailable'});void worker.terminate();}
     });
   }
   /** One additional bounded incident request may wait behind a history operation; no second worker. */
