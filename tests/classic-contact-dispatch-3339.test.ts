@@ -415,3 +415,52 @@ it("explains the per-person waiting limit on direct sends and both broadcast res
   expect(r.outbox.contactAuthorizations.pending()).toHaveLength(4);
   expect(r.outbox.listPending()).toEqual([]);
 });
+
+it.each([member, admin])("never attributes background work to a later queued $userId", async person => {
+  const r = rig(), inputs = roomInputs(r);
+  const daemon = r.manager.daemons.get("room")! as unknown as EventEmitter;
+  const send = async (id: string) => (await call(r.manager, "send_to_instance",
+    { instance_name: "worker", message: "Check" }, "room", id)).mock.calls[0][0];
+  inputs.submit(member);
+  const grant = await send("grant");
+  r.manager.decideContactAuthorization(grant.authorization_id, { revision: 1, decision: "approve-once",
+    roomGrant: { audience: "people", ruleRevision: 0 } }, admin);
+  inputs.idle();
+
+  const queue = () => {
+    const input = r.outbox.createHumanReceipt({ targetInstance: "room", originalBody: "Check",
+      managerBootId: r.outbox.managerBootId, platformTier: person.userId === admin.userId ? "admin" : "guest",
+      inputKind: "fleet_inbound", origin: { platform: "discord", adapter_id: person.adapterId,
+        user_id: person.userId, username: person.label, platform_message_id: "queued", ingress: "message" } });
+    const row = r.outbox.bindHumanReceipt(input.receipt_id, "room", "writer", "wire", r.outbox.managerBootId);
+    daemon.emit("room_contact_write", row.receipt_id);
+    expect(r.outbox.settleHumanReceipt(row.receipt_id, "room", "writer", { receipt_id: row.receipt_id,
+      verification_id: row.message_id, wire_sha256: row.wire_sha256, owner_key: "writer", tag: "unique-id-pane",
+      mode: "native_queue_handoff" }, "writer")).toBe(true);
+    return row.receipt_id;
+  };
+  daemon.emit("room_contact_work", Date.now());
+  const fence = r.manager.captureRoomTurn("room")!;
+  daemon.emit("room_contact_work", Date.now() + 1);
+  expect(r.manager.captureRoomTurn("room")).toEqual(fence);
+  const receipt = queue();
+  const before = await send("before");
+  expect(before).toMatchObject({ held: true });
+  daemon.emit("room_contact_consumed", receipt);
+  expect(r.outbox.contactAuthorizations.get(before.authorization_id)?.state).toBe("pending");
+  const after = await send("after");
+  expect(after).toMatchObject({ held: true });
+  expect(r.outbox.contactAuthorizations.get(after.authorization_id)?.room?.participants).toBeNull();
+  expect(r.outbox.listPending()).toHaveLength(1);
+  inputs.idle();
+  daemon.emit("room_contact_consumed", queue());
+  expect(await send("fresh")).toMatchObject({ sent: true });
+  expect(r.outbox.listPending()).toHaveLength(2);
+});
+
+it("closes background work at confirmed idle even if no room write arrived", () => {
+  const r = rig(), inputs = roomInputs(r);
+  const before = r.manager.captureRoomTurn("room")!;
+  inputs.idle();
+  expect(r.manager.captureRoomTurn("room")!.turn).toBe(before.turn + 1);
+});
