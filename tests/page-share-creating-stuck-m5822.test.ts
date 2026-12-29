@@ -178,15 +178,20 @@ describe("M-5822 server: async page-share job, pickup, dedup, and session isolat
     const s1 = f.session("admin-1");
     const payload = JSON.stringify({ instance: "w", boot: m.boot, id: m.id, fence: 0 });
 
-    // Start a sync POST, then destroy the client socket mid-wait (lost response).
-    await new Promise<void>((resolve) => {
-      const req = request({ host: "127.0.0.1", port: f.port, method: "POST", path: "/ui/page-share", headers: s1.write });
-      req.on("error", () => resolve());
+    // Start a sync POST, wait until server starts creating, then destroy the client socket mid-wait (lost response).
+    let req!: ReturnType<typeof request>;
+    const closed = new Promise<void>((resolve) => {
+      req = request({ host: "127.0.0.1", port: f.port, method: "POST", path: "/ui/page-share", headers: s1.write });
+      req.on("error", () => {});
+      req.on("close", () => resolve());
       req.write(payload);
       req.end();
-      setTimeout(() => { req.destroy(); resolve(); }, 40);
     });
     await vi.waitFor(() => expect(f.createCalls()).toBe(1));
+    req.destroy();
+    await closed;
+    // Allow loopback TCP close to reach the server's ServerResponse before tunnel startup finishes.
+    await new Promise(r => setTimeout(r, 80));
     release();
     await vi.waitFor(() => expect(f.fm.officeShares.listPages()).toHaveLength(1));
     await new Promise(r => setTimeout(r, 30));

@@ -1426,9 +1426,10 @@ function answerPageShareJob(
   jobs: PageShareJobTracker,
   service: NonNullable<WebApiContext["officeShares"]>,
   stillAllowed: () => boolean,
+  clientGone = false,
 ): void {
   // Never consume the one-time URL if the client connection already went away: the same session can still pick it up.
-  if (res.closed || res.destroyed || res.writableEnded || !res.socket || res.socket.destroyed || !res.socket.writable) return;
+  if (clientGone || res.closed || res.destroyed || res.writableEnded || !res.socket || res.socket.destroyed || !res.socket.writable) return;
   if (job.status === "pending") {
     json(res, 202, { pending: true, jobId: job.id });
     return;
@@ -1544,6 +1545,8 @@ function handlePageShare(req: IncomingMessage, res: ServerResponse, url: URL, ct
     return true;
   }
   (async () => {
+    let clientGone = false;
+    res.once("close", () => { if (!res.writableFinished) clientGone = true; });
     let body: Record<string, unknown>;
     try { body = await parseBody(req); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
     if (!permitWebContinuation(req, res, ctx)) return;
@@ -1620,11 +1623,11 @@ function handlePageShare(req: IncomingMessage, res: ServerResponse, url: URL, ct
         new Promise<void>(resolve => { timer = setTimeout(resolve, PAGE_SHARE_ASYNC_QUICK_MS); timer.unref?.(); }),
       ]);
       if (timer) clearTimeout(timer);
-      answerPageShareJob(res, job, jobs, service, stillAllowed);
+      answerPageShareJob(res, job, jobs, service, stillAllowed, clientGone);
       return;
     }
     await job.promise;
-    answerPageShareJob(res, job, jobs, service, stillAllowed);
+    answerPageShareJob(res, job, jobs, service, stillAllowed, clientGone);
   })().catch(err => {
     ctx.logger.error({ err: (err as Error).message }, "Page share failed");
     try { json(res, 500, { error: "Page share failed" }); } catch { /* already answered */ }
