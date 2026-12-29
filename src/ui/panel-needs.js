@@ -469,7 +469,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
       owner?.holdPrompt(currentItem, false, action);
     }
     setClaim("prompts", item.nonce, action === "handoff" ? "handoff" : "busy");
-    if (text === undefined) showPromptResult.picked?.(item.nonce, selected.label);   // M-5888: the result says what was chosen
+    const answered = text === undefined ? showPromptResult.press?.(item.nonce) : null;   // M-5888: the result says what was chosen, if this press won
     let r = null;
     try {
       const res = await fetch("/ui/prompt", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -478,7 +478,9 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
     } catch (err) { r = { error: err && err.message ? err.message : t("app.failed") }; }
     // The chat store may have arrived meanwhile and taken this claim over: its outcome is settled there.
     const now = chatOwner();
-    const settled = showPromptResult(r?.completion, toast);
+    const chose = text === undefined && r?.answered === true ? selected.label : undefined;
+    answered?.(chose);
+    const settled = showPromptResult(r?.completion, toast, chose);
     if (settled || r?.answered) {
       if (settled) {
         now?.resolvePrompt({ webPrompt: true, nonce: item.nonce });

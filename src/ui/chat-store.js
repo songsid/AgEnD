@@ -465,11 +465,13 @@ export function createChatStore(deps) {
     }
     changed(p.instance);
     const pressed = text === undefined ? (p.actions || []).find((a) => a.id === action) : null;
-    showPromptResult.picked?.(p.nonce, pressed?.label);                      // M-5888: the result says what was chosen
+    const answered = pressed ? showPromptResult.press?.(p.nonce) : null;     // M-5888: the result says what was chosen, if this press won
     let r;
     try { r = await api("POST", "/ui/prompt", { instance: p.instance, nonce: p.nonce, action, ...(text !== undefined ? { text } : {}) }); }
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
-    if (showPromptResult(r?.completion, deps.toast)) {
+    const chose = r?.answered === true ? pressed?.label : undefined;
+    answered?.(chose);
+    if (showPromptResult(r?.completion, deps.toast, chose)) {
       resolvePrompt({ webPrompt: true, nonce: p.nonce });
       return;
     }
