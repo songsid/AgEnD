@@ -459,7 +459,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh, manag
   // M-4002: the row is a box whose click opens the full card (the name's button is that action for a keyboard and a screen
   // reader; its click reaches the box); the agents' ⓘ after the name and the plan's badge is a control of its own.
   const open = (e) => { if (!(e && e.target && typeof e.target.closest === "function" && e.target.closest(".info-tip"))) onExpand(); };
-  return html`<div class=${`u-crow${marked(p) ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
+  return html`<div class=${`u-crow${marked(p) ? " is-stale" : ""}${p.noAgents ? " is-unused" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
       <${AgentsTip} reportFor=${reportFor} p=${p} name=${name} manage=${manage} />${refresh}
@@ -467,6 +467,7 @@ export function CompactRow({ p, onExpand, one = false, reportFor, refresh, manag
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
       : metrics.length ? metrics.map((m, j) => html`<${CompactMeter} key=${j} m=${m} tag=${m.scope === "model" ? modelTag(m) : undefined} />`)
+      : p.noAgents ? null
       : html`<span class=${`u-crow-note${(stale || (p.status === "error" && !p.transient)) ? " is-alert" : ""}`} title=${detail}>${usageHint(say)}</span>`}
   </div>`;
 }
@@ -802,6 +803,9 @@ export function UsageBody({ owner, focus = "" }) {
   };
   const result = p => html`<${ReadDetails} row=${p} wait=${remaining(p, now)} asked=${feedback.has(p.id)} reveal=${feedback.has(p.id) && !feedback.get(p.id).all} notice=${feedback.get(p.id)?.message} />
     ${outcome(p)}`;
+  // M-5807: in compact mode, a profile with no agents stays a quiet greyed row with no passive or batch note;
+  // only an explicit press of that row's own refresh button shows its brief feedback.
+  const compactResult = p => (!p.noAgents || busy.has(p.id) || (feedback.has(p.id) && !feedback.get(p.id).all)) ? result(p) : null;
   const outcome = p => {
     const status = busy.has(p.id) ? { message: "view.usageRefreshing" } : feedback.get(p.id);
     const renewal = !compact && status?.renewal;
@@ -858,7 +862,7 @@ export function UsageBody({ owner, focus = "" }) {
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${focus && !providers.some(focused) ? html`<p class="note u-not-listed" role="status">${t("usagePanel.notListed")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${result(p)}`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} refresh=${refresh(p)} manage=${manageFor(p)} reportFor=${reportFor} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />${compactResult(p)}`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot" ref=${foot}><span class="note" title=${dateTimeText(data.fetchedAt)}><span class="sr-only u-refresh-said" role="status">${summary ? summary.text : ""}</span>${summaryText ? html`<span class="u-refresh-all" aria-hidden="true">${summaryText}</span>` : failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}

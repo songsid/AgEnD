@@ -2546,6 +2546,9 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-crow.is-stale .u-crow-note.is-alert::before { color: var(--warn); }
 /* Last known numbers in compact: as the full card shows them (#2386), muted — not current. */
 .u-crow.is-stale .u-cm-pct { color: var(--text-3); } .u-crow.is-stale .u-cm-fill { background: var(--text-3); }
+/* M-5807: compact row for a profile with no agents — greyed with the tertiary token, row only without a read-details note. */
+.u-crow.is-unused .u-crow-name, .u-crow.is-unused .u-plan, .u-crow.is-unused .u-cm-pct { color: var(--text-3); }
+.u-crow.is-unused .u-cm-fill { background: var(--text-3); }
 @media (prefers-reduced-motion: no-preference) { .u-crow { transition: background-color 0.15s var(--ease); } }
 /* M-4839: UsageDialog mounts inside .panel-head, so phone header tap rules inflated every row's ↻ (26→44 px) and ↑↓ (28→44 px).
    Keep phone usage rows as compact as desktop while preserving comfortable tap targets on tappable rows and the close button. */
