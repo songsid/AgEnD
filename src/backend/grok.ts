@@ -668,8 +668,8 @@ export class GrokBackend implements CliBackend {
     // --always-approve auto-approves tool executions (documented flag). If a grok
     // build ignores it, getRuntimeDialogs() answers the card "Yes, proceed" (this request only).
     if (config.skipPermissions !== false) cmd += " --always-approve";
-    // 1.0.122 defaults to auto-review in the TUI. Omitting --always-approve alone no longer selects Ask.
-    else if (version && !versionBelow(version, "1.0.122")) cmd += " --permission-mode default";
+    // The 1.0.122 TUI defaults to auto-review. Select Ask even if the version probe failed.
+    else cmd += " --permission-mode default";
     // Resume by explicit session id (verified: grok prints
     // "Resume this session with: grok --resume <uuid>" on exit — there is no
     // bare --continue that reliably resumes). The id is persisted by the daemon

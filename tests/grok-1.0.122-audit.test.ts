@@ -26,14 +26,24 @@ const held = { keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: tru
 
 describe("Grok 1.0.122 interactive permissions", () => {
   it("selects Ask explicitly for manual launches since the TUI defaults to auto-review", () => {
-    for (const version of ["1.0.122", "1.0.123"]) {
+    for (const version of ["1.0.52", "1.0.116", "1.0.122", "1.0.123"]) {
       const { command } = launch(false, version);
       expect(command).toContain("--no-auto-update --no-leader --permission-mode default");
       expect(command).not.toContain("--always-approve");
     }
-    expect(launch(false, "1.0.116").command).not.toContain("--permission-mode");
     expect(launch(true).command).toContain("--always-approve");
     expect(launch(true).command).not.toContain("--permission-mode");
+  });
+
+  it("selects Ask when a manual launch has no version probe result", () => {
+    const backend = new GrokBackend(root);
+    const config = { instanceName: "worker", instanceDir: root, workingDirectory: root, mcpServers: {} };
+    const command = backend.buildCommand({ ...config, skipPermissions: false });
+    expect(command).toContain("--permission-mode default");
+    expect(command).not.toContain("--always-approve");
+    const automatic = backend.buildCommand({ ...config, skipPermissions: true });
+    expect(automatic).toContain("--always-approve");
+    expect(automatic).not.toContain("--permission-mode");
   });
 
   it("holds the Ask card for a person with the exact choices, even with a busy row above", () => {

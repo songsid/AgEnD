@@ -135,17 +135,30 @@ describe("asking for permission is gated by release (skipPermissions: false)", (
     const config = { working_directory: dir, backend: profile.backend, cli_adapter: "acp", ...(skipPermissions === undefined ? {} : { skipPermissions }) } as InstanceConfig;
     let runner!: AcpRunner;
     const adapter = new AcpAdapter({
-      profile: { ...profile, args: () => [FAKE], versionOf: AGY_PROFILE.versionOf }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger,
+      profile: { ...profile, args: () => [FAKE], versionOf: result => {
+        // The fake reports agentInfo.version. Grok reports _meta.agentVersion, or omits it.
+        const v = AGY_PROFILE.versionOf(result);
+        return profile === GROK_PROFILE ? profile.versionOf(v ? { _meta: { agentVersion: v } } : {}) : v;
+      } }, command: process.execPath, cwd: dir, instanceDir: dir, mcpServers: [], logger,
       skipPermissions: skipPermissions !== false,
       env: { PATH: process.env.PATH }, childEnv: { FAKE_ACP_STATE: state, FAKE_ACP_VERSION: version },
       makeRunner: a => (runner = new AcpRunner(a, { name: "w", config, instanceDir: dir, topicMode: true, backend: profile.backend, logger })),
     });
     const outcome = await adapter.start().then(() => "started", (err: Error) => err);
-    const methods = calls(state).map(c => c.method).filter(Boolean);
+    const methods = calls(state).map(c => c.in).filter(Boolean);
     await adapter.stop().catch(() => undefined);
     void runner;
     return { outcome, methods };
   }
+
+  it.each(["1.0.122", ""])("manual Grok ACP refuses version %j before opening a session", async version => {
+    const { outcome, methods } = await start(GROK_PROFILE, version, false);
+    expect(outcome).toBeInstanceOf(AcpPermissionsUnverifiedError);
+    expect(methods).toContain("initialize");
+    expect(methods).not.toContain("session/new");
+    expect(methods).not.toContain("session/load");
+    expect(methods).not.toContain("session/prompt");
+  }, 15000);
 
   it("agy 1.5.30 (asks for nothing) with skipPermissions: false is not started, before any session is opened, and says why", async () => {
     const r = await start(AGY_PROFILE, "1.5.30", false);
