@@ -82,4 +82,23 @@ describe("M-5877: composing 注音 while the agent works", () => {
     await c.works();
     expect(c.box.value, "what was chosen is the draft").toBe("好 今");
   });
+
+  it("the mark never sticks: after the commit, a late input still flagged as composing doesn't keep the draft from the box's text", async () => {
+    const c = await chat();
+    c.start(); c.key("", "ㄐ"); fire(c.box, "blur"); fire(c.box, "focus"); c.key("", "ㄐㄧㄣ");
+    c.commit("", "今");
+    fire(c.box, "input", { isComposing: true, inputType: "insertFromComposition", data: "今" }); await settle(4);
+    c.type("今天"); await settle(4);
+    await c.works();
+    expect(c.box.value).toBe("今天");
+    expect(c.p.root.querySelector("#sendBtn")!.disabled, "there is something to send").toBe(false);
+  });
+
+  it("a composition the blur really ended: what is typed next is the draft", async () => {
+    const c = await chat();
+    c.start(); c.key("", "ㄐ"); fire(c.box, "blur"); await settle(4); fire(c.box, "focus");
+    c.type("ㄐok"); await settle(4);
+    await c.works();
+    expect(c.box.value).toBe("ㄐok");
+  });
 });
