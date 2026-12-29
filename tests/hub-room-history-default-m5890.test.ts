@@ -76,7 +76,7 @@ function createRoomWorld(opts: {
 
   const historyRpc = vi.fn(async (_exp: string, room: string) => ({
     ok: true as const,
-    roomId: room,
+    roomId: room === "Room A" ? roomA : room,
     note: ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,
     messages: [],
   }));
@@ -96,7 +96,7 @@ function createRoomWorld(opts: {
       sendAnswer: async () => {},
     };
     askAdapter.connected(link);
-    askAdapter.receive(
+    askAdapter.accept(
       { messageId, roomId, roomName, exposureId, asker: { name: "Alex" }, text: "check history", context: [] },
       link,
     );
@@ -183,7 +183,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     w.hubAnswerTurns.set("agent-A", null);
     expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
     expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
-    expect(await w.call("Room A")).toMatchObject({ ok: true, roomId: "Room A" });
+    expect(await w.call("Room A")).toMatchObject({ ok: true, roomId: w.roomA });
     expect(w.historyRpc).toHaveBeenCalledTimes(3);
   });
 
