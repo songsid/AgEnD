@@ -18,7 +18,7 @@ function fakeDoc() {
   const els: any[] = [];
   const mkLink = () => {
     const attrs: Record<string, string> = {}, on: Record<string, Set<() => void>> = { load: new Set(), error: new Set() };
-    return { attrs, sheet: null as unknown, setAttribute(k: string, v: string) { attrs[k] = v; }, getAttribute(k: string) { return attrs[k] ?? null; },
+    return { attrs, sheet: null as unknown, remove() { els.splice(els.indexOf(this), 1); }, setAttribute(k: string, v: string) { attrs[k] = v; }, getAttribute(k: string) { return attrs[k] ?? null; },
       addEventListener(k: string, f: () => void) { on[k]!.add(f); }, removeEventListener(k: string, f: () => void) { on[k]!.delete(f); },
       fire(k: string) { if (k === "load") this.sheet = {}; for (const f of [...on[k]!]) (f as (e: unknown) => void)({ type: k }); }, listeners: () => on.load.size + on.error.size };
   };
@@ -39,7 +39,7 @@ describe("annotateCssReady (M-3168)", () => {
     doc.els[0].fire("load");
     expect(await settled(p)).toBe(true);
     expect(await settled(again)).toBe(true);
-    expect(doc.els[0].listeners()).toBe(0);                     // nothing left listening
+    expect(doc.els[0].listeners()).toBe(1);                     // only its own: a link that fails takes itself out
   });
   it("an already loaded stylesheet answers at once (a second open)", async () => {
     const doc = fakeDoc();
@@ -49,17 +49,19 @@ describe("annotateCssReady (M-3168)", () => {
   });
   it("a failed or slow stylesheet never keeps the editor shut", async () => {
     const failed = fakeDoc(), p = mod.annotateCssReady(failed, 60_000);
-    failed.els[0].fire("error");
+    const gone = failed.els[0]; gone.fire("error");
     expect(await settled(p)).toBe(true);
-    // Fable #3977: once failed, a later open does not wait again (the old link fires no new event).
-    expect(await settled(mod.annotateCssReady(failed, 60_000))).toBe(true);
-    expect(failed.els).toHaveLength(1);
+    // Fable #3977: a later open never waits for the failed link (it fires no new event): it is gone, and a new one is asked for.
+    expect(failed.els).toHaveLength(0);
+    const again = mod.annotateCssReady(failed, 60_000);
+    expect(failed.els).toHaveLength(1); expect(failed.els[0]).not.toBe(gone);
+    failed.els[0].fire("error"); expect(await settled(again)).toBe(true);
     vi.useFakeTimers();
     try {
       const slow = fakeDoc(), q = mod.annotateCssReady(slow, 4000);
       vi.advanceTimersByTime(3999); expect(await settled(q)).toBe(false);
       vi.advanceTimersByTime(1); expect(await settled(q)).toBe(true);
-      expect(slow.els[0].listeners()).toBe(0);
+      expect(slow.els[0].listeners()).toBe(1);
     } finally { vi.useRealTimers(); }
   });
   it("no document: nothing to wait for", async () => {
