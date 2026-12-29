@@ -119,6 +119,63 @@ describe("nothing is lost", () => {
   });
 });
 
+describe("choices not saved yet", () => {
+  const hiddenTab = () => { const t = tab(); t.at.hidden = true; t.w.hear(B); return t; };
+  const add = (tag: string, props: Record<string, any> = {}, into: any = document.body) => { const e = document.createElement(tag) as any; for (const [k, v] of Object.entries(props)) if (k === "class") e.className = v; else if (k.startsWith("data-") || k === "type") e.setAttribute(k, v); else e[k] = v; into.appendChild(e); return e; };
+  it("a switch, a radio, a list or a date somebody changed keeps the page until it is gone from it; one only shown doesn't", () => {
+    for (const [tag, type] of [["input", "checkbox"], ["input", "radio"], ["input", "date"], ["select", ""]] as const) {
+      const t = tab(), el = add(tag, type ? { type } : {});
+      fire(el, "change"); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
+      expect([type || tag, t.reload.mock.calls.length, t.w.waiting()]).toEqual([type || tag, 0, true]);
+      el.remove(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+      t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
+      const shown = add(tag, type ? { type } : {}), u = hiddenTab(); u.run(31_000); shown.remove();
+      expect(u.reload).toHaveBeenCalledTimes(1);
+      u.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
+    }
+  });
+  it("anything done in a form counts for the whole form: a name emptied, someone picked with a button, a step whose field is gone", () => {
+    for (const act of [
+      (f: any) => fire(add("input", { type: "text", value: "" }, f), "input"),
+      (f: any) => fire(add("button", { type: "button" }, f), "click"),
+      (f: any) => { const c = add("input", { type: "checkbox" }, f); fire(c, "change"); c.remove(); },
+    ]) {
+      const t = tab(), form = add("form"); act(form); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
+      expect(t.reload).not.toHaveBeenCalled();
+      form.remove(); t.run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+      t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
+    }
+  });
+  it("what isn't a choice waiting for Save doesn't: a click outside a form, a search emptied again, the message box's own controls", () => {
+    const t = tab(), box = add("div", { class: "composer-field" }), els = [add("button", { type: "button" }), add("input", { type: "search", value: "" }), box];
+    fire(els[0], "click"); fire(els[1], "input"); fire(add("input", { type: "checkbox" }, box), "change");
+    t.at.hidden = true; t.w.hear(B); t.run(31_000); for (const e of els) e.remove();
+    expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("a form that knows says it exactly: held while it has something to save, free once it has not", () => {
+    const t = tab(), form = add("form", { "data-unsaved": "true" }); add("input", { type: "text", value: "smtp.example" }, form);
+    fire(add("input", { type: "checkbox" }, form), "change"); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
+    expect(t.reload).not.toHaveBeenCalled();
+    form.setAttribute("data-unsaved", "false"); t.run(1000); form.remove();
+    expect(t.reload).toHaveBeenCalledTimes(1);
+  });
+  it("Settings → Email: a switch changed holds the tab; put back, or saved, it goes; a save that failed still holds it", async () => {
+    const { HubEmailPreferences } = await import("/ui/js/hub-email.js") as any;
+    for (const end of ["put back", "saved", "failed"]) {
+      let stored: any = { ok: true, enabled: true, mention: true, direct: true, answer: true };
+      const client = { emailPreferences: async () => stored, saveEmailPreferences: async (_s: string, v: any) => (end === "failed" ? { ok: false } : (stored = { ...stored, ...v, ok: true })) };
+      const t = tab(); await p.mount(h(HubEmailPreferences, { client, scope: "s" })); await settle();
+      const sw = () => p.root.querySelectorAll("input")[1] as any, flip = async (on: boolean) => { sw().checked = on; fire(sw(), "change"); await settle(); };
+      expect(p.root.querySelectorAll("input")).toHaveLength(4);
+      await flip(false); t.at.hidden = true; t.w.hear(B); t.run(20 * MIN);
+      expect(t.reload, end).not.toHaveBeenCalled();
+      if (end === "put back") await flip(true); else { fire(p.root.querySelector("form") as any, "submit"); await settle(); }
+      t.run(1000); expect(t.reload.mock.calls.length, end).toBe(end === "failed" ? 0 : 1);
+      await p.unmount(); t.w.stop(); sessionStorage.removeItem(KEY); R.takeCarried();
+    }
+  });
+});
+
 describe("no loop", () => {
   it("still on the old build after the reload: the bar, not another reload; the next build reloads again", () => {
     const first = tab(); first.at.hidden = true; first.w.hear(B); first.run(31_000);
@@ -190,6 +247,33 @@ describe("how the build gets here", () => {
         off(); N.hubBuildStore.set({ build: null, live: false });
       } finally { (globalThis as any).EventSource = was; }
     }
+  });
+  it("no stream, no live build: closed with its last listener, or replaced, the page waits for the next stream to say it", async () => {
+    const { createHubWebClient } = await import("/ui/js/hub-client.js") as any;
+    const fx = createHubRoomsFixture() as any, Real = fx.EventSource, all: any[] = []; let features: string[] = [];
+    const was = (globalThis as any).EventSource;
+    (globalThis as any).EventSource = class extends Real { constructor(url: string) { super(url); all.push(this); } };
+    const say = (s: any, v: string) => { for (const fn of s.listeners.get("build")) fn({ data: JSON.stringify({ v }) }); };
+    const live = () => N.hubBuildStore.get().live;
+    try {
+      const c = createHubWebClient({ fetchImpl: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ signedIn: true, displayName: "Mei", login: "mei", admin: false, csrf: "c".repeat(64), features }) }) });
+      await c.session();
+      const listen = () => c.subscribePairingNotices(() => {}, () => {}, 2);
+      const one = listen(), two = listen(); expect(all).toHaveLength(1);
+      say(all[0], B); expect(live()).toBe(true);
+      const t = tab(); const w = N.createBuildWatch({ own: A, now: () => t.at.now, random: () => 0, isHidden: () => true, doc: document, reload: t.reload }); offs.push(w.stop); w.hear(B);
+      one(); expect(live()).toBe(true);                                         // somebody still listens
+      two(); expect(N.hubBuildStore.get()).toEqual({ build: B, live: false });
+      const run = (ms: number) => { for (const end = t.at.now + ms; t.at.now < end;) { t.at.now += 1000; w.check(); } };
+      run(20 * MIN); expect(t.reload).not.toHaveBeenCalled();
+      const three = listen(); expect(all).toHaveLength(2); expect(live()).toBe(false); run(MIN); expect(t.reload).not.toHaveBeenCalled();
+      say(all[0], B); expect(live()).toBe(false);                               // the closed one's late word
+      say(all[1], A); say(all[1], B); expect(live()).toBe(true);
+      features = ["rooms-v1"]; await c.session();                               // another address: the stream is replaced
+      const four = listen(); expect(all).toHaveLength(3); expect(live()).toBe(false); run(MIN); expect(t.reload).not.toHaveBeenCalled();
+      say(all[2], B); expect(live()).toBe(true); run(1000); expect(t.reload).toHaveBeenCalledTimes(1);
+      three(); four();
+    } finally { (globalThis as any).EventSource = was; }
   });
   it("the Hub says its build once as a stream opens, only to a page that asks", async () => {
     const r = await s3bRig();
