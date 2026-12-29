@@ -494,15 +494,28 @@ describe("a redelivery is written only by the CLI it was issued for", () => {
 describe("Grok 1.0.70 recorded queue screens", () => {
   const screen = (stage: string) => readFileSync(join(FIX, "native-queue-6059/grok-1.0.70/stop", stage + ".pane.txt"), "utf8");
 
-  it("refuses an owned handoff on trust even when the general dialog probe is clear", async () => {
+  it("holds delivery on trust and clears only when the composer returns", async () => {
     const trust = screen("trust-still");
-    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => trust, null);
+    let current = trust;
+    const { daemon, tmux, instanceDir } = makeDaemon(scratch("grok-trust"), () => current, null);
     const backend = new GrokBackend(instanceDir);
     daemon.backend = backend;
     daemon.config.backend = "grok";
     expect(backend.readInputRow(trust)).toBeNull();
-    expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
+    const startup = () => backend.getStartupDialogs().find(dialog => (Daemon as any).dialogMatches(dialog, current));
+    expect(startup()?.keys).toEqual(["y"]);
+    expect(await daemon.probeBlockingDialog()).toMatchObject({ state: "dialog",
+      dialog: { keys: [], holdOnly: true, inputBlocked: true, blocksDelivery: true } });
     expect(await daemon.hasPositiveDeliveryInput(true, true)).toBe(false);
+    current = trust.replace("No, quit", "No, cancel");
+    expect(startup()).toMatchObject({ keys: [], holdOnly: true });
+    expect((await daemon.probeBlockingDialog()).state).toBe("dialog");
+    const ready = readFileSync(join(FIX, "grok-1.0.70-audit/1.0.70-120/02-ready.pane.txt"), "utf8");
+    for (current of [ready, trust + "\n" + ready]) {
+      expect(backend.readInputRow(current)?.text).toBe("");
+      expect(await daemon.probeBlockingDialog()).toEqual({ state: "clear" });
+      expect(startup()).toBeUndefined();
+    }
     expect(tmux.pasteBuffer).not.toHaveBeenCalled();
     expect(tmux.sendSpecialKey).not.toHaveBeenCalled();
   });

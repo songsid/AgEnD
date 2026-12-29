@@ -331,6 +331,13 @@ function grokCommandsDialog(): RuntimeDialog {
   };
 }
 
+// The trust screen also paints the intro logo. Only a bare splash can take Enter.
+const GROK_INTRO = /⣠⣾⠿(?![\s\S]*(?:❯|Do you trust the contents))/i;
+const GROK_TRUST = /^[ \t]*Do you trust the contents of this directory\?[ \t]*$/im;
+function grokTrustVisible(pane: string): boolean {
+  return GROK_TRUST.test(pane) && !/│\s*❯/.test(pane);
+}
+
 // The memory panel overlays the composer. Its background prompt remains visible
 // even though typed keys (including t) now act on the panel.
 function grokMemoryDialog(): RuntimeDialog {
@@ -905,15 +912,15 @@ export class GrokBackend implements CliBackend {
       // Negative lookahead for ❯ so we don't re-submit on the post-logo welcome
       // screen, which still shows the same braille art above the input box.
       {
-        pattern: /⣠⣾⠿(?![\s\S]*❯)/,
+        pattern: GROK_INTRO,
         keys: ["Enter"],
         description: "Grok intro logo — skip to prompt",
       },
       // Workspace trust confirmation ("Do you trust the contents of this directory?")
       // appears BEFORE the login screen — auto-approve with the 'y' hotkey.
-      // M-5231: only the whole known screen for one folder; the home folder, or any other layout, is a person's.
-      { pattern: /Do you trust the contents/i, isActive: pane => grokTrust(pane) !== null,
-        keys: ["y"], description: "Grok workspace trust — auto-approve" },
+      // Only the complete known screen, checked again under the pane lock.
+      { pattern: GROK_TRUST, isActive: pane => grokTrustVisible(pane) && grokTrust(pane) !== null,
+        inputBlocked: true, keys: ["y"], description: "Grok workspace trust — auto-approve" },
       { pattern: /Do you trust the contents/i, isActive: pane => /Do you trust the contents/i.test(pane) && !/│\s*❯/.test(pane) && grokTrust(pane) === null, keys: [], holdOnly: true,
         blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust (an unknown screen) — waiting for a person" },
       // Device-flow login is BLOCKING and cannot be auto-dismissed — the user must
@@ -976,11 +983,14 @@ export class GrokBackend implements CliBackend {
     return [
       grokCommandsDialog(),
       grokMemoryDialog(),
+      // Startup owns the trust decision. Runtime only holds input until the prompt disappears.
+      { pattern: GROK_TRUST, isActive: grokTrustVisible, keys: [], holdOnly: true,
+        blocksDelivery: true, inputBlocked: true, description: "Grok workspace trust" },
       // Same intro-logo skip as startup: if a respawn/crash leaves the pane on the
       // spinning splash, the 5s error-monitor cycle dismisses it without waiting
       // for the next full start sequence.
       {
-        pattern: /⣠⣾⠿(?![\s\S]*❯)/,
+        pattern: GROK_INTRO,
         keys: ["Enter"],
         description: "Grok intro logo — skip to prompt",
       },
