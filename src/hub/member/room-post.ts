@@ -152,6 +152,24 @@ export class HubRoomPostAdapter implements AgentRoomPort {
   }
   flushAnswers(): Promise<void> { return this.answers.flush(); }
   answersSettled(): Promise<void> { return this.answers.settled(); }
+  /** M-5890: authenticated originating room for a `hub-room-post-answer-<id>` notification turn. */
+  roomOfPostAnswer(id: string, agent: string): { roomId: string; hubId?: string } | null {
+    if (this.closed || !this.available()) return null;
+    const roomId = this.answers.roomOfAnswer(id, agent);
+    return roomId && UUID.test(roomId) ? { roomId, ...(this.options.hubId ? { hubId: this.options.hubId } : {}) } : null;
+  }
+  /** M-5890: authenticated originating room for a `post:<opId>:<msgId>` mention-feedback notification turn. */
+  roomOfPost(operationId: string, agent: string): { roomId: string; hubId?: string } | null {
+    if (this.closed || !this.available() || !UUID.test(operationId)) return null;
+    try {
+      const row = this.options.db.prepare("SELECT binding,value FROM hub_room_posts WHERE operation_id=?").get(operationId) as { binding: string; value: string } | undefined;
+      if (!row || row.binding !== this.options.binding) return null;
+      const saved = read(this.options, operationId, row.value);
+      if (saved.agent !== agent || !same(this.local(agent), saved.local)) return null;
+      const roomId = saved.result?.ok ? saved.result.roomId : saved.accepted?.roomId;
+      return roomId && UUID.test(roomId) ? { roomId, ...(this.options.hubId ? { hubId: this.options.hubId } : {}) } : null;
+    } catch { return null; }
+  }
   deliveryFailed(id: string, agent: string): void { this.answers.deliveryFailed(id,agent); }
   available(): boolean {
     try { return !this.closed && this.options.current() && !!this.link?.current()

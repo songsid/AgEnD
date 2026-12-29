@@ -10,11 +10,18 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetManager, HUB_ROOM_HISTORY_OFF } from "../src/fleet-manager.js";
+import { Daemon, isHubNotificationMeta, isHubQuestionMeta } from "../src/daemon.js";
 import { CLASSIC_RESTRICTED_TOOLS } from "../src/contact-auth-types.js";
 import { dispatchAgentOperation, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { setLocale } from "../src/locale.js";
 import { HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION } from "../src/hub/member/room-ask.js";
 import { HubRoomPostAdapter } from "../src/hub/member/room-post.js";
+import { HubRoomMentionFeedback, HUB_ROOM_MENTION_FEEDBACK_MIGRATION } from "../src/hub/member/room-mention-feedback.js";
+import { resolveHubRoomTurnOrigin } from "../src/hub/compose/member.js";
+import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "../src/hub/room-mention-feedback-model.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ROOM_HISTORY_NOTE } from "../src/hub/room-history-model.js";
 import { HUB_HISTORY_ROOM_ID, REQUEST_CONTEXT_POLICY_COPY, assertRequestContextOperation } from "../src/request-context-policy.js";
 import { captureRequestContextCall } from "../src/request-context-call.js";
@@ -46,12 +53,25 @@ function createRoomWorld(opts: {
   const db = new Database(":memory:");
   closed.push(() => db.close());
   HUB_ROOM_ASK_MIGRATION.up(db);
+  HUB_ROOM_MENTION_FEEDBACK_MIGRATION.up(db);
 
   const key = Buffer.alloc(32, 9);
   const exposureId = randomUUID(), consentId = randomUUID();
   let token = "owned-token-1";
   const localExposure = (id: string) =>
     id === exposureId ? { agent: "agent-A", consentId, revision: 1, token } : null;
+
+  const feedbackAdapter = new HubRoomMentionFeedback({
+    db,
+    binding: "owned",
+    encryptionKey: key,
+    current: (source) => source.agent === "agent-A" && source.exposureId === exposureId && source.consentId === consentId && source.token === token,
+    deliver: async (input) => {
+      if (!(await input.beforeInput())) return false;
+      return true;
+    },
+  });
+  closed.push(() => feedbackAdapter.close());
 
   const askAdapter = new HubRoomAskAdapter({
     hubId: opts.askHubId ?? opts.hubId ?? "fixture-hub",
@@ -71,6 +91,11 @@ function createRoomWorld(opts: {
     encryptionKey: key,
     current: () => true,
     local: (agent) => (agent === "agent-A" ? { exposureId, revision: 1, consentId, token } : null),
+    notify: async (input) => {
+      if (!(await input.beforeInput())) return false;
+      return true;
+    },
+    feedback: (value, source, operation) => feedbackAdapter.receive(value, source, operation),
   });
   closed.push(() => postAdapter.close());
 
@@ -80,15 +105,28 @@ function createRoomWorld(opts: {
     note: ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,
     messages: [],
   }));
-  postAdapter.connected({
-    features: new Set(["welcome-caps-v1", "room-ask-v1", "room-post-v1", "room-history-v1"]),
+  let nextPostMentionRefusals: { id: string; refusals: [{ code: "personal-people-only"; name: string }] } | undefined;
+  const postLink = {
+    features: new Set(["welcome-caps-v1", "room-ask-v1", "room-post-v1", "room-history-v1", HUB_ROOM_MENTION_FEEDBACK_CAPABILITY]),
     current: () => true,
-    list: async () => ({ ok: true, exposureId, rooms: [] }),
-    post: async () => ({ ok: false, code: "unavailable" }),
+    list: async () => ({ ok: true as const, exposureId, rooms: [] }),
+    ack: async () => {},
+    post: async (p: { room: string }) => {
+      const refusals = nextPostMentionRefusals;
+      nextPostMentionRefusals = undefined;
+      return {
+        ok: true as const,
+        roomId: p.room,
+        messageId: randomUUID(),
+        at: Date.now(),
+        ...(refusals ? { mentionRefusals: refusals } : {}),
+      };
+    },
     history: historyRpc,
-  });
+  };
+  postAdapter.connected(postLink);
 
-  const admitRoomAsk = (roomId: string, roomName = "Room A"): string => {
+  const admitRoomAsk = (roomId: string, roomName = "Room A"): { cid: string; messageId: string } => {
     const messageId = randomUUID();
     const link = {
       current: () => true,
@@ -101,10 +139,49 @@ function createRoomWorld(opts: {
       link,
     );
     const row = db.prepare("SELECT cid FROM hub_room_asks WHERE message_id=?").get(messageId) as { cid: string };
-    return row.cid;
+    return { cid: row.cid, messageId };
+  };
+
+  const deliverPostAnswer = async (roomId: string): Promise<string> => {
+    const opId = randomUUID();
+    const posted = await postAdapter.post({ agent: "agent-A", current: () => true }, { room: roomId, text: "hello", operationId: opId });
+    if (!posted.ok) throw new Error(`post failed: ${JSON.stringify(posted)}`);
+    const answerId = randomUUID();
+    expect(postAdapter.receiveAnswer({
+      id: answerId,
+      postId: posted.messageId,
+      roomId,
+      exposureId,
+      idempotencyKey: opId,
+      message: { id: randomUUID(), author: { name: "Sam" }, text: "reply from room", at: Date.now() },
+    }, postLink)).toBe(true);
+    await postAdapter.answersSettled();
+    return `hub-room-post-answer-${answerId}`;
+  };
+
+  const deliverPostMentionFeedback = async (roomId: string): Promise<string> => {
+    const feedbackId = randomUUID();
+    nextPostMentionRefusals = { id: feedbackId, refusals: [{ code: "personal-people-only", name: "PrivateBot" }] };
+    const posted = await postAdapter.post({ agent: "agent-A", current: () => true }, { room: roomId, text: "@PrivateBot hi", operationId: randomUUID() });
+    if (!posted.ok) throw new Error(`post failed: ${JSON.stringify(posted)}`);
+    await feedbackAdapter.settled();
+    return `hub-room-mention-feedback-${feedbackId}`;
+  };
+
+  const deliverAnswerMentionFeedback = async (roomId: string): Promise<string> => {
+    const { messageId } = admitRoomAsk(roomId);
+    const feedbackId = randomUUID();
+    expect(feedbackAdapter.receive(
+      { id: feedbackId, refusals: [{ code: "personal-people-only", name: "PrivateBot" }] },
+      { agent: "agent-A", exposureId, revision: 1, consentId, token },
+      `answer:${messageId}:${randomUUID()}`,
+    )).toBe(true);
+    await feedbackAdapter.settled();
+    return `hub-room-mention-feedback-${feedbackId}`;
   };
 
   const hubAnswerTurns = new Map<string, string | null>();
+  const hubNotificationTurns = new Map<string, string | null>();
   let restricted = false;
   let restrictedThrows = false;
   let rawFleetConfig: unknown = opts.roomHistory === undefined ? {} : { hub_member: { room_history: opts.roomHistory } };
@@ -113,14 +190,16 @@ function createRoomWorld(opts: {
     rawFleetConfig,
     hubAgentRooms: postAdapter,
     hubAnswerTurns,
+    hubNotificationTurns,
     ownerNoteTurns: new Map(),
     getDaemonBootId: () => "boot-1",
     hubContactRestricted: (_agent: string) => {
       if (restrictedThrows) throw new Error("unreadable");
       return restricted;
     },
-    hubRoomTurnOrigin: (cid: string, agent: string) => askAdapter.roomOfTurn(cid, agent),
+    hubRoomTurnOrigin: (cid: string, agent: string) => resolveHubRoomTurnOrigin({ room: askAdapter, posts: postAdapter, feedback: feedbackAdapter }, cid, agent),
     hubRoomHistory: FleetManager.prototype.hubRoomHistory,
+    hubTurnFloor: FleetManager.prototype.hubTurnFloor,
     hubTurnSignal: (FleetManager.prototype as any).hubTurnSignal,
     hubQuestionTurnState: (FleetManager.prototype as any).hubQuestionTurnState,
     hubQuestionInput: (FleetManager.prototype as any).hubQuestionInput,
@@ -134,6 +213,8 @@ function createRoomWorld(opts: {
     }),
     logger: { warn() {}, info() {}, debug() {}, error() {} },
   };
+
+  const setOwnerTurn = (agent = "agent-A") => fm.hubTurnSignal(agent, { type: "hub_question_turn_state", correlationId: null });
 
   if (opts.policyMode === "active") {
     const cid = randomUUID();
@@ -158,7 +239,8 @@ function createRoomWorld(opts: {
     fm.requestContextPolicy = { assert: assertRequestContextOperation, installedMode: () => "active" as const };
     const proxy = nativeAgentAdmissionContext(fm, { instance: "agent-A", current: () => true, taskAllowed: () => false, requestContext: lease });
     return {
-      roomA, roomB, db, fm, askAdapter, postAdapter, historyRpc, hubAnswerTurns, admitRoomAsk,
+      roomA, roomB, db, fm, askAdapter, postAdapter, feedbackAdapter, historyRpc, hubAnswerTurns, hubNotificationTurns,
+      admitRoomAsk, deliverPostAnswer, deliverPostMentionFeedback, deliverAnswerMentionFeedback, setOwnerTurn,
       setRoomHistory: (v: unknown) => { fm.rawFleetConfig = { hub_member: { room_history: v } }; },
       setRestricted: (v: boolean) => { restricted = v; },
       setRestrictedThrows: (v: boolean) => { restrictedThrows = v; },
@@ -168,7 +250,8 @@ function createRoomWorld(opts: {
   }
 
   return {
-    roomA, roomB, db, fm, askAdapter, postAdapter, historyRpc, hubAnswerTurns, admitRoomAsk,
+    roomA, roomB, db, fm, askAdapter, postAdapter, feedbackAdapter, historyRpc, hubAnswerTurns, hubNotificationTurns,
+    admitRoomAsk, deliverPostAnswer, deliverPostMentionFeedback, deliverAnswerMentionFeedback, setOwnerTurn,
     setRoomHistory: (v: unknown) => { fm.rawFleetConfig = { hub_member: { room_history: v } }; },
     setRestricted: (v: boolean) => { restricted = v; },
     setRestrictedThrows: (v: boolean) => { restrictedThrows = v; },
@@ -178,9 +261,9 @@ function createRoomWorld(opts: {
 }
 
 describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
-  it("owner turn (turn === null, not restricted) reads any member group room by ID or name with approvals Off", async () => {
+  it("owner turn (turn === null, notifTurn === null, not restricted) reads any member group room by ID or name with approvals Off", async () => {
     const w = createRoomWorld();
-    w.hubAnswerTurns.set("agent-A", null);
+    w.setOwnerTurn();
     expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
     expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
     expect(await w.call("Room A")).toMatchObject({ ok: true, roomId: w.roomA });
@@ -189,8 +272,8 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
   it("Hub room turn for room A reads room A by exact UUID only; room B and room name are refused with room A UUID hint", async () => {
     const w = createRoomWorld();
-    const cidA = w.admitRoomAsk(w.roomA, "Room A");
-    w.hubAnswerTurns.set("agent-A", cidA);
+    const { cid: cidA } = w.admitRoomAsk(w.roomA, "Room A");
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cidA });
 
     // Reading room B in room A's turn is refused with room A's UUID hint, without hitting the Hub
     expect(await w.call(w.roomB)).toEqual({
@@ -213,7 +296,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
   it("Hub 1:1 ask (non-room correlationId) is refused", async () => {
     const w = createRoomWorld();
-    w.hubAnswerTurns.set("agent-A", `hub-${randomUUID()}`);
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: `hub-${randomUUID()}` });
     expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
     expect(w.historyRpc).not.toHaveBeenCalled();
   });
@@ -224,12 +307,13 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
 
     // Confirmed owner turn works first
-    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: null });
+    w.setOwnerTurn();
     expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
 
     // After daemon reconnect with unreadable hub-answer-turn.json (`unknown: true`), old `null` is cleared -> fail closed!
     w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: null, unknown: true });
     expect(w.hubAnswerTurns.has("agent-A")).toBe(false);
+    expect(w.hubNotificationTurns.has("agent-A")).toBe(false);
     expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
     expect(w.historyRpc).toHaveBeenCalledTimes(1);
   });
@@ -237,40 +321,159 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
   it("fails closed on missing, tampered/unreadable, wrong-agent, wrong-Hub, or lapsed hub_room_asks rows", async () => {
     // Missing row
     const w1 = createRoomWorld();
-    w1.hubAnswerTurns.set("agent-A", `hub-room-${randomUUID()}`);
+    w1.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: `hub-room-${randomUUID()}` });
     expect(await w1.call(w1.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
 
     // Tampered/unreadable ciphertext
     const w2 = createRoomWorld();
-    const cid2 = w2.admitRoomAsk(w2.roomA);
+    const { cid: cid2 } = w2.admitRoomAsk(w2.roomA);
     w2.db.prepare("UPDATE hub_room_asks SET value=? WHERE cid=?").run("corrupt-base64", cid2);
-    w2.hubAnswerTurns.set("agent-A", cid2);
+    w2.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid2 });
     expect(await w2.call(w2.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
 
     // Wrong agent
     const w3 = createRoomWorld();
-    const cid3 = w3.admitRoomAsk(w3.roomA);
-    w3.hubAnswerTurns.set("agent-B", cid3);
+    const { cid: cid3 } = w3.admitRoomAsk(w3.roomA);
+    w3.fm.hubTurnSignal("agent-B", { type: "hub_question_input", correlationId: cid3 });
     expect(await w3.call(w3.roomA, "agent-B")).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
 
     // Lapsed share (token changed)
     const w4 = createRoomWorld();
-    const cid4 = w4.admitRoomAsk(w4.roomA);
-    w4.hubAnswerTurns.set("agent-A", cid4);
+    const { cid: cid4 } = w4.admitRoomAsk(w4.roomA);
+    w4.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid4 });
     w4.lapseShare();
     expect(await w4.call(w4.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
 
     // Wrong Hub (ask from hub-1, room adapter on hub-2)
     const w5 = createRoomWorld({ hubId: "hub-2", askHubId: "hub-1" });
-    const cid5 = w5.admitRoomAsk(w5.roomA);
-    w5.hubAnswerTurns.set("agent-A", cid5);
+    const { cid: cid5 } = w5.admitRoomAsk(w5.roomA);
+    w5.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid5 });
     expect(await w5.call(w5.roomA)).toEqual({ ok: false, code: "denied" });
     expect(w5.historyRpc).not.toHaveBeenCalled();
   });
 
+  it("Hub room notifications (post reply, mention feedback, answer reminder) from room X refuse room Y and allow room X", async () => {
+    const w = createRoomWorld();
+    w.setOwnerTurn();
+
+    const postAnswerCid = await w.deliverPostAnswer(w.roomA);
+    const postFeedbackCid = await w.deliverPostMentionFeedback(w.roomA);
+    const answerFeedbackCid = await w.deliverAnswerMentionFeedback(w.roomA);
+    const reminderCid = `hub-room-answer-reminder-${w.admitRoomAsk(w.roomA).messageId}`;
+
+    for (const notifCid of [postAnswerCid, postFeedbackCid, answerFeedbackCid, reminderCid]) {
+      w.historyRpc.mockClear();
+      w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: notifCid });
+
+      // Room Y and room name are refused without hitting the Hub
+      expect(await w.call(w.roomB)).toEqual({
+        ok: false,
+        code: "denied",
+        reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+      });
+      expect(await w.call("Room A")).toEqual({
+        ok: false,
+        code: "denied",
+        reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+      });
+      expect(w.historyRpc).not.toHaveBeenCalled();
+
+      // Originating room X by exact UUID is allowed
+      expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+      expect(w.historyRpc).toHaveBeenCalledTimes(1);
+
+      // Notification turns must NOT block owner `reply` via hubTurnFloor (so post replies can still be relayed)
+      expect(w.fm.hubTurnFloor("agent-A", "reply", {})).toBeNull();
+
+      // Once the notification turn ends, a subsequent owner turn can read room Y again
+      w.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: notifCid });
+      expect(await w.call(w.roomB)).toMatchObject({ ok: true, roomId: w.roomB });
+    }
+  });
+
+  it("Hub room notification with an unknown, tampered, or malformed room fails closed", async () => {
+    const w = createRoomWorld();
+    w.setOwnerTurn();
+
+    // Unknown notification IDs (never recorded in any member journal)
+    for (const cid of [
+      `hub-room-post-answer-${randomUUID()}`,
+      `hub-room-mention-feedback-${randomUUID()}`,
+      `hub-room-answer-reminder-${randomUUID()}`,
+      "hub-notification-unknown",
+    ]) {
+      w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: cid });
+      expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+      expect(await w.call(w.roomB)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+      w.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: cid });
+    }
+
+    // Tampered post-answer row fails closed
+    const postAnswerCid = await w.deliverPostAnswer(w.roomA);
+    w.db.prepare("UPDATE hub_room_post_answers SET value=? WHERE id=?").run("corrupt", postAnswerCid.slice("hub-room-post-answer-".length));
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: postAnswerCid });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: postAnswerCid });
+
+    // Malformed notification input signal clears notification turn state -> fail closed
+    w.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: "bad cid" });
+    expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.uncovered });
+
+    // Reconnect mid-notification-turn (`hub_question_turn_state` with `notification: true`) preserves binding
+    const reminderCid = `hub-room-answer-reminder-${w.admitRoomAsk(w.roomA).messageId}`;
+    w.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_state", correlationId: reminderCid, notification: true, contactLimit: false });
+    expect(await w.call(w.roomB)).toEqual({
+      ok: false,
+      code: "denied",
+      reason: `${REQUEST_CONTEXT_POLICY_COPY.en.room}${HUB_HISTORY_ROOM_ID.en}${w.roomA}`,
+    });
+    expect(await w.call(w.roomA)).toMatchObject({ ok: true, roomId: w.roomA });
+    expect(w.historyRpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("Daemon classifies Hub notifications and persists notification turns across restart without opening a question turn", () => {
+    const notifMeta = { from_instance: "agend-hub", request_kind: "notification", correlation_id: `hub-room-post-answer-${randomUUID()}` };
+    const queryMeta = { from_instance: "agend-hub", request_kind: "query", correlation_id: `hub-room-${randomUUID()}` };
+    const peerMeta = { from_instance: "worker-2", request_kind: "notification", correlation_id: "hub-room-post-answer-1" };
+    expect(isHubNotificationMeta(notifMeta)).toBe(true);
+    expect(isHubQuestionMeta(notifMeta)).toBe(false);
+    expect(isHubNotificationMeta(queryMeta)).toBe(false);
+    expect(isHubNotificationMeta(peerMeta)).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), "m5890-notif-turn-"));
+    closed.push(() => rmSync(dir, { recursive: true, force: true }));
+    const sent: Record<string, unknown>[] = [];
+    const daemon: any = Object.create(Daemon.prototype);
+    daemon.instanceDir = dir;
+    daemon.logger = { warn() {}, info() {}, debug() {}, error() {} };
+    daemon.broadcastFleetMessage = (m: Record<string, unknown>) => sent.push(m);
+    daemon.hubAnswerTurnBegins(notifMeta.correlation_id, false, false, true);
+    expect(sent).toEqual([{ type: "hub_notification_input", correlationId: notifMeta.correlation_id }]);
+    expect(daemon.hubAnswerTurnStateMessage()).toEqual({
+      type: "hub_question_turn_state",
+      correlationId: notifMeta.correlation_id,
+      notification: true,
+      contactLimit: false,
+    });
+
+    // Fresh daemon reading the same hub-answer-turn.json restores the notification turn cleanly
+    const restored: any = Object.create(Daemon.prototype);
+    restored.instanceDir = dir;
+    restored.logger = { warn() {}, info() {}, debug() {}, error() {} };
+    restored.broadcastFleetMessage = (m: Record<string, unknown>) => sent.push(m);
+    expect(restored.hubAnswerTurnStateMessage()).toEqual({
+      type: "hub_question_turn_state",
+      correlationId: notifMeta.correlation_id,
+      notification: true,
+      contactLimit: false,
+    });
+    restored.endHubAnswerTurn();
+    expect(sent.at(-1)).toEqual({ type: "hub_notification_turn_ended", correlationId: notifMeta.correlation_id });
+  });
+
   it("fails closed when a Hub contact window is restricted or unreadable even if turn === null", async () => {
     const w = createRoomWorld();
-    w.hubAnswerTurns.set("agent-A", null);
+    w.setOwnerTurn();
     w.setRestricted(true);
     expect(await w.call(w.roomA)).toEqual({ ok: false, code: "denied", reason: REQUEST_CONTEXT_POLICY_COPY.en.room });
 
@@ -280,10 +483,10 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     expect(w.historyRpc).not.toHaveBeenCalled();
   });
 
-  it("mid-call recheck discards results as stale when switch turns off, turn changes/starts, or share lapses", async () => {
+  it("mid-call recheck discards results as stale when switch turns off, turn changes/starts, notification starts/ends, or share lapses", async () => {
     // 1. Switch turned off mid-read (owner turn)
     const w1 = createRoomWorld();
-    w1.hubAnswerTurns.set("agent-A", null);
+    w1.setOwnerTurn();
     let finish1!: (v: any) => void;
     w1.historyRpc.mockImplementation(() => new Promise((r) => { finish1 = r; }));
     const p1 = w1.call(w1.roomA);
@@ -293,40 +496,63 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
 
     // 2. Owner turn enters a Hub turn mid-read
     const w2 = createRoomWorld();
-    w2.hubAnswerTurns.set("agent-A", null);
+    w2.setOwnerTurn();
     let finish2!: (v: any) => void;
     w2.historyRpc.mockImplementation(() => new Promise((r) => { finish2 = r; }));
     const p2 = w2.call(w2.roomA);
-    w2.hubAnswerTurns.set("agent-A", `hub-${randomUUID()}`);
+    w2.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: `hub-${randomUUID()}` });
     finish2({ ok: true, roomId: w2.roomA, note: ROOM_HISTORY_NOTE, messages: [] });
     expect(await p2).toEqual({ ok: false, code: "stale" });
 
     // 3. Hub room turn ends mid-read
     const w3 = createRoomWorld();
-    const cid3 = w3.admitRoomAsk(w3.roomA);
-    w3.hubAnswerTurns.set("agent-A", cid3);
+    const { cid: cid3 } = w3.admitRoomAsk(w3.roomA);
+    w3.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid3 });
     let finish3!: (v: any) => void;
     w3.historyRpc.mockImplementation(() => new Promise((r) => { finish3 = r; }));
     const p3 = w3.call(w3.roomA);
-    w3.hubAnswerTurns.set("agent-A", null);
+    w3.fm.hubTurnSignal("agent-A", { type: "hub_question_turn_ended", correlationId: cid3 });
     finish3({ ok: true, roomId: w3.roomA, note: ROOM_HISTORY_NOTE, messages: [] });
     expect(await p3).toEqual({ ok: false, code: "stale" });
 
     // 4. Share lapses mid-read during a Hub room turn
     const w4 = createRoomWorld();
-    const cid4 = w4.admitRoomAsk(w4.roomA);
-    w4.hubAnswerTurns.set("agent-A", cid4);
+    const { cid: cid4 } = w4.admitRoomAsk(w4.roomA);
+    w4.fm.hubTurnSignal("agent-A", { type: "hub_question_input", correlationId: cid4 });
     let finish4!: (v: any) => void;
     w4.historyRpc.mockImplementation(() => new Promise((r) => { finish4 = r; }));
     const p4 = w4.call(w4.roomA);
     w4.lapseShare();
     finish4({ ok: true, roomId: w4.roomA, note: ROOM_HISTORY_NOTE, messages: [] });
     expect(await p4).toEqual({ ok: false, code: "stale" });
+
+    // 5. Notification turn ends mid-read -> stale
+    const w5 = createRoomWorld();
+    w5.setOwnerTurn();
+    const notif5 = await w5.deliverPostAnswer(w5.roomA);
+    w5.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: notif5 });
+    let finish5!: (v: any) => void;
+    w5.historyRpc.mockImplementation(() => new Promise((r) => { finish5 = r; }));
+    const p5 = w5.call(w5.roomA);
+    w5.fm.hubTurnSignal("agent-A", { type: "hub_notification_turn_ended", correlationId: notif5 });
+    finish5({ ok: true, roomId: w5.roomA, note: ROOM_HISTORY_NOTE, messages: [] });
+    expect(await p5).toEqual({ ok: false, code: "stale" });
+
+    // 6. Owner turn enters a notification turn mid-read -> stale
+    const w6 = createRoomWorld();
+    w6.setOwnerTurn();
+    const notif6 = await w6.deliverPostAnswer(w6.roomA);
+    let finish6!: (v: any) => void;
+    w6.historyRpc.mockImplementation(() => new Promise((r) => { finish6 = r; }));
+    const p6 = w6.call(w6.roomB);
+    w6.fm.hubTurnSignal("agent-A", { type: "hub_notification_input", correlationId: notif6 });
+    finish6({ ok: true, roomId: w6.roomB, note: ROOM_HISTORY_NOTE, messages: [] });
+    expect(await p6).toEqual({ ok: false, code: "stale" });
   });
 
   it("hub_member.room_history: false refuses in both Off and Active modes (EN and zh-TW), and invalid config fails closed", async () => {
     const off = createRoomWorld({ roomHistory: false });
-    off.hubAnswerTurns.set("agent-A", null);
+    off.setOwnerTurn();
     expect(await off.call(off.roomA)).toEqual({ ok: false, code: "denied", reason: HUB_ROOM_HISTORY_OFF.en });
 
     setLocale("zh-TW");
@@ -337,7 +563,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     expect(await active.call(active.roomA)).toEqual({ ok: false, code: "denied", reason: HUB_ROOM_HISTORY_OFF.en });
 
     const invalid = createRoomWorld({ roomHistory: "yes" });
-    invalid.hubAnswerTurns.set("agent-A", null);
+    invalid.setOwnerTurn();
     expect(await invalid.call(invalid.roomA)).toEqual({ ok: false, code: "denied", reason: HUB_ROOM_HISTORY_OFF.en });
     expect(off.historyRpc).not.toHaveBeenCalled();
     expect(active.historyRpc).not.toHaveBeenCalled();
