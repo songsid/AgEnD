@@ -240,6 +240,7 @@ describe("M-3356 (#4208 review): the quote's composition guard never sticks, and
     fire(r.box, "focusout");
     r.box.selectionStart = 0;                                                         // Chrome's reset once the thread is selected
     expect(r.q.composerCaret(r.box, "ab鍵"), "the caret as it left").toBe(1);
+    fire(r.box, "compositionend", { data: "鍵" });                                    // over: with no end, the next flagged input is this IME going on (M-5877)
     r.box.value = "abcd"; r.box.selectionStart = 2;
     fire(r.box, "input", { isComposing: true, inputType: "insertCompositionText" });
     fire(r.box, "keyup", { key: "Unidentified", keyCode: 229 });
