@@ -55,7 +55,7 @@ describe("what the row says", () => {
   });
   it("in zh-TW", () => {
     i18n.setLang("zh-TW", { store: false });
-    expect(status.silentInfo([quiet("Notes")])).toMatchObject({ text: "Notes 最近 3 個問題都沒有回答", count: "3 個問題沒有回答", since: expect.stringMatching(/^從 .*26.* 起$/) });
+    expect(status.silentInfo([quiet("Notes")])).toMatchObject({ text: "Notes 最近 3 個問題都沒有回答", count: "3 個問題還沒有回答", since: expect.stringMatching(/^從 .*26.* 起$/) });
   });
   it("only a name the line begins with is cut apart, the longest one", () => {
     expect(status.splitName("Notes Two hasn't answered", ["Notes", "Notes Two"])).toEqual(["Notes Two", " hasn't answered"]);

@@ -11,7 +11,7 @@ register("hubRoomStatus", {
   en: { silent: "{0} hasn't answered the last {1} questions", silentMany: "{0} agents haven't answered recent questions",
     count: "{0} questions unanswered", since: "since {0}", mine: "You can check it.", quoted: "“{0}”" },
   "zh-TW": { silent: "{0} 最近 {1} 個問題都沒有回答", silentMany: "{0} 個 Agent 最近的問題都沒有回答",
-    count: "{0} 個問題沒有回答", since: "從 {0} 起", mine: "你可以檢查一下。", quoted: "「{0}」" },
+    count: "{0} 個問題還沒有回答", since: "從 {0} 起", mine: "你可以檢查一下。", quoted: "「{0}」" },
 });
 
 const COUNTED = 99, DAY = { month: "short", day: "numeric" };
