@@ -4,10 +4,13 @@
  * message it came from. The viewer takes a Hub room picture only at its exact inline route; a room that takes no files offers
  * no 「標註」 target (the picture still opens).
  */
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
+
+// M-5830: what a tab from before an update gets for a module it never loaded (web-asset-version.ts STALE_MODULE_BODY). No other test here opens the editor.
+vi.mock("../src/ui/shared/image-annotate.js", () => { throw new SyntaxError("AgEnD was updated: this tab is older than the server. Reload it."); });
 
 let client: any, shell: any, store: any, router: any, i18n: any, hubPanel: any, lb: any;
 const mounted: AppPage[] = [];
@@ -92,6 +95,17 @@ it("a room that takes no files: the picture still opens, with no 「標註」 ta
   const open = await openPicture(pg);
   expect(open.items).toHaveLength(1);
   expect(open.annotate).toBeNull();
+});
+
+it("M-5830: 「標註」 whose editor can't be loaded says so on top of the viewer, not in the composer behind it", async () => {
+  const { pg } = await roomPage({ features: true });
+  await openPicture(pg);
+  const button = () => pg.root.querySelector(".lb .lb-annotate") as any;
+  expect(button()).toBeTruthy(); fire(button(), "click");
+  await until(() => pg.root.querySelector(".toasts .toast.err"));
+  expect(pg.root.querySelector(".toasts .toast.err")!.textContent).toContain("The annotation tools could not be loaded. Reload this page to try again.");
+  expect(pg.root.querySelector(".hub-room-page")!.textContent).not.toContain("The annotation tools could not be loaded");
+  expect(button().disabled).toBeFalsy();                            // it can be pressed again
 });
 
 it("the viewer takes a Hub room picture only at its exact inline route", () => {
