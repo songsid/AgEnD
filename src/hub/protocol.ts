@@ -55,7 +55,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY, "external-addresses-v1"]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;
@@ -245,7 +245,16 @@ const welcome = z.strictObject({ selectedVersion: z.literal(1), hubId: uuid, fle
   /** Sent only when the hello offered welcome-caps-v1: the Hub's own optional features. */
   capabilities: z.array(identifier).max(HUB_WELCOME_WIDE_MAX).optional(),
   /** web-origin-v1 (M-2901): the Hub's current web address, signed with its issuer key (web-origin.ts). Only to a member that asked. */
-  webOrigin: webOriginStatementSchema.optional() });
+  webOrigin: webOriginStatementSchema.optional(),
+  externalAddresses: z.array(z.strictObject({
+    origin: z.string().max(2048).refine(value => {
+      try {
+        const u = new URL(value);
+        return u.protocol === "https:" && u.origin === value && !u.hostname.endsWith(".");
+      } catch { return false; }
+    }),
+    emailVerification: z.boolean(),
+  })).max(4).optional() });
 const chunkData = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).max(Math.ceil(HUB_ATTACHMENT_CHUNK / 3) * 4);
 const attachmentChunk = z.strictObject({ id: uuid, offset: epoch, total: z.number().int().min(1).max(HUB_ATTACHMENT_FILE_MAX), sha256: hash, data: chunkData });
 const reconcile = z.strictObject({ afterReceiptSequence: epoch, messages: z.array(z.strictObject({ messageId: uuid, contentDigest: hash })).max(128) });

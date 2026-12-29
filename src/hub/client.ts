@@ -45,6 +45,7 @@ export class HubQuestionAdmissionError extends Error {
   }
 }
 export interface HubMemberLink {
+  readonly externalAddresses?: import("./types.js").HubExternalLinks;
   readonly linkEpoch: number; readonly revocationVersion: number; readonly profile: HubMemberProfile;
   /** #3429 B: the member address this link actually dialled and authenticated (a pending relocation's `to`, or the anchor). */
   readonly endpoint: string;
@@ -284,7 +285,9 @@ export class HubMemberClient implements HubMemberTransport {
       // M-4183 S-322: the Hub offers owner-manage-v1 only to a member that offers fleet-update-v1 (no hello slot of its own).
       if (this.options.ownerManage && features.has(HUB_FLEET_UPDATE_CAPABILITY) && frame.payload.capabilities?.includes(HUB_OWNER_MANAGE_CAPABILITY)) features.add(HUB_OWNER_MANAGE_CAPABILITY);
       if (canReceiveRecommendation) (features as Set<string>).add(HUB_RECOMMENDATION_CAPABILITY);
-      const view: HubMemberLink = { profile: structuredClone(profile), linkEpoch: epoch, endpoint, features, get revocationVersion() { return self.revocation; },
+      const view: HubMemberLink = {
+        ...(features.has("external-addresses-v1") && frame.payload.externalAddresses ? { externalAddresses: frame.payload.externalAddresses } : {}),
+        profile: structuredClone(profile), linkEpoch: epoch, endpoint, features, get revocationVersion() { return self.revocation; },
         current: () => this.current() && this.link === link && this.view === view && this.epoch === epoch && link.current(),
         send: value => {
           if (!view.current() || value.linkEpoch !== epoch || value.type === "hello") return Promise.reject(new HubAuthorizationError("stale", "stale"));

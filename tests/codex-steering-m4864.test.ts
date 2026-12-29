@@ -15,7 +15,8 @@ describe("Codex MCP steering", () => {
   it("removes the verbose default and keeps routing explicit", () => {
     const text = build(base);
     // #6068 adds only the reviewed receipt rules to the byte budget: compact go-ahead guidance (+420).
-    expect(Buffer.byteLength(text)).toBeLessThan(3_650 + 420);
+    // #4459 adds one reviewed sentence: creating an agent within one's own rights isn't granting authority (+136).
+    expect(Buffer.byteLength(text)).toBeLessThan(3_650 + 420 + 136);
     for (const rule of [GO_AHEAD_SCOPE_RULE, "## Answering", "## Fleet"]) expect(text.split(rule)).toHaveLength(2);
     for (const token of ["reply with the `reply` tool", "report_result with that id", "list_instances",
       "delegate_task", "correlation_id", "<@USER_ID>", "@username", "Sent.",

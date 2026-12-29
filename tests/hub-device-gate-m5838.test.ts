@@ -77,6 +77,7 @@ it("takes a new browser from the account name through the emailed code to the or
   expect([done.headers["set-cookie"]].flat().join("\n")).toMatch(/__Host-agend_hub_device_[^;]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=7776000/);
   expect((await b.visit()).text).toContain("/ui/js/");
   expect(JSON.parse((await b.api("GET", "/hub/v1/session")).text)).toMatchObject({ signedIn: false, device: { login: "anna" } });
+  expect(JSON.parse((await b.api("GET", "/hub/v1/bootstrap")).text)).toEqual({ session: { signedIn: false, hub: { name: "Team Hub" }, device: { login: "anna" } } });   // M-5855
   expect(JSON.parse((await b.signIn("ben")).text)).toEqual({ code: "device-account" });
   expect((await b.signIn("anna")).status).toBe(200); expect(JSON.parse((await b.api("GET", "/hub/v1/session")).text)).toMatchObject({ signedIn: true, login: "anna" });
   expect(w.r.audits.filter(a => a.action === "device.registered")).toHaveLength(1);

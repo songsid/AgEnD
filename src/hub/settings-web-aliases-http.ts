@@ -1,7 +1,7 @@
 /**
  * M-4300: fleet Settings → Hub → Hub address → "Also accept these addresses" (hub.webAliases), for this computer's host
  * owner only — the web-address routes' gate (`hubSetupSession`), never the Hub directory administrator, a header token,
- * a guest or a public link. GET reads the list; prepare checks a new list; commit seals it (the writer's v5 op) and
+ * a guest or a public link. GET reads the list; prepare checks a new list; commit seals it (the writer's v7 op) and
  * remounts the Hub. Design: docs/design/hub-web-aliases.md.
  *
  * M-4309: also over the fixed public link, for its verified admin (`hubSetupSession` admits them, as for the Hub address);
@@ -28,17 +28,22 @@ export interface HubWebAliasesControl {
 export interface HubWebAliasesHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubWebAliases?(): Promise<HubWebAliasesControl>;
-  /** M-5838: the same notice for a change made on the AgEnD computer itself, for what removes protection. */
+  /** M-5838: the same notice for a change made on the AgEnD computer itself, for what removes protection or changes the preview destination. */
   hubLocalNotice?(lines: readonly HubLinkNoticeLine[]): void;
 }
 
 const prefix = "/api/settings/hub/web-aliases";
-const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "other-list", "no-email", "stopped", "choice"]);
+const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address", "preview-host", "other-list", "no-email", "stopped", "choice"]);
 /** M-4309: the Notice's lines, one per external address added; M-5838: and one per protection removed, which is told wherever it was done. */
-function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; opened: HubLinkNoticeLine[] } {
+function noticeLines(summary: { from: HubWebAddresses; to: HubWebAddresses }): { added: HubLinkNoticeLine[]; notifyEverywhere: HubLinkNoticeLine[] } {
   const had = new Set(summary.from.external.map(x => x.origin.toLowerCase())), removed = hubProtectionRemoved(summary.from, summary.to);
   return { added: summary.to.external.filter(x => !had.has(x.origin.toLowerCase())).map(x => ({ key: "hub_link_notice.web_alias", args: [x.origin] })),
-    opened: [...removed.gateOff.map(origin => ({ key: "hub_link_notice.web_gate_off", args: [origin] })), ...removed.internal.map(origin => ({ key: "hub_link_notice.web_internal", args: [origin] }))] };
+    notifyEverywhere: [
+      ...summary.to.external.flatMap(row => row.preview && row.preview !== summary.from.external.find(old => old.origin === row.origin)?.preview
+        ? [{ key: "hub_link_notice.web_preview", args: [row.origin, row.preview] }] : []),
+      ...summary.from.external.filter(row => row.preview && !summary.to.external.some(next => next.origin === row.origin && next.preview))
+        .map(row => ({ key: "hub_link_notice.web_preview_off", args: [row.origin] })),
+      ...removed.gateOff.map(origin => ({ key: "hub_link_notice.web_gate_off", args: [origin] })), ...removed.internal.map(origin => ({ key: "hub_link_notice.web_internal", args: [origin] }))] };
 }
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -90,9 +95,9 @@ export function handleHubWebAliasesHttp(req: IncomingMessage, res: ServerRespons
     const out = control.writer.commit(String(input.ref ?? ""), actor, current);
     // Told as soon as it is sealed (as the Hub address does): a closed connection or a lapse after it still posts. The
     // sealed change's own summary names what it added, so nothing is remembered from the prepare (no book entry to bound).
-    const { added, opened } = noticeLines(out.summary), lines = [...added, ...opened];
+    const { added, notifyEverywhere } = noticeLines(out.summary), lines = [...added, ...notifyEverywhere];
     deps.hubLinkNotices?.committed(source, input.ref, lines.length ? { kind: "link", lines } : undefined);
-    if (!source.overLink && opened.length) try { deps.hubLocalNotice?.(opened); } catch { /* a notice never fails the change */ }
+    if (!source.overLink && notifyEverywhere.length) try { deps.hubLocalNotice?.(notifyEverywhere); } catch { /* a notice never fails the change */ }
     try { control.settle(); } catch { /* the sealed change stands; the next apply mounts it */ }
     send(res, 200, { ok: true, ...out });
   })().catch((error: unknown) => {

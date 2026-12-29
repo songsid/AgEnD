@@ -16,6 +16,8 @@ register("quick", {
     hintText: "Let this agent suggest quick replies",
     hintSuggest: "Suggest",
     hintDismiss: "Close this suggestion",
+    hintSendError: "Couldn’t send the request. Try again.",
+    hintDismissError: "Couldn’t close this suggestion. Try again.",
     hintPrompt: "Look at what I've asked you most often in this chat and suggest up to {0} quick replies I can send with one tap. Show me the list first; save them only after I agree.",
     hintPromptOne: "Look at what I've asked you most often in this chat and suggest 1 quick reply I can send with one tap. Show it to me first, and save it only after I agree.",
   },
@@ -30,6 +32,8 @@ register("quick", {
     hintText: "讓這個 Agent 幫你整理常用訊息",
     hintSuggest: "幫我整理",
     hintDismiss: "關閉這個提示",
+    hintSendError: "無法送出請求，請再試一次。",
+    hintDismissError: "無法關閉這個提示，請再試一次。",
     hintPrompt: "請看看我在這個對話裡最常請你做的事，整理最多 {0} 則常用訊息，讓我之後點一下就能送出。先列給我看，我同意後再存。",
     hintPromptOne: "請看看我在這個對話裡最常請你做的事，整理最多 1 則常用訊息，讓我之後點一下就能送出。先列給我看，我同意後再存。",
   },
@@ -136,10 +140,11 @@ export function QuickReplies({ scope, agent, recentUserMessages = 0, lists, addR
     const prompt = limit === 1 ? word("hintPromptOne") : word("hintPrompt", limit);
     let res;
     try { res = await store.sendQuickReply(target || hintAgent, prompt); }
-    catch { res = { ok: false }; }
+    catch (err) { res = { ok: false, error: err instanceof Error ? err.message : "" }; }
     const ok = res === undefined ? true : typeof res === "boolean" ? res : res?.ok !== false;
     if (!ok) {
-      setHintError(typeof res?.error === "string" && res.error ? res.error : word("error"));
+      const reason = typeof res?.error === "string" ? res.error.trim() : "";
+      setHintError(reason || word("hintSendError"));
       setHintBusy(false);
       return;
     }
@@ -152,7 +157,7 @@ export function QuickReplies({ scope, agent, recentUserMessages = 0, lists, addR
     setHintBusy(true);
     setHintError("");
     const ok = await source.dismissHint?.(hintAgent);
-    if (!ok) setHintError(word("error"));
+    if (!ok) setHintError(word("hintDismissError"));
     setHintBusy(false);
   };
   if (!settings && !items.length && !editor && !error && !showHint) return null;

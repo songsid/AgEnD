@@ -44,7 +44,7 @@ export const CLI_SPECS: typeof TABLE = TABLE;
  * checkpoint belongs to the same set of backends as the launch check. */
 const QUEUE_RELEASES: Partial<Record<CliId, readonly string[]>> = deepFreeze({
   antigravity: ["1.6.4"],
-  grok: ["1.0.70"],
+  grok: ["1.0.70", "1.0.122"],
   opencode2: ["2.5.1"],
 });
 export function busyQueueReleases(id: unknown): readonly string[] | undefined {

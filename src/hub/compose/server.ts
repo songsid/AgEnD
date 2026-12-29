@@ -107,7 +107,7 @@ import { readCurrent as readUpdateAttempt } from "../../update-journal.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
-import { createHubPreviewHandler, hubPreviewSettings, hubPreviewView, type HubPreviewSettings, type HubPreviewView } from "../preview.js";
+import { createHubPreviewHandler, hubPreviewSettings, hubPreviewView, hubPreviewSelector, type HubPreviewSettings, type HubPreviewView } from "../preview.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../attachments/store.js";
 import { HUB_COMPANY_JOIN_MIGRATION } from "../join/store.js";
 import { signCompanyInvitation } from "../join/invitation.js";
@@ -178,6 +178,7 @@ export interface HubHttpDeps {
   /** Private physical response ownership only; the directory route must independently prove the actor and operation. */
   directoryResponse?: { capture(req: IncomingMessage, res: ServerResponse, current: () => boolean): HubDirectoryResponse };
   preview?: Readonly<HubPreviewView>;
+  previewForHost?: ReturnType<typeof hubPreviewSelector>;
   config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; webAliases?: readonly string[]; webInternal?: readonly string[]; deviceGates?: readonly string[]; administrator: PersonKey; loginWithEmail?: boolean }>;
   /** M-2682: Hub Administration → This Hub — what it is (read-only) and, with the host's writer, its rename. */
   hubSettings?: Readonly<{ info: Readonly<{ hubId: string; memberSpkiSha256: string; issuerKeyId: string; version: string | null; coexistence?: string | null }>; writer?: HubSettingsWriter }>;
@@ -749,6 +750,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           return responseListener.capture(req, res, () => proof() === true && live());
         } }) } : {}),
         preview: hubPreviewView(settings.webOrigin, settings.preview, previewBoot),
+        previewForHost: hubPreviewSelector(hubPreviewView(settings.webOrigin, settings.preview, previewBoot), settings.webAddresses),
         config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, webAliases: Object.freeze(settings.webAddresses.external.map(x => x.origin)), webInternal: Object.freeze([...settings.webAddresses.internal]), deviceGates, administrator: Object.freeze({ ...settings.administrator }),
           // AD sign-in accepts exact UPN/mail aliases as well as its configured account name.
           ...(resolvedDirectory.profile === "ad" ? { loginWithEmail: true } : {}) }),
@@ -819,6 +821,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           if (fleetId) http.memberClosed?.(fleetId);
         },
         // M-2901: a connected Fleet learns where this Hub's pages are now (web-origin.ts), signed for its own link.
+        // Explicit projection: no internal addresses, preview destinations or other settings.
+        externalAddresses: hubExternalLinks(settings.webAddresses),
         webOrigin: (fleetId) => signHubWebOrigin({ hubId: settings.hubId, issuerKeyId: identity.issuerKeyId, fleetId, memberOrigin: settings.memberOrigin },
           settings.webOrigin, settings.webAddressRevision, issuerKey),
       });
@@ -895,7 +899,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             directoryBarrier.assertCurrent();
             if (settings.preview) {
               const server = createHttpsServer({ ...browserCertificate.material(), minVersion: "TLSv1.2" },
-                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, [...settings.webAddresses.external.map(x => x.origin), ...settings.webAddresses.internal], http.previewShares));
+                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAddresses.internal, http.previewShares, settings.webAddresses.external));
               preview = server;
               teardown.add("the Hub preview listener", () => {
                 server.closeAllConnections?.();
@@ -1042,6 +1046,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 }
 
 export type HubServerFactory = ReturnType<typeof createHubServerFactory>;
+
+export function hubExternalLinks(addresses: HubWebAddresses) {
+  return addresses.external.map(({ origin, verify }) => ({ origin, emailVerification: verify === "on" }));
+}
 
 export type { HubPerson };
 

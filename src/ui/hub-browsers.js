@@ -77,9 +77,10 @@ export function RegisteredBrowsers({ client, scope, admin = false }) {
 
 /** The sign-in page at an external address with email verification: only this account can sign in from here. A plain form, so
  *  the gate's own page follows it. */
-export function BrowserAccount() {
-  const [login, setLogin] = useState("");
+export function BrowserAccount({ known = "" }) {
+  const [login, setLogin] = useState(known);
   useEffect(() => {
+    if (known) return undefined;
     let live = true;
     void fetch("/hub/v1/session", { credentials: "same-origin", cache: "no-store" }).then((r) => r.json()).then((s) => { if (live && typeof s?.device?.login === "string") setLogin(s.device.login); }, () => {});
     return () => { live = false; };

@@ -276,6 +276,9 @@ async function main(): Promise<void> {
 
     // Hub and Test Room
     case "hub-policy":
+      if (rest.length === 1 && rest[0] === "--external-addresses") args = { external_addresses: true };
+      else if (rest.length) die("Usage: agend-agent hub-policy [--external-addresses]");
+      break;
     case "hub-room-list":
     case "scene-actions":
       if (rest.length) die(`Usage: agend-agent ${op}`);
