@@ -86,7 +86,7 @@ export function createLift() {
       for (const [el, places] of ways) {
         const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
-        runs.push({ el, run: mine }); mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); };
+        runs.push({ el, run: mine }); mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
       }
     };
     if (soon) frame = requestAnimationFrame(go); else go();
@@ -127,32 +127,37 @@ export function createLift() {
     eye?.disconnect(); eye = new ResizeObserver(refit); seen = list;
     eye.observe(on.thread); if (list) eye.observe(list);
   };
+  // The anchor's own lower edge on the page, not lifted; the phone may have scrolled the page to the field meanwhile.
+  const place = () => on.anchor.getBoundingClientRect().bottom + px + (globalThis.window?.scrollY || 0);
+  /**
+   * `view`: how much of the page, from its top, is above the keyboard; `keyboard`: the keyboard's own height. `tapped`: known
+   * from the tap, before the keyboard starts; else only its reading told (it is on its way already: no wait).
+   */
+  const raise = (next, view, keyboard, tapped) => {
+    const first = next.host !== on?.host;
+    if (first) {
+      stop(); if (on) free();
+      on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS); began = null;
+      if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
+    }
+    // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
+    // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
+    if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = place(); }
+    else if (!runs.length && !frame) own = place();
+    const want = Math.max(0, Math.round(own - view + on.gap));
+    on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
+    if (want === px) { refit(); return; }
+    const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
+    if (on.thread) {
+      chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
+      if (on.latest) put(on.latest, "data-kb-follows", px);
+    }
+    // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
+    if (rising()) rise(soon);
+    else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
+  };
   return {
-    /**
-     * `view`: how much of the page, from its top, is above the keyboard; `keyboard`: the keyboard's own height. `tapped`: known
-     * from the tap, before the keyboard starts; else only its reading told (it is on its way already: no wait).
-     */
-    raise(next, view, keyboard, tapped) {
-      const first = next.host !== on?.host;
-      if (first) {
-        stop(); if (on) free();
-        on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS); began = null;
-        if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
-      }
-      // Its own place: read once, before it is lifted; again only on a page of another height (the phone was turned).
-      if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = on.anchor.getBoundingClientRect().bottom + px; }
-      const want = Math.max(0, Math.round(own - view + on.gap));
-      on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
-      if (want === px) { refit(); return; }
-      const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
-      if (on.thread) {
-        chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
-        if (on.latest) put(on.latest, "data-kb-follows", px);
-      }
-      // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-      if (rising()) rise(soon);
-      else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
-    },
+    raise,
     /** Back to its own place, with the keyboard; `now`: at once (the page is going, or came back). */
     drop(now = false) {
       if (!on) return;
