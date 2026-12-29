@@ -1,0 +1,21 @@
+────────────────────────────────────────────────────────────
+> [agend-delivery-id:00000000-0000-4000-8000-000000000001]
+  [from:peer-instance] Check the task status.
+
+⚠ You've reached your Google Workspace quota limit. Resets Dec 28 at 1:07 AM.
+Error ID: 00000000-0000-4000-8000-000000000002-001
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Antigravity CLI  quota limit reached
+Quota limit reached  (Google Workspace)
+
+> Learn more
+  Your workspace plan quota is managed by your administrator
+  Not now
+  Wait until quota resets Dec 28 at 1:07 AM
+
+Keyboard: ↑/↓ Navigate  enter Select  esc Close
+
+Context 30% used

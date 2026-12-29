@@ -562,9 +562,12 @@ const AGY_BOX_MAX_ROWS = 40;
  * quoted prose in replies never matches.
  */
 const AGY_QUOTA_MENU_LEGEND = /^Keyboard:\s*↑\/↓\s*Navigate\s+enter\s+Select\s+esc\s+Close$/;
-const AGY_QUOTA_MENU_TITLE = /^ ?Quota limit reached(?:\s+\([^)\n]+\))?$/;
-const AGY_QUOTA_MENU_ACTION_OPTION = /^ {0,2}(?:[>❯›] )?(?:Upgrade your plan|Use AI credits|Add AI credits|Switch model)$/;
+const AGY_QUOTA_MENU_TITLE = /^ ?(?:Quota limit reached|Out of AI credits|Upgrade to keep going)(?:\s+\([^)\n]+\))?$/;
+const AGY_QUOTA_MENU_ACTION_OPTION = /^ {0,2}(?:[>❯›] )?(?:Upgrade your plan|Use AI credits|Add AI credits|Switch model|Learn more)$/;
 const AGY_QUOTA_MENU_NOT_NOW = /^ {0,2}(?:[>❯›] )?Not now$/;
+const AGY_QUOTA_MENU_CURSOR = /^ {0,2}[>❯›] \S/;
+const AGY_QUOTA_MENU_OPTION_ROW = /^ {0,2}(?:[>❯›] )?\S/;
+const AGY_QUOTA_MENU_SUBTITLE_ROW = /^  \S/;
 const AGY_QUOTA_MENU_MAX_ROWS = 18;
 const AGY_QUOTA_MENU_FOOTER = /^(?:Context \d+% used|\? for shortcuts.*| {20,}\S.*)$/;
 
@@ -580,8 +583,8 @@ export function agyQuotaLimitDialogActive(pane: string): boolean {
     if (sawFooter || !AGY_QUOTA_MENU_FOOTER.test(row)) return false;
     sawFooter = true;
   }
-  if (legend < 3) return false;
-  // Find the Quota limit reached title within AGY_QUOTA_MENU_MAX_ROWS rows above the legend, with no composer rule below it.
+  if (legend < 2) return false;
+  // Find the recovery menu title within AGY_QUOTA_MENU_MAX_ROWS rows above the legend, with no composer rule below it.
   let title = -1;
   for (let i = legend - 1; i >= Math.max(0, legend - AGY_QUOTA_MENU_MAX_ROWS); i--) {
     if (AGY_RULE_ROW.test(rows[i]!)) return false;
@@ -589,18 +592,33 @@ export function agyQuotaLimitDialogActive(pane: string): boolean {
   }
   if (title < 0) return false;
   const body = rows.slice(title + 1, legend);
-  const hasAction = body.some(r => AGY_QUOTA_MENU_ACTION_OPTION.test(r));
-  const hasNotNow = body.some(r => AGY_QUOTA_MENU_NOT_NOW.test(r));
-  if (!hasAction || !hasNotNow) return false;
-  // Reject quoted menus inside markdown code fences.
-  let fence: string | null = null;
-  for (const row of rows.slice(0, title)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1];
-    if (!marker) continue;
-    if (fence === null) fence = marker;
-    else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+  // Require exactly one active selection cursor and exactly one "Not now" row (always the final option in agy's
+  // limit_options modal), with at most its 2-space-indented subtitle rows (e.g. "Wait until quota resets ...") below it.
+  const cursorCount = body.reduce((n, r) => n + (AGY_QUOTA_MENU_CURSOR.test(r) ? 1 : 0), 0);
+  if (cursorCount !== 1) return false;
+  const notNowIndices: number[] = [];
+  for (let i = 0; i < body.length; i++) if (AGY_QUOTA_MENU_NOT_NOW.test(body[i]!)) notNowIndices.push(i);
+  if (notNowIndices.length !== 1) return false;
+  const notNowIdx = notNowIndices[0]!;
+  const afterNotNow = body.slice(notNowIdx + 1).filter(r => r !== "");
+  if (afterNotNow.length > 2 || afterNotNow.some(r => !AGY_QUOTA_MENU_SUBTITLE_ROW.test(r) || AGY_QUOTA_MENU_CURSOR.test(r))) return false;
+  const hasAction = body.slice(0, notNowIdx).some(r => AGY_QUOTA_MENU_ACTION_OPTION.test(r));
+  if (!hasAction) {
+    // M-5845: since agy 1.6.4, quota/credit recovery menus hide "Switch model" when no other model family is
+    // selectable, and accounts without an upgrade link or AI credits show either one informational link ("Learn more"
+    // or a server-supplied label) above "Not now", or "Not now" alone.
+    const beforeNotNow = body.slice(0, notNowIdx).filter(r => r !== "");
+    if (beforeNotNow.length === 0) {
+      if (!AGY_QUOTA_MENU_CURSOR.test(body[notNowIdx]!)) return false;
+    } else {
+      const singleServerLinkOption = beforeNotNow.length <= 4
+        && AGY_QUOTA_MENU_OPTION_ROW.test(beforeNotNow[0]!)
+        && beforeNotNow.slice(1).every(r => AGY_QUOTA_MENU_SUBTITLE_ROW.test(r) && !AGY_QUOTA_MENU_CURSOR.test(r));
+      if (!singleServerLinkOption) return false;
+    }
   }
-  return fence === null;
+  // Reject quoted menus inside markdown code fences.
+  return !agyInOpenFence(rows, title);
 }
 
 /** Extract the reset phrase from agy 1.6.1's quota-limit menu or warning line, if present. */
@@ -1616,7 +1634,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
    */
   private quotaLimitDialog(): RuntimeDialog {
     return {
-      pattern: /Quota limit reached/,
+      pattern: /Quota limit reached|Out of AI credits|Upgrade to keep going/,
       isActive: agyQuotaLimitDialogActive,
       keys: ["Escape"],
       description: "Antigravity quota limit menu — Escape closes it without selecting Upgrade or AI credits",
