@@ -106,7 +106,7 @@ export function createLift() {
         const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
         runs.push({ el, run: mine });
-        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
+        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) { raise(on, on.view, tall - on.view); refit(); } };
       }
     };
     if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();

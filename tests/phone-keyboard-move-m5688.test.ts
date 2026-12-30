@@ -520,8 +520,8 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
       const readAfterWrite = ops.slice(firstWrite).filter((x) => x.startsWith("read:"));
       expect(firstWrite, "reads ran before writes").toBeGreaterThan(0);
       expect(readAfterWrite, "no layout read after any write in raise()").toEqual([]);
-      // Steady follow() ticks with ResizeObserver active do not poll scroller/thread rects.
-      await p.view(500);
+      // Steady follow() ticks with ResizeObserver active do not poll scroller/thread rects (one post-settle refit on onfinish is allowed).
+      await p.view(500); await p.wait(40);
       threadReads = 0;
       await p.wait(120);
       expect(threadReads, "no per-tick refit() rect reads while ResizeObserver watches").toBe(0);
