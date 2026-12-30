@@ -22,7 +22,7 @@ export const AUDIT_ACTIONS=Object.freeze({
  "audit.export-requested":["Audit log export requested","要求匯出稽核紀錄"],
  "audit.gap":["An audit record is missing","缺少稽核紀錄"],
  "audit.purge":["Old audit records deleted on schedule","依期限刪除舊的稽核紀錄"],
- "audit.read":["Agent audit log read","查看稽核紀錄"],
+ "audit.read":["Audit records read","查看稽核紀錄"],
  "audit.read-content":["Stored content read","查看保存的內容"],
  "audit.search":["Audit log searched","搜尋稽核紀錄"],
  "browser-certificate.selected":["Web certificate chosen","選擇網頁憑證"],
