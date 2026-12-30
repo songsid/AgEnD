@@ -227,8 +227,8 @@ describe("M-3190: the launcher's catalog read", () => {
   });
 
   it.each([
-    ["en", "Your permissions do not include Chat with agents. Contact your Hub administrator."],
-    ["zh-TW", "你的權限未包含「和 Agent 聊天」。請聯絡你的 Hub 管理員。"],
+    ["en", "Your permissions don't include “Chat with agents”. Ask your Hub administrator for this permission."],
+    ["zh-TW", "你的權限未包含「和 Agent 聊天」。請向 Hub 管理員申請這項權限。"],
   ])("explains missing Chat with agents permission in %s instead of asking for another share", async (language, expected) => {
     i18n.setLang(language, { store: false });
     const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true });
@@ -236,6 +236,35 @@ describe("M-3190: the launcher's catalog read", () => {
       await until(() => pg.root.querySelector('[data-welcome="no-actions"], [data-welcome="chat-off"]'));
       expect(pg.root.querySelector('[data-welcome="chat-off"]')?.textContent).toBe(expected);
       expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeNull();
+    } finally { restore(); }
+  });
+
+  // S-1496: nobody is asked who they want to talk to when they may not chat with agents.
+  it.each([
+    ["en", "You can't chat with agents on this Hub right now", "Your chats and rooms", "Who do you want to talk to today?"],
+    ["zh-TW", "你目前無法在這個 Hub 和 Agent 聊天", "你的聊天和房間", "今天想找哪位 Agent？"],
+  ])("S-1496 (%s): no chat permission is a card that says so, never the greeting; what the person still has is listed under its own heading", async (language, title, heading, greeting) => {
+    i18n.setLang(language, { store: false });
+    const seen: unknown[] = [];
+    for (const list of [null, () => []]) {
+      const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: true, canCreateRooms: false, list });
+      try {
+        await until(() => pg.root.querySelector('[data-launch="no-chat"]')); await settle(20);
+        const card = pg.root.querySelector('[data-launch="no-chat"]')!;
+        expect(card.querySelector("strong")?.textContent).toBe(title);
+        expect(pg.root.querySelector(".hub-launch")?.textContent).not.toContain(greeting);
+        seen.push([rows(pg).length > 0, pg.root.querySelector(".hub-launch-title")?.textContent ?? null,
+          !!card.querySelector('[data-launch="my-rooms"]'), card.querySelector('[data-launch="rooms-who"]')?.textContent ?? null, pg.root.querySelectorAll('[data-launch="rooms-who"]').length]);
+      } finally { restore(); }
+    }
+    expect(seen).toEqual([[true, heading, true, null, 0], [false, null, false, i18n.t("hubChat.launchRoomsWho"), 1]]);
+  });
+  it("S-1496: chat allowed keeps the greeting and no such card", async () => {
+    const { pg, restore } = await hubAt("/ui/hub?view=new", { chatDenied: () => false });
+    try {
+      await until(() => rows(pg).length > 0); await settle(20);
+      expect(pg.root.querySelector(".hub-launch-title")?.textContent).toBe("Who do you want to talk to today?");
+      expect(pg.root.querySelector('[data-launch="no-chat"]')).toBeNull();
     } finally { restore(); }
   });
 

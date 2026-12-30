@@ -19,6 +19,10 @@ register("hubConnection", {
     companySignInOnHost: "To sign in with your organization account, open Settings › Hub on the AgEnD computer.",
     connectedHint: "This Fleet can use the Hub. Connecting does not share any agent: other people can see and ask one only after you share it.",
     pausedHint: "New Hub work and answer delivery are stopped. The saved connection and existing conversations are kept.",
+    pauseLine: "Pause: this Fleet gets no new Hub questions and sends no answers until you resume. The connection and what you share are kept.",
+    removeLine: "Remove: ends the connection, stops sharing your agents there, and clears this Hub from this page. It can't be undone: to come back, connect and share your agents again.",
+    revokeLine: "Revoke: ends the connection and stops sharing your agents there, but keeps this Hub on this page so you can reconnect. Sharing doesn't come back by itself: share your agents again.",
+    revokeAsk: "Revoke the connection to {0}? Every agent you share there is withdrawn.",
     connectingHint: "The connection is saved. Waiting for the Hub link before reporting Connected.",
     restarting: "Hub restarting", restartingHint: "The Hub is restarting to update to v{0}. This Fleet reconnects by itself, usually within a minute or two.",
     advanced: "Connect with a pairing code (Advanced)", manualHint: "Use this for a Hub with a pairing code. The main sign-in flow enables membership when it succeeds.",
@@ -39,6 +43,10 @@ register("hubConnection", {
     companySignInOnHost: "要用組織帳號登入，請到 AgEnD 電腦上開啟「設定 › Hub」。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
     pausedHint: "已停止新的 Hub 工作與回答傳送；連接資料和既有對話仍保留。",
+    pauseLine: "暫停：恢復之前，這個 Fleet 不會收到 Hub 的新提問，也不會傳送回答。連接和分享設定都會保留。",
+    removeLine: "移除：結束連接，停止在那裡分享你的 Agent，並從這個頁面清除這個 Hub。無法復原：要再使用，需要重新連接並重新分享 Agent。",
+    revokeLine: "撤銷：結束連接，並停止在那裡分享你的 Agent，但這個頁面會保留這個 Hub，方便重新連接。分享不會自動恢復，需要重新分享 Agent。",
+    revokeAsk: "要撤銷與 {0} 的連接嗎？你在那裡分享的 Agent 都會撤回。",
     connectingHint: "連接資料已儲存，正在等待與 Hub 的網路連線；尚未顯示為已連接。",
     restarting: "Hub 重新啟動中", restartingHint: "Hub 正在更新到 v{0}，重新啟動中。這個 Fleet 會自動重新連接，通常一兩分鐘內完成。",
     advanced: "使用配對碼連接（進階）", manualHint: "供使用配對碼的 Hub 使用。上方登入流程成功後會自動啟用成員功能。",
@@ -204,7 +212,7 @@ export function HubConnectionSettings({ onMode } = {}) {
   const restart = paired && view.enabled && !online ? hubRestart(p) : null;
   const status = paused ? "paused" : online ? "connected" : restart ? "restarting" : paired ? "connecting" : bound ? "attention" : "unconnected";
   const mode = !view ? "unknown" : paused ? "paused" : online ? "connected" : paired ? "connecting" : "unconnected";
-  const connected = Connect ? html`<${Connect} embedded=${true} restarting=${!!restart} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect") }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
+  const connected = Connect ? html`<${Connect} embedded=${true} restarting=${!!restart} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect"), disconnectLine: hc("revokeLine"), disconnectAsk: name => hc("revokeAsk", name) }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
     : Connect === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`;
   const hubName = display?.hubName || p?.hub?.name || p?.hub?.webOrigin || display?.webOrigin || p?.memberOrigin || "";
   const reconnectable = !companySignInOnHost && p?.state === "held" && ["revoked", "rejected", "refused", "expired", "disconnected"].includes(p.hold) && !!p.binding;
@@ -212,6 +220,8 @@ export function HubConnectionSettings({ onMode } = {}) {
   const removeAsk = asking ? html`<div class="form hub-remove-ask" role="alertdialog" aria-labelledby="hubRemoveAsk"><p class="note" id="hubRemoveAsk">${j1("removeAsk", hubName)}</p>
     <div class="field-row"><button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${() => card("remove")}>${j1("removeYes")}</button><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setAsking(false)}>${j1("removeNo")}</button></div></div>` : null;
   const removeLink = removable && !asking ? html`<button type="button" class="btn btn-ghost btn-sm hub-remove" disabled=${busy} onClick=${() => setAsking(true)}>${j1("remove")}</button>` : null;
+  // S-1496: Pause, Remove and Revoke (in Connection settings) each say what they do and whether it can be undone.
+  const line = key => html`<p class="note hub-end-line" data-line=${key}>${hc(key)}</p>`, removeLine = removable ? line("removeLine") : null;
   const owner = display?.ownerLabel && display?.label ? html`<p class="note hub-owner-line">${j1("ownerLine", display.ownerLabel, display.label)}</p>` : null;
   return html`<section class="card s-group s-hub-connection" id="hub-connection" data-state=${mode}>
     <header class="s-group-head"><h3>${(paired || p?.state === "held") && display?.hubName ? display.hubName : hc("title")}</h3>${view ? html`<span class=${`tag ${online ? "ok" : bound ? "warn" : ""}`}><span class=${`dot ${online ? "ok" : bound ? "warn" : ""}`}></span>${hc(status)}</span>` : null}</header>
@@ -224,14 +234,14 @@ export function HubConnectionSettings({ onMode } = {}) {
       <p class="note hub-rights-line">${hc("rights")}</p>
       ${restart ? null : html`<p class="note">${hc(paused ? "pausedHint" : online ? "connectedHint" : "connectingHint")}</p>`}
       <div class="field-row">${!paused && hubLink(p.hub?.webOrigin) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${hubLink(p.hub?.webOrigin)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
-        <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${removeAsk}
+        <button type="button" class=${`btn ${paused ? "btn-primary" : "btn-ghost"}`} disabled=${busy || !!error} onClick=${() => change(paused)}>${hc(paused ? "resume" : "pause")}</button>${removeLink}</div>${paused ? null : line("pauseLine")}${removeLine}${removeAsk}
       ${online ? externalLinks(p.externalAddresses) : null}
       <${HubRoomHistorySettings} />
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`
     : view ? html`${p.state === "held" && (!joinWait || companySignInOnHost) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}
           ${reconnectable || removable ? html`<div class="field-row">${reconnectable ? display ? html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${() => card("reconnect")}>${j1("reconnect")}</button>`
-            : html`<button type="button" class="btn btn-primary" onClick=${() => setManualOpen(true)}>${j1("reconnect")}</button>` : null}${removeLink}</div>${removeAsk}` : null}</div>` : null}
+            : html`<button type="button" class="btn btn-primary" onClick=${() => setManualOpen(true)}>${j1("reconnect")}</button>` : null}${removeLink}</div>${removeLine}${removeAsk}` : null}</div>` : null}
       ${!companySignInOnHost && (p.state === "unpaired" || joinWait) ? Company ? html`<${Company} embedded=${true} memberEnabled=${view.enabled} onSaved=${read} pilotRevision=${pilotRevision} onPairingCode=${v => { setPrefill(v); setManualOpen(true); }} onOffer=${setCompanyOffered} />` : Company === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`
         : p.state === "unpaired" ? null
         : p.state === "held" && display ? null : view.enabled ? connected : html`<p class="note">${hc("attention")}</p>`}

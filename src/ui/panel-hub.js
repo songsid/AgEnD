@@ -1517,7 +1517,7 @@ function ChatLauncher() {
         <p>${hc(groups.length ? "launchNoneHintRooms" : "launchNoneHint")}</p>`}
       ${roomNote}
       ${hasRoomActions ? html`<div class="hub-launch-actions">${roomActions}</div>` : null}</section>` : null;
-  const list = html`<h2 class="hub-launch-title">${hc("launchTitle")}</h2>
+  const listUnder = (title) => html`${title ? html`<h2 class="hub-launch-title">${title}</h2>` : null}
     ${rows.length > 8 ? html`<label class="field hub-launch-filter"><span class="sr-only">${hc("launchFilter")}</span><input type="search" placeholder=${hc("launchFilter")} value=${q} onInput=${(e) => setQ(e.target.value)} /></label>` : null}
     ${!cat || !rs.loaded ? html`<${Skeleton} variant="rows" lines=${3} />` : html`<div class="hub-launch-rows" role="list">${shown.map((r) => html`<a key=${r.key} role="listitem" class="hub-launch-row"
         href=${r.href || NEW_CHAT_PATH} aria-disabled=${r.ask && busy ? "true" : undefined} onClick=${(e) => go(e, r)}>
@@ -1528,11 +1528,12 @@ function ChatLauncher() {
     ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
     ${newRoom ? html`<${LazyRoomPart} load=${() => import("./hub-room-new.js")} name="NewRoomDialog" props=${{ client: hubClient(), assistant: !!rs.me?.assistant, purposeSupported: roomPurposeLive(),
       onClose: () => setNewRoom(false), onOpenRoom: (rid) => { setNewRoom(false); void refreshRooms(); navigate(roomPath(rid)); } }} />` : null}`;
+  const list = listUnder(hc("launchTitle"));
   const standaloneRoomActions = hasRoomActions
     ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
   const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, emptyKind, roomNote, roomsLink: roomsLink(false), roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, rowsUnder: listUnder, hasRows: rows.length > 0, emptyState, emptyKind, roomNote, roomsLink: roomsLink(false), roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";

@@ -12,8 +12,10 @@ register("hubWelcome", {
 });
 
 register("hubChatAccess", {
-  en: { missing: "Your permissions do not include Chat with agents. " },
-  "zh-TW": { missing: "你的權限未包含「和 Agent 聊天」。" },
+  en: { title: "You can't chat with agents on this Hub right now", rowsTitle: "Your chats and rooms",
+    missing: "Your permissions don't include “Chat with agents”. Ask your Hub administrator for this permission." },
+  "zh-TW": { title: "你目前無法在這個 Hub 和 Agent 聊天", rowsTitle: "你的聊天和房間",
+    missing: "你的權限未包含「和 Agent 聊天」。請向 Hub 管理員申請這項權限。" },
 });
 
 
@@ -80,8 +82,10 @@ const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DIS
  * M-5075: an administrator of a Hub nobody has connected to yet, with nothing to talk to, gets one next step in place of the empty
  * state (`emptyKind` "none-shared"), which sends people to an agent's owner there isn't yet; until the Hub has said whether that is so, neither is
  * drawn. `roomNote`: who can create rooms. `roomsLink`: the way to the rooms somebody is in already.
+ * S-1496: somebody who may not chat with agents isn't asked who they want to talk to: a card says so, why, and what they can do. The
+ * chats and rooms they still have are listed under it, with their own heading (`rowsUnder`: the caller's rows under a given heading).
  */
-export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, emptyKind = "", roomActions = null, roomNote = null, roomsLink = null, pollMs = 0, pausedLine = "" }) {
+export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, rowsUnder = null, hasRows = false, emptyState = null, emptyKind = "", roomActions = null, roomNote = null, roomsLink = null, pollMs = 0, pausedLine = "" }) {
   const c = hubClient(), { w, error, load } = useWelcome(pollMs);
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
   const asks = admin && companyJoin && typeof c.adminOverview === "function";
@@ -99,6 +103,11 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   // The words are the room list's (panel-hub.js registers them), passed in: this module may load on its own.
   const paused = !!pausedLine && w?.mode === "suspended" && chat.state === "deny" && chat.reason === "suspended";
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
+  const refused = !!w && !legacy && !paused && chat.state !== "allow" && chat.state !== "unknown";
+  const why = chat.state === "deny" && chat.reason === "no-group" ? ["chat-off", t("hubChatAccess.missing")]
+    : noActions ? ["no-actions", `${hg("noActions")} ${hg("contactAdmin")}`] : ["chat-off", reasonText(chat, "contactAdmin")];
+  // A list of removed chats brings its own card with the room buttons (panel-hub.js), so they aren't drawn twice.
+  const ownActions = emptyKind === "removed";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];
   const canChat = !!w && (legacy || chat.state === "allow"), firstStep = admin && fresh && canChat && !paused && !!emptyState && emptyKind === "none-shared";
   const letIn = html`<a class="btn btn-primary hub-launch-pill" data-launch="let-members-connect" href="/ui/hub/admin?view=people">${hg("readyGo")}</a>`;
@@ -110,13 +119,12 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}
     ${paused ? html`<p class="note" role="status" data-welcome="paused">${pausedLine}</p>`
-      : chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")}<span class="hub-chat-access-contact">${hg("contactAdmin")}</span></p>`
-      : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
-      : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
-    ${paused ? null : rows}
+      : refused ? html`<section class="hub-launch-empty" data-launch="no-chat"><strong><${Icon} name="chat" size=${18} />${t("hubChatAccess.title")}</strong>
+        <p role="status" data-welcome=${why[0]}>${why[1]}</p>${ownActions ? null : roomActions || roomNote}</section>` : null}
+    ${paused ? null : refused && rowsUnder ? rowsUnder(hasRows ? t("hubChatAccess.rowsTitle") : "") : rows}
     ${paused ? null : firstStep ? html`<section class="hub-launch-empty" data-launch="first-step"><strong><${Icon} name="check" size=${18} />${hg("readyTitle")}</strong>
         <p>${hg("readyFirst")}</p><div class="hub-launch-actions">${letIn}${roomsLink}</div></section>`
-      : canChat ? asking && emptyKind === "none-shared" ? null : emptyState : roomActions}
+      : canChat ? asking && emptyKind === "none-shared" ? null : emptyState : refused && !ownActions ? null : roomActions}
     ${canChat && !paused && !emptyState ? roomNote : null}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`

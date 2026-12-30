@@ -123,9 +123,10 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
     if (r.ok) { setPairing(r.pairing); setForm({ address: "", code: "" }); if (r.pendingConfirmation) pendingMessage("connect", null, r, token); }
     else setMsg({ error: true, text: hw(CONNECT_ERRORS[r.error] || "errFailed") });
   });
-  const disconnect = (name) => act(async token => {
+  // S-1496: the connection card's own button (Revoke) asks in its own words; Reconnect and the older card keep "Disconnect".
+  const disconnect = (name, own = null) => act(async token => {
     const shown = pairing;                                  // #3115 r2: the pairing on screen now, before the dialog
-    if (!(await confirmDialog({ message: hw("disconnectAsk", name), confirmLabel: hw("disconnect"), danger: true }))) return;
+    if (!(await confirmDialog({ message: own?.disconnectAsk?.(name) || hw("disconnectAsk", name), confirmLabel: own?.disconnectAsk && own.disconnect || hw("disconnect"), danger: true }))) return;
     const r = await client.disconnect(shown);
     if (!live.current) return;
     if (!r.ok) { setMsg({ error: true, text: hw("errUnsaved") }); return; }
@@ -176,7 +177,8 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
     const origin = safeWebOrigin(p), name = p.hub.name || p.hub.memberOrigin;
     body = embedded ? html`<details class="s-ui-disclosure hub-connection-settings"><summary>${labels.settings}</summary><div class="s-disclosure-body form">
       <${Fingerprint} label=${hw("hubKeyFp")} fp=${p.hub.fingerprint} />
-      <div class="field-row"><button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => disconnect(name)}>${labels.disconnect || hw("disconnect")}</button></div>
+      <div class="field-row"><button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => disconnect(name, labels)}>${labels.disconnect || hw("disconnect")}</button></div>
+      ${labels.disconnectLine ? html`<p class="note hub-end-line" data-line="revokeLine">${labels.disconnectLine}</p>` : null}
     </div></details>` : html`<div class="hub-state hub-paired">
       <h4>${hw("pairedTitle", name)} <span class=${`hub-link ${p.link === "online" ? "is-online" : "is-offline"}`}>${hw(p.link === "online" ? "online" : "offline")}</span></h4>
       <p class="hub-origin"><code>${p.hub.memberOrigin}</code></p>
