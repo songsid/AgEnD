@@ -80,38 +80,36 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const { run } of runs.splice(0)) run.cancel?.(); };
+  const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
+  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
-  // M-5923 PR 2: attach fill:"backwards" animations synchronously so --kb-lift never paints a 1-frame flash before the
-  // animation starts, and align startTime on the next rAF when document.timeline.currentTime is fresh (sync reads lag by
-  // up to a frame in WebKit and shift the box 20–30 px ahead of the keyboard).
-  const slide = (ways, timing, since = 0) => {
+  // M-5923 PR 2: hold the resting transform via data-kb-wait until rAF attaches the fill:"backwards" WAAPI animation and pins
+  // startTime in the same frame — eliminates the 1-frame --kb-lift flash without reading stale pre-rAF document.timeline or
+  // mutating startTime on an already-pending WebKit animation.
+  const slide = (ways, timing, since = 0, soon = false) => {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
-    const made = [];
-    const attach = () => {
-      for (const [el, places] of ways) {
-        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
-        runs.push({ el, run: mine }); made.push(mine);
-        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
-      }
-    };
-    const pin = () => {
+    const go = () => {
       // One start for all, set outright on open: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
       // And one for the whole opening: worked out anew when the real height came, it was some ms off (the two clocks are read
       // at different moments) and the box jumped 25 px ahead of the keyboard.
       // M-5923: when `!since` (close / post-settle fix), never pin startTime to pre-paint document.timeline.currentTime — any
       // main-thread or layer-commit stall before frame 1 otherwise teleports the box 200–350 px on its first painted frame.
-      frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
+      frame = 0; unwait();
+      const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
       const start = since ? (began != null ? began : typeof line === "number" ? line - gone : null) : null;
       if (since) began = start;
-      for (const mine of made) { if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone; }
+      for (const [el, places] of ways) {
+        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
+        if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
+        runs.push({ el, run: mine });
+        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
+      }
     };
-    attach();
-    if (since && began == null) frame = requestAnimationFrame(pin); else pin();
+    if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = () => {
@@ -122,11 +120,11 @@ export function createLift() {
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
-  const rise = () => {
+  const rise = (soon = false) => {
     const ways = all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
-    if (going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
-    slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened);
+    if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
+    slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
   };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.
   const freeRoom = () => {
@@ -141,7 +139,7 @@ export function createLift() {
     watch();
     const want = chatWant(); if (want === chat) return;
     chat = want; put(on.thread, "data-kb-follows", chat);
-    if (rising()) rise();
+    if (rising()) rise(!!frame);
   };
   // Both sizes, the list's and its scroller's; the list may be another one later (a kept chat handing over to the live one).
   const watch = () => {
@@ -177,13 +175,13 @@ export function createLift() {
     if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
     if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
     if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
-    const from = px, chatFrom = chat; px = want; put(on.host, "data-kb-lifted", px);
+    const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
     if (on.thread) {
       chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
       if (on.latest) put(on.latest, "data-kb-follows", px);
     }
     // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-    if (rising()) rise();
+    if (rising()) rise(soon);
     else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
   };
   return {

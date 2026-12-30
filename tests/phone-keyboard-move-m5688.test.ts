@@ -541,7 +541,7 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
     expect(css).toContain('html[data-kb-move="chat"] .chat-main > .dock { position: relative; z-index: 30; will-change: transform; }');
   });
 
-  it("M-5923 PR 2: opening animation attaches synchronously on focus with no 1-frame --kb-lift flash", async () => {
+  it("M-5923 PR 2: opening holds resting transform via data-kb-wait until rAF attaches WAAPI (no 1-frame --kb-lift flash)", async () => {
     const p = await phone("chat"), f = p.field("#box"), doc = (globalThis as any).document;
     const had = Object.getOwnPropertyDescriptor(doc, "timeline"), line = { currentTime: 4000 };
     Object.defineProperty(doc, "timeline", { configurable: true, value: line });
@@ -553,13 +553,25 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
       }
       fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
       f.el.focus(); fire(f.el, "focusin");
-      // Checked synchronously right after focusin, BEFORE any requestAnimationFrame runs.
+      // Synchronously right after focusin (before rAF): --kb-lift is set, data-kb-wait holds translateY(0px) so no 1-frame flash occurs.
       expect(p.q("#dock").style["--kb-lift"]).toBe("337px");
-      expect(made.length, "all 3 fill:backwards animations attached synchronously").toBe(3);
-      expect(made.map((r) => r.startTime), "startTime waits for rAF so document.timeline.currentTime is fresh").toEqual([null, null, null]);
+      expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "all lifted/following nodes held at translateY(0px) before rAF").toEqual(["", "", ""]);
+      expect(made.length, "WAAPI animation waits for rAF so attach + startTime pin happen together").toBe(0);
+      const css = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
+      expect(css).toContain(".dock .composer-box[data-kb-lifted][data-kb-wait]");
+      expect(css).toContain(".chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(0px); }");
       line.currentTime = 4016;
       await p.wait(40);
+      expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "data-kb-wait cleared when rAF attaches WAAPI").toEqual([null, null, null]);
+      expect(made.length).toBe(3);
       expect(made.every((r) => typeof r.startTime === "number" && r.startTime > 4000), "pinned on fresh rAF timeline").toBe(true);
+      // Leaving before rAF clears data-kb-wait cleanly.
+      await f.leave(); await p.wait(950);
+      fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
+      f.el.focus(); fire(f.el, "focusin");
+      expect(p.q("#dock").getAttribute("data-kb-wait")).toBe("");
+      await f.leave();
+      expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "cleaned up on stop/drop").toEqual([null, null, null]);
     } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
   });
 
