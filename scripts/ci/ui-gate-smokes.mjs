@@ -23,6 +23,9 @@ import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { shardOf } from "./shard.mjs";
+
+export { shardOf };
 
 export const SMOKE_DIR = "scripts/manual/smoke";
 const MARK = /^\/\/ ui-gate: (.*)$/;
@@ -32,18 +35,6 @@ const NEAR = /^\s*\/[/*]\s*ui[-_ ]?gate\s*:/i;
 const KEYS = new Set(["name", "hp"]);
 // `npx tsx <file>`, as each step ran it: tsx's own CLI, from this checkout's devDependency (never a download).
 const TSX = createRequire(import.meta.url).resolve("tsx/cli");
-
-/**
- * M-3332: shard k of n (1-based) — every n-th smoke from the k-th, in discover()'s order (by port). The shards split the
- * list exactly (each smoke in one, none twice) and need no table to keep up to date; neighbours by port go to
- * different shards, so a slow run of smokes added together spreads out. A bad "k/n" throws.
- */
-export function shardOf(smokes, spec) {
-  const m = /^(\d+)\/(\d+)$/.exec(String(spec ?? ""));
-  const k = m ? Number(m[1]) : NaN, n = m ? Number(m[2]) : NaN;
-  if (!Number.isInteger(k) || !Number.isInteger(n) || n < 1 || n > 16 || k < 1 || k > n) throw new Error(`--shard: "${spec}" is not k/n with 1 ≤ k ≤ n ≤ 16`);
-  return smokes.filter((_, i) => i % n === k - 1);
-}
 
 /** Every smoke that declares itself, checked; or throws naming the file and what is wrong. Sorted by port, then file. */
 export function discover(root = process.cwd()) {
