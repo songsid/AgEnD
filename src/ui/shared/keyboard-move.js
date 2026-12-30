@@ -156,11 +156,13 @@ export function createLift() {
    */
   const raise = (next, view, keyboard, tapped) => {
     const first = next.host !== on?.host;
-    // M-5923 PR 2: batch all layout reads (hold height, anchor place, thread room) before any DOM/style writes.
+    // M-5923 PR 2: capture the opening timestamp before any layout read (a synchronous reflow in holdH after fit()
+    // sets .shell height can take 10–15 ms and would shift opened late), and batch all reads before any DOM/style writes.
+    const at = first ? clock() : 0;
     const holdH = first && next.hold ? next.hold.getBoundingClientRect().height : null;
     if (first) {
       stop(); if (on) free();
-      on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS); began = null;
+      on = next; px = 0; chat = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
     }
     // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
     // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
