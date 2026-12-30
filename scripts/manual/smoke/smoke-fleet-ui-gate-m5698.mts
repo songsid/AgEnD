@@ -1,7 +1,7 @@
 // ui-gate: {"name": "Fleet pages: overflow, contrast, tap size, focus (M-5698)", "hp": 19773}
 // The page gate (smoke-fixture/page-gate.mts: what it checks, its list of known gaps, GATE, PAGES and ALLOW_UPDATE) on the
-// eight Fleet pages (design report, gap 8): tasks (the overview, and a project's board), schedules, teams, the org chart
-// (a desktop's canvas, a phone's list), cache, usage, authorizations and host health. Known gaps: ui-gate-fleet-allowlist.json.
+// nine Fleet pages (design report, gap 8): tasks (the overview, and a project's board), schedules, teams, the org chart
+// (a desktop's canvas, a phone's list), skills, cache, usage, authorizations and host health. Known gaps: ui-gate-fleet-allowlist.json.
 //
 // A real Chrome on the shared fixture (the product's own web server from an in-process FleetManager, a scratch home,
 // loopback only; no fleet start). Tasks and schedules come from a real scheduler database, teams and agents from the
@@ -9,6 +9,7 @@
 // transcripts, no monitored computer and no contact requests: the cache report, host health and the authorizations.
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [GATE=ci|full] [PAGES=usage,cache] [CHROME=<chrome binary>] \
 //   FONTCONFIG_FILE=/etc/fonts/fonts.conf npx tsx scripts/manual/smoke/smoke-fleet-ui-gate-m5698.mts
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootFixture, seedIdentityColors } from "../smoke-fixture/index.mts";
 import type { FleetPage } from "../smoke-fixture/gate-pages.mts";
@@ -50,6 +51,17 @@ const project = board.createProject(person, { name: "Weekly leaderboard 每週�
   db.create({ ...s, cron: "*/30 * * * *", target: B, message: "Look at the staging error rate, and say something only when it is above one percent. 只在錯誤率超過 1% 時回報。", silent: true });
   db.create({ ...s, at: new Date(now + 3 * DAY).toISOString(), target: C, label: "Season end 賽季結束", message: "Freeze the ranking." });
   db.update(db.create({ ...s, cron: "0 0 1 * *", target: D, label: "Monthly archive 每月封存", message: "Archive the logs." }).id, { enabled: false });
+}
+
+// ── Skills: the product's own reader, over two agents' folders and a home folder made here (never this computer's) ──
+{
+  const { SkillInventory } = await import(REPO + "/src/skill-inventory.ts");
+  const home = join(fm.dataDir, "skills-home"), folder = (name: string) => fm.fleetConfig.instances[name].working_directory as string;
+  const skill = (dir: string, name: string, description: string, header = "", body = "1. Read the list.\n2. Write the note.\n") => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n${header}---\n\n${body}`); };
+  skill(join(folder(A), ".claude/skills"), "release-notes", "Write the release notes from the merged changes. 從已合併的變更撰寫更新說明。", "allowed-tools: Bash\n");
+  skill(join(folder(B), ".claude/skills"), "page-check", "Check a page on a phone and a desktop before it is sent for review. 送審前檢查手機與桌面的頁面。");
+  skill(join(home, ".claude/skills"), "a-name-as-long-as-a-skill-on-this-computer-may-reasonably-have", "Read a spreadsheet. 讀取試算表。", "model: large\n", "Today: !`date`\n");
+  fm.skillInventory = new SkillInventory({ home });
 }
 
 // ── Usage: the product's report over made-up ledgers (a priced model, one without a price, days without data) ──────
@@ -117,6 +129,7 @@ const PAGES: Record<FleetPage, GatePage> = {
   schedules: { root, scrolls: tabs, ready: ".p-fleet .row-item.sched", path: "/ui/fleet/schedules" },
   teams: { root, scrolls: tabs, ready: ".p-fleet .row-item .team-edit", path: "/ui/fleet/teams" },
   org: { root, scrolls: `${tabs}, .oc-tools`, pans: ".oc-stage", ready: ".p-fleet :is(.oc-card, .org-node-head)", path: "/ui/fleet/org" },
+  skills: { root, scrolls: tabs, ready: ".p-fleet .skill-row", path: "/ui/fleet/skills" },
   cache: { root, scrolls: tabs, ready: ".p-fleet .ch-card", path: "/ui/fleet/cache" },
   usage: { root, scrolls: `${tabs}, .us-scroll`, ready: ".p-fleet .us-table .us-row", path: "/ui/fleet/usage" },
   // The fixture has no requests from outside agents: the page asks, gets a 404, and shows no section for them.

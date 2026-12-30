@@ -382,7 +382,7 @@ describe("M-5858 (c) & (d): M-5380 regressions, AdminRooms cleanup UI, and HubRo
     expect(msgs.find(m => m.id === qGw).ask).toEqual({ total: 1, answered: 0, working: 1, later: 0 });
 
     // 2. Frontend createRoomStore M-5380 scenarios:
-    //    (i) Agent answer (answerTo != null) that @-mentioned another agent + rate-stopped sibling (exact 369/370/371 shape)
+    //    (i) Agent answer (answerTo != null) that @-mentioned another agent + rate-stopped sibling (not the reported room: its waiting message was an ordinary post)
     //    (ii) Waiting question whose placeholder row is outside the loaded window (q.ask.working > 0, no child row)
     //    (iii) Open external-agent gateway question (q.ask.working > 0, no placeholder row)
     const withdrawnIds: string[] = [];

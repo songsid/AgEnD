@@ -452,11 +452,15 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 
 ## Fleet
 
-`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Cache**, **Usage**, **Authorizations**, **Host health**, plus a **Docs** link
+`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Skills**, **Cache**, **Usage**, **Authorizations**, **Host health**, plus a **Docs** link
 (`/ui/fleet/config` leads to Settings → Shared agent settings: each of its settings lives in Settings).
-On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab (Tasks, Schedules, Teams,
-Org chart, Cache, Usage, Authorizations, Host health) as an icon across the width — tap one; its name is the icon's
-label for a screen reader. On a very narrow phone (under 352 px) the icons are two rows of four. Nothing scrolls off.
+On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab as an icon with its short name, in a
+row that scrolls sideways.
+- **Skills** (zh "Skill", `/ui/fleet/skills`, administrators only) — a read-only list of the agents' skills: source (Built-in,
+  Agent's own, Project, This computer), agents that have it, and tags (⚠: it can act without asking first). Search or filter;
+  open a row for its folder, files and SKILL.md. A text that looks like it contains a password or key is not shown. AgEnD does
+  not review the skills under This computer. Agents on Windows or on another computer are named but not read.
+  Skills that come with an AI tool or its plugins are not listed.
 The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet tab open the Fleet tab this device used last
 (`agend_last_fleet_tab`; the Org chart the first time). The sidebar has no separate Fleet (Details) or View row.
 - **Tasks** — the task board: Home lists **projects** (with % done) and what waits for the person (**Confirm** /

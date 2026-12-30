@@ -182,7 +182,7 @@ export function capRefusal(instances: Instances, parent: string, idleSince: (nam
 /** E3/E4 (leader copy PASS). */
 export const SUB_TOPIC_DEPTH_REFUSAL = "A sub-topic can't start sub-topics of its own.";
 export const SUB_TOPIC_CREATE_REFUSAL = "A sub-topic can't create agents.";
-/** Why this caller may not use this tool because it is a sub-topic, or null. Every way in asks here: the MCP tools and `agend-agent` (M-5913). */
+/** Why this caller may not use this tool because it is a sub-topic, or null. Asked through agentToolRefusal, by the MCP tools and `agend-agent` alike (M-5913, M-5914). */
 export function subTopicToolRefusal(config: object | null | undefined, tool: string): string | null {
   if (!SUB_TOPIC_REFUSED_TOOLS.has(tool) || !subTopicOf(config)) return null;
   return tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL;
