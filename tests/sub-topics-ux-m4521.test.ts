@@ -208,9 +208,9 @@ describe("item 2: a sub-topic's own replies by its title (the rig at 008e91f1)",
     expect(draw({})).toEqual(["fleet-lead-sub1", "other"]);
     expect(draw({ senderLabel: () => { throw new Error("x"); } })).toEqual(["fleet-lead-sub1", "other"]);
   });
-  it("the chat passes a senderLabel that names only the sub-topic's own replies by its title", () => {
+  it("the chat passes a senderLabel that names only the agent's own replies, by the header's name (a sub-topic's title)", () => {
     const src = readFileSync(new URL("../src/ui/panel-chat.js", import.meta.url), "utf8");
-    expect(src).toContain('senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; },');
+    expect(src).toContain('senderLabel: (x) => (x && x.role === "agent" && x.sender === name ? shownOf(name) : ""),');
   });
 });
 

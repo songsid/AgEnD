@@ -12906,6 +12906,11 @@ export class Daemon extends EventEmitter {
     this.emit("dialog_answer_ignored", { name: this.name, description: dialog.description, attempts: episode.ignored, holdsDeliveries });
   }
 
+  private async remoteCardColumns(tmux: Pane | null): Promise<number | undefined> {
+    try { return (await tmux?.getWindowGeometry())?.columns; }
+    catch { return undefined; }
+  }
+
   /**
    * #2675: a held card a person can answer from the chat (the dialog's remoteCard reader) is posted once it has stayed
    * the same card for REMOTE_CARD_STABLE_MS — `remote_card` with what it asks; the fleet posts it with its buttons. When
@@ -12916,7 +12921,10 @@ export class Daemon extends EventEmitter {
    */
   private async readDialogRemoteCard(dialog: RuntimeDialog | null, pane: string): Promise<RemoteCard | null> {
     if (!dialog) return null;
-    if (dialog.remoteCard) return dialog.remoteCard(pane);
+    if (dialog.remoteCard) {
+      const columns = dialog.remoteCardUsesPaneWidth ? await this.remoteCardColumns(this.tmux) : undefined;
+      return dialog.remoteCard(pane, columns);
+    }
     if (!dialog.remoteCardStyled || !this.tmux?.capturePaneStyled) return null;
     const styled = await this.tmux.capturePaneStyled().catch(() => null);
     return styled === null ? null : dialog.remoteCardStyled(styled);
@@ -12986,12 +12994,15 @@ export class Daemon extends EventEmitter {
       ? () => tmux.capturePaneStyled!()
       : null;
     const stripSgr = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+    const needsColumns = readers.some(dialog => dialog.remoteCardUsesPaneWidth);
+    let columns: number | undefined;
     let answerScreen: string | null = null;
     try {
       const outcome = await answerRemoteCard({
         locked: fn => this.paneWriteLock.run(fn),
         // An unreadable screen (a failed capture, another spawn's pane) is unknown — never "the card closed".
         read: async () => {
+          if (needsColumns) columns = await this.remoteCardColumns(tmux);
           if (this.tmux !== tmux) { answerScreen = null; return null; }
           if (captureStyled) {
             const styled = await captureStyled().catch(() => null);
@@ -13008,7 +13019,7 @@ export class Daemon extends EventEmitter {
         for (const dialog of readers) {
           const card = dialog.remoteCardStyled
             ? dialog.remoteCardStyled(captured)
-            : dialog.remoteCard!(captureStyled ? stripSgr(captured) : captured);
+            : dialog.remoteCard!(captureStyled ? stripSgr(captured) : captured, columns);
           if (card) return card;
         }
         return null;

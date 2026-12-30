@@ -351,15 +351,15 @@ function agyPermissionPromptActive(pane: string): boolean {
 /**
  * M-5656: remote card for agy 1.6.4's unwrapped numbered permission prompt ("Requesting permission for:" ...
  * "Run this command?"). Stricter than the hold: requires sequential numbered options (1..N) with exactly one cursor,
- * a full-pane-width "esc to cancel" footer row below the options with right-end mode/model text (refusing bare or
- * short footers), an explicit full-width column-0 `─` border within 40 rows that is at least as wide as that footer
- * row (excluding forged 114-col wrapped rules even if the real heading scrolled off), first non-blank row below border
+ * a full-width "esc to cancel" footer or measured width for the strict Context layout, and an explicit full-width
+ * column-0 `─` border within 40 rows (excluding forged 114-col wrapped rules even if the real heading scrolled off).
+ * Require the first non-blank row below the border
  * = "Requesting permission for:", last non-blank row before options = "Run this command?", every command row strictly between them indented by at least 3 spaces (real agy 1.6.4 wraps
  * >114-col lines at column 0 — any column-0 row returns null so wrapped or forged commands offer zero approving
  * buttons and stay held for the dashboard/terminal), no duplicate heading, no collapsed `… +N lines` block, and strict
  * SHA-256 identity binding (cursor excluded). Always humanOnly + webOnly.
  */
-export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
+export function agyPermissionCard(pane: string, columns?: number): RemoteQuestionCard | null {
   if (pane.length > SELECTION_REQUEST_MAX) return null;
   const text = pane.replace(AGY_ANSI, "").replace(/\r/g, "");
   if (AGY_CTRL_CHARS.test(text) || !agyPermissionPromptActive(text)) return null;
@@ -414,8 +414,16 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
   // span the full 120-col pane; rejecting bare or short footers closes Pane 6/7 even when the real heading scrolled
   // off the top or the footer omits right-end text.
   const escFooter = rows.slice(lastOpt + 1).find(r => /^esc to cancel {2,}\S/.test(r));
-  if (!escFooter) return null;
-  const footerWidth = escFooter.length;
+  // The statusLine hook replaces the full footer with "Context N% used". For the strict two-choice
+  // prompt only, use independent geometry instead. Never infer width from a potentially wrapped command.
+  if (!escFooter) {
+    const tail = rows.slice(lastOpt + 1).filter(r => r.trim());
+    if (options.length !== 2 || options[0]!.title !== "Yes, run command" || options[1]!.title !== "No, cancel"
+      || tail.length !== 2 || tail[0] !== "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"
+      || !/^Context (?:100|[1-9]?\d)% used$/.test(tail[1]!)) return null;
+  }
+  const footerWidth = escFooter?.length ?? columns;
+  if (!footerWidth || !Number.isSafeInteger(footerWidth)) return null;
   const maxRowWidth = rows.reduce((w, r) => Math.max(w, r.length), 0);
   if (footerWidth < maxRowWidth) return null;
   let border = -1;
@@ -424,6 +432,7 @@ export function agyPermissionCard(pane: string): RemoteQuestionCard | null {
     if (AGY_CARD_BORDER.test(rows[i]!) || AGY_CARD_BOX_EDGE.test(rows[i]!)) { border = i; break; }
   }
   if (border < 0 || !AGY_RULE_ROW.test(rows[border]!) || rows[border]!.length < footerWidth) return null;
+  if (!escFooter && rows[border - 1] !== "Command") return null;
   if (agyInOpenFence(rows, border)) return null;
   const rawBody = rows.slice(border + 1, firstOpt);
   const firstBodyIndex = rawBody.findIndex(r => r.trim() !== "");
@@ -1115,7 +1124,9 @@ export class AntigravityBackend implements CliBackend {
     // Variables come before the wrapper (which is `exec "$@"`, so it takes a command, not an assignment) and `--app_data_dir` right after the binary.
     const profile = this.profileLaunch(config, ctx, launchId);
     let cmd = `${profile?.env ?? ""}${prefix}${this.binaryPath}${profile?.args ?? ""}`;
+    // agy 1.5.7+ can default to Auto. Override only this session, including resumed conversations.
     if (config.skipPermissions !== false) cmd += " --dangerously-skip-permissions";
+    else cmd += ` --settings ${shellQuote(JSON.stringify({ agentMode: "", toolPermission: "strict" }))}`;
     this.launchConversation = "fresh";
     if (!config.skipResume) {
       if (ctx.perAgent) {
@@ -1737,6 +1748,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       blocksDelivery: true,
       inputBlocked: true,
       remoteCard: agyPermissionCard,
+      remoteCardUsesPaneWidth: true,
       description: "Antigravity is asking for permission — waiting for a person",
     };
   }
