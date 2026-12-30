@@ -242,6 +242,8 @@ describe("the hand-over", () => {
     expect(other.next("pending")).toMatchObject({ fresh: true, from: 0, to: 5, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 4 }, { sequence: 5 }] });
     expect(reused.waiting()).toEqual([1, 2, 4, 5]);
     const day = () => 1_000 + DAY, gone = hubOn(new Database(h.db.serialize())); undo.push(() => gone.db.close());
+    handoverOf(h, day).attach(r.store.cursors().map(cursor => ({ ...cursor, mark: null })));   // a row at that number, but nothing to know it by
+    expect(h.waiting()).toEqual([1, 2, 3]);
     handoverOf(h, day).attach(r.store.cursors());
     expect(h.waiting()).toEqual([1, 3]);
     gone.db.exec("DELETE FROM hub_audit_pending WHERE sequence = 3");   // the row to recognise is gone

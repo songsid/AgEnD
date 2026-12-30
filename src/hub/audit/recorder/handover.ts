@@ -55,12 +55,13 @@ export class HubAuditHandover {
       // row is the one kept to recognise the database by. Gone, with rows before it still there, the numbers may have been
       // given out again after a backup was put back: then those rows count as new, or they would go without being recorded.
       const unsure = source === "pending" && id === undefined && this.pendingBefore.get(cursor.sequence) !== undefined;
-      const same = cursor.sequence <= end && !unsure && (id === undefined || cursor.mark === null || this.codeOf("mark", id) === cursor.mark);
+      const recognised = id !== undefined && cursor.mark !== null && this.codeOf("mark", id) === cursor.mark;
+      const same = cursor.sequence <= end && !unsure && (id === undefined || cursor.mark === null || recognised);
       this.at.set(source, same ? { generation: cursor.generation, sequence: cursor.sequence, mark: cursor.mark, fresh: false, restored: false }
         : { generation: randomUUID(), sequence: 0, mark: null, fresh: true, restored: true });
       // The answer to the last batch may have been lost with the process that waited for it. Only with the row recognised:
       // without it nobody can say that these rows are the recorded ones.
-      if (source === "pending" && same && id !== undefined) this.release(cursor.sequence);
+      if (source === "pending" && same && recognised) this.release(cursor.sequence);
     }
   }
 
