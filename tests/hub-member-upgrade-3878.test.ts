@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 import { hubRig, publishAgentWithSharingPolicy } from "./helpers/hub-rig.js";
 import { createHubMemberFactory, memberSet } from "../src/hub/compose/member.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
-import { operationDigest, sha256, signAsker } from "../src/hub/identity.js";
+import { operationDigest, sha256, signAsker, signQuestionSource } from "../src/hub/identity.js";
 import type { HubMemberExposureApi } from "../src/hub/member/exposure-api.js";
 import type { HubRepresentativeExecution, HubRepresentativeDelivery } from "../src/hub/representative.js";
 import type { HubMountedService } from "../src/hub/mount.js";
@@ -58,7 +58,7 @@ it("#3878: reopens an alpha.3 held question, reconnects, and answers new work on
       revocationVersion: r.store.read().revocationVersion, contentDigest: sha256("Owned upgrade fixture"), issuedAt: now,
       expiresAt: now + 120_000, nonce: randomBytes(32).toString("hex") }, key) }; };
     const held = question();
-    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: await readyEpoch(), payload: held });
+    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: await readyEpoch(), payload: { ...held, source: signQuestionSource(held.identity, "hub-web", key) } });
     const path = join(r.memberHome, memberSet(r.identity.hubId).database);
     const readState = () => { const db = new Database(path, { readonly: true });
       try { return db.prepare("SELECT state FROM hub_representative_questions WHERE message_id=?").get(held.identity.messageId); } finally { db.close(); } };
@@ -84,13 +84,13 @@ it("#3878: reopens an alpha.3 held question, reconnects, and answers new work on
     } finally { upgraded.close(); }
     expect(attempts).toHaveLength(1); expect(inputs).toHaveLength(0);
     const next = question();
-    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: await readyEpoch(), payload: next });
+    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: await readyEpoch(), payload: { ...next, source: signQuestionSource(next.identity, "hub-web", key) } });
     await vi.waitFor(() => expect(inputs).toHaveLength(1));
     const rep = (service as unknown as { representative: HubRepresentativeExecution }).representative;
     expect(settled!("probe", inputs[0]!.correlationId)).toBe(false);   // M-3660: being answered: the window keeps restricting
     expect(await rep.report({ correlationId: inputs[0]!.correlationId, caller: "probe", text: "Owned answer" })!).toMatchObject({ ok: true });
     const replayId = randomUUID();
-    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: replayId, linkEpoch: await readyEpoch(), payload: next });
+    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: replayId, linkEpoch: await readyEpoch(), payload: { ...next, source: signQuestionSource(next.identity, "hub-web", key) } });
     await vi.waitFor(() => expect(r.received.some(frame => frame.type === "receipt" && frame.requestId === replayId && frame.payload.messageId === next.identity.messageId)).toBe(true));
     expect(inputs).toHaveLength(1); expect(answers).toEqual([next.identity.messageId]); expect(readState()).toEqual({ state: "held" });
     expect(settled!("probe", inputs[0]!.correlationId)).toBe(true);   // M-3660: answered and released

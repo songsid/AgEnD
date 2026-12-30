@@ -13,7 +13,7 @@ import { createHubMemberFactory, type HubShareLapsePort } from "../src/hub/compo
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY } from "../src/hub/protocol.js";
 import { HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
-import { operationDigest, personKeyString, sha256, signAsker } from "../src/hub/identity.js";
+import { operationDigest, personKeyString, sha256, signAsker, signQuestionSource } from "../src/hub/identity.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { NeedsYouHub } from "../src/needs-you-hub.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
@@ -48,7 +48,7 @@ async function fleet(known = true) {
   const ask = async (exposureId: string) => {
     const at = Date.now(), text = "What is next?", q: HubQuestion = { text, identity: signAsker({ v: 1, issuer: r.identity.hubId, issuerKeyId: r.identity.issuerKeyId, messageId: randomUUID(), asker: r.owner, owner: r.owner, destinationFleetId: profile.fleetId, exposureId,
       roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: r.store.readVersion().revocationVersion, contentDigest: sha256(text), issuedAt: at, expiresAt: at + 120_000, nonce: randomBytes(32).toString("hex") }, issuerKey) };
-    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: q });
+    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { ...q, source: signQuestionSource(q.identity, "hub-web", issuerKey) } });
     return q.identity.messageId;
   };
   const told = (id: string) => receipts.filter(x => x.messageId === id).map(x => [x.stage, x.reasonCode]);

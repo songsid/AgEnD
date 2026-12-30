@@ -15,7 +15,7 @@ import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY } from "../src/hub/protocol.js";
 import { HUB_ROOM_ASKER_IDENTITY_CAPABILITY } from "../src/hub/room-asker-identity-model.js";
 import { signRoomAsker, roomAskIdentityDigest } from "../src/hub/room-asker-identity.js";
-import { operationDigest, sha256, signAsker } from "../src/hub/identity.js";
+import { operationDigest, sha256, signAsker, signQuestionSource } from "../src/hub/identity.js";
 import { beginHubPairing } from "../src/hub/pairing-client.js";
 import { HubClock } from "../src/hub/clock.js";
 import type { HubMemberExposureApi } from "../src/hub/member/exposure-api.js";
@@ -67,7 +67,7 @@ async function harness(skew: number, clock?: { local: () => number; steady: () =
       destinationFleetId: profile.fleetId, exposureId: view.exposureId!, roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1,
       revocationVersion: r.store.readVersion().revocationVersion, contentDigest: sha256(text), issuedAt: now, expiresAt: now + 120_000, nonce: randomBytes(32).toString("hex") }, issuer) };
     questions.set(q.identity.messageId, q);
-    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: q });
+    await r.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { ...q, source: signQuestionSource(q.identity, "hub-web", issuer) } });
     return q;
   };
   /** A room ask with the Hub's asker proof, issued at its own now. */

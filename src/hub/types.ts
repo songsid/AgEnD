@@ -312,7 +312,7 @@ export interface HubRequestContext {
   /** Verified company-person app grant, constructed by the Hub OAuth door, never from request JSON. */
   readonly application?: { readonly id: string; readonly name: string };
   /** M-5945: set only by the door that checks a browser's own Hub sign-in (HubSessions.context); absent means not proven. */
-  readonly door?: "web-session";
+  readonly door?: "hub-web";
   /** Synchronous session/lifetime fence for a permit immediately before its effect; never directory authority. */
   isCurrent?(): boolean;
   /** Exact synchronous identity/session fence, not a directory or permission proof. */

@@ -8,7 +8,7 @@ import {createHubMemberFactory} from "../src/hub/compose/member.js";
 import {MEMBER_COMPONENTS} from "../src/hub/runtime.js";
 import {HUB_OPTIONAL_CAPABILITIES} from "../src/hub/protocol.js";
 import {HUB_NO_REPLY_RECEIPT_CAPABILITY} from "../src/hub/receipt-reason.js";
-import {operationDigest,sha256,signAsker} from "../src/hub/identity.js";
+import {operationDigest,sha256,signAsker,signQuestionSource} from "../src/hub/identity.js";
 import type {HubMemberExposureApi} from "../src/hub/member/exposure-api.js";
 import type {HubRepresentativeDelivery} from "../src/hub/representative.js";
 import type {HubReceipt,HubQuestion} from "../src/hub/types.js";
@@ -44,10 +44,10 @@ it.each([true,false])("M3949 publish a second share mid-session, finish it, then
   };
   const first=await publish("first");
   const ask=async(exposureId:string,text:string)=>{
-   const now=Date.now(),q:HubQuestion={text,identity:signAsker({v:1,issuer:r.identity.hubId,issuerKeyId:r.identity.issuerKeyId,messageId:randomUUID(),asker:r.owner,owner:r.owner,destinationFleetId:profile.fleetId,exposureId,roomId:randomUUID(),grantId:randomUUID(),grantRevision:1,exposureRevision:1,revocationVersion:r.store.readVersion().revocationVersion,contentDigest:sha256(text),issuedAt:now,expiresAt:now+120000,nonce:randomBytes(32).toString("hex")},createPrivateKey(readFileSync(join(r.root,"hub/keys/issuer-key.pem"))))};
+   const key=createPrivateKey(readFileSync(join(r.root,"hub/keys/issuer-key.pem"))),now=Date.now(),q:HubQuestion={text,identity:signAsker({v:1,issuer:r.identity.hubId,issuerKeyId:r.identity.issuerKeyId,messageId:randomUUID(),asker:r.owner,owner:r.owner,destinationFleetId:profile.fleetId,exposureId,roomId:randomUUID(),grantId:randomUUID(),grantRevision:1,exposureRevision:1,revocationVersion:r.store.readVersion().revocationVersion,contentDigest:sha256(text),issuedAt:now,expiresAt:now+120000,nonce:randomBytes(32).toString("hex")},key)};
    questions.set(q.identity.messageId,q);
    const epoch=currentEpoch;
-   await r.server.send(profile.fleetId,{v:1,type:"question",requestId:randomUUID(),linkEpoch:epoch,payload:q});
+   await r.server.send(profile.fleetId,{v:1,type:"question",requestId:randomUUID(),linkEpoch:epoch,payload:{...q,source:signQuestionSource(q.identity,"hub-web",key)}});
    await vi.waitFor(()=>expect(inputs.some(i=>i.acceptedHubRequest?.messageId===q.identity.messageId)).toBe(true));
    const input=inputs.find(i=>i.acceptedHubRequest?.messageId===q.identity.messageId)!;
    delivered!(input.agent,input.correlationId);

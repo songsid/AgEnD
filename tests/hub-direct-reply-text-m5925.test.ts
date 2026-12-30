@@ -116,7 +116,7 @@ it.each([["agreed", true], ["never agreed", false]] as const)("a question that n
   const profile = await x.pair(), got: any[] = [], c = x.client(async frame => { got.push(frame); }); await c.value.start(); await vi.waitFor(() => expect(epoch).toBeGreaterThan(0));
   const key = createPrivateKey(readFileSync(join(x.root, "hub/keys/issuer-key.pem"))), text = "What about this one?", at = Date.now(), identity = signAsker({ v: 1, issuer: x.identity.hubId, issuerKeyId: x.identity.issuerKeyId, messageId: randomUUID(), asker: x.owner, owner: x.owner, destinationFleetId: profile.fleetId, exposureId: randomUUID(),
     roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: 0, contentDigest: sha256(text), issuedAt: at, expiresAt: at + 120_000, nonce: randomBytes(32).toString("hex") }, key);
-  const first = c.state.link!, send = () => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { text, identity, source: signQuestionSource(identity, "web-session", key), repliedTo: { part: "post", message: identity.messageId, text: "Earlier" } } });
+  const first = c.state.link!, send = () => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { text, identity, source: signQuestionSource(identity, "hub-web", key), repliedTo: { part: "post", message: identity.messageId, text: "Earlier" } } });
   await send().catch(() => {});
   if (agreed) { await vi.waitFor(() => expect(got).toHaveLength(1)); expect(got[0].payload.repliedTo).toEqual({ part: "post", message: identity.messageId, text: "Earlier" }); return; }
   await vi.waitFor(() => expect(first.current()).toBe(false)); expect(got).toEqual([]);

@@ -39,7 +39,7 @@ export interface HubButtonQuestion {
   roomId: string; asker: PersonKey; idempotencyKey: string; text: string; requestId: string;
   actor: HubAuditRecord["actor"];
   /** M-5945: the door this question came in by (questionEntry). Left out, as for a poll's result, it is not proven. */
-  entry?: "web-session" | "ai-app" | null;
+  entry?: "hub-web" | "ai-app" | null;
   /** M-5924: a typed question's reply reference; checked against the room before it is stored. */
   replyTo?: string;
   /** Server-only operation proof, never accepted from an HTTP or member DTO. */

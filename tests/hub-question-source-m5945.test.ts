@@ -63,25 +63,25 @@ async function world(features = [...base, CAP]) {
 describe("what the Hub records and signs", () => {
   it("a question from the signed-in page is one from the page, whatever the page says about it", async () => {
     const w = await world();
-    const id = await w.ask("Plain"); expect(w.entry(id)).toBe("web-session"); expect(w.source((await w.sent("Plain"))[0]!)).toBe("web-session");
+    const id = await w.ask("Plain"); expect(w.entry(id)).toBe("hub-web"); expect(w.source((await w.sent("Plain"))[0]!)).toBe("hub-web");
     const claimed = await w.ask("Claimed", { source: "ai-app", entry: "ai-app", application: { id: "x", name: "x" }, door: "x" }, { "x-agend-source": "ai-app" });
-    expect(w.entry(claimed)).toBe("web-session"); expect(w.source((await w.sent("Claimed"))[0]!)).toBe("web-session");
+    expect(w.entry(claimed)).toBe("hub-web"); expect(w.source((await w.sent("Claimed"))[0]!)).toBe("hub-web");
   });
 
   it("only the page's own sign-in check says so, and an AI app's grant always wins", async () => {
     await world();
     const context = new HubSessions({ deps: r!.httpDeps, now: () => Date.now() } as never).context({ headers: {} } as never);
-    expect(questionEntry(context)).toBe("web-session");
+    expect(questionEntry(context)).toBe("hub-web");
     expect(questionEntry({ ...context, application: { id: "app", name: "App" } })).toBe("ai-app");
     expect(questionEntry({ application: { id: "app", name: "App" } })).toBe("ai-app");
     expect(questionEntry({})).toBeNull();
-    for (const other of [null, undefined, "", "web", "unknown", "WEB-SESSION"]) expect(storedSource(other)).toBe("unknown");
+    for (const other of [null, undefined, "", "web", "unknown", "HUB-WEB"]) expect(storedSource(other)).toBe("unknown");
   });
 
   it("a button is the asker's press on the page; a poll's result is the Hub's own and proves nothing", async () => {
     const w = await world(), first = await w.ask("First");
     expect((await w.click(await w.buttons(first), { index: 0 })).status).toBe(200);
-    expect(w.source((await w.sent("[button] Yes"))[0]!)).toBe("web-session");
+    expect(w.source((await w.sent("[button] Yes"))[0]!)).toBe("hub-web");
     const second = await w.ask("Second"), poll = await w.buttons(second, { seconds: 10, multi: false, reveal: "close", showVoters: true, question: "Pick" });
     expect((await w.click(poll, { options: [0] })).status).toBe(200);
     expect(w.source((await w.sent("[poll results]"))[0]!)).toBe("unknown");
@@ -92,7 +92,7 @@ describe("what the Hub records and signs", () => {
     const again = await w.post({ text: "Again", idempotencyKey: key }); expect(again.json.id).toBe(id);
     const [one] = await w.sent("Again"); w.drop(); await w.reconnect();
     const two = (await w.sent("Again", 2)).at(-1)!;
-    expect(two.identity.nonce).not.toBe(one!.identity.nonce); expect([w.source(one!), w.source(two)]).toEqual(["web-session", "web-session"]);
+    expect(two.identity.nonce).not.toBe(one!.identity.nonce); expect([w.source(one!), w.source(two)]).toEqual(["hub-web", "hub-web"]);
     expect(() => verifyQuestionSource(one!.source, two.identity, r!.keys.publicKey)).toThrow("denied");
   });
 
@@ -107,8 +107,8 @@ describe("what the Hub records and signs", () => {
   });
 
   it("a Hub that agreed but can't sign it sends nothing, never a question without it", () => {
-    expect(() => sourceFor({ features: new Set([CAP]) }, {}, {} as never, "web-session")).toThrow("incompatible");
-    expect(sourceFor({ features: new Set() }, {}, {} as never, "web-session")).toEqual({});
+    expect(() => sourceFor({ features: new Set([CAP]) }, {}, {} as never, "hub-web")).toThrow("incompatible");
+    expect(sourceFor({ features: new Set() }, {}, {} as never, "hub-web")).toEqual({});
   });
 });
 
@@ -138,7 +138,7 @@ describe("what the Fleet checks", () => {
   it("the statement fits one envelope: no other source, field, question, sending or key", () => {
     const f = fleet(), q = f.question("ai-app"), key = f.keys.publicKey, e = q.identity;
     expect(verifyQuestionSource(q.source, e, key).source).toBe("ai-app");
-    for (const source of ["web-session", "unknown"]) expect(() => verifyQuestionSource({ ...q.source, source }, e, key), source).toThrow("denied");
+    for (const source of ["hub-web", "unknown"]) expect(() => verifyQuestionSource({ ...q.source, source }, e, key), source).toThrow("denied");
     const other: Record<string, unknown> = { asker: { ...e.asker, objectId: randomUUID() }, owner: { ...e.owner, realm: "other" }, grantRevision: 2, exposureRevision: 2, revocationVersion: 2, contentDigest: "c".repeat(64), issuedAt: e.issuedAt + 1, expiresAt: e.expiresAt + 1, nonce: "d".repeat(64), issuerKeyId: "e".repeat(64), signature: f.envelope().signature };
     for (const id of ["issuer", "messageId", "destinationFleetId", "exposureId", "roomId", "grantId"]) other[id] = randomUUID();
     expect(Object.keys(other).sort()).toEqual(Object.keys(e).filter(k => k !== "v").sort());   // a new field needs its line here
@@ -148,47 +148,47 @@ describe("what the Fleet checks", () => {
     for (const bad of [undefined, null, { ...q.source, v: 1 }, { ...q.source, source: "web" }, { ...q.source, extra: 1 }, { v: 2, source: "ai-app" }]) expect(() => verifyQuestionSource(bad, e, key)).toThrow();
   });
 
-  it.each(["web-session", "ai-app", "unknown"] as const)("a signed %s is kept with the question, also after a restart", async source => {
+  it.each(["hub-web", "ai-app", "unknown"] as const)("a signed %s is kept with the question, also after a restart", async source => {
     const f = fleet(), q = f.question(source); expect((await f.admission.admit(q)).stage).toBe("queued");
     expect([f.of(q), f.of(q, f.reopen())]).toEqual([source, source]); expect(f.handed).toHaveLength(1);
   });
 
   it("a changed statement is refused like a forged question, on the refusal path too, and nothing is kept", async () => {
-    const f = fleet(), q = f.question("ai-app"), forged = { ...q, source: { ...q.source!, source: "web-session" as const } };
+    const f = fleet(), q = f.question("ai-app"), forged = { ...q, source: { ...q.source!, source: "hub-web" as const } };
     await expect(f.admission.admit(forged)).rejects.toThrow("denied"); expect(() => f.admission.rejectAdmission(forged, "rejected")).toThrow("denied");
     expect(f.handed).toEqual([]); expect(f.db.prepare("SELECT (SELECT COUNT(*) FROM hub_member_messages)+(SELECT COUNT(*) FROM hub_member_question_sources) AS n").get()).toEqual({ n: 0 });
   });
 
   it("a question that first came without a statement is never raised by a later one", async () => {
     const f = fleet(), q = f.question(); await f.admission.admit(q); expect(f.of(q)).toBe("unknown");
-    const receipt = await f.admission.admit(f.question("web-session", f.resigned(q))); expect(receipt.stage).toBe("queued");
+    const receipt = await f.admission.admit(f.question("hub-web", f.resigned(q))); expect(receipt.stage).toBe("queued");
     expect(f.of(q)).toBe("unknown"); expect(f.handed).toHaveLength(1);
   });
 
   it("sent again it keeps its first source; another one is a conflict, and an older link's copy changes nothing", async () => {
     const f = fleet(), q = f.question("ai-app"); await f.admission.admit(q);
     expect((await f.admission.admit(f.question("ai-app", f.resigned(q)))).stage).toBe("queued");
-    await expect(f.admission.admit(f.question("web-session", f.resigned(q)))).rejects.toThrow("conflict");
+    await expect(f.admission.admit(f.question("hub-web", f.resigned(q)))).rejects.toThrow("conflict");
     expect((await f.admission.admit(f.question(undefined, f.resigned(q)))).stage).toBe("queued"); expect(f.of(q)).toBe("ai-app"); expect(f.handed).toHaveLength(1);
   });
 
   it("a kept statement that was edited, moved to another question or damaged is unknown, and the question still stands", async () => {
-    const f = fleet(), app = f.question("ai-app"), web = f.question("web-session"); await f.admission.admit(app); await f.admission.admit(web);
+    const f = fleet(), app = f.question("ai-app"), web = f.question("hub-web"); await f.admission.admit(app); await f.admission.admit(web);
     const put = (value: string) => f.db.prepare("UPDATE hub_member_question_sources SET statement=? WHERE message_id=?").run(value, app.identity.messageId);
-    for (const value of [JSON.stringify({ ...app.source, source: "web-session" }), JSON.stringify(web.source), "{", "null"]) { put(value); expect(f.of(app), value).toBe("unknown"); expect(f.journal.queuedQuestion(app.identity.messageId).text).toBe(app.text); }
+    for (const value of [JSON.stringify({ ...app.source, source: "hub-web" }), JSON.stringify(web.source), "{", "null"]) { put(value); expect(f.of(app), value).toBe("unknown"); expect(f.journal.queuedQuestion(app.identity.messageId).text).toBe(app.text); }
     put(JSON.stringify(app.source)); expect(f.of(app)).toBe("ai-app");
     expect(f.journal.questionSource(app.identity.messageId, { ...f.issuer, issuerPublicKey: generateKeyPairSync("ed25519").publicKey })).toBe("unknown"); expect(f.journal.questionSource(randomUUID(), f.issuer)).toBe("unknown");
   });
 
   it("an older version can still read everything it knows: the row has no new field and the schema version is the same", async () => {
-    const f = fleet(), q = f.question("web-session"); await f.admission.admit(q);
+    const f = fleet(), q = f.question("hub-web"); await f.admission.admit(q);
     const kept = f.journal.queuedQuestion(q.identity.messageId); expect(kept).toEqual({ text: q.text, identity: q.identity });
     expect(HUB_MEMBER_JOURNAL_MIGRATION.version).toBe(3);
   });
 
   it("who asked, what they may do and what the agent is handed are the same with and without it", async () => {
     const f = fleet(), identity = f.envelope(), g = fleet(), seen: unknown[] = [];
-    for (const [x, q] of [[f, { ...f.question("web-session", identity) }], [g, g.question()]] as const) {
+    for (const [x, q] of [[f, { ...f.question("hub-web", identity) }], [g, g.question()]] as const) {
       const receipt = await x.admission.admit(q); seen.push([receipt.stage, receipt.sequence, Object.keys(x.journal.queuedQuestion(q.identity.messageId)), x.journal.isTest(q.identity.messageId)]);
       expect(x.handed[0]!.identity).toEqual(q.identity);
     }
@@ -196,14 +196,14 @@ describe("what the Fleet checks", () => {
   });
 
   it("statements go with their question", async () => {
-    const f = fleet(), q = f.question("web-session"); await f.admission.admit(q);
+    const f = fleet(), q = f.question("hub-web"); await f.admission.admit(q);
     f.db.prepare("INSERT INTO hub_member_question_sources VALUES(?,?)").run(randomUUID(), "{}");
     (f.journal as unknown as { nextSweep: number }).nextSweep = 0; await f.admission.admit(f.question("ai-app"));
     expect(f.db.prepare("SELECT COUNT(*) AS n FROM hub_member_question_sources").get()).toEqual({ n: 2 });
   });
 
   it("the link hands it to admission untouched, and keeps the unsigned extras out", async () => {
-    const f = fleet(), q = f.question("web-session"), admitted: HubQuestion[] = [];
+    const f = fleet(), q = f.question("hub-web"), admitted: HubQuestion[] = [];
     const receive = createMemberReceive({ admission: { admit: async (x: HubQuestion) => { admitted.push(x); return { messageId: q.identity.messageId, contentDigest: "c".repeat(64), stage: "queued", sequence: 1, at: 1 } as never; }, fence: () => {} } as never, journal: { acknowledge: () => {} } as never, live: () => true, log: () => {} });
     await receive({ v: 1, type: "question", requestId: randomUUID(), linkEpoch: 1, payload: { ...q, askerName: "Alex", repliedTo: { gone: true } } } as never, { current: () => true, linkEpoch: 1, send: async () => {} } as never);
     expect(admitted).toEqual([q]);
@@ -220,13 +220,13 @@ describe("agreed over a real member link", () => {
     const key = createPrivateKey(readFileSync(join(x.root, "hub/keys/issuer-key.pem"))), text = "Which one?", at = Date.now();
     const identity = signAsker({ v: 1, issuer: x.identity.hubId, issuerKeyId: x.identity.issuerKeyId, messageId: randomUUID(), asker: x.owner, owner: x.owner, destinationFleetId: profile.fleetId, exposureId: randomUUID(), roomId: randomUUID(), grantId: randomUUID(),
       grantRevision: 1, exposureRevision: 1, revocationVersion: 0, contentDigest: sha256(text), issuedAt: at, expiresAt: at + 120_000, nonce: randomBytes(32).toString("hex") }, key);
-    const link = c.state.link!, send = (withSource: boolean) => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: seen!.linkEpoch, payload: { text, identity, ...(withSource ? { source: signQuestionSource(identity, "web-session", key) } : {}) } }).catch(() => {});
+    const link = c.state.link!, send = (withSource: boolean) => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: seen!.linkEpoch, payload: { text, identity, ...(withSource ? { source: signQuestionSource(identity, "hub-web", key) } : {}) } }).catch(() => {});
     return { hub: seen!.features.has(CAP), member: link.features.has(CAP), link, send, got };
   };
 
   it.each([["new Hub, new Fleet", true, true], ["new Hub, old Fleet", true, false], ["old Hub, new Fleet", false, true], ["old Hub, old Fleet", false, false]] as const)("%s: a question gets through as that pair speaks", async (_name, hub, fleetHas) => {
     const p = await peers(hub, fleetHas), agreed = hub && fleetHas; expect([p.hub, p.member]).toEqual([agreed, agreed]);
-    await p.send(agreed); await vi.waitFor(() => expect(p.got).toHaveLength(1)); expect(p.got[0]!.source?.source).toBe(agreed ? "web-session" : undefined); expect(p.link.current()).toBe(true);
+    await p.send(agreed); await vi.waitFor(() => expect(p.got).toHaveLength(1)); expect(p.got[0]!.source?.source).toBe(agreed ? "hub-web" : undefined); expect(p.link.current()).toBe(true);
   });
 
   it.each([["left out where it was agreed", true, false], ["sent where it was not", false, true]] as const)("%s: the link ends and the question goes nowhere", async (_name, agreed, withSource) => {
