@@ -170,7 +170,7 @@ describe("/login failures stay within their session", () => {
     const f = fixture();
     await f.start();
     expect(f.text()).toContain("127.0.0.1");
-    expect(f.text()).toContain("this machine only");
+    expect(f.text()).toContain("the AgEnD computer only");
     expect(f.text()).toContain("SSH");
     expect(f.text()).toContain("public link");
   });
@@ -193,7 +193,7 @@ describe("/login failures stay within their session", () => {
     expect(f.text()).toContain("firewall");
     expect(f.text()).toContain("WSL");
     expect(f.text()).toContain("http://");
-    expect(f.text()).not.toContain("this machine only");
+    expect(f.text()).not.toContain("the AgEnD computer only");
   });
 
   it.each(["stdout", "stderr"] as const)("normal public connect works, then a late %s error ends it with a reason", async stream => {

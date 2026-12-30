@@ -307,7 +307,7 @@ For Kiro, only the login is duplicated: the large runtimes kiro downloads link b
 
 ## classicBot.yaml
 
-`~/.agend/classicBot.yaml` manages ClassicBot channels (an agent attached to any channel with `/start`). `agend quickstart` offers to create it for Discord; otherwise it is created on the first `/start`. Changes are detected every 30 seconds. Launch settings restart running agents; supported runtime settings update in place.
+`~/.agend/classicBot.yaml` manages ClassicBot rooms (an agent attached to any channel with `/start`). `agend quickstart` offers to create it for Discord; otherwise it is created on the first `/start`. Changes are detected every 30 seconds. Launch settings restart running agents; supported runtime settings update in place.
 
 ### defaults
 

@@ -1,4 +1,5 @@
 import { subTopicOf } from "./sub-topic.js";
+import { agentToolRefusal, type AgentRoomHold } from "./agent-tool-refusal.js";
 import {requireRequestContextPolicy} from "./request-context-policy.js";
 import { isDirectHubQuestion } from "./hub-report-target.js";
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
@@ -20,7 +21,6 @@ import { replyPreviews } from "./reply-preview-spec.js";
  * for the resolved identity; they are not a sandbox for mutually untrusted agents.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { CLASSIC_RESTRICTED_TOOLS } from "./contact-auth-types.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -36,7 +36,6 @@ import {
   resolveToolSet,
   toolRefusedMessage,
 } from "./tool-permissions.js";
-import { CANVAS_WORKER_EXPERIMENTAL_MESSAGE, isCanvasWorkerTool } from "./web-experimental.js";
 import { dashboardRefusalIn } from "./dashboard-permissions.js";
 import { isWebMessageId } from "./web-chat-history.js";
 import type { AgentCredentials } from "./agent-credentials.js";
@@ -114,6 +113,8 @@ export const agentEndpointOps = Object.freeze([...new Set([...Object.keys(OP_MAP
 type CrudHandler = (ctx: OutboundContext, instance: string, args: Record<string, unknown>) => Promise<unknown>;
 
 export interface AgentEndpointContext extends OutboundContext {
+  /** M-5914: the ClassicBot room's hold on this agent, read live. Required, so a Fleet can't leave it out. */
+  agentRoomHold(instance: string): AgentRoomHold;
   /** Native Windows MCP children hold per-turn capabilities, separate from disk-based Linux instance tokens. */
   nativeMcpSessions?(): { handleRequest(req: IncomingMessage, res: ServerResponse): boolean };
   readonly agentCredentials: AgentCredentials;
@@ -401,12 +402,9 @@ async function dispatchOwnedAgentOperation(
   // here; this does not isolate hostile shell processes sharing that identity.
   const requestedTool = toolForAgentOp(op);
   if (requestedTool) {
-    if (ctx.classicContactRestricted?.(instance) && !CLASSIC_RESTRICTED_TOOLS.includes(requestedTool)) {
-      throw new ToolNotPermittedError("This Classic room is restricted. This tool is not in its room tool allowance.");
-    }
-    if (isCanvasWorkerTool(requestedTool)) {                                    // #2799: removed
-      throw new ToolNotPermittedError(CANVAS_WORKER_EXPERIMENTAL_MESSAGE);
-    }
+    // M-5914: what this agent is and where it runs, the same as for the MCP tools (FleetManager.checkToolPermission).
+    const refusal = agentToolRefusal(ctx.fleetConfig?.instances[instance], ctx.agentRoomHold?.(instance) ?? null, requestedTool);
+    if (refusal) throw new ToolNotPermittedError(refusal);
     const profile = resolveToolSet(ctx.fleetConfig?.instances[instance], instance);
     if (!mayUseTool(profile, requestedTool)) {
       ctx.logger.warn(

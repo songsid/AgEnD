@@ -110,6 +110,8 @@ import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEvent
 import { PAGE_SHARE_LIMITS, PageShareJobTracker, htmlFences, htmlTitle, pageShareBlockKey, type PageShareJob } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
+import { SkillInventory, type SkillAgent } from "./skill-inventory.js";
+import { credentialProfileHome, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
 import { AgentSecretError, agentSecretDeletedLine, agentSecretSavedLine } from "./agent-secrets.js";
 import { hubSecretCleanup } from "./hub-secret-cleanup.js";
@@ -923,6 +925,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly webAppearance?: WebAppearance;
   /** #1629 r4-5: installed mods and a person's staged import. */
   readonly mods?: ModStore;
+  /** M-5908: what the skills page reads. Default: this computer's own folders. */
+  readonly skillInventory?: SkillInventory;
   /** #1629 r4-5: an instance's card text as shown (a person's fields over the agent's), for a mod's export. */
   modCardText?(name: string): { tagline?: string; bio?: string };
   /** A fleet.yaml instance (own key) or a ClassicBot room, now. */
@@ -2706,6 +2710,17 @@ function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url
  * session's, writes an admin's: never the CLI's header token (the way an agent could reach it); M-3278: the public link's
  * sessions too, as locally. `who()` is asked first and again once a body is in.
  */
+const hostSkills = new SkillInventory();
+/** The fleet's agents as the skill reader needs them: where each works, with which AI tool, under which account. */
+function skillAgents(ctx: WebApiContext): SkillAgent[] {
+  return Object.entries(ctx.fleetConfig?.instances ?? {}).map(([name, cfg]) => {
+    const backend = String(cfg.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code");
+    let profile: string | null = null;
+    try { profile = resolveCredentialProfile(cfg.backend_options?.[backend]); } catch { /* a name the launch refuses too: the shared account's */ }
+    return { name, backend, folder: String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), remote: cfg.runtime === "windows" ? "windows" : cfg.machine_id || cfg.runtime === "linux" ? "other" : null,
+      ...(profile ? { configHome: credentialProfileHome(getAgendHome(), backend, profile) } : {}) };
+  });
+}
 function handleMods(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const mods = ctx.mods;
   if (!mods) { json(res, 404, { error: "Mods are not kept on this fleet" }); return true; }
@@ -3424,6 +3439,28 @@ export function handleWebRequest(
     if (method !== "GET" || [...url.searchParams.keys()].some(k=>k!=="agentOffset") || url.searchParams.getAll("agentOffset").length>1 || !/^(?:0|50|100)$/.test(url.searchParams.get("agentOffset")??"0")) { json(res,400,{error:"invalid_host_health_request"}); return true; }
     if (!ctx.hostHealthSnapshot) { json(res,503,{error:"host_monitoring_unavailable"}); return true; }
     json(res,200,ctx.hostHealthSnapshot(Number(url.searchParams.get("agentOffset")??0))); return true;
+  }
+  // M-5908: Fleet → Skills, read-only. An administrator's session only, as the Files panel: never a guest or a header token
+  // (an agent can hold one). No path is taken: a skill's text is found by what the list itself named.
+  if (path === "/ui/skills" || path === "/ui/skills/text") {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const admin = () => {
+      const who = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+      return who.kind === "allow" && who.via === "session" && who.session.tier === "admin" ? who.session.handle : null;
+    };
+    const mine = admin(), wanted = path === "/ui/skills" ? [] : ["skill", "version"], given = [...url.searchParams.keys()];
+    if (!mine) { json(res, 403, { error: "admin_session_required" }); return true; }
+    if (method !== "GET" || given.length !== wanted.length || wanted.some((k) => !url.searchParams.get(k) || url.searchParams.get(k)!.length > 300)) { json(res, 400, { error: "invalid" }); return true; }
+    const inventory = ctx.skillInventory ?? hostSkills, agents = skillAgents(ctx);
+    void (async () => {
+      const text = wanted.length ? await inventory.text(agents, url.searchParams.get("skill")!, url.searchParams.get("version")!) : null;
+      const body = text ?? await inventory.list(agents);
+      // The session may have ended while the folders were read.
+      if (admin() !== mine) { json(res, 403, { error: "admin_session_required" }); return; }
+      json(res, !text || text.ok ? 200 : text.reason === "not_found" ? 404 : text.reason === "changed" ? 409 : 403, text && !text.ok ? { error: text.reason } : text ? { text: (text as { text: string }).text } : body);
+    })().catch(() => { if (!res.headersSent) json(res, 503, { error: "skills_unavailable" }); });
+    return true;
   }
   // Auth check for all /ui routes. Defence in depth behind the fleet-manager
   // gate: the same session cookie or header token, and an unset token closes
@@ -4358,7 +4395,7 @@ export function handleWebRequest(
           case "convert": {
             const child = name("child");
             if (!child || !registeredChatInstance(ctx, child)) { json(res, 404, { error: "Instance not found" }); return; }
-            done(subTopicAction[1] === "convert" ? await ctl.convert(child, b, stillAdmitted) : ctl.previewConversion(child));
+            done(subTopicAction[1] === "convert" ? await ctl.convert(child, b, stillAdmitted) : ctl.previewConversion(child, b.path));
             return;
           }
           case "start": {

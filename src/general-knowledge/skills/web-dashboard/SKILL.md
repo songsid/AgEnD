@@ -452,11 +452,15 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 
 ## Fleet
 
-`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Cache**, **Usage**, **Authorizations**, **Host health**, plus a **Docs** link
+`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Skills**, **Cache**, **Usage**, **Authorizations**, **Host health**, plus a **Docs** link
 (`/ui/fleet/config` leads to Settings → Shared agent settings: each of its settings lives in Settings).
-On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab (Tasks, Schedules, Teams,
-Org chart, Cache, Usage, Authorizations, Host health) as an icon across the width — tap one; its name is the icon's
-label for a screen reader. On a very narrow phone (under 352 px) the icons are two rows of four. Nothing scrolls off.
+On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab as an icon with its short name, in a
+row that scrolls sideways.
+- **Skills** (zh "Skill", `/ui/fleet/skills`, administrators only) — a read-only list of the agents' skills: source (Built-in,
+  Agent's own, Project, This computer), agents that have it, and tags (⚠: it can act without asking first). Search or filter;
+  open a row for its folder, files and SKILL.md. A text that looks like it contains a password or key is not shown. AgEnD does
+  not review the skills under This computer. Agents on Windows or on another computer are named but not read.
+  Skills that come with an AI tool or its plugins are not listed.
 The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet tab open the Fleet tab this device used last
 (`agend_last_fleet_tab`; the Org chart the first time). The sidebar has no separate Fleet (Details) or View row.
 - **Tasks** — the task board: Home lists **projects** (with % done) and what waits for the person (**Confirm** /
@@ -879,7 +883,7 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears b
   **Reload this tab to use the new version.** A tab left open across an update may show **This tab is older than AgEnD
   now.** (這個分頁比 AgEnD 舊。) with **Reload this tab**; nothing saved is lost.
 
-**Updates on this machine** (「這台機器的更新」, in Version and update): AgEnD checks whether it can update itself here,
+**Updates on the AgEnD computer** (「AgEnD 電腦的更新」, in Version and update): AgEnD checks whether it can update itself here,
 when it starts, once a day, and again right before every update. Three outcomes:
 - **✓ AgEnD can update itself here.** Scheduled and idle-waited updates are allowed.
 - **◐ Updates here need you:** only an admin's own press updates it (no schedule), with each reason as a sentence. Not
@@ -953,7 +957,7 @@ Settings → **Look**, card by card:
   **Save and try**, then **Keep** within 15 s or it reverts; **Turn off (all devices)**; earlier versions **Use
   this**. If something is hidden or broken, open the page with `?safe=1`, or tick **Turn off custom CSS on this
   device** (in the same card).
-- **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
+- **Restore defaults** — resets this fleet's appearance settings (it lists what it resets first).
 - **Phone keyboard** (「手機鍵盤」, this device, trial, immediate) — **The page moves up (default)**, **Only the input box moves**, **The chat moves with the keyboard**, or **The phone moves the page**.
 
 **Effects: follow the system's reduced-motion setting** is for this device only (off by default): on, ambient effects stay still while
@@ -994,7 +998,7 @@ listener unavailable", the port could not be bound.
 
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
-- "Cloudflare is limiting new temporary links from this machine" (HTTP 429) — try later; the local dashboard still
+- "Cloudflare is limiting new temporary links from the AgEnD computer" (HTTP 429) — try later; the local dashboard still
   works. On a preview, the notice links to **Set up a fixed preview address** (Settings → Access, at the fixed
   address); Download still opens the file;
 - "cloudflared stopped before it gave a public address" / "could not be started" / "the download did not complete"

@@ -60,7 +60,7 @@ async function chat(opts: { guest?: boolean; detail?: string } = {}) {
 describe("M-3814: the 429 notice links to the fixed preview address", () => {
   it("the chat card: why, Download kept, and the link to Settings → Access at the fixed address (en)", async () => {
     const { card, note, link } = await chat();
-    expect(note.textContent).toContain("Cloudflare is limiting new temporary links from this machine — try again in a while, or download the file to open it");
+    expect(note.textContent).toContain("Cloudflare is limiting new temporary links from the AgEnD computer — try again in a while, or download the file to open it");
     expect(link?.textContent).toBe("Set up a fixed preview address");
     expect(link?.getAttribute("href")).toBe("/settings/access#publicFixedAddress");
     expect(card.querySelector(".pv-dl"), "Download stays the other action").not.toBeNull();
@@ -69,7 +69,7 @@ describe("M-3814: the 429 notice links to the fixed preview address", () => {
   it("zh-TW", async () => {
     i18n.setLang("zh-TW");
     const { note, link } = await chat();
-    expect(note.textContent).toContain("Cloudflare 正在限制這台機器建立新的臨時連結 — 請過一陣子再試，或下載檔案來開啟");
+    expect(note.textContent).toContain("Cloudflare 正在限制 AgEnD 電腦建立新的臨時連結 — 請過一陣子再試，或下載檔案來開啟");
     expect(link?.textContent).toBe("設定固定的預覽網址");
   });
   it("only for that reason: another preview failure has no link", async () => {

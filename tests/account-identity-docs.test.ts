@@ -21,7 +21,7 @@ describe("the account-identity audience in the docs", () => {
   it("says a fleet admin on the directly reached dashboard, and who is left out, in English", () => {
     const text = paragraph(read("docs/remote-runtime.md"), "**Only a fleet admin's session sees these details**");   // M-3278: over the public link too
     expect(text).toContain("(web-dashboard.md#the-three-ways-in-compared)");
-    for (const word of ["this machine", "a LAN", "a tailnet", "your own proxy", "temporary public link", "named tunnel", "M-3278", "guest or read-only", "header token"]) expect(text, word).toContain(word);
+    for (const word of ["the AgEnD computer", "a LAN", "a tailnet", "your own proxy", "temporary public link", "named tunnel", "M-3278", "guest or read-only", "header token"]) expect(text, word).toContain(word);
     for (const wrong of WRONG) expect(text, String(wrong)).not.toMatch(wrong);
   });
   it("says the same in zh-TW", () => {

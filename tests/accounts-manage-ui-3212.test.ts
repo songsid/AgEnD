@@ -266,6 +266,6 @@ describe("Remove (#3212 PR 2)", () => {
     expect(text(card("codex").querySelector(".s-account-add"))).toBe("＋ 新增帳號");
     await openRemove("personal");
     expect(text(dialog().querySelector("label"))).toBe("輸入 personal 以確認");
-    expect(text(dialog())).toContain("這會刪除這台主機上該帳號的資料夾：它的連接，以及它自己的對話副本。之後 Agent 就不能使用它");
+    expect(text(dialog())).toContain("這會刪除 AgEnD 電腦上該帳號的資料夾：它的連接，以及它自己的對話副本。之後 Agent 就不能使用它");
   });
 });

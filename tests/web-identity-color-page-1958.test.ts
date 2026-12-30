@@ -206,7 +206,7 @@ describe("the Color dialog", () => {
     await setHost({ "color.off": true });
     profile = { color: null, color_show: null };
     const d = await open();
-    expect(d.textContent).toContain("Colours are turned off on this host");
+    expect(d.textContent).toContain("Colours are turned off for this fleet");
     await setHost({ "color.off": null });
   });
   it("the ⋯ entry opens it (and is offered on the public link too)", () => {

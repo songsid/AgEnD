@@ -93,7 +93,7 @@ AgEnD (**Agent Engineering Daemon**) turns your Telegram, Discord or browser int
 
 📊 **Subscription Usage** — `/usage` (also the dashboard and the `get_usage` tool) shows the remaining quota of your Claude, Codex, Kiro, Grok, Muse and Antigravity subscriptions, one row per subscription.
 
-🔑 **Credential Profiles** — Run instances, or ClassicBot channels, on a second subscription of the same backend with `backend_options.<backend>.credential_profile` (kiro-cli, Codex, Claude Code and Antigravity today). See [Configuration](docs/reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
+🔑 **Credential Profiles** — Run instances, or ClassicBot rooms, on a second subscription of the same backend with `backend_options.<backend>.credential_profile` (kiro-cli, Codex, Claude Code and Antigravity today). See [Configuration](docs/reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
 
 🌐 **Sign In From Your Phone** — `/login` (fleet admins) signs a CLI in without SSH: device-code logins such as Codex and Grok post their link and code in the chat, and a sign-in that needs a terminal gets a time-limited, token-protected browser terminal on the host. For kiro-cli and Claude Code it can also open a temporary public link through a Cloudflare Quick Tunnel after you confirm; AgEnD downloads `cloudflared` if it is missing. Turn it off with `web_terminal.tunnel.allow_public: false`. See [Configuration](docs/reference/configuration.md#finishing-a-login-away-from-the-machine-public-link).
 
@@ -146,7 +146,7 @@ agend quickstart                # 2. Setup — web only by default (a bot is opt
 agend start                     # 3. Launch your fleet 🎉 (skip if quickstart installed it as a service)
 ```
 
-Open the web dashboard at `http://localhost:19280/` and sign in with the code `agend web --code` prints on this machine — that is all a web-only fleet needs. With a Telegram or Discord bot, send it a message to work from your phone, and `/web` to it gets you a sign-in code too.
+Open the web dashboard at `http://localhost:19280/` and sign in with the code `agend web --code` prints on the AgEnD computer — that is all a web-only fleet needs. With a Telegram or Discord bot, send it a message to work from your phone, and `/web` to it gets you a sign-in code too.
 
 Or in Docker: give [AgEnD in Docker](docs/reference/docker.md) to an agent (General, or Claude Code on your machine). It is a runbook: the agent sets AgEnD up in a container for you and maintains it.
 
@@ -263,7 +263,7 @@ The quickstart sets up `fleet.yaml` and offers to configure `classicBot.yaml`. R
 | `/effort`, `/collab` | admin | Discord only: reasoning effort, collab mode |
 | `/stop`, `/load` | ClassicBot admin | Stop the agent in the current channel; load a saved conversation (`/load` is Discord only) |
 
-"Admin" is a fleet admin or a ClassicBot admin (`admin_users`) on Discord. On Telegram, existing agents’ `/pause`, `/wake`, `/compact` and `/save` accept the owning fleet admin or a ClassicBot admin. Fleet-wide commands such as `/usage` and `/status` also work in a ClassicBot channel on Discord. Who may `/start`: on Discord, a ClassicBot admin or anyone in an explicitly allowed server; an unlisted new room can ask General for approval. On Telegram, a ClassicBot admin or explicitly allowed user can start privately; a group start requires a ClassicBot admin (`/start@yourbot`).
+"Admin" is a fleet admin or a ClassicBot admin (`admin_users`) on Discord. On Telegram, existing agents’ `/pause`, `/wake`, `/compact` and `/save` accept the owning fleet admin or a ClassicBot admin. Fleet-wide commands such as `/usage` and `/status` also work in a ClassicBot room on Discord. Who may `/start`: on Discord, a ClassicBot admin or anyone in an explicitly allowed server; an unlisted new room can ask General for approval. On Telegram, a ClassicBot admin or explicitly allowed user can start privately; a group start requires a ClassicBot admin (`/start@yourbot`).
 
 On Discord, `/start` turns on collab mode: @-mention the bot to talk to it. See [Use Cases](docs/use-cases.md) for examples.
 
@@ -281,7 +281,7 @@ defaults:
 
 - **Empty or omitted** `allowed_guilds` grants no server access to a non-admin starting a new room.
 - **ClassicBot admins** bypass the lists; already registered rooms keep working. The primary fleet guild does not itself grant ClassicBot admission.
-- **Explicitly allowed guilds** let non-admins start ClassicBot channels.
+- **Explicitly allowed guilds** let non-admins start ClassicBot rooms.
 - **A non-admin `/start` in a new unlisted room** asks General for approval.
 - **Reload** — changes are detected every 30 seconds. Launch-setting changes restart running agents; supported runtime settings update in place.
 

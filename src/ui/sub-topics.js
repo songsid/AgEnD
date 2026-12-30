@@ -22,10 +22,16 @@ register("subTopic", {
     readOnly: "Read-only", readOnlyHint: "This agent can read files only in its own folder. It can't change files or run commands.",
     readOnlyDisabled: "This CLI can't be locked to read-only yet.",
     account: "Account for the new agent: {0}", cliDefault: "CLI default account",
-    emptyFolder: "New empty folder", carry: "Settings to carry over",
+    emptyFolder: "New empty folder", existingFolder: "Let it use an existing folder", folderPath: "Folder path",
+    referenceHint: "The new agent starts in its own new folder and can also work in the folder you choose. Nothing is moved or copied.",
+    referenceAsk: "Claude Code will ask you to approve this folder in Needs you. It asks again each time this agent starts.",
+    referenceWarning: "It can change files and run commands in that folder.",
+    referenceCancelled: "Folder access was declined or timed out. The sub-topic is still open.",
+    noReference: "Not available for this CLI yet.", carry: "Settings to carry over",
     tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
     accessHint: "The tool set doesn't limit which files the agent can read. Hub answers can reveal what's in its files and connectors.",
     conversionBusy: "Wait until the sub-topic is idle and has nothing waiting for an answer.",
+    conversionFolder: "Choose another folder. This one can't be used or has changed.",
     conversionProfile: "No tool set fits this agent's current permissions.",
     shareDiscord: "Share to Discord", discordAudience: "Anyone who can see the parent channel can read this thread.",
     discordOff: "Discord sharing is unavailable because Web echo is off.",
@@ -65,10 +71,16 @@ register("subTopic", {
     readOnly: "唯讀", readOnlyHint: "這個 Agent 只能讀取自己資料夾裡的檔案，不能修改檔案或執行指令。",
     readOnlyDisabled: "這個 CLI 還不能鎖成唯讀。",
     account: "新 Agent 使用的帳號：{0}", cliDefault: "CLI 預設帳號",
-    emptyFolder: "新的空白資料夾", carry: "要沿用的設定",
+    emptyFolder: "新的空白資料夾", existingFolder: "讓它使用現有資料夾", folderPath: "資料夾路徑",
+    referenceHint: "新 Agent 會在自己的新資料夾裡開始，也能在你選的資料夾裡工作。不會搬移或複製任何檔案。",
+    referenceAsk: "Claude Code 會在「等你處理」中請你確認是否允許使用這個資料夾。這個 Agent 每次啟動都會再問一次。",
+    referenceWarning: "它可以在那個資料夾裡修改檔案和執行指令。",
+    referenceCancelled: "你拒絕了資料夾存取要求，或等待確認逾時。子主題仍然開啟。",
+    noReference: "這個 CLI 目前還不能使用這個選項。", carry: "要沿用的設定",
     tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
     accessHint: "工具組不會限制 Agent 能讀哪些檔案。Hub 上的回答可能透露它的檔案和連接器裡的內容。",
     conversionBusy: "請等子主題閒置、而且沒有等待回覆的事項。",
+    conversionFolder: "請選擇其他資料夾，這個資料夾不能使用或已經變更。",
     conversionProfile: "沒有符合這個 Agent 目前權限的工具組。",
     shareDiscord: "分享到 Discord", discordAudience: "看得到原頻道的人都能閱讀這個討論串。",
     discordOff: "Web 同步已關閉，無法分享到 Discord。",
@@ -502,29 +514,48 @@ export function hasProposal(rows) {
 
 function ConversionDialog({ child }) {
   const [source, setSource] = useState(null), [error, setError] = useState("");
+  const [existing, setExisting] = useState(false), [path, setPath] = useState("");
   const [title, setTitle] = useState(""), [summary, setSummary] = useState("");
   const [readOnly, setReadOnly] = useState(false);
   const [profile, setProfile] = useState(""), [instructions, setInstructions] = useState(false);
   const [connectors, setConnectors] = useState([]), [busy, setBusy] = useState(false);
-  const reason = (r) => ["conversionBusy", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
+  const selected = existing ? path : "";
+  const reason = (r) => ["conversionBusy", "conversionFolder", "referenceCancelled", "conversionProfile"].includes(r.error) ? ts(r.error) : t("app.failed");
   useEffect(() => {
     let active = true;
-    post("/ui/sub-topics/preview_conversion", { child }).then((r) => {
+    post("/ui/sub-topics/preview_conversion", { child, path: "" }).then((r) => {
       if (!active) return;
       if (!r.ok) { setError(reason(r)); return; }
       setSource(r); setTitle(r.title); setSummary(r.summary); setProfile(r.profiles[0]);
     });
     return () => { active = false; };
   }, [child]);
-  const token = source?.token;
+  const [checked, setChecked] = useState(null);
+  useEffect(() => {
+    setChecked(null);
+    if (!selected) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const r = await post("/ui/sub-topics/preview_conversion", { child, path: selected });
+      if (!active) return;
+      if (!r.ok) { setError(reason(r)); return; }
+      const { token: _a, ...a } = source, { token: _b, ...b } = r;
+      if (JSON.stringify(a) !== JSON.stringify(b)) { setError(ts("conversionBusy")); return; }
+      setChecked({ path: selected, token: r.token }); setError("");
+    }, 450);
+    return () => { active = false; clearTimeout(timer); };
+  }, [selected, child, source]);
+  const token = existing ? (checked?.path === selected && checked.token) : source?.token;
   async function commit() {
     if (!token || busy) return;
     setBusy(true);
+    // Let the owner reach Needs you while the launch is waiting for a decision.
+    if (existing) closeStart();
     const result = await post("/ui/sub-topics/convert", { child, token, title, summary, profile, readOnly, connectors: readOnly ? [] : connectors,
-      instructions: instructions ? source.instructions : "" });
+      path: selected, instructions: instructions ? source.instructions : "" });
     setBusy(false);
-    if (!result.ok) { setError(reason(result)); return; }
-    closeStart();
+    if (!result.ok) { if (existing) toast(reason(result), false); else setError(reason(result)); return; }
+    if (!existing) closeStart();
     navigate(chatPath(result.name));
   }
   return html`<${Dialog} title=${ts("convert")} onClose=${closeStart} busy=${busy} cls="sub-topic-start"
@@ -535,13 +566,18 @@ function ConversionDialog({ child }) {
       <label class="field">${ts("title")}<input value=${title} maxLength="100" onInput=${e => setTitle(e.target.value)} /></label>
       <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
         <small class="note">${ts("handoffHint")}</small></label>
-      <p>${ts("emptyFolder")}</p>
+      ${source.canReference && !readOnly ? html`<label class="field">${ts("folder")}<select value=${existing ? "existing" : "empty"} onChange=${e => { setExisting(e.target.value === "existing"); setError(""); }}>
+        <option value="empty">${ts("emptyFolder")}</option><option value="existing">${ts("existingFolder")}</option></select></label>`
+        : html`<p>${ts("emptyFolder")}</p>`}
+      ${existing && html`<label class="field">${ts("folderPath")}<input value=${path} onInput=${e => { setPath(e.target.value); setError(""); }} />
+        <small class="note">${ts("referenceHint")} ${ts("referenceAsk")}</small></label>`}
+      ${existing && html`<p class="note warn lbar">${ts("referenceWarning")}</p>`}
       <p>${ts("account", source.account || ts("cliDefault"))}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
       <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>
         ${source.profiles.map(id => html`<option key=${id} value=${id}>${id}</option>`)}</select></label>
-      <label class="field"><span><input type="checkbox" checked=${readOnly} disabled=${!source.canReadOnly}
+      <label class="field"><span><input type="checkbox" checked=${readOnly} disabled=${existing || !source.canReadOnly}
         onChange=${e => setReadOnly(e.target.checked)} /> ${ts("readOnly")}</span>
         <small class="note">${ts(source.canReadOnly ? "readOnlyHint" : "readOnlyDisabled")}</small></label>
       ${source.instructions && html`<label class="field"><span><input type="checkbox" checked=${instructions} onChange=${e => setInstructions(e.target.checked)} /> ${ts("instructions")}</span>

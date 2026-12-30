@@ -3,7 +3,7 @@
  * people's codes: the Hub's main database would refuse to open in an older AgEnD with a table that one doesn't know.
  */
 import type Database from "better-sqlite3";
-import { RECORDER_KEEP_DAYS } from "./protocol.js";
+import { RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS } from "./protocol.js";
 
 /** `longer`: the record keeps events longer than the Hub's own setting says. `shorter`: later events stay for a shorter time than before. */
 export interface HubAuditKeepNotice { readonly id: number; readonly kind: "longer" | "shorter"; readonly before: number; readonly days: number; readonly at: number }
@@ -33,12 +33,13 @@ export class HubAuditNotices {
   open(person: string): HubAuditKeepNotice[] {
     return this.db.prepare("SELECT id, kind, before, days, at FROM audit_keep_notices n WHERE NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id AND s.person=?) ORDER BY id DESC LIMIT 20").all(person) as HubAuditKeepNotice[];
   }
-  /** Old ones go, and with them who had read them. */
-  prune(): void {
+  /** Old ones go, after who had read them, so many rows at a time. True when there may be more. */
+  prune(): boolean {
     const before = this.now() - 400 * 86_400_000;
-    this.db.transaction(() => {
-      this.db.prepare("DELETE FROM audit_keep_seen WHERE notice IN (SELECT id FROM audit_keep_notices WHERE at<?)").run(before);
-      this.db.prepare("DELETE FROM audit_keep_notices WHERE at<?").run(before);
+    return this.db.transaction(() => {
+      const seen = this.db.prepare("DELETE FROM audit_keep_seen WHERE (notice, person) IN (SELECT s.notice, s.person FROM audit_keep_notices n JOIN audit_keep_seen s ON s.notice=n.id WHERE n.at<? LIMIT ?)").run(before, RECORDER_CLEANING_ROWS).changes;
+      const left = RECORDER_CLEANING_ROWS - seen;
+      return left === 0 || this.db.prepare("DELETE FROM audit_keep_notices WHERE id IN (SELECT id FROM audit_keep_notices n WHERE at<? AND NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id) LIMIT ?)").run(before, left).changes === left;
     }).immediate();
   }
   seen(id: number, person: string): boolean {

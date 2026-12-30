@@ -73,9 +73,9 @@ describe("this host's Antigravity row", () => {
     await mount();
     expect(actions(hostBox())).not.toContain("Connect"); expect(actions(hostBox())).not.toContain("Reconnect");
     expect(text(hostBox().querySelector("summary"))).toBe("Connect from chat");   // the older row, as upstream words it (a host row shows no command, a computer's does)
-    expect(text(hostBox())).toContain("Antigravity needs a newer version before it can be connected from here. Update it on the host:"); expect(text(hostBox())).toContain(INSTALL);
+    expect(text(hostBox())).toContain("Antigravity needs a newer version before it can be connected from here. Update it on the AgEnD computer:"); expect(text(hostBox())).toContain(INSTALL);
     i18n.setLang("zh-TW", { store: false }); await p.unmount(); await mount();
-    expect(text(hostBox())).toContain("Antigravity 需要更新到較新的版本，才能從這裡連接。請在主機上更新："); expect(text(hostBox().querySelector("summary"))).toBe("從聊天連接");
+    expect(text(hostBox())).toContain("Antigravity 需要更新到較新的版本，才能從這裡連接。請在 AgEnD 電腦上更新："); expect(text(hostBox().querySelector("summary"))).toBe("從聊天連接");
   });
   it("a version that was not read yet shows the host command and no update hint", async () => {
     current = view([hostRow({ state: "not_signed_in", signIn: false, hostCommand: "agy" })]); await mount();
