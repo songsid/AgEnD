@@ -34,7 +34,7 @@ register("hubAudit",{
   when:"時間",what:"事件",who:"誰",
   aboutWho:"對象：%s",host:"Hub 所在的電腦",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",
   times:"%s 次，最後一次在 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
-  covers:"紀錄從 %s 開始，到 %s 為止完整。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
+  covers:"紀錄從 %s 開始，%s 以前的事件都已收齊。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
   stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
   gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",flood:"遭拒嘗試的空間已用完，只知道次數",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
   address:"已保存 IP 位址",told:"%s，轉送自 %s",oftenFrom:"%s（%s 次）",furtherFrom:"另有 %s 次來自其他位址",without:"有 %s 次太密集，沒有保存位址",unreadable:"目前無法讀取已保存的 IP 位址。",
