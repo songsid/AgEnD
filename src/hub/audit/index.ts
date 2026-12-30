@@ -150,6 +150,8 @@ function toRecord(row: AuditRow): HubAuditRecord {
 
 export interface HubContentPayload {
   question?: string;
+  /** M-5924: the message of the same one-to-one chat this question replies to (`<id>` or `<id>:answer`). It goes with the question. */
+  replyTo?: string;
   answer?: string;
   buttons?: import("../types.js").HubAnswerButtons;
   pollBallot?: import("../types.js").HubPollBallot;
@@ -410,6 +412,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       sameDb(tx);
       const clean: HubContentPayload = {};
       if (typeof payload.question === "string") clean.question = payload.question;
+      if (typeof payload.replyTo === "string") clean.replyTo = payload.replyTo;
       if (typeof payload.answer === "string") clean.answer = payload.answer;
       if (payload.buttons !== undefined) clean.buttons = payload.buttons;
       if (payload.pollBallot !== undefined) clean.pollBallot = payload.pollBallot;

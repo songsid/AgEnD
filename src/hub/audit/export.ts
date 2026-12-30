@@ -34,7 +34,7 @@ export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "reco
   note(ctx: HubRequestContext, person: PersonKey, step: AuditExportStep, result: "allowed" | "denied" | "completed", reason?: string): void;
   now?: () => number;
   free?: () => number;
-  limits?: Partial<typeof AUDIT_EXPORT_LIMITS>;
+  limits?: Partial<Record<keyof typeof AUDIT_EXPORT_LIMITS, number>>;
 }
 interface Holder { readonly ctx: HubRequestContext; readonly person: PersonKey; readonly key: string; readonly session: string; permits: readonly AuditReadPermit[] }
 interface Job extends Holder {

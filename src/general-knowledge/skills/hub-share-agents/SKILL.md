@@ -291,8 +291,8 @@ update), the Fleet offers its full list again on the next connection.
 - **Connected, but the share switch says Not shared.** The Hub has not allowed you to share agents; with group
   permissions on, no group gives you **Share agents**. This is expected after joining by code alone; ask the Hub
   administrator.
-- **A Fleet's connection to the Hub fails and the page does not say enough.** Ask the person to run this on the computer
-  running AgEnD and send the output:
+- **A Fleet's connection to the Hub fails and the page does not say enough.** Ask the person to run this on the
+  AgEnD computer and send the output:
   `grep hub_company_join ~/.agend/daemon.log | tail -n 80`
   Each step of a connection attempt is one line with the attempt's `operationId`: `start` (accepted, or refused with its `code`),
   `request` (each Hub request: `host`, `port`, the `ip` it reached, `phase`, `ms`, then `status` and `contentType`, the

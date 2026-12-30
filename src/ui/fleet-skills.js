@@ -26,7 +26,7 @@ register("skills", {
     d_builtin: "Comes with AgEnD and is updated with it.", d_agent: "Written in the agent's own folder.", d_project: "Part of the project in git.", d_computer: "In the AgEnD computer's personal skills folder. Every agent that uses the same AI tool can read it.", w_computer: "AgEnD does not review these skills. Any agent that can write to that folder can add or change one.",
     count: "{0} skills", countOne: "1 skill", some: "{0} of {1} skills", refresh: "Refresh",
     agents: "{0} agents", agentOne: "1 agent", versions: "{0} versions",
-    scripts: "Has scripts", onload: "Runs commands when it loads", tools: "Allows tools without asking", hooks: "Adds hooks", plugin: "Loads as a plugin", other: "Other header fields", changed: "Last changed", header: "Name inside the file", whose: "Agents:",
+    scripts: "Has scripts", onload: "Runs commands when it loads", tools: "Allows tools without asking", hooks: "Adds hooks", plugin: "Loads as a plugin", server: "Names an MCP server", other: "Other header fields", changed: "Last changed", header: "Name inside the file", whose: "Agents:",
     signals: "What the tags mean", signalsAmber: "A tag with ⚠ means the skill can act without asking first.", signalsTip: "A grey tag is extra information. A skill without any tag can still ask an agent to do something you don't want, so read a skill before you trust it.",
     usedBy: "Agents that have it", folder: "Folder", files: "Files", text: "SKILL.md", version: "Version {0}", showAll: "Show all",
     hidden: "{0} uses another skill with the same name instead: the one on the AgEnD computer.",
@@ -52,7 +52,7 @@ register("skills", {
     d_builtin: "隨 AgEnD 提供，也會跟著更新。", d_agent: "寫在 Agent 自己的資料夾裡。", d_project: "放在專案的 git 裡。", d_computer: "放在 AgEnD 電腦的個人 Skill 資料夾。使用同一種 AI 工具的 Agent 都讀得到。", w_computer: "AgEnD 不會審查這些 Skill。能寫入這個資料夾的 Agent 都可以新增或修改。",
     count: "共 {0} 個 Skill", countOne: "共 1 個 Skill", some: "顯示 {0} / {1} 個 Skill", refresh: "重新整理",
     agents: "{0} 個 Agent", agentOne: "1 個 Agent", versions: "{0} 個版本",
-    scripts: "含腳本", onload: "載入時會執行指令", tools: "可直接使用工具，不會先詢問", hooks: "會加入 hook", plugin: "會當成外掛載入", other: "有其他標頭欄位", changed: "上次修改", header: "檔案裡寫的名稱", whose: "Agent：",
+    scripts: "含腳本", onload: "載入時會執行指令", tools: "可直接使用工具，不會先詢問", hooks: "會加入 hook", plugin: "會當成外掛載入", server: "指定 MCP 伺服器", other: "有其他標頭欄位", changed: "上次修改", header: "檔案裡寫的名稱", whose: "Agent：",
     signals: "這些標籤的意思", signalsAmber: "有 ⚠ 的標籤，表示這個 Skill 可能不先詢問就動作。", signalsTip: "灰色標籤是補充資訊。沒有標籤的 Skill 也可能要求 Agent 做你不想要的事，所以信任之前請先看過內容。",
     usedBy: "有這個 Skill 的 Agent", folder: "資料夾", files: "檔案", text: "SKILL.md", version: "版本 {0}", showAll: "顯示全部",
     hidden: "{0} 用的是 AgEnD 電腦上另一個同名的 Skill。",
@@ -64,7 +64,7 @@ register("skills", {
     linkedFile: "SKILL.md 是連結，未讀取", linkedFileTip: "SKILL.md 是連到其他檔案的連結。AgEnD 在這裡不會跟著連結走，所以沒有顯示內容，標籤也可能不完整。",
     notRead: "SKILL.md 未讀取", notReadTip: "AgEnD 無法讀取 SKILL.md，所以沒有顯示內容，標籤也可能不完整。",
     linkedRoot: "未列出 {0} 裡的 Skill。它是連到其他資料夾的連結，AgEnD 在這裡不會跟著連結走。",
-    secret: "未顯示內容，因為第 {0} 行看起來含有密碼或金鑰。", tooLarge: "未顯示內容，因為超過 1 MB。",
+    secret: "未顯示內容，因為第 {0} 行看起來含有密碼或金鑰。", tooLarge: "未顯示內容，因為超過 1 MB。",
     stale: "這個 Skill 在清單載入後有變更。請重新整理，查看新的內容。",
     cut: "這個 Skill 還有其他檔案沒有列在這裡。", privateFiles: "有 {0} 個檔案因檔名而未列出。", privateFile: "有 1 個檔案因檔名而未列出。",
     noFolder: "未列入 {0}。AgEnD 無法開啟它的資料夾。", tooMany: "{0} 還有其他 Skill 沒有列在這裡。",
@@ -73,7 +73,7 @@ register("skills", {
   },
 });
 const s = (key, ...v) => t(`skills.${key}`, ...v);
-const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "scripts", "other"], PLAIN = ["scripts", "other"], UNREAD = { windows: "unread", other: "unreadOther", no_folder: "noFolder", too_many: "tooMany" }, WITHHELD = { link: "linkedFileTip", unreadable: "notReadTip" };
+const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "server", "scripts", "other"], PLAIN = ["server", "scripts", "other"], UNREAD = { windows: "unread", other: "unreadOther", no_folder: "noFolder", too_many: "tooMany" }, WITHHELD = { link: "linkedFileTip", unreadable: "notReadTip" };
 /** A skill whose text AgEnD never saw says so on its row: its other tags cannot be known. */
 const NOT_READ = [["linked", (v) => v.linked], ["linkedFile", (v) => v.withheld?.reason === "link"], ["notRead", (v) => v.withheld?.reason === "unreadable"]];
 const when = (iso) => dateTimeText(new Date(iso), { dateStyle: "medium", timeStyle: "short" }, []);
