@@ -38,7 +38,7 @@ To obtain a token yourself instead:
    ```
 
 2. Complete the official sign-in flow. Copy the resulting token privately. The command prints it; it does not save it for you.
-3. On the computer running AgEnD, open the **local dashboard** and use a verified administrator session. Under the Claude Code account controls, choose **Token from setup-token**, paste it and choose **Save credential**.
+3. On the AgEnD computer, open the **local dashboard** and use a verified administrator session. Under the Claude Code account controls, choose **Token from setup-token**, paste it and choose **Save credential**.
 
 Do not send the token in chat or include it in screenshots. The command above is the manual alternative to **Get a token for me**. See the [official CLI reference](https://code.claude.com/docs/en/cli-reference).
 

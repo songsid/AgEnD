@@ -188,7 +188,7 @@ The random part of the address changes every time. Give the user both the addres
 3. **Agent**: pick the AI as the Backend; the working directory may stay empty (AgEnD then makes the agent a folder of its own); the name can stay as it is.
 4. **Platform**: choose **Web only (no bot)**, Telegram or Discord. With a bot, **paste the token into the page's Bot token field** (not to you) and follow the page (Telegram: send `/start` in the group; Discord: confirm the account and enter the channel ID).
 5. Click **Show what will be written**, then **Create and start AgEnD**.
-6. The page may say "Approve this on the computer running AgEnD" with a line `agend settings confirm <id>`. Ask the user to tell you that id, then go to "Approve the setup" below.
+6. The page may say "Approve this on the AgEnD computer" with a line `agend settings confirm <id>`. Ask the user to tell you that id, then go to "Approve the setup" below.
 7. After the approval, the page's button becomes **Start AgEnD** ("Configuration confirmed. Select Start AgEnD to finish setup."). Click it and wait until the page says AgEnD is starting.
 
 ### Approve the setup
