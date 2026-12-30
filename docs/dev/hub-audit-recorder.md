@@ -1,8 +1,8 @@
 # The Hub's audit recorder
 
 A second place for the Hub's audit events, made for searching and keeping: a process of its own with a database of its own.
-It is **off**. `AGEND_HUB_AUDIT_RECORDER=1` in the fleet's environment turns it on, for measurements only; nothing reads
-the record yet.
+It is **on** for every Hub. `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` on the Hub's computer and a restart turn it off
+([Turning it off again](#turning-it-off-again)). What it costs is under [Measured](#measured).
 
 ## How an event gets there
 
@@ -46,18 +46,42 @@ Each class of event has its own room, so that what strangers and members cause n
 | Class | At most | Left out below this much free disk |
 |---|---|---|
 | `refused` | 2,000,000 rows, and an equal share of them for each day: 21,978 with 90 days. A flood can use that up in about four minutes; for the rest of that day there is only how many were refused, and from when to when | 2 GiB |
-| `activity` | 8,000,000 rows | 1 GiB |
-| `access` | 2,000,000 rows | 512 MiB |
+| `activity` | 16,000,000 rows | 1 GiB |
+| `access` | 4,000,000 rows | 512 MiB |
 | `admin` | no limit | never |
 
-A row takes about 530 bytes. What is left out is one `shed` gap per class for as long as it lasts, with how many and from when
+A row takes about 375 bytes. What is left out is one `shed` gap per class for as long as it lasts, with how many and from when
 to when. Below 256 MiB free nothing is written at all, because the Hub's own database is usually on the same disk: the Hub gets
-no answer, and its events wait. These numbers are first guesses until the recorder has been measured.
+no answer, and its events wait.
+
+`activity` and `access` last 90 days at five events a second for twelve hours a day. A Hub that is busier than that round the
+clock fills `activity` sooner; then the newest are left out, as above, and `status().tight` says so from 80 % on.
+
+### Measured
+
+On one core that the Hub and the recorder share, with a made-up workload (M-5867):
+
+| What | Measured |
+|---|---|
+| 20.9 million events, 93 days | 7.9 GB, 375 bytes an event. With `refused`, `activity` and `access` full: about 8.3 GB, plus `admin`, which has no limit |
+| Storing 128 events | p50 13 ms, p99 36 ms |
+| One step of cleaning up | p99 46 ms |
+| A normal page of a search | p95 7 ms; the slowest page 0.43 s |
+| A search over 31 days that finds nothing | about 700 pages, over two minutes in all: it reads everything in that time |
+| The Hub's answers at five events a second | no difference that could be told from the computer's own variation, which is about 5 % |
+| From an event to the record | at most 1.2 s, also at 24 events a second for 30 minutes; none lost |
+| The log beside the file | at most 9 MB |
+
+Not measured: a disk that is really full, and a computer whose own clock was changed. Both were set inside the recorder or
+the Hub instead.
+
+`daysLeft` counts 530 bytes an event, so its warning comes early rather than late.
 
 ## How far the record is
 
 `status()` says whether the recorder runs, what holds it up, when it last stored something, how many rows wait and since when,
-and which classes are left out. The Hub's log has one line when any of that changes. No page shows it yet.
+and which classes are left out. The Hub's log has one line when any of that changes. The Audit log page says since when
+and up to when the record goes, and when it isn't being updated.
 
 | File | Whose | What |
 |---|---|---|
@@ -70,7 +94,7 @@ All three are owner-only (0600, in 0700 folders). An AgEnD from before the recor
 ## How long events stay
 
 At least 90 full days (UTC), counted from the day an event was stored in the record. A longer setting in the Hub counts here
-too; a shorter one doesn't. **This applies once the audit recorder is on.** With it off, the Hub's own audit keeps to the Hub's
+too; a shorter one doesn't. **This applies while the audit recorder is on.** With it off, the Hub's own audit keeps to the Hub's
 setting, as before.
 
 - A shorter setting counts only for events stored from the next day on. A longer one counts for all that are there.
@@ -87,7 +111,7 @@ setting, as before.
 - **Not recorded yet.** The Hub's own audit rows that the recorder doesn't have wait 30 days longer than the Hub's setting, and
   no longer. Questions, answers and files aren't kept longer because of it. After that the record shows them as `purged`.
 - **Told to every administrator:** that events stay longer than the Hub's setting says, and that later events will stay for a
-  shorter time. They are stored in `people.sqlite` until the audit page (M-5866) shows them.
+  shorter time. They are stored in `people.sqlite` until the administrator puts them away on the Audit log page.
 - `status().daysLeft` says when the disk will be full, going by the last week; the log warns 14 days ahead. `status().tight`
   names the classes that have used 80 % of their room.
 - `status().since` is the first time the record can speak for. Before it nothing is claimed.
@@ -96,7 +120,8 @@ setting, as before.
 
 ### Turning it off again
 
-Switch the recorder off and start the Hub again. Both files stay as they are and nothing is deleted from them; the Hub's own
+Set `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` and restart AgEnD. To go back in steps, first take away `audit.export`, then
+`audit.view`, then switch the recorder off. Both files stay as they are and nothing is deleted from them; the Hub's own
 audit goes back to its setting. Switched on again, the recorder goes on where it was, deletes nothing for a day, and records a
 gap for what the Hub has deleted meanwhile. An older AgEnD leaves a record of a newer version alone and runs without one.
 After either file was put back from a backup, the same rules apply to what is in it.

@@ -278,7 +278,7 @@ export interface HubServerFactoryOptions {
   externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** Runtime-owned across server generations; absent on older/custom factories. */
   directoryResponses?: HubDirectoryResponseOwner;
-  /** M-5864: hand the audit's events to a recorder with a database of its own. Off unless asked for, until M-5867 has measured it. */
+  /** M-5864: hand the audit's events to a recorder with a database of its own. The running Hub asks for it (runtime.ts). */
   auditRecorder?: boolean;
   /** This AgEnD's version, shown on Hub Administration → This Hub. */
   version?: string | null;

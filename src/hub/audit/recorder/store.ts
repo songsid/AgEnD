@@ -19,16 +19,16 @@ export const auditDay = (at: number): number => Math.floor(at / DAY_MS);
  * step back of more than `backMs`, may be a clock that jumped; nothing goes until it has gone on evenly for `settledMs`.
  */
 export const RECORDER_CLEANING = Object.freeze({ rows: RECORDER_CLEANING_ROWS, days: 2, evenMs: 26 * HOUR_MS, backMs: 5 * 60_000, settledMs: DAY_MS });
-/** An event with its places in the indexes, measured. */
+/** An event with its places in the indexes, for when the disk will be full. Measured: 375 (M-5867); the rest is margin, so the warning comes early. */
 const EVENT_BYTES = 530;
 /**
  * Room, so that what strangers and members cause never takes what administrators' events need. `rows`: at most this many of
- * a class (about 530 bytes each); of `refused` a day gets an equal share of that, so that one day's flood never uses up the
+ * a class (about 375 bytes each; all three full: about 8 GB, M-5867); of `refused` a day gets an equal share of that, so that one day's flood never uses up the
  * days after it. `free`: below this much free disk the class is left out. Below `keepFree` nothing is
  * written any more, because the Hub's own database is on the same disk; what waits stays in the Hub.
  */
 export const RECORDER_ROOM: RecorderRoom = Object.freeze({
-  rows: Object.freeze({ refused: 2_000_000, activity: 8_000_000, access: 2_000_000 }),
+  rows: Object.freeze({ refused: 2_000_000, activity: 16_000_000, access: 4_000_000 }),
   free: Object.freeze({ refused: 2_048 * MIB, activity: 1_024 * MIB, access: 512 * MIB }),
   keepFree: 256 * MIB,
 });
