@@ -64,6 +64,16 @@ export interface HubAuditAddressesView {
   /** Off, but a file is still there: deleting it is tried again. */
   readonly deleting: boolean;
 }
+/** For the Hub host's own Settings. Whoever turns it has checked that it is the Hub host's owner. */
+export interface HubAuditAddressesControl {
+  read(): HubAuditAddressesView;
+  /**
+   * Off counts as soon as it is saved, and what is stored is deleted before this answers, or on the next round. Rejects
+   * "conflict" when somebody else turned it meanwhile, "unavailable" when the audit can't take the note. `apply` runs the
+   * change itself, at once; what it throws leaves everything as it was. `by`: whoever does it over the public link.
+   */
+  turn(on: boolean, revision: number, by: { readonly who: string } | null, apply?: (change: () => void) => void): Promise<HubAuditAddressesView>;
+}
 type State = { epoch: string | null; revision: number; changed_at: number | null; unnoted: string | null };
 /** Who signed in from where, until the recorder has the event. The oldest go first. */
 const SIGN_INS = 4_096;

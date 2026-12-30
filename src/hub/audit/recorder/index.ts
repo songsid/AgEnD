@@ -1,7 +1,8 @@
 /** M-5864: the Hub's side of the audit recorder, put together. */
 import type Database from "better-sqlite3";
 import { onHubAuditSignal } from "../signal.js";
-import { HubAuditAddresses, sweepAuditAddresses, type AuditAddressLookup, type HubAuditAddressesView } from "../addresses.js";
+import { hostAuditActor } from "../host-actor.js";
+import { HubAuditAddresses, sweepAuditAddresses, type AuditAddressLookup, type HubAuditAddressesControl, type HubAuditAddressesView } from "../addresses.js";
 import { HubDenials, type HubDenied } from "../denials.js";
 import { HubAuditHandover } from "./handover.js";
 import { HubAuditNotices } from "./notices.js";
@@ -21,15 +22,8 @@ export interface HubAuditRecorder {
   status(): HubAuditRecorderStatus;
   /** M-5866: somebody signed in, from where. Kept in memory until the event of this request is recorded; dropped while addresses aren't kept. */
   signedIn(request: string, from: AuditAddressLookup): void;
-  /** The switch for full addresses. Whoever turns it has checked that it is the Hub host's owner. */
-  readonly addresses: {
-    read(): HubAuditAddressesView;
-    /**
-     * `actor`: who, as the audit writes it. Off: no new ones and none shown from this moment; answers once the file is deleted,
-     * or with `deleting` when it couldn't be yet. Throws `conflict` when it was changed in between.
-     */
-    turn(on: boolean, revision: number, actor: HubAuditRecord["actor"]): Promise<HubAuditAddressesView>;
-  };
+  /** The switch for full addresses, for the Hub host's own Settings. */
+  readonly addresses: HubAuditAddressesControl;
   /** A page of the record (M-5866). Whoever asks has checked who may, also for the addresses. */
   find: HubAuditSupervisor["find"];
   /** Who a code is, and which code somebody has. */
@@ -65,7 +59,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
       try { await supervisor.settled(); deleting = !sweepAuditAddresses(options.home, addresses.epoch); } catch { /* the next round */ }
     };
     // Turning needs its turn: the second waits until the first has deleted what it had to.
-    let turning: Promise<unknown> = Promise.resolve();
+    let turning: Promise<unknown> = Promise.resolve(), closed = false;
     const round = setInterval(() => {
       // A recorder that has been down for a day cleans nothing up: when an address may have become too old, all of them go.
       const since = addresses.since;
@@ -79,14 +73,19 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const view = (): HubAuditAddressesView => ({ ...addresses.view(), deleting });
     return {
       signedIn: (request, from) => addresses.signedIn(request, from),
-      addresses: { read: view, turn: (on, revision, actor) => {
+      addresses: { read: view, turn: (on, revision, by, apply = change => change()) => {
+        const actor = hostAuditActor(by);
         const done = turning.then(async () => {
-          const before = addresses.view();
-          if (!options.noteAddresses) throw new Error("unavailable");
-          if (before.revision !== revision) throw new Error("conflict");
-          if (before.on === on) return view();
-          if (on) options.noteAddresses(true, actor, now());
-          addresses.set(on, on ? null : JSON.stringify(actor));
+          let turned = false;
+          apply(() => {
+            const before = addresses.view();
+            if (closed || !options.noteAddresses) throw new Error("unavailable");
+            if (before.revision !== revision) throw new Error("conflict");
+            if (before.on === on) return;
+            if (on) options.noteAddresses(true, actor, now());
+            addresses.set(on, on ? null : JSON.stringify(actor)); turned = true;
+          });
+          if (!turned) return view();
           denials.keepAddresses(on);
           note();
           await clear();
@@ -103,7 +102,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
         return epoch !== null && addresses.epoch === epoch ? found : { ...found, addresses: null };
       },
       people: opened,
-      close: async () => { clearInterval(round); quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
+      close: async () => { closed = true; clearInterval(round); quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
     };
   } catch (error) {
     people?.close();

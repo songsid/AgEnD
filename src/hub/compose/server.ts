@@ -58,7 +58,7 @@ import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
 import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
 import { onHubAuditGap } from "../audit/removals.js";
-import { sweepAuditAddresses } from "../audit/addresses.js";
+import { sweepAuditAddresses, type HubAuditAddressesControl } from "../audit/addresses.js";
 import { startHubAuditRecorder } from "../audit/recorder/index.js";
 import { sweepAuditExports } from "../audit/export.js";
 import {
@@ -255,6 +255,8 @@ export interface HubServerFactoryOptions {
   retentionFirstMs?: number;
   /** Host Settings only; the disposer removes this exact generation's control. */
   retentionReady?(control: HubRetentionControl): () => void;
+  /** M-5866: the switch for full addresses, only of a Hub with a recorder. Host Settings only, like retention. */
+  auditAddressesReady?(control: HubAuditAddressesControl): () => void;
   /** #3298 S-89: this Hub offers group permissions (its HTTP has "group-policy-v1"); the returned function withdraws it. */
   groupPermissionsReady?(): () => void;
   browserCertificateReady?(control: HubBrowserCertificateControl): () => void;
@@ -1014,6 +1016,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             });
             const detach = options.retentionReady?.(retention);
             if (detach) teardown.add("the host retention Settings", detach);
+            const withdrawAddresses = recorder ? options.auditAddressesReady?.(recorder.addresses) : undefined;
+            if (withdrawAddresses) teardown.add("the host's switch for full addresses", withdrawAddresses);
             if (http.features?.includes("group-policy-v1")) {
               const withdraw = options.groupPermissionsReady?.();
               if (withdraw) teardown.add("the host's group permissions mark", withdraw);

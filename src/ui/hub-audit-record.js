@@ -19,6 +19,7 @@ register("hubAudit",{
   covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
   stopped:"The audit log isn't being updated right now. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
   gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",restarted:"Refused attempts may be missing because the Hub restarted",
+  address:"IP address stored",told:"%s, forwarded for %s",oftenFrom:"%s (%s times)",furtherFrom:"and %s times from other addresses",without:"%s times without an address, too many at once",unreadable:"The stored IP addresses can't be read right now.",
   between:"%s to %s",before:"some time before %s",events:"%s events",moreGaps:"There are more. Choose a shorter period to see them.",
   empty:"Nothing matches",emptyHint:"Nothing is missing from this period.",emptyGap:"Nothing found, but not all of this period is in the record.",looking:"Nothing found yet. There are older events to look through.",
   older:"Show older",further:"Keep looking",failed:"The audit log could not be read. Try again.",dates:"Choose a start and an end, at most 31 days apart.",expired:"This list is too old to go on. Search again.",many:"Too many searches. Wait a minute.",
@@ -36,6 +37,7 @@ register("hubAudit",{
   covers:"紀錄從 %s 開始，到 %s 為止完整。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
   stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
   gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
+  address:"已保存 IP 位址",told:"%s，轉送自 %s",oftenFrom:"%s（%s 次）",furtherFrom:"另有 %s 次來自其他位址",without:"有 %s 次太密集，沒有保存位址",unreadable:"目前無法讀取已保存的 IP 位址。",
   between:"%s 到 %s",before:"%s 之前",events:"%s 筆",moreGaps:"還有更多。請選擇較短的期間查看。",
   empty:"沒有符合的事件",emptyHint:"這段期間的紀錄沒有缺少。",emptyGap:"沒有找到事件，但這段期間的紀錄並不完整。",looking:"目前還沒有找到。還有較早的事件可以繼續找。",
   older:"顯示較早的事件",further:"繼續找",failed:"無法讀取稽核紀錄。請再試一次。",dates:"請選擇開始與結束日期，最多相隔 31 天。",expired:"這份清單已過期，無法繼續。請重新搜尋。",many:"搜尋次數太多。請等一分鐘。",
@@ -44,7 +46,7 @@ register("hubAudit",{
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
 const count=n=>n.toLocaleString("en-US");
-const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
+const HIDDEN="hidden",BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
 export function auditQuestion(choice,now){
  let from,to;
@@ -56,6 +58,12 @@ export function auditQuestion(choice,now){
 }
 const somebody=who=>who.name||w(who.person?"nameless":"forgotten");
 export const auditWho=row=>row.by?somebody(row.by):row.actorKind==="local-host"?w("host"):row.actorKind==="member"?w("member"):row.actorKind==="system"?w("system"):row.class==="refused"?w("stranger"):w("forgotten");
+/** From where, as far as whoever looks may see it. */
+export function auditFromLines(from){
+ if(!from)return[];
+ if(from===HIDDEN)return[w("address")];
+ return[...from.list.map(a=>{const at=a.told?w("told",a.seen,a.told):a.seen;return a.count>1?w("oftenFrom",at,count(a.count)):at;}),...(from.more?[w("furtherFrom",count(from.more))]:[]),...(from.dropped?[w("without",count(from.dropped))]:[])];
+}
 const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("between",dateTimeText(gap.from),dateTimeText(gap.until));
 function Coverage({coverage}){
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
@@ -100,9 +108,10 @@ export function AuditRecord({client,onRoles,exports=false}){
   ${error==="failed"&&!page?html`<${ErrorState} message=${w("failed")} onRetry=${()=>search(asked)}/>`:error?html`<p class="err" role="alert">${w(error)}</p>`:null}
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
+  ${page?.addresses==="unreadable"?html`<p class="note">${w("unreadable")}</p>`:null}
   ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} disabled=${busy}/>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
-   ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}</td>
+   ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}${auditFromLines(row.from).map(line=>html`<small class="hub-audit-about hub-audit-from" key=${line}>${line}</small>`)}</td>
     <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
      ${row.operation&&!asked?.operation?html`<button type="button" class="btn btn-ghost btn-sm" disabled=${busy} onClick=${()=>search({from:Math.max(0,row.at-DAY),to:row.at+DAY,operation:row.operation})}>${w("same")}</button>`:null}</td>
     <td class="hub-role-audit-result"><span class=${`tag ${row.result==="denied"?"warn":row.result==="held"?"":"ok"}`}>${w(row.result)}</span></td></tr>`)}</tbody></table></div>`:null}

@@ -304,6 +304,7 @@ describe("Hub changes are confirmed by the primary General (#3326 finding 1)", (
   const cases: Array<[string, string, string, unknown, Record<string, unknown>, string | undefined]> = [
     ["membership", "PUT", "/api/settings/hub/membership", { enabled: true }, { hubMembership: () => ({ enabled: false }) }, undefined],
     ["retention", "PUT", "/api/settings/hub/retention", { contentDays: 14, eventDays: 60, revision: 1 }, {}, undefined],
+    ["full IP addresses", "PUT", "/api/settings/hub/audit-addresses", { on: true, revision: 1 }, {}, undefined],
     ["browser certificate", "POST", "/api/settings/hub/browser-certificate/apply", { reference: "12345678-1234-4321-8abc-123456789012", revision: "c".repeat(64) },
       { hubBrowserCertificate: () => ({ certificate: cert }) }, "owner"],
     ["publish an agent", "POST", "/api/hub/member/exposures", { agent: "builder" }, { hubExposure: () => ({ summary: ["Publish builder to the Hub"] }) }, undefined],

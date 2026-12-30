@@ -5944,6 +5944,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   hubBrowserCertificate(): import("./hub/browser-certificate.js").HubBrowserCertificateControl | null { return this.hubRuntime?.browserCertificateSettings() ?? null; }
   hubRetention(): import("./hub/retention.js").HubRetentionControl | null { return this.hubRuntime?.retentionSettings() ?? null; }
+  /** M-5866: storing full IP addresses in the Hub's audit record; null while this fleet's Hub has no recorder. */
+  hubAuditAddresses(): import("./hub/audit/addresses.js").HubAuditAddressesControl | null { return this.hubRuntime?.auditAddressSettings() ?? null; }
   /** M-3281: the archived chat files, for Settings (their size limit: what is kept, what a lower one removes). */
   chatArchiveFiles(): import("./settings-api.js").ChatArchiveFilesControl | null {
     const archive = this.webChatArchive;
@@ -7265,7 +7267,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
         if (auth.kind !== "ok" || !current()) return null;
         const record = auth.session, sessions = this.webSessions, exposure = gatewayRequestContext(req);
-        return { requester: { handle: record.handle, label: record.label }, localSession: this.hubCompanySession(req) ?? undefined, id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
+        return { requester: { handle: record.handle, label: record.label, ...(exposure ? { overLink: true as const } : {}) }, localSession: this.hubCompanySession(req) ?? undefined, id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
           // M-3278 (decision 7933bf90): an admin session on any listener, the public link's too (its exposure still
           // current: `current` below; a closed link's sessions are revoked with it).
           localAdmin: () => record.tier === "admin" && (!exposure || exposure.isCurrent()),

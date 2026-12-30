@@ -142,14 +142,15 @@ describe("the switch", () => {
     const KEY = Buffer.alloc(32, 7), audit = createHubAudit({ db, contentKey: KEY, now: () => T0 }), notes: unknown[] = [], logs: string[] = [], w = { fails: false };
     const append = (over: Record<string, unknown>) => db.transaction(() => audit.appendInTransaction({ id: randomUUID(), sequence: 0, at: Date.now(), requestId: randomUUID(), actor: { kind: "person", person: { realm: "corp", objectId: E1 } }, action: "session.signed-in", result: "completed", policyVersion: 0, ...over } as never, db)).immediate();
     const start = () => { const r = startHubAuditRecorder({ home, db, contentKey: KEY, days: () => 90, timing: { flushMs: 5, pauseMs: 1, beatMs: 50 }, log: (_l, m, meta) => { logs.push(m + JSON.stringify(meta ?? {})); }, noteAddresses: (on, actor) => { if (w.fails) throw new Error("full"); notes.push([on, actor]); } })!; undo.push(() => r.close()); return r; };
-    let r = start(); const host = { kind: "local-host" } as const, look = () => r.find({ from: Date.now() - DAY, to: Date.now() + 1_000, class: "access", action: null, result: null, person: null, target: null, fleet: null, operation: null }, null, null, true);
-    expect(r.addresses.read()).toMatchObject({ on: false, deleting: false }); expect(await r.addresses.turn(true, 1, host)).toMatchObject({ on: true, revision: 2, deleting: false }); await expect(r.addresses.turn(false, 1, host)).rejects.toThrow("conflict");
+    let r = start(); const host = null, look = () => r.find({ from: Date.now() - DAY, to: Date.now() + 1_000, class: "access", action: null, result: null, person: null, target: null, fleet: null, operation: null }, null, null, true);
+    expect(r.addresses.read()).toMatchObject({ on: false, deleting: false }); await expect(r.addresses.turn(true, 1, host, () => { throw new Error("unavailable"); })).rejects.toThrow("unavailable"); expect(r.addresses.read()).toMatchObject({ on: false, revision: 1 }); expect(notes).toEqual([]);
+    expect(await r.addresses.turn(true, 1, host)).toMatchObject({ on: true, revision: 2, deleting: false }); await expect(r.addresses.turn(false, 1, host)).rejects.toThrow("conflict");
     const request = randomUUID(); append({ requestId: request }); r.signedIn(request, () => ({ seen: "203.0.113.9", told: null }));
     await vi.waitFor(async () => expect(await look()).toMatchObject({ rows: [{ action: "session.signed-in" }], addresses: [{ seen: "203.0.113.9" }] }), { timeout: 20_000, interval: 50 });
     await r.close(); r = start(); await vi.waitFor(async () => expect((await look()).addresses).toHaveLength(1), { timeout: 20_000, interval: 50 }); expect(files(home)).toHaveLength(1);
     const going = r.addresses.turn(false, 2, host); await Promise.resolve(); await Promise.resolve(); expect((await look().catch(() => ({ addresses: null }))).addresses).toBeNull();
     expect(await going).toMatchObject({ on: false, revision: 3, deleting: false }); expect(files(home)).toEqual([]); expect(await look()).toMatchObject({ rows: [{ action: "session.signed-in" }], addresses: null });
-    expect(notes).toEqual([[true, host], [false, host]]); expect(logs.join()).not.toContain("203.0.113");
+    expect(notes).toEqual([[true, { kind: "local-host" }], [false, { kind: "local-host" }]]); expect(logs.join()).not.toContain("203.0.113");
     // Off doesn't wait for the audit; the audit gets it later. On does.
     await r.addresses.turn(true, 3, host); w.fails = true; expect(await r.addresses.turn(false, 4, host)).toMatchObject({ on: false }); await expect(r.addresses.turn(true, 5, host)).rejects.toThrow("full"); expect(r.addresses.read().on).toBe(false);
     w.fails = false; await r.close(); expect(notes).toHaveLength(3); r = start(); expect(notes).toHaveLength(4);

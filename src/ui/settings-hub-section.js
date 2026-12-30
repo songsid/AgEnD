@@ -77,6 +77,7 @@ export function HubSection({ hubHost, hubOrigin }) {
       ${typeof document !== "undefined" && document.body?.dataset.hubMemberAddress === "1"
         ? html`<${Lazy} load=${() => import("./settings-hub-member-address.js")} pick=${(m) => m.HubMemberAddressSettings} />` : null}
       <${Lazy} load=${() => import("./settings-hub-retention.js")} pick=${(m) => m.HubRetentionSettings} />
+      <${Lazy} load=${() => import("./settings-hub-audit-addresses.js")} pick=${(m) => m.HubAuditAddressSettings} />
       <${Lazy} load=${() => import("./settings-hub-browser-certificate.js")} pick=${(m) => m.HubBrowserCertificateSettings} />
       <${Lazy} load=${() => import("./settings-hub-preview.js")} pick=${(m) => m.HubPreviewSettings} />` : null}
     ${groupsHref ? html`<${GroupPermissionsRow} href=${groupsHref} />` : null}
