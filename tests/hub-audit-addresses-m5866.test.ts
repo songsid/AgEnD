@@ -190,10 +190,12 @@ describe("the switch, when something fails (#6201 review)", () => {
     expect(x.epoch()).not.toBe(first); expect(files(x.home)).toEqual([]); expect(x.r.addresses.read()).toMatchObject({ on: true, revision: 2, deleting: false });
   });
   it("who turned it off, and when, is noted before it can be turned on again", async () => {
-    const x = hub(), OFF_AT = T0 + 5_000; await x.r.addresses.turn(true, 1, null);
+    const x = hub(), OFF_AT = T0 + 5_000, told: boolean[] = []; await x.r.addresses.turn(true, 1, null);
+    x.r.addresses.whenTurned(() => { throw new Error("no"); }); const quiet = x.r.addresses.whenTurned(() => { told.push(x.r.addresses.read().on); });
     x.w.now = OFF_AT; x.w.fails = true; expect(await x.r.addresses.turn(false, 2, { who: "phone" })).toMatchObject({ on: false, revision: 3 });
     x.w.now += 5_000; await expect(x.r.addresses.turn(true, 3, null)).rejects.toThrow("unavailable"); expect(x.r.addresses.read()).toMatchObject({ on: false, revision: 3 });
-    x.w.fails = false; expect(await x.r.addresses.turn(true, 3, null)).toMatchObject({ on: true, revision: 4 });
+    expect(told).toEqual([false]); quiet();
+    x.w.fails = false; expect(await x.r.addresses.turn(true, 3, null)).toMatchObject({ on: true, revision: 4 }); expect(told).toEqual([false]);
     expect(x.notes).toEqual([[true, { kind: "local-host" }, T0], [false, { kind: "local-host", via: "link", who: "phone" }, OFF_AT], [true, { kind: "local-host" }, OFF_AT + 5_000]]);
   });
 });
@@ -205,20 +207,20 @@ describe("who sees them", () => {
     expect([1, 2, 3].map(id => auditFromOf(found, id, true))).toEqual([{ list: [], more: 0, dropped: 2 }, { list: [{ seen: "203.0.113.9", told: null, count: 2 }], more: 0, dropped: 2 }, null]);
   });
   const anna = { realm: "corp", objectId: "00000001-0000-4000-8000-000000000000" };
-  function world() {
+  function world(watchMs = 5) {
     const people = new HubAuditPeople(new Database(":memory:")); undo.push(() => people.close());
-    const w = { on: true, admin: true, revision: 2, unreadable: false, notes: [] as unknown[][], onFind: null as null | (() => void) };
+    const w = { on: true, admin: true, revision: 2, unreadable: false, notes: [] as unknown[][], onFind: null as null | (() => void), turned: new Set<() => void>() };
     const { sequence: _s, ...rest } = event(1), permit = (ok: () => boolean) => ({ actor: { kind: "directory" as const, person: anna, sessionId: "s1" }, assertCurrent: () => { if (!ok()) throw new HubProtocolError("denied"); } });
-    const recorder = { people, status: () => ({ running: true, problem: null, recordedAt: T0, waiting: {}, leftOut: [], since: null }), addresses: { read: () => ({ on: w.on, revision: w.revision, changedAt: T0, deleting: false }) },
+    const recorder = { people, status: () => ({ running: true, problem: null, recordedAt: T0, waiting: {}, leftOut: [], since: null }), addresses: { read: () => ({ on: w.on, revision: w.revision, changedAt: T0, deleting: false }), whenTurned: (listener: () => void) => { w.turned.add(listener); return () => { w.turned.delete(listener); }; } },
       find: async (_f: unknown, _h: unknown, _a: unknown, addresses: boolean) => { w.onFind?.(); return { t: "found", n: 1, high: 2, rows: [{ ...rest, id: 2 }, { ...rest, id: 1 }], after: null, since: null, gaps: [], moreGaps: false,
         addresses: addresses && w.on && !w.unreadable ? [{ id: 2, seen: "203.0.113.9", told: null, count: 3, why: null }, { id: 2, seen: null, told: null, count: 5, why: "more" }] : null }; } } as never;
     const administrator = async () => { if (!w.admin) throw new HubProtocolError("denied"); return permit(() => w.admin); }, ctx = { requestId: "r", current: async () => permit(() => true).actor } as never, home = folder();
     const search = createHubAuditSearch({ recorder, now: () => T0, name: () => null, administrator, require: async () => permit(() => true), note: () => undefined });
-    const exports = createHubAuditExport({ recorder, home, now: () => T0, free: () => Number.MAX_SAFE_INTEGER, limits: { tryMs: 1, watchMs: 5 }, administrator, require: async () => [permit(() => true)], note: (_c, _p, step, result, reason) => { w.notes.push([step, result, reason ?? null]); } });
+    const exports = createHubAuditExport({ recorder, home, now: () => T0, free: () => Number.MAX_SAFE_INTEGER, limits: { tryMs: 1, watchMs }, administrator, require: async () => [permit(() => true)], note: (_c, _p, step, result, reason) => { w.notes.push([step, result, reason ?? null]); } });
     undo.push(() => exports.close());
     const ask = { from: T0, to: T0 + 1 }, made = async () => { await exports.start(ctx, ask); await vi.waitFor(async () => expect((await exports.status(ctx)).state).not.toBe("running"), { interval: 3 }); return await exports.status(ctx) as { state: string; id: string; reason?: string }; };
     const read = async (id: string) => { const pieces: Buffer[] = []; for await (const piece of (await exports.file(ctx, id)).pieces()) pieces.push(Buffer.from(piece)); return Buffer.concat(pieces).toString(); };
-    return { w, ctx, exports, search: () => search.search(ctx, ask), made, read };
+    return { w, ctx, home, exports, search: () => search.search(ctx, ask), made, read };
   }
   it("a search shows them to a Hub administrator; everybody else sees that one is stored", async () => {
     const x = world(); expect(await x.search()).toMatchObject({ addresses: "shown", rows: [{ id: 2, from: { list: [{ seen: "203.0.113.9", told: null, count: 3 }], more: 5, dropped: 0 } }, { id: 1, from: null }] });
@@ -235,5 +237,11 @@ describe("who sees them", () => {
   it("an export ends when the switch is turned, and never passes unreadable addresses off as none", async () => {
     const x = world(); await x.made(); x.w.on = false; x.w.revision = 3; await vi.waitFor(async () => expect(await x.exports.status(x.ctx)).toMatchObject({ state: "failed", reason: "addresses-changed" }));
     x.w.on = true; x.w.unreadable = true; expect(await x.made()).toMatchObject({ state: "failed", reason: "unavailable" });
+  });
+  it("a finished export with addresses is gone as soon as the switch is turned, one without stays (#6201 review)", async () => {
+    const x = world(60_000), made = () => readdirSync(join(x.home, "hub/audit/export")), turn = () => { x.w.revision++; for (const tell of x.w.turned) tell(); };
+    expect((await x.made()).state).toBe("ready"); expect(made()).toHaveLength(1); x.w.on = false; turn(); expect(made()).toEqual([]); expect(await x.exports.status(x.ctx)).toMatchObject({ state: "failed", reason: "addresses-changed" });
+    expect((await x.made()).state).toBe("ready"); x.w.on = true; turn(); expect(made()).toHaveLength(1); expect(await x.exports.status(x.ctx)).toMatchObject({ state: "ready" });
+    x.exports.close(); expect(x.w.turned.size).toBe(0);
   });
 });

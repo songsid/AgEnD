@@ -14,7 +14,7 @@ import { AUDIT_SEARCH_LIMITS, createHubAuditSearch } from "../src/hub/audit/sear
 import { HubProtocolError } from "../src/hub/validation.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
-const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }) };
+const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }), whenTurned: () => () => undefined };
 const undo: (() => unknown)[] = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1);

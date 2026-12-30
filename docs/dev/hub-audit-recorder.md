@@ -157,17 +157,21 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
   only when `seen` isn't a public address: whoever reaches the Hub from inside the network can claim any `told`. Of a refused
   attempt an IPv6 address counts as its /64.
 - **Who sees them:** Hub administrators, checked on every page. Everybody else with `audit.view` sees that there is one. A file has
-  them only when a Hub administrator asked for it, and stops when the switch is turned meanwhile. No agent, AI app, email,
-  notice, log line or error ever has one.
+  them only when a Hub administrator asked for it, and is ended and deleted when the switch is turned. No agent, AI app, email
+  or notice ever has one, and nothing of this feature writes one to a log or an error. (The Hub's own log names the sender of a
+  malformed or failed web request, whatever this switch says; that is from before it.)
 - **Limits:** four addresses beside one row of refused attempts, then only how many more. Known accounts and strangers have room for
   10,989 each a day, sign-ins for 21,978; after a burst of 1,000 it refills evenly. Beyond that the event stays, without an address.
 - **Where:** `hub/audit/addresses-<id>.sqlite`, owner-only (0600), a new file each time it is turned on. Until an event is
   recorded its address is only in memory: after a restart of the Hub it has none.
 - **How long:** as long as the event, at least 90 days. Turned off, none is shown from that moment, and the file is deleted before
   the answer. When that fails, it is tried every round and at the next start, and the card says so. A Hub that starts without
-  the recorder deletes all of them, and so does a recorder that couldn't clean up for a day once one may be too old.
-- **Out of reach:** exported files, and backups or snapshots of the disk.
-- **Noted:** `audit.addresses-on` and `audit.addresses-off`, with who and when. It isn't turned on when that can't be written; it is
+  the recorder deletes all of them. When none could be deleted for a day, because the recorder was down or the file couldn't be
+  used, all of them go once one may be too old; that day starts over when the Hub restarts.
+- **Out of reach:** exported files that were downloaded, backups or snapshots of the disk, and the copy that an AgEnD update keeps
+  for Go back, for 7 days.
+- **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
+  that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is
   always turned off, and written as soon as it can be.
 
 ## When something goes wrong

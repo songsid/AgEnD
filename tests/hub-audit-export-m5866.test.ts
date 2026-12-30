@@ -20,7 +20,7 @@ import { HubProtocolError } from "../src/hub/validation.js";
 import { roleAuthorityWorld } from "./support/hub-role-authority-rig.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
-const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }) };
+const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }), whenTurned: () => () => undefined };
 const undo: (() => unknown)[] = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-8000-0000000000aa", id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

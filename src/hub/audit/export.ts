@@ -184,6 +184,8 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
     // It may have been made just as it ended, or not let itself be deleted: until it is gone.
     while (!drop(it) && !closed) await new Promise<void>(next => { setTimeout(next, limits.watchMs).unref?.(); });
   };
+  // A file with addresses doesn't wait for the next look at the switch.
+  const quiet = options.recorder.addresses.whenTurned(() => { if (job && job.addresses !== null) finish(job, "addresses-changed"); });
   const mine = (holder: Holder, id?: string): Job | null => job && job.key === holder.key && job.session === holder.session && (id === undefined || job.id === id) ? job : null;
   const show = (it: Job | null): AuditExportState => !it ? { state: "none" }
     : it.state === "failed" ? { state: "failed", id: it.id, reason: it.reason! } : { state: it.state, id: it.id, rows: it.rows, bytes: it.bytes, until: it.until };
@@ -260,7 +262,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       } };
     },
     /** With the Hub: what was made goes with it. */
-    close(): void { closed = true; if (job) finish(job, "server"); job = null; },
+    close(): void { closed = true; quiet(); if (job) finish(job, "server"); job = null; },
   };
 }
 export type HubAuditExport = ReturnType<typeof createHubAuditExport>;

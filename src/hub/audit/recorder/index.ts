@@ -23,7 +23,9 @@ export interface HubAuditRecorder {
   /** M-5866: somebody signed in, from where. Kept in memory until the event of this request is recorded; dropped while addresses aren't kept. */
   signedIn(request: string, from: AuditAddressLookup): void;
   /** The switch for full addresses, for the Hub host's own Settings. */
-  readonly addresses: HubAuditAddressesControl;
+  readonly addresses: HubAuditAddressesControl & {
+    /** Called as soon as it was turned on or off, before that is answered. Gives back how to stop it. */
+    whenTurned(listener: () => void): () => void };
   /** A page of the record (M-5866). Whoever asks has checked who may, also for the addresses. */
   find: HubAuditSupervisor["find"];
   /** Who a code is, and which code somebody has. */
@@ -68,6 +70,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     };
     // Turning needs its turn: the second waits until the first has deleted what it had to.
     let turning: Promise<unknown> = Promise.resolve(), closed = false;
+    const listeners = new Set<() => void>();
     const round = setInterval(() => {
       // Nothing cleaned up for a day, because the recorder was down or couldn't: when an address may have become too old, all of them go.
       const since = addresses.since;
@@ -84,7 +87,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const view = (): HubAuditAddressesView => ({ ...addresses.view(), deleting });
     return {
       signedIn: (request, from) => addresses.signedIn(request, from),
-      addresses: { read: view, turn: (on, revision, by, apply = change => change()) => {
+      addresses: { read: view, whenTurned: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, turn: (on, revision, by, apply = change => change()) => {
         const actor = hostAuditActor(by);
         const done = turning.then(async () => {
           let turned = false;
@@ -101,6 +104,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
           });
           if (!turned) return view();
           denials.keepAddresses(on);
+          for (const listener of listeners) try { listener(); } catch { /* what it ends looks at the switch by itself as well */ }
           note();
           await clear();
           return view();
