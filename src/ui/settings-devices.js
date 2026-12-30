@@ -44,7 +44,7 @@ register("devices", {
     lostOwner: "This device can no longer approve sign-ins: its owner verification has ended.",
     minutes: "{0} minutes", minute: "1 minute",
     listTitle: "Signed-in devices", refresh: "Refresh", approvedBy: "Approved by {0}",
-    viaCode: "sign-in code", viaDevice: "device code", viaHost: "AgEnD computer", viaTotp: "authenticator app",
+    viaCode: "sign-in code", viaDevice: "device code", viaHost: "the AgEnD computer", viaTotp: "authenticator app",
     signOutOwnerOnly: "Only a device whose owner is verified can sign out another device.",
     signOutTitle: "Sign out this device?", signOutLead: "{0} will have to sign in again.", signOutGo: "Sign out",
     signedOut: "{0} was signed out.", alreadyGone: "That device is already signed out.",

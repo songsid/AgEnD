@@ -14,7 +14,7 @@ let cfg={...structuredClone(DEFAULT_INSTANCE_CONFIG),working_directory:root,gene
 const windows={id,agentId,machineId,cli:'claude-code',config:{...cfg,runtime:'windows',native_adapter:'pane',native_general_binding:id,native_agent_id:agentId,machine_id:machineId,backend:'claude-code',model:'haiku',working_directory:'C:\\scratch\\general'}};
 const target={location:'windows',machineId,cli:'claude-code',model:'haiku'};
 const current=()=>({instances:{general:cfg}});
-const preview=input=>{assert.equal(input.revision,generalBindingRevision(store.read('general'),cfg),'stale location revision');return{summary:['Host and Windows conversations stay separate. Switching does not copy or merge their history.'],connections:[]};};
+const preview=input=>{assert.equal(input.revision,generalBindingRevision(store.read('general'),cfg),'stale location revision');return{summary:['Conversations on the AgEnD computer and on Windows stay separate. Switching does not copy or merge their history.'],connections:[]};};
 const switchIt=async(input,execution)=>switchGeneralLocation({store,current:()=>cfg,assert(){},prepare:async()=>windows,idle:async()=>true,
  stop:async()=>{stops++;},save:next=>{cfg=next;},start:async()=>{starts++;},notify(){}},input,execution);
 const confirmation=new SettingsConfirmationStore({audit(){},notify(){}});

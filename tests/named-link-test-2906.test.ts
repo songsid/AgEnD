@@ -1,6 +1,6 @@
 /**
  * #2906 (the user, hmsg-9fbabce8): the fixed address's "Test connection", and the launch-time split of
- * named-connection-failed (the tunnel is down vs the tunnel is up but this machine can't open its own address).
+ * named-connection-failed (the tunnel is down vs the tunnel is up but the AgEnD computer can't open its own address).
  *
  * The runner is driven with a stub cloudflared (a fake child that prints what a real one prints) and a REAL local
  * origin: ⑤ is proven by fetching the stand-in's page through a fake edge that forwards to 127.0.0.1:<port>, so the
@@ -407,11 +407,11 @@ describe("#2906 at launch: a registered tunnel whose self-probe cannot connect i
     expect(failureOf("named-self-unreachable")).toBe("named-self-unreachable");
     expect(NAMED_TUNNEL_FAILURE_MESSAGES["named-self-unreachable"]).toMatch(/connected to Cloudflare, but this machine could not open its own address/);
     setLocale("en");
-    expect(t("dashboard.progress.fail.named-self-unreachable")).toMatch(/^the tunnel is connected to Cloudflare, but this machine can't open its own address — this machine's network may block/);
-    expect(t("dashboard.progress.fail.named-connection-failed")).toMatch(/^the tunnel could not connect to Cloudflare from this machine — ask the network administrator/);
+    expect(t("dashboard.progress.fail.named-self-unreachable")).toMatch(/^the tunnel is connected to Cloudflare, but the AgEnD computer can't open its own address — this machine's network may block/);
+    expect(t("dashboard.progress.fail.named-connection-failed")).toMatch(/^the tunnel could not connect to Cloudflare from the AgEnD computer — ask the network administrator/);
     setLocale("zh-TW");
-    expect(t("dashboard.progress.fail.named-self-unreachable")).toMatch(/^通道已連上 Cloudflare，但這台主機打不開自己的網址 — 這台主機所在的網路可能擋了/);
-    expect(t("dashboard.progress.fail.named-connection-failed")).toMatch(/^這台主機連不上 Cloudflare，通道沒有連線 — 請網路管理員/);
+    expect(t("dashboard.progress.fail.named-self-unreachable")).toMatch(/^通道已連上 Cloudflare，但 AgEnD 電腦打不開自己的網址 — 這台主機所在的網路可能擋了/);
+    expect(t("dashboard.progress.fail.named-connection-failed")).toMatch(/^AgEnD 電腦連不上 Cloudflare，通道沒有連線 — 請網路管理員/);
   });
 });
 
