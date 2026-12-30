@@ -22,6 +22,8 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-state { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
 .hub-state h4 { margin: 0; display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .hub-origin code { overflow-wrap: anywhere; }
+/* M-5947: the Hub and the account are facts to check, a small step apart from the explanation above them. */
+.hub-account-recognition > .hub-recognition-pairing { margin-top: var(--s-2); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .p-hub .hub-company-join > .check, .p-hub .hub-company-join > details > summary { min-height: var(--tap); }
 }

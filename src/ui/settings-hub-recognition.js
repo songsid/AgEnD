@@ -12,7 +12,7 @@ register("hubRecognition", {
   en: {
     switch: "Let agents recognize the account that connected this Fleet",
     lead: "When you ask one of your shared agents a one-to-one question on the Hub's web page with this account, the agent is told that the account matches. What it may share stays the same.",
-    hub: "Hub: {0}.", account: "Account: {0}.",
+    hub: "Hub: {0}", account: "Account: {0}",
     askTitle: "Let agents recognize this account?", allow: "Turn on",
     notice: "The Hub says this is the account that connected this Fleet. Anyone else who can use this account or controls the Hub could also be taken for you. This doesn't grant administrator rights.",
     offline: "This Fleet isn't connected to the Hub now, so agents don't recognize the account.",
@@ -23,7 +23,7 @@ register("hubRecognition", {
   "zh-TW": {
     switch: "讓 Agent 辨認連接這個 Fleet 的帳號",
     lead: "你用這個帳號在 Hub 網頁向自己分享的 Agent 一對一提問時，Agent 會知道帳號相符。它能分享的內容不會改變。",
-    hub: "Hub：{0}。", account: "帳號：{0}。",
+    hub: "Hub：{0}", account: "帳號：{0}",
     askTitle: "要讓 Agent 辨認這個帳號嗎？", allow: "開啟",
     notice: "Hub 表示這是連接這個 Fleet 的帳號。能使用這個帳號或控制 Hub 的其他人，也可能被當成你。開啟這個選項不會給予管理員權限。",
     offline: "這個 Fleet 目前沒有連接到 Hub，所以 Agent 不會辨認帳號。",
@@ -46,10 +46,11 @@ export function HubAccountRecognition({ pairingKey = "" }) {
   };
   useEffect(() => { live.current = true; void read(); return () => { live.current = false; }; }, [pairingKey]);
   if (!state || !state.on && !state.available) return null;
+  const pairing = [hr("hub", state.hub.name || state.hub.webOrigin || ""), hr("account", state.account)];   // the note and the question name the same two
   const change = async (on, box) => {
     if (busy) return;
     const shown = state; setErr("");
-    if (on && !(await confirmDialog({ title: hr("askTitle"), message: hr("notice"), confirmLabel: hr("allow") }))) { if (box) box.checked = false; return; }
+    if (on && !(await confirmDialog({ title: hr("askTitle"), message: `${hr("notice")}\n\n${pairing.join("\n")}`, confirmLabel: hr("allow") }))) { if (box) box.checked = false; return; }
     if (!live.current) return;
     setBusy(true);
     const r = await confirmedWrite(PATH, { method: "PUT", body: on ? { enabled: true, binding: shown.binding } : { enabled: false }, label: hr("switch"),
@@ -64,7 +65,7 @@ export function HubAccountRecognition({ pairingKey = "" }) {
       checked=${state.on} disabled=${busy} aria-describedby="hubAccountRecognition-note hubAccountRecognition-pairing"
       onChange=${(e) => { void change(e.target.checked, e.target); }} /><span>${hr("switch")}</span></label>
     <p class="note" id="hubAccountRecognition-note">${hr("lead")}</p>
-    <p class="note" id="hubAccountRecognition-pairing">${hr("hub", state.hub.name || state.hub.webOrigin || "")}<br />${hr("account", state.account)}</p>
+    <p class="note hub-recognition-pairing" id="hubAccountRecognition-pairing">${pairing[0]}<br />${pairing[1]}</p>
     ${state.on && !state.available ? html`<p class="note" role="status">${hr(state.reason === "hub-older" ? "hubOlder" : "offline")}</p>` : null}
     ${pending ? html`<p class="note" role="status">${hr("pending")}</p>` : null}
     ${err ? html`<p class="err" role="alert">${err}</p>` : null}

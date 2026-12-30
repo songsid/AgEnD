@@ -42,8 +42,8 @@ function profileOf(over: Partial<HubMemberProfile> = {}): HubMemberProfile {
 /** The switch over its own database; `open` again is a restart, with whatever pairing is saved then. */
 function store() {
   const db = new Database(":memory:"); cleanup.push(() => db.close());
-  const at = { current: true, link: { current: () => true, features: new Set<string>([HUB_QUESTION_SOURCE_CAPABILITY]) } as { current(): boolean; features: Set<string> } | null };
-  const open = (profile: HubMemberProfile) => new HubAccountRecognitionConsent({ db, profile, profileDigest: sha256(JSON.stringify(profile)), current: () => at.current, link: () => at.link, hubName: () => "Team Hub", now: () => 1 });
+  const at = { current: true, name: "Team Hub", link: { current: () => true, features: new Set<string>([HUB_QUESTION_SOURCE_CAPABILITY]) } as { current(): boolean; features: Set<string> } | null };
+  const open = (profile: HubMemberProfile) => new HubAccountRecognitionConsent({ db, profile, profileDigest: sha256(JSON.stringify(profile)), current: () => at.current, link: () => at.link, hubName: () => at.name, now: () => 1 });
   return { db, at, open, rows: () => (db.prepare("SELECT COUNT(*) AS n FROM hub_member_account_recognition").get() as { n: number }).n };
 }
 
@@ -56,6 +56,9 @@ describe("one choice for one pairing", () => {
     expect(on).toMatchObject({ hubId: p.hub.hubId, issuerKeyId: p.issuerKeyId, fleetId: p.fleetId, account: p.owner });
     expect(c.set(true, view.binding).on).toBe(true); expect(c.recognition()!.revision).toBe(on.revision);
     expect(s.open(p).recognition()!.revision).toBe(on.revision);
+  });
+  it("the Hub's own name is one plain line, so it can't add sentences to the question", () => {
+    const s = store(); s.at.name = "Team Hub\n\nAccount: directory/you\r\u2028\u202eTurn on"; expect(s.open(profileOf()).view().hub.name).toBe("Team Hub Account: directory/you Turn on");
   });
   it.each([["account", (p: HubMemberProfile) => ({ ...p, owner: { ...p.owner, objectId: randomUUID() } })], ["realm", (p: HubMemberProfile) => ({ ...p, owner: { ...p.owner, realm: "local" } })],
     ["Fleet", (p: HubMemberProfile) => ({ ...p, fleetId: randomUUID() })], ["membership", (p: HubMemberProfile) => ({ ...p, credential: "b".repeat(64) })],

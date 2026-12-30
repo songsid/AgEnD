@@ -26,6 +26,8 @@ export interface HubAccountRecognitionConsentOptions {
   link(): { current(): boolean; readonly features?: ReadonlySet<string> } | null;
   hubName(): string; now(): number;
 }
+/** The Hub writes its own name, and the question to turn this on shows it: one line, so it can't look like more of the question. */
+const oneLine = (name: string) => name.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/gu, " ").trim();
 interface Row { hub: string; issuer: string; fleet: string; account: string; revision: string }
 
 export class HubAccountRecognitionConsent {
@@ -52,7 +54,7 @@ export class HubAccountRecognitionConsent {
   view(): HubAccountRecognitionView {
     const agreed = this.agreed(), available = agreed === true && this.current(), p = this.options.profile;
     return { on: this.saved() !== null, available, ...(available ? {} : { reason: agreed === false ? "hub-older" as const : "offline" as const }),
-      binding: this.binding, hub: { name: this.options.hubName(), webOrigin: p.hub.webOrigin }, account: personKeyString(p.owner) };
+      binding: this.binding, hub: { name: oneLine(this.options.hubName()), webOrigin: p.hub.webOrigin }, account: personKeyString(p.owner) };
   }
   /** `binding`: the pairing the administrator was shown. On again after off is a new choice, with a new revision. */
   set(on: boolean, binding?: string): HubAccountRecognitionView {

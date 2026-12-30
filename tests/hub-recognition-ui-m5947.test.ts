@@ -25,18 +25,18 @@ const asked = () => confirm.confirmStore.get().queue[0];
 
 describe("the switch", () => {
   it("off, naming the Hub and the account; on asks with the approved words, Cancel changes nothing", async () => {
-    const f = await mount({}); expect(f.box().checked).toBe(false); expect(f.p.root.querySelector("#hubAccountRecognition-pairing").textContent).toBe("Hub: Team Hub.Account: directory/01234567-89ab-cdef-0123-456789abcdef.");
+    const f = await mount({}); expect(f.box().checked).toBe(false); expect(f.p.root.querySelector("#hubAccountRecognition-pairing").textContent).toBe("Hub: Team HubAccount: directory/01234567-89ab-cdef-0123-456789abcdef");
     f.box().checked = true; fire(f.box(), "change"); await until(asked);
     expect([asked().title, asked().message, asked().confirmLabel]).toEqual(["Let agents recognize this account?",
-      "The Hub says this is the account that connected this Fleet. Anyone else who can use this account or controls the Hub could also be taken for you. This doesn't grant administrator rights.", "Turn on"]);
+      "The Hub says this is the account that connected this Fleet. Anyone else who can use this account or controls the Hub could also be taken for you. This doesn't grant administrator rights.\n\nHub: Team Hub\nAccount: directory/01234567-89ab-cdef-0123-456789abcdef", "Turn on"]);
     confirm.answerConfirm(asked().id, false); await settle(8); expect([f.writes, f.box().checked]).toEqual([[], false]);
     f.box().checked = true; fire(f.box(), "change"); await until(asked); confirm.answerConfirm(asked().id, true); await until(() => f.writes.length === 1); await settle(8);
     expect([f.writes, f.box().checked]).toEqual([[{ enabled: true, binding: "a".repeat(64) }], true]);
     f.box().checked = false; fire(f.box(), "change"); await until(() => f.writes.length === 2); await settle(8); expect([f.writes[1], asked(), f.box().checked]).toEqual([{ enabled: false }, undefined, false]);
   });
   it("the approved zh-TW words", async () => {
-    const f = await mount({}, { lang: "zh-TW" }); expect(f.p.root.querySelector("#hubAccountRecognition-pairing").textContent).toBe("Hub：Team Hub。帳號：directory/01234567-89ab-cdef-0123-456789abcdef。"); f.box().checked = true; fire(f.box(), "change"); await until(asked);
-    expect(asked().message).toBe("Hub 表示這是連接這個 Fleet 的帳號。能使用這個帳號或控制 Hub 的其他人，也可能被當成你。開啟這個選項不會給予管理員權限。"); confirm.answerConfirm(asked().id, false); await settle(5);
+    const f = await mount({}, { lang: "zh-TW" }); expect(f.p.root.querySelector("#hubAccountRecognition-pairing").textContent).toBe("Hub：Team Hub帳號：directory/01234567-89ab-cdef-0123-456789abcdef"); f.box().checked = true; fire(f.box(), "change"); await until(asked);
+    expect(asked().message).toBe("Hub 表示這是連接這個 Fleet 的帳號。能使用這個帳號或控制 Hub 的其他人，也可能被當成你。開啟這個選項不會給予管理員權限。\n\nHub：Team Hub\n帳號：directory/01234567-89ab-cdef-0123-456789abcdef"); confirm.answerConfirm(asked().id, false); await settle(5);
   });
   it.each([["an older Hub", { available: false, reason: "hub-older" }, {}], ["not connected", { available: false, reason: "offline" }, {}], ["an older Fleet", {}, { get: 404 }], ["over a public link", {}, { get: 403 }]] as const)("off with %s: not drawn", async (_name, start, o) => {
     expect((await mount(start, o)).box()).toBeNull();
