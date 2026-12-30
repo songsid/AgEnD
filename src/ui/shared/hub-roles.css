@@ -107,12 +107,18 @@
 /* M-5866: the audit record. */
 .hub-audit-filters { grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr)); }
 .hub-audit-coverage { display:grid; gap:var(--s-3); margin:var(--s-4) 0; }
-.hub-audit-warn { --lbar-color:var(--warn); background:var(--surface-2); padding:var(--s-3) var(--s-4); }
+.hub-audit-warn { --lbar-color:var(--warn); background:var(--warn-bg); padding:var(--s-3) var(--s-4); }
 .hub-audit-warn ul { padding-inline-start:var(--s-4); }
-.hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); }
+.hub-audit-warn li + li { margin-top:var(--s-2); }
+/* How long events stay is information, not a caution. */
+.hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); background:var(--surface-2); padding:var(--s-3) var(--s-4); border-radius:var(--r-md); }
 .hub-audit-export { display:flex; flex-wrap:wrap; gap:var(--s-2) var(--s-3); align-items:center; margin:var(--s-3) 0; }
 .hub-audit-notice > .btn { flex:none; white-space:nowrap; }
 .hub-audit-about { display:block; color:var(--text-2); }
+/* Always on its own line, its words starting where the event's do. */
+.hub-role-audit .hub-audit-same { display:flex; width:fit-content; max-width:100%; margin-inline-start:-1px; padding-inline:0; text-align:start; }
+/* The times are what people run down: one line each while there is a table. */
+@media (min-width:900px) { .hub-role-audit-when { white-space:nowrap; } }
 .hub-role-audit-values { margin-top:var(--s-3); }
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
