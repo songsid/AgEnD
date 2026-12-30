@@ -34902,8 +34902,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private reportSkippedSkills(destSkills: string, names: string[]): void {
     const signature = names.map(name => {
       let content = "";
-      // M-5907: a person's own skill may be a link or anything else; only a plain file is read for this note.
-      try { const file = join(destSkills, name, "SKILL.md"); if (lstatSync(file).isFile()) content = readFileSync(file, "utf-8"); } catch { /* gone: its name alone */ }
+      // M-5907: a person's own skill may be a link or anything else; only a plain file in a real folder is read for this note.
+      try {
+        const dir = join(destSkills, name), file = join(dir, "SKILL.md");
+        if (lstatSync(dir).isDirectory() && lstatSync(file).isFile()) content = readFileSync(file, "utf-8");
+      } catch { /* gone: its name alone */ }
       return `${name}:${createHash("sha256").update(content).digest("hex").slice(0, 16)}`;
     }).join(",");
     if (this.skippedSkillsSaid.get(destSkills) === signature) return;
@@ -34953,6 +34956,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // what was at that name before is replaced, never written through.
     const kindOf = (path: string): "none" | "file" | "dir" | "other" => {
       try { const st = lstatSync(path); return st.isFile() ? "file" : st.isDirectory() ? "dir" : "other"; } catch { return "none"; }
+    };
+    /** A folder of its own with a plain SKILL.md, or none yet: the only form in which a skill there is AgEnD's. */
+    const plainSkill = (dir: string): boolean => {
+      if (kindOf(dir) !== "dir") return false;
+      const file = kindOf(join(dir, "SKILL.md"));
+      return file === "none" || file === "file";
     };
     const manifestKind = kindOf(manifestPath);
     if (manifestKind !== "none" && manifestKind !== "file") {
@@ -35004,8 +35013,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const destDir = join(destSkills, name);
       const dest = join(destDir, "SKILL.md");
       // Ours when nothing is there yet, or when it is a folder AgEnD wrote before with a plain SKILL.md (or none) in it.
-      const dirKind = kindOf(destDir), fileKind = dirKind === "dir" ? kindOf(dest) : "none";
-      const isOurs = dirKind === "none" || dirKind === "dir" && previouslyManaged.includes(name) && (fileKind === "none" || fileKind === "file");
+      const isOurs = kindOf(destDir) === "none" || previouslyManaged.includes(name) && plainSkill(destDir);
       if (!isOurs) {
         // The user's skill still wins on every sync; only the warning is deduped (#2482: one line per directory, and
         // only when what is skipped there changed since it was last said — across restarts too).
@@ -35015,7 +35023,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       managed.push(name);
       const newContent = requestContextSkillText(name, bundledSkillContents(join(srcSkills, name)), mode);
       if (refuse(dest)) continue;
-      try { if (fileKind === "file" && readFileSync(dest, "utf-8") === newContent) continue; } catch { /* rewrite */ }
+      try { if (kindOf(dest) === "file" && readFileSync(dest, "utf-8") === newContent) continue; } catch { /* rewrite */ }
       mkdirSync(destDir, { recursive: true });
       atomicWriteFileSync(dest, newContent);
     }
@@ -35028,8 +35036,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const stale of previouslyManaged) {
       if (eligible.includes(stale)) continue;
       const staleDir = join(destSkills, stale);
-      // Only a folder of its own in the skills folder is AgEnD's to remove.
-      if (kindOf(staleDir) !== "dir" || refuse(staleDir)) continue;
+      // Only a folder of its own in the skills folder, in the form AgEnD wrote it, is AgEnD's to remove.
+      if (!plainSkill(staleDir) || refuse(staleDir)) continue;
       try {
         rmSync(staleDir, { recursive: true, force: true });
         this.logger.info({ skill: stale, destSkills }, "Removed retired AgEnD-managed skill");
