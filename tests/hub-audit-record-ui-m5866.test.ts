@@ -14,7 +14,7 @@ beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-audit-record.js")
 afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
 const DAY=86_400_000,T0=Date.UTC(2027,0,5),CODE="a".repeat(32);
 const row=(id:number,over:any={})=>({id,at:T0+id,class:"admin",action:"grant.created",result:"completed",reason:null,actorKind:"person",actor:CODE,targetKind:null,target:null,room:null,fleet:null,operation:null,flow:null,affected:1,last:null,network:null,by:{person:"corp/a",name:"Anna"},about:null,...over});
-const whole={running:true,since:T0-DAY,completeUntil:T0,gaps:[],moreGaps:false,waiting:0,leftOut:[]};
+const NOW=Date.now(),whole={running:true,since:NOW-60*DAY,completeUntil:NOW,gaps:[],moreGaps:false,waiting:0,leftOut:[]};
 const answer=(rows:any[],over:any={},coverage:any={})=>({ok:true,rows,cursor:null,coverage:{...whole,...coverage},...over});
 async function mount(search:any,over:any={},lang="en"){
  for(const before of pages.splice(0)){await before.unmount();before.restore();}
@@ -50,6 +50,27 @@ describe("the page",()=>{
   }
   expect((await mount(async()=>answer([row(1)],{},{completeUntil:null}))).text()).toContain("isn't known");
   for(const coverage of [{running:false,completeUntil:null},{waiting:3}])expect((await mount(async()=>answer([],{},coverage))).text()).toContain("not all of this period");
+ });
+ it("nor when the record doesn't reach over the whole period, or nobody knows how far it does",async()=>{
+  // A new recorder, an unknown beginning, an unknown end: for the last 24 hours.
+  for(const coverage of [{since:NOW-DAY/24},{since:null},{completeUntil:null}])for(const [lang,open,sure] of [["en","not all of this period is in the record","Nothing is missing"],["zh-TW","這段期間的紀錄並不完整","這段期間的紀錄沒有缺少"]] as const){
+   const text=(await mount(async()=>answer([],{},coverage),{},lang)).text();expect(text,JSON.stringify(coverage)).toContain(open);expect(text).not.toContain(sure);
+  }
+  const covered=(from:number,to:number,over:any={})=>ui.auditCovered({from,to},{...whole,since:T0,completeUntil:T0+9*DAY,...over});
+  expect(covered(T0,T0+DAY)).toBe(true);
+  // Before the record began, all of it or a part.
+  expect(covered(T0-9*DAY,T0-DAY)).toBe(false);expect(covered(T0-1,T0+DAY)).toBe(false);
+  // To the end of today: nothing can be missing from what is still to come, while events arrive.
+  expect(covered(T0,T0+10*DAY)).toBe(true);for(const over of [{running:false},{waiting:1}]){expect(covered(T0,T0+10*DAY,over)).toBe(false);expect(covered(T0,T0+9*DAY,over)).toBe(true);}
+  for(const over of [{since:null},{completeUntil:null},{gaps:[{reason:"shed",class:null,from:T0,until:T0+1,missing:1}]}])expect(covered(T0,T0+DAY,over)).toBe(false);
+ });
+ it("tells one change that ended many from an attempt made many times",async()=>{
+  const many=row(1,{class:"access",action:"session.revoked",actorKind:"system",by:null,affected:3}),again=row(2,{class:"refused",action:"refused.sign-in",actorKind:"unknown",by:null,affected:1240,last:T0});
+  for(const [lang,bulk,times] of [["en","3 at once","times, last at"],["zh-TW","一次 3 個","最後一次在"]] as const){
+   const one=(await mount(async()=>answer([many]),{},lang)).text();expect(one).toContain(bulk);expect(one).not.toContain(times);
+   const other=(await mount(async()=>answer([again]),{},lang)).text();expect(other).toContain(times);expect(other).toContain("1,240");expect(other).not.toMatch(/at once|一次 1,240 個/);
+  }
+  expect((await mount(async()=>answer([row(1,{action:"session.revoked"})]))).text()).not.toMatch(/at once|last at/);
  });
  it("goes on with the mark alone, also from a page without a line",async()=>{
   let n=0;const m=await mount(async()=>[answer([],{cursor:"c1"}),answer([row(2)],{cursor:"c2"}),answer([row(1,{action:"team.created"})])][n++]);
