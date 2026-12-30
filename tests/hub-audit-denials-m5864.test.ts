@@ -136,7 +136,7 @@ describe("a Hub that starts again", () => {
     first.denials.note(wrong()); first.clock.now = 35_000;
     r.store.accept({ ...mixed(0, 4), whole: one.of.whole() }); first.clock.now = 38_000; expect(r.store.beat(1, one.of.whole()).t).toBe("ack");
     const stops = (at: number) => { const copy = file(); rmSync(copy); r.look.prepare("VACUUM INTO ?").run(copy); chmodSync(copy, 0o600);
-      const next = record({ path: copy, now: () => at }), two = handover(counter(at).denials); two.of.attach(next.store.cursors()); next.store.accept(frame(two.of.next("denials")!)); return next.gaps(); };
+      const next = record({ path: copy, now: () => at }), two = handover(new HubDenials(() => {}, () => at)); two.of.attach(next.store.cursors()); next.store.accept(frame(two.of.next("denials")!)); return next.gaps(); };
     expect(stops(40_000)).toMatchObject([{ reason: "restarted", since: 30_000, until: 40_000 }]);
     // The ten seconds are over but the row isn't sent: still from there. Sent: from then on.
     first.tenSeconds(); r.store.beat(2, one.of.whole()); expect(stops(41_000)).toMatchObject([{ since: 30_000 }]);
