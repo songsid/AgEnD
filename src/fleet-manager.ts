@@ -30395,8 +30395,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A session folder is private, including its path. Only a verified administrator on
     // the dashboard can answer. Nothing is posted to a room or accepted as a typed reply.
     const reference = card.kind === "question" && card.identity.startsWith("claude-reference:");
-    const referenceAudience = (actor: ContactPerson | null) => !!actor
-      && this.worlds.get(actor.adapterId)?.adapter.type === actor.platform && this.isFleetAdmin(actor.userId, actor.adapterId);
+    const referenceAudience = (actor: ContactPerson | null) => {
+      if (!actor) return false;
+      // contactActor supplies the verified host operator on a web-only Fleet. There is no chat adapter to look up.
+      if (actor.platform === "host") return this.isWebOnlyFleet()
+        && actor.adapterId === HOST_OPERATOR.adapterId && actor.userId === HOST_OPERATOR.userId;
+      return this.worlds.get(actor.adapterId)?.adapter.type === actor.platform && this.isFleetAdmin(actor.userId, actor.adapterId);
+    };
     const privateDashboard = requiresAdmin && this.classicChannels?.getChannelIdByInstance(instanceName) !== undefined;
     const ownPlace = privateDashboard || reference ? null : this.remoteCardPlace(instanceName);
     const acp = card.kind === "question" && card.acpPermission;

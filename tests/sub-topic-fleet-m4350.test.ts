@@ -1011,6 +1011,42 @@ describe("Claude session folder approval", () => {
     return { daemon, keys, state, click };
   }
 
+  const operator = { platform: "host", adapterId: "host", userId: "operator", label: "Operator" };
+
+  it.each([1, 2])("lets the verified web-only operator answer folder choice %i", async n => {
+    const { fm } = fleet("");
+    const { daemon, keys } = relay();
+    vi.spyOn(fm.lifecycle, "folderAnswerTarget").mockReturnValue(daemon);
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      const [card] = fm.projectWebPrompts({ actor: operator });
+      expect(card.kind).toBe("answer");
+      const click = (actor: typeof operator | null) =>
+        fm.clickWebPrompt("dev", card.nonce, `opt-${n}`, undefined, true, undefined, undefined, () => ({ actor }));
+      for (const actor of [null, { ...operator, adapterId: "other" }, { ...operator, userId: "other" }, { ...operator, platform: "telegram" }]) {
+        expect(fm.projectWebPrompts({ actor })).toEqual([]);
+        expect((await click(actor)).status).toBe(409);
+      }
+      expect(keys).toEqual([]);
+      expect((await click(operator)).status).toBe(200);
+      expect(keys).toEqual(n === 1 ? ["Enter"] : ["Down", "Enter"]);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("refuses a web-only operator who loses verification during a folder click", async () => {
+    const { fm } = fleet("");
+    const { daemon, keys } = relay();
+    vi.spyOn(fm.lifecycle, "folderAnswerTarget").mockReturnValue(daemon);
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      const [card] = fm.projectWebPrompts({ actor: operator });
+      const read = vi.fn(() => ({ actor: null as typeof operator | null })).mockReturnValueOnce({ actor: operator });
+      const result = await fm.clickWebPrompt("dev", card.nonce, "opt-2", undefined, true, undefined, undefined, read);
+      expect(result.status).toBe(409);
+      expect(keys).toEqual([]);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
   it("keeps the folder private and refuses a dashboard click after admin revocation", async () => {
     const { fm } = fleet();
     const actor = { platform: "telegram", adapterId: "owner", userId: "1" };
@@ -1020,6 +1056,7 @@ describe("Claude session folder approval", () => {
     try {
       await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
       expect(send).not.toHaveBeenCalled();
+      expect(fm.projectWebPrompts({ actor: operator })).toEqual([]);
       expect(fm.projectWebPrompts({ actor: null })).toEqual([]);
       const [card] = fm.projectWebPrompts({ actor });
       expect(card.kind).toBe("answer");

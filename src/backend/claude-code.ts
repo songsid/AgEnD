@@ -2437,7 +2437,7 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 /** Pane-only detectors: construction performs no provider, config or session discovery. */
 export class ClaudePaneDetectors {
   protected manualPermissions = false;
-  private additionalFolder?: RuntimeDialog;
+  protected additionalFolder?: RuntimeDialog;
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
   /**
