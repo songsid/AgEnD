@@ -1,6 +1,7 @@
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
+  checkSafeguardUndoAvailable,
   cutSafeguardTrim,
   cutSafeguardTurn,
   hasSafeguardOwedWork,
@@ -16,6 +17,7 @@ import {
   undoSafeguardTrim,
   type SafeguardRefusalCode,
   type SafeguardTrimInspection,
+  type SafeguardUndoCheckCache,
 } from "./claude-safeguard-recovery.js";
 import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
@@ -27613,6 +27615,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { status: code === "closed" || code === "answered" ? 200 : code === "not-found" ? 404 : 503, code };
   }
   private readonly safeguardActions = new Set<string>();
+  private readonly safeguardUndoCache = new Map<string, SafeguardUndoCheckCache>();
   /** M-5948: at most one live trim plan per instance (5-minute TTL, single-use). */
   private readonly safeguardTrimPlans = new Map<string, {
     planId: string;
@@ -27718,6 +27721,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
                     profile,
                     beforeDev: beforeStat.dev,
                     beforeIno: beforeStat.ino,
+                    onPostRenameWarn: err => this.logger.warn({ err, name }, "Post-rename cleanup warning after safeguard undo"),
                     checkAlive: () => {
                       if (!authorized() || this.shuttingDown || backend !== "claude-code" ||
                           profile !== nextProfile || this.restartGaps.get(name)?.carry) {
@@ -27735,22 +27739,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             },
           });
         } catch (err) {
+          if (prepared) {
+            this.safeguardUndoCache.delete(name);
+            this.onAttentionChanged(name);
+            return { ok: false, code: "undo_restart_failed" };
+          }
           if (err instanceof Error && err.message === "Safeguard hold changed") {
             return { ok: false, code: preRefusal };
           }
-          return { ok: false, code: "agent_busy" };
+          if (err instanceof Error && err.message === "Restart in progress") {
+            return { ok: false, code: "agent_busy" };
+          }
+          return { ok: false, code: "failed" };
         }
 
         if (!prepared) return { ok: false, code: postRefusal };
         const next = this.daemons.get(name);
         this.logger.info({ action: "undo-trim", actor: actor.person, instance: name, backupName: restoredBackupName },
           "Claude safeguard trim undone; restored backup");
+        this.safeguardUndoCache.delete(name);
         this.onAttentionChanged(name);
         this.scheduleDeliveryOutboxPump();
-        if (next && next !== agent) {
-          const undoNote = buildSafeguardUndoNote();
-          void next.deliverSafeguardTrimNote?.(source.sessionId, undoNote, "safeguard-trim-undo", () => this.daemons.get(name) === next).catch(() => {});
-        }
+        if (!next || next === agent) return { ok: false, code: "undo_restart_failed" };
+        const undoNote = buildSafeguardUndoNote();
+        void next.deliverSafeguardTrimNote?.(source.sessionId, undoNote, "safeguard-trim-undo", () => this.daemons.get(name) === next).catch(() => {});
         return { ok: true, instance: name, backupName: restoredBackupName };
       } finally {
         this.safeguardActions.delete(name);
@@ -27873,6 +27885,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
                 const res = await cutSafeguardTrim(dir, stored.inspection, {
                   profile,
                   noteHash,
+                  onPostRenameWarn: err => this.logger.warn({ err, name }, "Post-rename cleanup warning after safeguard trim"),
                   checkAlive: () => {
                     if (!authorized() || this.shuttingDown || backend !== "claude-code" ||
                         profile !== nextProfile || this.restartGaps.get(name)?.carry) {
@@ -27891,10 +27904,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           },
         });
       } catch (err) {
+        if (prepared) {
+          this.safeguardUndoCache.delete(name);
+          this.onAttentionChanged(name);
+          return { ok: false, code: "trim_restart_failed" };
+        }
         if (err instanceof Error && err.message === "Safeguard hold changed") {
           return { ok: false, code: preRefusal };
         }
-        return { ok: false, code: "agent_busy" };
+        if (err instanceof Error && err.message === "Restart in progress") {
+          return { ok: false, code: "agent_busy" };
+        }
+        return { ok: false, code: "failed" };
       }
 
       if (!prepared) return { ok: false, code: postRefusal };
@@ -27907,11 +27928,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         cutMode: stored.inspection.cutMode,
         backupName,
       }, "Claude safeguard flagged turn trimmed; restarted on configured model");
+      this.safeguardUndoCache.delete(name);
       this.onAttentionChanged(name);
       this.scheduleDeliveryOutboxPump();
-      if (next && next !== agent) {
-        void next.deliverSafeguardTrimNote?.(source.sessionId, noteText, "safeguard-trim", () => this.daemons.get(name) === next).catch(() => {});
-      }
+      if (!next || next === agent) return { ok: false, code: "trim_restart_failed" };
+      void next.deliverSafeguardTrimNote?.(source.sessionId, noteText, "safeguard-trim", () => this.daemons.get(name) === next).catch(() => {});
       return {
         ok: true,
         backupName,
@@ -28335,6 +28356,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           if (!sw || sw.cause !== "safeguards" || sw.scope !== "session" || this.instanceRunsAcp(name)) return undefined;
           const src = this.daemons.get(name)?.subagentSource?.();
           return src && src.backend === "claude-code" && sw.id.startsWith(`${src.sessionId}:notice:`) ? true as const : undefined;
+        })(),
+        safeguardTrimUndo: (() => {
+          const sw = this.modelObservationForInstance(name)?.active ?? null;
+          if (sw || this.instanceRunsAcp(name)) return null;
+          const d = this.daemons.get(name);
+          const src = d?.subagentSource?.();
+          if (!d || !src || src.backend !== "claude-code") return null;
+          const prof = instanceCredentialProfile(d.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
+          const trim = checkSafeguardUndoAvailable(this.getInstanceDir(name), src.root, src.path, src.sessionId, prof, this.safeguardUndoCache, name);
+          return trim ? { undoId: trim.undoId, originalModel: trim.originalModel, since: trim.createdAt } : null;
         })(),
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: (() => {

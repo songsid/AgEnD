@@ -2213,6 +2213,7 @@ export class Daemon extends EventEmitter {
       }
       await new Promise(resolve => setTimeout(resolve, 200));
     }
+    this.logger.warn({ session, label }, "Post-restart safeguard note was not delivered within 30s");
     return false;
   }
 

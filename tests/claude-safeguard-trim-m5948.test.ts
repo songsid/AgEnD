@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildSafeguardTrimNote,
+  checkSafeguardUndoAvailable,
   clearSafeguardRestartStores,
   cutSafeguardTrim,
   hasSafeguardOwedWork,
@@ -33,7 +34,10 @@ import {
   sweepAllSafeguardBackups,
   sweepSafeguardBackups,
   undoSafeguardTrim,
+  type SafeguardUndoCheckCache,
 } from "../src/claude-safeguard-recovery.js";
+import { deriveNeedsYou } from "../src/needs-you.js";
+import { personalNotice } from "../src/ui/shared/needs-read.js";
 import { EventEmitter } from "node:events";
 import { TranscriptMonitor } from "../src/transcript-monitor.js";
 import { handleWebRequest } from "../src/web-api.js";
@@ -384,6 +388,85 @@ describe("M-5948 safety invariants & Fable conditions", () => {
     expect(plan.keepLines).toBe(3);
   });
 
+  it("does not treat a user record carrying both tool_result and text as a new turn start (Fable Note #4)", async () => {
+    const root = makeTempDir();
+    const trWithTextUuid = "77777777-7777-4777-8777-777777777772";
+    const p = writeLines(root, [
+      makeRow({ type: "user", uuid: u1, message: { role: "user", content: "Turn 1" } }),
+      makeRow({ type: "assistant", uuid: a1, message: { role: "assistant", id: "msg_1", model: "claude-sonnet-5-6", stop_reason: "end_turn", content: [{ type: "text", text: "Ok" }] } }),
+      makeRow({ type: "system", subtype: "turn_duration", uuid: td1 }),
+      makeRow({ type: "user", uuid: u2, message: { role: "user", content: "Turn 2 start" } }),
+      makeRow({ type: "user", uuid: trWithTextUuid, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "out" }, { type: "text", text: "extra note" }] } }),
+      makeRow({ type: "system", subtype: "model_refusal_fallback", uuid: sw1, scope: "session", originalModel: "claude-sonnet-5-6", fallbackModel: "claude-sonnet-5", refusedUserMessageUuid: trWithTextUuid }),
+    ]);
+    const plan = await inspectSafeguardTrim(root, p, { sessionId: sid, switchId: `${sid}:notice:${sw1}` });
+    expect(plan.removeTurns).toBe(1);
+    expect(plan.laterTurns).toBe(0);
+    expect(plan.keepLines).toBe(3);
+  });
+
+  it("leaves transcript untouched when last-trim.json cannot be written (EISDIR probe, Fable S-1435 blocker)", async () => {
+    const root = makeTempDir("m5948-eisdir-proj-");
+    const inst = makeTempDir("m5948-eisdir-inst-");
+    const raw = readFixture("2.1.358-interactive-before-cut.jsonl");
+    const rows = parseFixtureRows("2.1.358-interactive-before-cut.jsonl");
+    const flagRow = rows.find(r => r.type === "system" && r.subtype === "model_refusal_fallback");
+    const sessionId = flagRow.sessionId;
+    const transcriptPath = join(root, `${sessionId}.jsonl`);
+    writeFileSync(transcriptPath, raw);
+    writeFileSync(join(inst, "transcript-offset"), JSON.stringify({ offset: 123, path: transcriptPath }));
+
+    // Make safeguard-backups/last-trim.json a non-empty directory (exact Fable probe!)
+    const badLastTrimDir = join(inst, "safeguard-backups", "last-trim.json");
+    mkdirSync(badLastTrimDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(badLastTrimDir, "blocker"), "x");
+
+    const plan = await inspectSafeguardTrim(root, transcriptPath, {
+      sessionId,
+      switchId: `${sessionId}:notice:${flagRow.uuid}`,
+    });
+    await expect(cutSafeguardTrim(inst, plan, {
+      profile: null,
+      noteHash: promptDigest("n"),
+      checkAlive: () => {},
+    })).rejects.toThrow();
+
+    // Live transcript and transcript-offset must be completely untouched, and no orphan backup left behind!
+    expect(readFileSync(transcriptPath, "utf8")).toBe(raw);
+    expect(existsSync(join(inst, "transcript-offset"))).toBe(true);
+    const remaining = statSync(join(inst, "safeguard-backups")).isDirectory()
+      ? (await import("node:fs")).readdirSync(join(inst, "safeguard-backups")).filter(f => f.endsWith(".jsonl"))
+      : [];
+    expect(remaining).toEqual([]);
+  });
+
+  it("works when the instance folder itself is reached through a symlinked Fleet home (Fable Note #1)", async () => {
+    const root = makeTempDir("m5948-symhome-proj-");
+    const realHome = makeTempDir("m5948-symhome-real-");
+    const linkParent = makeTempDir("m5948-symhome-link-");
+    const linkedInst = join(linkParent, "inst-link");
+    symlinkSync(realHome, linkedInst);
+
+    const raw = readFixture("2.1.358-interactive-before-cut.jsonl");
+    const rows = parseFixtureRows("2.1.358-interactive-before-cut.jsonl");
+    const flagRow = rows.find(r => r.type === "system" && r.subtype === "model_refusal_fallback");
+    const sessionId = flagRow.sessionId;
+    const transcriptPath = join(root, `${sessionId}.jsonl`);
+    writeFileSync(transcriptPath, raw);
+
+    const plan = await inspectSafeguardTrim(root, transcriptPath, {
+      sessionId,
+      switchId: `${sessionId}:notice:${flagRow.uuid}`,
+    });
+    const { backupName, undoId } = await cutSafeguardTrim(linkedInst, plan, {
+      profile: null,
+      noteHash: promptDigest("n"),
+      checkAlive: () => {},
+    });
+    expect(readLastSafeguardTrim(linkedInst)?.undoId).toBe(undoId);
+    expect(existsSync(join(linkedInst, "safeguard-backups", backupName))).toBe(true);
+  });
+
   it("rejects symlinks, hardlinks, wrong project root, unexpected exit appends, and aborts cleanly on checkAlive failure", async () => {
     const root = makeTempDir();
     const inst = makeTempDir();
@@ -649,19 +732,100 @@ describe("M-5948 web-api route auth & UI copy", () => {
     expect(resolve).toHaveBeenCalledTimes(tier === "admin" ? 3 : 0);
   });
 
-  it("panel-needs.js uses the leader-approved EN/zh-TW copy and never says deleted", () => {
+  it("panel-needs.js uses the leader-approved EN/zh-TW copy (including no-time & 7-day result) and never says deleted", () => {
     const src = readFileSync(join(import.meta.dirname, "../src/ui/panel-needs.js"), "utf8");
     expect(src).toContain('safeguardTrim: "Remove flagged turn"');
     expect(src).toContain('safeguardTrim: "移除被擋下的那一輪"');
     expect(src).toContain("The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays.");
     expect(src).toContain("Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。");
+    expect(src).toContain('safeguardTrimResult: "Removed the flagged turn and restarted on {0}. A backup is kept on the AgEnD computer for 7 days."');
+    expect(src).toContain('safeguardTrimResult: "已移除被擋下的那一輪，並以 {0} 重新啟動。備份會在 AgEnD 電腦上保留 7 天。"');
+    expect(src).toContain("remove the flagged turn, and restart it so the session continues on {0}.");
+    expect(src).toContain("從對話中移除被擋下的那一輪，再重新啟動，改回使用 {0}。");
     expect(src).toContain("This conversation was compacted after the flagged turn, so AgEnD can't go back before it. Nothing was changed.");
     expect(src).toContain("這段對話在被擋下的那一輪之後已經壓縮過，AgEnD 無法退回那之前，因此沒有做任何修改。");
+    expect(src).toContain("The flagged turn was removed and a backup kept, but the agent didn't restart. Start it from its screen.");
+    expect(src).toContain("被擋下的那一輪已移除，備份也已保留，但 Agent 沒有重新啟動。請到它的畫面手動啟動。");
+    expect(src).toContain("The earlier conversation was restored, but the agent didn't restart. Start it from its screen.");
+    expect(src).toContain("已還原之前的對話，但 Agent 沒有重新啟動。請到它的畫面手動啟動。");
     // Ensure new safeguardTrim strings never say "deleted" or "刪除"
     const trimLines = src.split("\n").filter(l => l.includes("safeguardTrim"));
     for (const line of trimLines) {
       expect(line.toLowerCase()).not.toContain("deleted");
       expect(line).not.toContain("刪除");
     }
+  });
+
+  it("surfaces server-backed claude_safeguard_undo in Needs you only while undo is still accepted and only to admins (Lumen item 1)", async () => {
+    const root = makeTempDir("m5948-srvundo-proj-");
+    const instDir = makeTempDir("m5948-srvundo-inst-");
+    const beforeRaw = readFixture("2.1.358-interactive-before-cut.jsonl");
+    const afterNoteRaw = readFixture("2.1.358-interactive-after-note.jsonl");
+    const rows = parseFixtureRows("2.1.358-interactive-before-cut.jsonl");
+    const flagRow = rows.find(r => r.type === "system" && r.subtype === "model_refusal_fallback");
+    const sessionId = flagRow.sessionId;
+    const transcriptPath = join(root, `${sessionId}.jsonl`);
+    writeFileSync(transcriptPath, beforeRaw);
+
+    const plan = await inspectSafeguardTrim(root, transcriptPath, {
+      sessionId,
+      switchId: `${sessionId}:notice:${flagRow.uuid}`,
+    });
+    const noteRow = parseFixtureRows("2.1.358-interactive-after-note.jsonl").find(
+      r => r.type === "user" && typeof r.message?.content === "string" && r.message.content.startsWith("[system:safeguard-trim]"),
+    );
+    const { undoId } = await cutSafeguardTrim(instDir, plan, {
+      profile: "prof-alpha",
+      noteHash: promptDigest(noteRow.message.content),
+      checkAlive: () => {},
+    });
+
+    const cache = new Map<string, SafeguardUndoCheckCache>();
+    // Available right after cut
+    const avail1 = checkSafeguardUndoAvailable(instDir, root, transcriptPath, sessionId, "prof-alpha", cache, "w");
+    expect(avail1?.undoId).toBe(undoId);
+    // Still available after the recorded interactive note turn + exit
+    writeFileSync(transcriptPath, afterNoteRaw);
+    const avail2 = checkSafeguardUndoAvailable(instDir, root, transcriptPath, sessionId, "prof-alpha", cache, "w");
+    expect(avail2?.undoId).toBe(undoId);
+
+    // Derive Needs-you item and verify personalNotice (Dismiss hides locally only)
+    const derived = deriveNeedsYou({
+      instances: [{ name: "w", safeguardTrimUndo: { undoId, originalModel: "claude-sonnet-5-6", since: avail2!.createdAt } }],
+      prompts: [],
+      deliveries: [],
+      ownerOf: () => "discord",
+    } as never);
+    const undoItem = derived.find(i => i.id === `trim-undo:w:${undoId}`);
+    expect(undoItem).toMatchObject({ reason: "claude_safeguard_undo", quiet: true, instance: "w" });
+    expect(personalNotice(undoItem)).toBe(true);
+
+    // Verify /ui/poll shows claude_safeguard_undo to admin only and hides it from read/guest sessions
+    const pollStore = new WebSessionStore();
+    for (const tier of ["admin", "read", "guest"] as const) {
+      const s = pollStore.create({
+        tier, surface: "local", label: "poll", tokenEpoch: tokenEpoch(webToken),
+        ...(tier === "guest" ? { owner: { adapterId: "dc", userId: "guest-m5948" } } : {}),
+      });
+      const rPoll = mockReq("/ui/poll", { cookie: `agend_session=${s.sessionId}` });
+      rPoll.req.method = "GET";
+      const cPoll = {
+        ...makeCtx(pollStore, vi.fn()),
+        needsYouItems: () => [undoItem],
+      };
+      handleWebRequest(rPoll.req as never, rPoll.res as never, new URL("/ui/poll", local), cPoll);
+      await flush();
+      expect(rPoll.status()).toBe(200);
+      const ids = (rPoll.json().needs || []).map((x: any) => x.id);
+      if (tier === "admin") expect(ids).toContain(undoItem!.id);
+      else expect(ids).not.toContain(undoItem!.id);
+    }
+
+    // Disappears automatically once a new user message arrives
+    appendFileSync(transcriptPath, JSON.stringify({
+      type: "user", isSidechain: false, uuid: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      sessionId, message: { role: "user", content: "Later message" },
+    }) + "\n");
+    expect(checkSafeguardUndoAvailable(instDir, root, transcriptPath, sessionId, "prof-alpha", cache, "w")).toBeNull();
   });
 });

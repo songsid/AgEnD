@@ -389,7 +389,9 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   base = webPromptNeeds(req, url, ctx, projectRequestContextNeeds(req, url, ctx.requestContextControl, base));
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
+  const adminUnrestricted=admin&&!linkRestricted(req,url,ctx);
   base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address'&&(item as {reason?:string}).reason!=='hub_external_spike');
+  if(!adminUnrestricted)base=base.filter(item=>!item||typeof item!=='object'||(item as {reason?:string}).reason!=='claude_safeguard_undo');
   // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
   if (admin && ctx.ownerQuestionNeeds) {
     const owner = ctx.hubPolicyAdminActor?.(req, url);

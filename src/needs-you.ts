@@ -26,6 +26,7 @@ export interface NeedsYouItem {
   reason: NeedsYouReason;
   modelSwitch?: ModelSwitch;
   canTrimSafeguard?: true;
+  safeguardTrimUndo?: { undoId: string; originalModel: string; since: number };
   policyHandoff?: { done: number; total: number; at?: number };
   policyOptionCount?: number;
   policyFeedback?: boolean;
@@ -154,7 +155,7 @@ export type NeedsYouReason =
   | "hang" | "exited" | "assist" | "question"                       // prompt
   | "permission" | "dangerous_command" | "login" | "dialog" | "grok_free_usage" | "terminal_input" | "codex_policy_recourse"   // awaiting_input
   | "general_windows_offline" | "general_location_hold"
-  | "claude_safeguard" | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin" | "deliveries_held" | "unsent_text"  // instance
+  | "claude_safeguard" | "claude_safeguard_undo" | "model_unavailable" | "model_switch" | "auth_paused" | "stale_auth" | "claude_session_refused" | "crashed" | "usage_limit" | "native_pane_hold" | "backend_missing" | "mcp_missing" | "connector_signin" | "deliveries_held" | "unsent_text"  // instance
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
@@ -242,6 +243,8 @@ export interface InstanceInput {
   modelSwitch?: ModelSwitch | null;
   /** M-5948: local Claude tmux instance with a bound session transcript eligible for safeguard turn trim. */
   canTrimSafeguard?: true;
+  /** M-5948 (Lumen item 1): server-backed undoable safeguard trim still accepted by the server. */
+  safeguardTrimUndo?: { undoId: string; originalModel: string; since: number } | null;
   modelUnavailable?: { model: string; since: number } | null;
   usageHold?: { model: string; since: number; account?: UsageAccountInfo } | null;
   generalLocation?: { key: string; detail: string; since: number; offline: boolean } | null;
@@ -433,6 +436,10 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     } else if (inst.modelSwitch) {
       items.push({ id: `model:${inst.name}:${inst.modelSwitch.id}`, type: "instance", instance: inst.name, reason: "model_switch",
         modelSwitch: inst.modelSwitch, ...(inst.canTrimSafeguard ? { canTrimSafeguard: true as const } : {}), ...(inst.modelSwitch.baseline ? { quiet: true as const } : {}), detail: `${inst.modelSwitch.original} → ${inst.modelSwitch.served}`, since: inst.modelSwitch.since });
+    } else if (inst.safeguardTrimUndo) {
+      const u = inst.safeguardTrimUndo;
+      items.push({ id: `trim-undo:${inst.name}:${u.undoId}`, type: "instance", instance: inst.name, reason: "claude_safeguard_undo",
+        quiet: true as const, safeguardTrimUndo: u, detail: u.originalModel, since: u.since });
     }
     if (inst.modelUnavailable) {
       const { model, since } = inst.modelUnavailable;

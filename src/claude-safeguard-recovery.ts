@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -34,6 +35,8 @@ export type SafeguardRefusalCode =
   | "missing_boundary"
   | "agent_busy"
   | "stale_plan"
+  | "trim_restart_failed"
+  | "undo_restart_failed"
   | "failed";
 
 export class SafeguardRefusalError extends Error {
@@ -114,7 +117,7 @@ function ensurePrivateBackupDir(dir: string): string {
   const folder = join(dir, BACKUPS_DIR);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const stat = lstatSync(folder);
-  if (!stat.isDirectory() || realpathSync(folder) !== resolve(folder)) {
+  if (!stat.isDirectory() || realpathSync(folder) !== join(realpathSync(dir), BACKUPS_DIR)) {
     throw new SafeguardRefusalError("failed", "Unsafe backup folder");
   }
   return folder;
@@ -234,7 +237,7 @@ export function readLastSafeguardTrim(dir: string, now = Date.now()): SafeguardL
   const path = join(folder, LAST_TRIM_FILE);
   let fd: number | undefined;
   try {
-    if (realpathSync(folder) !== resolve(folder)) return null;
+    if (realpathSync(folder) !== join(realpathSync(dir), BACKUPS_DIR)) return null;
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8192) return null;
@@ -285,7 +288,7 @@ export function sweepSafeguardBackups(
   let removed = 0;
   try {
     const dirStat = lstatSync(folder);
-    if (!dirStat.isDirectory() || realpathSync(folder) !== resolve(folder)) return { removed: 0 };
+    if (!dirStat.isDirectory() || realpathSync(folder) !== join(realpathSync(dir), BACKUPS_DIR)) return { removed: 0 };
   } catch {
     return { removed: 0 };
   }
@@ -495,6 +498,84 @@ export function statSafeguardTranscript(root: string, path: string, sessionId: s
   return { dev: stat.dev, ino: stat.ino, size: stat.size };
 }
 
+export interface SafeguardUndoCheckCache {
+  undoId: string;
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ok: boolean;
+}
+
+/**
+ * Fast, stat-cached check for Needs-you visibility (Lumen item 1): returns the unexpired
+ * SafeguardLastTrim only while the server would still accept an undo (backup present,
+ * session/profile match, live transcript has not diverged beyond the allowed note/exit tail).
+ */
+export function checkSafeguardUndoAvailable(
+  dir: string,
+  root: string,
+  path: string,
+  sessionId: string,
+  profile: string | null,
+  cache?: Map<string, SafeguardUndoCheckCache>,
+  cacheKey?: string,
+  now = Date.now(),
+): SafeguardLastTrim | null {
+  const lastTrim = readLastSafeguardTrim(dir, now);
+  if (!lastTrim || lastTrim.sessionId !== sessionId || lastTrim.profile !== profile) return null;
+  try {
+    const folder = join(dir, BACKUPS_DIR);
+    if (realpathSync(folder) !== join(realpathSync(dir), BACKUPS_DIR)) return null;
+    const backupPath = join(folder, lastTrim.backupName);
+    if (resolve(backupPath) !== join(resolve(folder), lastTrim.backupName) || realpathSync(backupPath) !== join(realpathSync(folder), lastTrim.backupName)) return null;
+    const bStat = lstatSync(backupPath);
+    if (!bStat.isFile() || bStat.nlink !== 1 || bStat.size !== lastTrim.backupSize) return null;
+
+    assertBoundTranscriptPath(root, path, sessionId);
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < lastTrim.cutSize || stat.size > SAFEGUARD_MAX_FILE_BYTES) return null;
+    const trailingBytes = stat.size - lastTrim.cutSize;
+    if (trailingBytes > SAFEGUARD_UNDO_TRAILING_MAX_BYTES) return null;
+
+    if (cache && cacheKey) {
+      const hit = cache.get(cacheKey);
+      if (hit && hit.undoId === lastTrim.undoId && hit.dev === stat.dev && hit.ino === stat.ino &&
+          hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+        return hit.ok ? lastTrim : null;
+      }
+    }
+
+    let ok = true;
+    if (trailingBytes > 0) {
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const buf = Buffer.allocUnsafe(trailingBytes);
+        let filled = 0;
+        while (filled < trailingBytes) {
+          const n = readSync(fd, buf, filled, trailingBytes - filled, lastTrim.cutSize + filled);
+          if (n <= 0) { ok = false; break; }
+          filled += n;
+        }
+        if (ok) {
+          if (buf.at(-1) !== 10) ok = false;
+          else {
+            const lines = buf.toString("utf8").split("\n").slice(0, -1);
+            ok = isAllowedUndoTrailingLines(lines, sessionId, lastTrim.noteHash);
+          }
+        }
+      } finally { closeSync(fd); }
+    }
+
+    if (cache && cacheKey) {
+      cache.set(cacheKey, { undoId: lastTrim.undoId, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ok });
+    }
+    return ok ? lastTrim : null;
+  } catch {
+    return null;
+  }
+}
+
 function extractUserText(message: any): string | null {
   if (!message || message.role !== "user") return null;
   if (typeof message.content === "string") return message.content;
@@ -510,6 +591,8 @@ function isOpeningUserPrompt(row: any): boolean {
   const content = row.message.content;
   if (typeof content === "string") return content.trim().length > 0;
   if (!Array.isArray(content) || content.length === 0) return false;
+  // Fable Note #4: a record carrying a tool_result (even alongside a text block) is mid-turn, never a new turn start.
+  if (content.some((b: any) => b?.type === "tool_result")) return false;
   return content.some((b: any) => (b?.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) || b?.type === "image");
 }
 
@@ -844,6 +927,7 @@ export async function cutSafeguardTrim(
     profile: string | null;
     noteHash: string;
     checkAlive: () => void;
+    onPostRenameWarn?: (err: unknown) => void;
     timeoutMs?: number;
     now?: number;
   },
@@ -860,6 +944,13 @@ export async function cutSafeguardTrim(
   const backupName = `${plan.sessionId}-${randomUUID()}.jsonl`;
   const backupPath = join(folder, backupName);
   const tmpPath = `${plan.path}.${randomUUID()}`;
+  const lastTrimPath = join(folder, LAST_TRIM_FILE);
+  let priorLastTrimBytes: Buffer | null = null;
+  try {
+    const st = lstatSync(lastTrimPath);
+    if (st.isFile() && st.nlink === 1 && st.size <= 8192) priorLastTrimBytes = readFileSync(lastTrimPath);
+  } catch { /* absent or non-file (caught before rename when writing last-trim.json) */ }
+  let wroteLastTrim = false;
   let renamed = false;
 
   const src = await openAsync(plan.path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -966,21 +1057,14 @@ export async function cutSafeguardTrim(
       throw new SafeguardRefusalError("failed", "Backup digest verification failed");
     }
 
-    // Final synchronous guard immediately before atomic rename
+    // Final synchronous guard + persist undo metadata BEFORE the atomic transcript rename (Fable S-1435 blocker):
+    // if writing last-trim.json fails (e.g., EISDIR), the live transcript stays completely untouched.
     alive();
     const finalStat = lstatSync(plan.path);
     if (!finalStat.isFile() || finalStat.nlink !== 1 || finalStat.dev !== plan.dev ||
         finalStat.ino !== plan.ino || finalStat.size !== totalSize) {
       throw new SafeguardRefusalError("transcript_changed", "Transcript moved before rename");
     }
-
-    renameSync(tmpPath, plan.path);
-    renamed = true;
-    fsyncDir(dirname(plan.path));
-    fsyncDir(folder);
-
-    // Clear restart-time stores ONLY after atomic rename + dir fsync succeed (Fable Condition #6)
-    clearSafeguardRestartStores(dir);
 
     const now = opts.now ?? Date.now();
     const undoId = randomUUID();
@@ -1001,7 +1085,16 @@ export async function cutSafeguardTrim(
       createdAt: now,
     };
     writeLastSafeguardTrim(dir, lastTrim);
-    sweepSafeguardBackups(dir, { now, protectName: backupName });
+    wroteLastTrim = true;
+
+    renameSync(tmpPath, plan.path);
+    renamed = true;
+
+    // Once renameSync committed, never throw: catch and log any cleanup/sweep error and return success.
+    try { fsyncDir(dirname(plan.path)); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { fsyncDir(folder); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { clearSafeguardRestartStores(dir); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { sweepSafeguardBackups(dir, { now, protectName: backupName }); } catch (e) { opts.onPostRenameWarn?.(e); }
     return { backupName, undoId, lastTrim };
   } catch (err) {
     if (tmpFh) { try { await tmpFh.close(); } catch { /* ignore */ } }
@@ -1009,6 +1102,17 @@ export async function cutSafeguardTrim(
     if (!renamed) {
       unlinkQuiet(tmpPath);
       unlinkQuiet(backupPath);
+      if (wroteLastTrim) {
+        try {
+          if (priorLastTrimBytes) {
+            const restoreTmp = lastTrimPath + "." + randomUUID();
+            writePrivate(restoreTmp, priorLastTrimBytes);
+            renameSync(restoreTmp, lastTrimPath);
+          } else {
+            unlinkQuiet(lastTrimPath);
+          }
+        } catch { /* best effort rollback of last-trim.json */ }
+      }
     }
     throw err;
   } finally {
@@ -1111,6 +1215,7 @@ export async function undoSafeguardTrim(
     beforeDev: number;
     beforeIno: number;
     checkAlive: () => void;
+    onPostRenameWarn?: (err: unknown) => void;
     timeoutMs?: number;
     now?: number;
   },
@@ -1131,7 +1236,7 @@ export async function undoSafeguardTrim(
 
   const folder = ensurePrivateBackupDir(dir);
   const restorePath = join(folder, lastTrim.backupName);
-  if (resolve(restorePath) !== join(resolve(folder), lastTrim.backupName) || realpathSync(restorePath) !== resolve(restorePath)) {
+  if (resolve(restorePath) !== join(resolve(folder), lastTrim.backupName) || realpathSync(restorePath) !== join(realpathSync(folder), lastTrim.backupName)) {
     throw new SafeguardRefusalError("failed", "Unsafe restore backup path");
   }
 
@@ -1245,13 +1350,13 @@ export async function undoSafeguardTrim(
 
     renameSync(tmpPath, path);
     renamed = true;
-    fsyncDir(dirname(path));
-    fsyncDir(folder);
 
-    // Clear the exact same 5 stale restart-time stores; never restore old copies of them.
-    clearSafeguardRestartStores(dir);
-    writeLastSafeguardTrim(dir, null);
-    sweepSafeguardBackups(dir, { now, protectName: postCutBackupName });
+    // Once renameSync committed, never throw: catch and log any cleanup/sweep error and return success (Fable S-1435).
+    try { fsyncDir(dirname(path)); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { fsyncDir(folder); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { clearSafeguardRestartStores(dir); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { writeLastSafeguardTrim(dir, null); } catch (e) { opts.onPostRenameWarn?.(e); }
+    try { sweepSafeguardBackups(dir, { now, protectName: postCutBackupName }); } catch (e) { opts.onPostRenameWarn?.(e); }
 
     return { restoredBackupName: lastTrim.backupName, postCutBackupName };
   } catch (err) {
