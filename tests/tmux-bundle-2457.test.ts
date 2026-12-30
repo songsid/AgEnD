@@ -42,21 +42,21 @@ describe("AgEnD's own package.json never pins a bundled tmux known to be broken"
 });
 
 // M-2457 C-4: the bundled tmux is on, with no PATH fallback — every target is pinned, exactly, to the tmux release in
-// tmux-sources.json (`3.8.0`, or a repack `3.8.0-agend.N`).
+// tmux-sources.json (3.8b maps to 3.8.2, optionally repacked as 3.8.2-agend.N).
 describe("AgEnD's own package.json pins the bundled tmux for every target", () => {
   it("all four, exact versions of the pinned tmux release", () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { optionalDependencies: Record<string, string> };
     const pins = Object.entries(manifest.optionalDependencies).filter(([n]) => n.startsWith("@songsid/agend-tmux-"));
     expect(pins.map(([n]) => n).sort()).toEqual(["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"].map(t => `@songsid/agend-tmux-${t}`));
-    const [maj, min] = readSources().tmux.version.split(".");
-    for (const [n, v] of pins) expect(v, n).toMatch(new RegExp(`^${maj}\\.${min}\\.0(-agend\\.[1-9]\\d*)?$`));
+    const version = tmuxSemver(readSources().tmux.version);
+    for (const [name, pin] of pins) expect(pin.replace(/-agend\.[1-9]\d*$/, ""), name).toBe(version);
   });
 });
 
 describe("tmux-sources.json and the package manifest", () => {
   it("pins every source by https url and sha256; no jemalloc anywhere (§3)", () => {
     const s = readSources();
-    expect(s.tmux.version).toBe("3.8");
+    expect(s.tmux.version).toBe("3.8b");
     expect((s as unknown as Record<string, unknown>).jemalloc).toBeUndefined();
     for (const k of ["tmux", "libevent", "ncurses", "utf8proc"] as const) {
       expect(s[k].url, k).toMatch(/^https:\/\//);
@@ -117,7 +117,7 @@ describe("tmux-sources.json and the package manifest", () => {
     expect(() => readSources(join(dir, "s.json"))).toThrow(/ncurses needs/);
   });
 
-  it.each([["3.8", undefined, "3.8.0"], ["3.7b", undefined, "3.7.2"], ["3.6a", undefined, "3.6.1"], ["3.8", "2", "3.8.0-agend.2"]])(
+  it.each([["3.8b", undefined, "3.8.2"], ["3.8", undefined, "3.8.0"], ["3.7b", undefined, "3.7.2"], ["3.6a", undefined, "3.6.1"], ["3.8", "2", "3.8.0-agend.2"]])(
     "tmux %s (repack %s) is package version %s", (tmux, repack, want) => {
       expect(tmuxSemver(tmux, repack)).toBe(want);
       expect(bundle.SEMVER.test(want)).toBe(true);

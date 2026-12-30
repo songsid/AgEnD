@@ -27,7 +27,7 @@ export function occurrence(item) {
 export function personalNotice(item) {
   if (item.type === "backend" && item.reason === "backend_signin")
     return !!item.signInChecklist || /^keepalive:(ends_soon|transient):/.test(item.id);
-  return item.reason === "model_switch" || item.reason === "mcp_missing" ||
+  return item.reason === "model_switch" || item.reason === "claude_safeguard_undo" || item.reason === "mcp_missing" ||
     item.reason === "missed_offline" || item.reason === "contact_restricted_suggestion" ||
     item.id === "host:monitoring-suggestion" || item.reason === "update_guidance";
 }
