@@ -42,7 +42,7 @@ register("hubAudit",{
  },
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
-const DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
+const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
 export function auditQuestion(choice,now){
  let from,to;
@@ -82,7 +82,7 @@ export function AuditRecord({client,onRoles}){
  };
  const search=question=>{setAsked(question);setPage(null);void read(question,false);};
  useEffect(()=>{search(auditQuestion(CHOICE,Date.now()));return()=>{epoch.current++;};},[client]);
- const submit=e=>{e.preventDefault();if(busy)return;const question=auditQuestion(choice,Date.now());if(!question){setError("dates");return;}search(question);};
+ const submit=e=>{e.preventDefault();if(busy)return;const question=auditQuestion(choice,Date.now());if(!question){setError(BAD_DATES);return;}search(question);};
  const set=key=>e=>setChoice({...choice,[key]:e.target.value});
  const pick=(key,options)=>html`<label class="field"><span>${w(key)}</span><select value=${choice[key]} disabled=${busy} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
  const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&(page.coverage.gaps.length>0||!page.coverage.running||page.coverage.waiting>0);

@@ -17,6 +17,7 @@ const row=(id:number,over:any={})=>({id,at:T0+id,class:"admin",action:"grant.cre
 const whole={running:true,since:T0-DAY,completeUntil:T0,gaps:[],moreGaps:false,waiting:0,leftOut:[]};
 const answer=(rows:any[],over:any={},coverage:any={})=>({ok:true,rows,cursor:null,coverage:{...whole,...coverage},...over});
 async function mount(search:any,over:any={},lang="en"){
+ for(const before of pages.splice(0)){await before.unmount();before.restore();}
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);i18n.setLang(lang,{store:false});
  const client={auditRecord:vi.fn(async()=>({ok:true,on:true})),auditRecordSearch:vi.fn(search),auditRecordNotices:vi.fn(async()=>({ok:true,notices:[]})),auditRecordNoticeSeen:vi.fn(async()=>({ok:true})),roleAuditFiltersV1:true,roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),...over};
  await p.mount(h(ui.AuditTab,{client,view:{}}));await settle(15);
