@@ -4,7 +4,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "../../../child-process.js";
 import { fileURLToPath } from "node:url";
-import { AUDIT_SOURCES, FrameReader, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type RecorderToHub } from "./protocol.js";
+import { AUDIT_SOURCES, FrameReader, RECORDER_KEEP_DAYS, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, isKeepDays, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type RecorderKept, type RecorderToHub } from "./protocol.js";
 import type { HandoverBatch, HubAuditHandover } from "./handover.js";
 
 export const HUB_AUDIT_RECORD_FILE = "hub/audit/record.sqlite";
@@ -15,11 +15,13 @@ export interface RecorderTiming {
   readonly pauseMs: number;
   readonly answerMs: number;
   readonly beatMs: number;
+  /** Between two rounds of cleaning up. */
+  readonly keepMs: number;
   readonly retryMs: number;
   readonly retryMaxMs: number;
   readonly closeMs: number;
 }
-export const RECORDER_TIMING: RecorderTiming = Object.freeze({ flushMs: RECORDER_LIMITS.flushMs, pauseMs: 50, answerMs: 15_000, beatMs: 60_000, retryMs: 1_000, retryMaxMs: 300_000, closeMs: 2_000 });
+export const RECORDER_TIMING: RecorderTiming = Object.freeze({ flushMs: RECORDER_LIMITS.flushMs, pauseMs: 50, answerMs: 15_000, beatMs: 60_000, keepMs: 3_600_000, retryMs: 1_000, retryMaxMs: 300_000, closeMs: 2_000 });
 
 const STEADY_MS = 60_000;
 export interface HubAuditRecorderStatus {
@@ -34,7 +36,17 @@ export interface HubAuditRecorderStatus {
   /** The classes the recorder leaves out for want of room. Never the administrators' events. */
   readonly leftOut: readonly AuditClass[];
   readonly dropped: Readonly<Record<string, number>>;
+  /** From when the record is there: nothing before this can be claimed. Null while nobody knows. */
+  readonly since: number | null;
+  /** Nothing is cleaned up for a day: the Hub was off for longer than one, or the computer's clock jumped. */
+  readonly cleaningHeld: boolean;
+  /** The disk is full in so many days if nothing changes; null when it lasts or nobody can tell yet. */
+  readonly daysLeft: number | null;
+  /** The classes that have used 80 % of their room. */
+  readonly tight: readonly AuditClass[];
 }
+/** From so many days on, the log says so. */
+const WARN_DAYS = 14;
 
 /** The recorder's process. An empty environment: it needs nothing of the Hub's, and gets nothing. */
 export function spawnRecorder(): ChildProcessWithoutNullStreams {
@@ -49,11 +61,15 @@ export interface HubAuditSupervisorOptions {
   handover: Pick<HubAuditHandover, "attach" | "next" | "delivered" | "droppedFields" | "waiting" | "whole">;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   now?: () => number;
+  /** How many full days events stay. Without it nothing is ever cleaned up. */
+  days?: () => number;
+  /** Person codes last used before this day are in no event any more. */
+  unused?(day: number): void;
   start?: () => ChildProcessWithoutNullStreams;
   timing?: Partial<RecorderTiming>;
 }
 
-type Sent = { readonly n: number; readonly batch: HandoverBatch | null };
+type Sent = { readonly n: number; readonly batch: HandoverBatch | null; readonly keep: boolean };
 export class HubAuditSupervisor {
   private readonly timing: RecorderTiming;
   private readonly now: () => number;
@@ -70,6 +86,13 @@ export class HubAuditSupervisor {
   /** The recorder has just started: the first thing it hears is which Hub this is. */
   private opening = false;
   private leftOut: readonly AuditClass[] = [];
+  /** When to clean up next, on the clock that only goes forward. */
+  private keepAt = 0;
+  private since: number | null = null;
+  private held = false;
+  private daysLeft: number | null = null;
+  private tight: readonly AuditClass[] = [];
+  private short = "";
   /** What the last batch was from: with both due, the other one is next, so neither can keep the other waiting. */
   private last: "chain" | "pending" = "chain";
   private failures = 0;
@@ -92,7 +115,8 @@ export class HubAuditSupervisor {
     this.after("flush", this.timing.flushMs, () => { this.fill(); if (!this.sent && !this.timers.has("step")) this.step(); });
   }
   status(): HubAuditRecorderStatus {
-    return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, waiting: this.options.handover.waiting(), leftOut: this.leftOut, dropped: this.options.handover.droppedFields() };
+    return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, waiting: this.options.handover.waiting(), leftOut: this.leftOut, dropped: this.options.handover.droppedFields(),
+      since: this.since, cleaningHeld: this.held, daysLeft: this.daysLeft, tight: this.tight };
   }
   /** What is on its way is either recorded or sent again after the next start. */
   async close(): Promise<void> {
@@ -170,12 +194,43 @@ export class HubAuditSupervisor {
   private write(message: HubToRecorder): void { this.child?.stdin.write(encodeFrame(message)); }
   private send(batch: HandoverBatch | null): void {
     const n = ++this.n;
-    this.sent = { n, batch };
+    this.sent = { n, batch, keep: false };
     this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
     this.stop("beat");
     if (!batch) { this.write({ t: "beat", n, whole: this.options.handover.whole() }); return; }
     const { full: _full, ...rest } = batch;
     this.write({ ...rest, n });
+  }
+  /** One step of cleaning up, or false when it isn't time or nobody can say for how many days. */
+  private clean(): boolean {
+    if (!this.options.days || performance.now() < this.keepAt) return false;
+    let days: number;
+    try { days = Math.min(RECORDER_KEEP_DAYS.most, Math.max(RECORDER_KEEP_DAYS.least, this.options.days())); } catch { days = NaN; }
+    if (!isKeepDays(days)) { this.keepAt = performance.now() + this.timing.beatMs; return false; }
+    const n = ++this.n;
+    this.sent = { n, batch: null, keep: true };
+    this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
+    this.stop("beat");
+    this.write({ t: "keep", n, days });
+    return true;
+  }
+  private kept(answer: RecorderKept): void {
+    this.keepAt = performance.now() + (answer.more ? 0 : this.timing.keepMs);
+    this.since = answer.since;
+    if (answer.held !== this.held) {
+      this.held = answer.held;
+      // A record that has just begun has nothing to clean up either; that is no news.
+      if (answer.held && answer.since !== null && this.now() - answer.since > 86_400_000) this.tell("warn", "The Hub was off for more than a day, or this computer's clock jumped; its audit record deletes nothing for the next day");
+    }
+    if (answer.more) return;
+    this.daysLeft = answer.daysLeft; this.tight = answer.tight;
+    const soon = answer.daysLeft !== null && answer.daysLeft <= WARN_DAYS, short = [soon ? "disk" : "", ...answer.tight].join();
+    if (short !== this.short) {
+      this.short = short;
+      if (soon) this.tell("warn", "The disk of the Hub's audit record will soon be full", { days: answer.daysLeft });
+      if (answer.tight.length) this.tell("warn", "The Hub's audit record has used most of the room for some events", { kinds: answer.tight.join() });
+    }
+    try { this.options.unused?.(answer.unused); } catch { /* the next round tries again */ }
   }
   private answered(answer: RecorderToHub): void {
     if (answer.t === "failed") return this.abandon(answer.reason === "newer" ? "newer-record" : answer.reason);
@@ -188,7 +243,7 @@ export class HubAuditSupervisor {
       return;
     }
     const sent = this.sent;
-    if (!this.ready || !sent || sent.n !== answer.n) return this.abandon("protocol");
+    if (!this.ready || !sent || sent.n !== answer.n || answer.t !== "no" && sent.keep !== (answer.t === "kept")) return this.abandon("protocol");
     this.stop("answer");
     this.sent = null;
     if (answer.t === "no") {
@@ -204,12 +259,15 @@ export class HubAuditSupervisor {
     if (sent.batch) this.recordedAt = this.now();
     this.recovered();
     this.room(answer.out);
+    if (answer.t === "kept") this.kept(answer);
     if (sent.batch) try { this.options.handover.delivered(sent.batch); } catch { return this.abandon("hub-storage"); }
     this.after("step", Math.max(this.timing.pauseMs, Math.min(1_000, this.took * 10)), () => this.step());
   }
   private step(): void {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
+    // Events first; but one that never comes to an end can't put off the cleaning up for ever.
+    if (began - this.keepAt > this.timing.keepMs && this.launchedAt + this.timing.keepMs < began && this.clean()) return;
     try {
       // Last what strangers cause.
       const events = this.last === "pending" ? ["chain", "pending"] as const : ["pending", "chain"] as const;
@@ -232,7 +290,9 @@ export class HubAuditSupervisor {
       this.after("step", this.wait(), () => this.step());
       return;
     }
-    this.after("beat", this.timing.beatMs, () => { if (!this.sent && this.ready) this.send(null); });
+    this.took = 0;
+    if (this.clean()) return;
+    this.after("beat", this.timing.beatMs, () => { if (!this.sent && this.ready && !this.clean()) this.send(null); });
   }
 
   /** Told once per reason, not at every try. */

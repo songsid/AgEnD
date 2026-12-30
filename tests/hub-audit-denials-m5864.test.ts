@@ -160,7 +160,7 @@ const mixed = (from: number, to: number): RecorderBatch => ({ t: "batch", n: ++n
   events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, (["admin", "access", "activity", "refused"] as const)[i % 4]!)) });
 describe("room", () => {
   it("each kind has its own: a full one is left out, as one gap for as long as it lasts, and administrators' events always go in", () => {
-    const r = record({ room: { ...RECORDER_ROOM, rows: { refused: 10, activity: 20, access: 1_000 } } });
+    const r = record({ room: { ...RECORDER_ROOM, rows: { refused: 910, activity: 20, access: 1_000 } } });
     let answer = r.store.accept(mixed(0, 40)); expect(answer).toMatchObject({ t: "ack", out: ["refused"] });
     answer = r.store.accept(mixed(40, 100)); expect(answer).toMatchObject({ t: "ack", out: ["activity", "refused"] });
     r.store.accept(mixed(100, 128));
@@ -185,6 +185,14 @@ describe("room", () => {
     free = RECORDER_ROOM.keepFree; expect(r.store.beat(2, 77).t).toBe("ack"); expect(signs()).toEqual([77]);
     free = Number.MAX_SAFE_INTEGER; expect(step()).toMatchObject({ out: [] });
     expect(r.gaps()).toMatchObject([{ class: "refused", missing: 3, open: 0 }, { class: "activity", missing: 2, open: 0 }, { class: "access", missing: 1, open: 0 }]);
+  });
+  it("a flood uses up its own day at most, and the next day has as much again", () => {
+    const clock = { now: 100 * 86_400_000 }, r = record({ now: () => clock.now, room: { ...RECORDER_ROOM, rows: { ...RECORDER_ROOM.rows, refused: 910 } } });
+    const flood = (from: number, to: number): RecorderBatch => ({ ...mixed(from, to), events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, "refused")) });
+    expect(r.store.accept(flood(0, 9))).toMatchObject({ out: [] }); expect(r.store.accept(flood(9, 100))).toMatchObject({ out: ["refused"] });
+    expect(r.count("refused")).toBe(10);
+    clock.now += 86_400_000; expect(r.store.accept(flood(100, 105))).toMatchObject({ out: [] });
+    expect(r.count("refused")).toBe(15); expect(r.gaps()).toMatchObject([{ class: "refused", missing: 90, open: 0 }]);
   });
   it("a record of the first version keeps its events and counts them", () => {
     const path = file(), old = new Database(path);
