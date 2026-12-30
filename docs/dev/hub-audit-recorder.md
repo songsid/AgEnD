@@ -127,6 +127,26 @@ turns with the batches, so neither waits for all of the other.
 `GET /hub/v1/audit/record` says whether the recorder is on and how far it is. `GET /hub/v1/audit/record/notices` lists what an
 administrator hasn't put away yet about how long events stay; `POST …/notices/<id>/seen` puts one away for that administrator.
 
+### As a file
+
+`POST /hub/v1/audit/record/export` makes a JSONL file of what a search would find (`src/hub/audit/export.ts`).
+
+- **Who:** it takes both `audit.view` and `audit.export`. The second is off by default. It is not part of Hub administration, and
+  neither the first administrator nor a Hub without roles has it. A role that names it gives it, and only a Hub administrator can
+  give that role, not somebody who may assign roles and holds it. Each grant is in the audit like any other role change.
+- **What:** codes, never names. The first line says what was asked, the last one how many rows, what is missing, how far the
+  record was, and the SHA-256 of everything before it. A file without that last line is not complete.
+- **Limits:** one export in the whole Hub, 100 MiB, 31 days, ten an hour per person. Over the size there is no file, not a
+  shorter one. An export stops when the recorder is more than five minutes behind or the disk runs low.
+- **Checked again** on every page and on every piece of a download: signed in, both rights. When one goes, the file goes. These
+  checks don't count as use of the sign-in, so it goes idle as usual.
+- **Noted before anything leaves:** `audit.export-requested`, `-completed`, `-downloaded` and `-cancelled` with the reason.
+- **Where:** `hub/audit/export/`, owner-only (0600). The file is deleted 15 minutes after it was asked for, when the Hub stops, and at
+  the next start if the Hub was killed. It has no address that works without the sign-in that asked for it. A file that can't
+  be deleted is tried again and logged. The Hub starts all the same, but makes no new export next to it.
+- **Going back:** an AgEnD from before this can't read stored roles that name `audit.export`. There, every permission check that
+  reads the roles fails, not only role changes. Take the permission out of every role before you go back.
+
 ## When something goes wrong
 
 | What | What happens |

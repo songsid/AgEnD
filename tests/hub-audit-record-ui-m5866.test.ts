@@ -108,6 +108,63 @@ describe("the page",()=>{
  });
 });
 
+describe("the file",()=>{
+ const ID="00000000-0000-4000-8000-00000000000e",ready={ok:true,state:"ready",id:ID,rows:1240,bytes:3_400_000,until:T0+900_000};
+ const withExport=(over:any={})=>({auditRecord:vi.fn(async()=>({ok:true,on:true,export:true})),auditExport:vi.fn(async()=>({ok:true,state:"none"})),auditExportStart:vi.fn(async()=>ready),auditExportCancel:vi.fn(async()=>({ok:true,state:"none"})),auditExportUrl:(id:string)=>`/hub/v1/audit/record/export/${id}/file`,...over});
+ it("is offered only to whoever may export, asks what the search asked, and says when it goes",async()=>{
+  vi.spyOn(Date,"now").mockReturnValue(T0);const none=await mount(async()=>answer([row(1)]),{auditExport:vi.fn()});expect(none.button("Export")).toBeUndefined();expect((none.client as any).auditExport).not.toHaveBeenCalled();
+  const m=await mount(async()=>answer([row(1)]),withExport()),c=m.client as any;expect(m.text()).toContain("People appear as codes, not names.");await m.click("Export");
+  expect(c.auditExportStart).toHaveBeenCalledWith(m.client.auditRecordSearch.mock.calls[0]![0]);expect(m.text()).toContain("The file is ready: 1,240 events, 3.4 MB. It will be deleted at");expect(m.text()).toMatch(/deleted at (1?\d|2[0-3]):\d\d/);
+  const link=[...m.p.root.querySelectorAll("a")].find((a:any)=>a.textContent==="Download") as any;expect(link.getAttribute("href")).toBe(`/hub/v1/audit/record/export/${ID}/file`);
+  await m.click("Delete the file");expect(c.auditExportCancel).toHaveBeenCalledWith(ID);expect(m.button("Export")).toBeTruthy();expect(m.text()).not.toContain("The file is ready");
+ });
+ it("says why there is none, and goes on with one that was asked for before",async()=>{
+  for(const [out,said] of [[{ok:false,code:"conflict"},"Another export is running"],[{ok:false,code:"backpressure"},"in an hour"],[{ok:false,code:"denied"},"no longer have permission"],[{ok:false},"can't make a file right now"],[{ok:true,state:"failed",id:ID,reason:"too-large"},"more than the 100 MB"],[{ok:true,state:"failed",id:ID,reason:"record-behind"},"behind right now"]] as const){
+   const m=await mount(async()=>answer([row(1)]),withExport({auditExportStart:vi.fn(async()=>out)}));await m.click("Export");expect(m.text()).toContain(said);expect(m.button("Export")).toBeTruthy();
+  }
+  const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>({ok:true,state:"running",id:ID,rows:3500,bytes:1,until:T0}))}),"zh-TW");expect(m.text()).toContain("正在準備檔案，目前 3,500 筆事件。");expect(m.button("停止")).toBeTruthy();
+  const done=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>ready)}),"zh-TW");expect(done.text()).toContain("檔案已準備好：1,240 筆事件，3.4 MB。檔案會在");
+  for(const [lang,joined] of [["en",". 412 events"],["zh-TW","。還有 412 筆"]] as const)expect((await mount(async()=>answer([row(1)],{},{waiting:412}),{},lang)).text()).toContain(joined);
+ });
+/** The page's long waits, run by hand: which one is set, and how long it is. */
+ const waits=()=>{const set:{fn:()=>void;ms:number}[]=[],real=globalThis.setTimeout,clear=globalThis.clearTimeout;
+  vi.spyOn(globalThis,"setTimeout").mockImplementation(((fn:any,ms=0,...rest:any[])=>{if(ms<1_500)return real(fn,ms,...rest);const wait={fn,ms};set.push(wait);return wait;}) as any);
+  vi.spyOn(globalThis,"clearTimeout").mockImplementation(((wait:any)=>{const at=set.indexOf(wait);if(at>=0)set.splice(at,1);else clear(wait);}) as any);
+  return{ms:()=>set.map(wait=>wait.ms),next:async()=>{expect(set).toHaveLength(1);set.shift()!.fn();await settle(15);}};};
+ const running=(rows:number)=>({ok:true,state:"running",id:ID,rows,bytes:1,until:Date.now()+900_000});
+ it("goes on looking after an answer that didn't come, each time a little later",async()=>{
+  const answers:any[]=[running(100),{ok:false},{ok:false,code:"backpressure",status:429},{ok:false,code:"unreachable",status:0},running(700),{...ready,until:Date.now()+900_000}],timers=waits();
+  const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>answers.shift())}));
+  expect(timers.ms()).toEqual([2_000]);await timers.next();expect(timers.ms()).toEqual([4_000]);expect(m.text()).toContain("100 events so far");expect(m.text()).not.toContain("can't make a file");
+  await timers.next();expect(timers.ms()).toEqual([8_000]);await timers.next();expect(timers.ms()).toEqual([16_000]);expect(m.text()).toContain("can't make a file right now");expect(m.button("Stop")).toBeTruthy();
+  await timers.next();expect(timers.ms()).toEqual([2_000]);expect(m.text()).toContain("700 events so far");expect(m.text()).not.toContain("can't make a file");
+  await timers.next();expect(m.text()).toContain("The file is ready");expect(timers.ms()[0]).toBeGreaterThan(800_000);
+ });
+ it("also when the first look fails; without the right or the sign-in it looks no more",async()=>{
+  const first:any[]=[{ok:false},running(5)],timers=waits(),m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>first.shift())}));await timers.next();expect(m.text()).toContain("5 events so far");
+  for(const [out,said] of [[{ok:false,status:403,code:"denied"},"no longer have permission"],[{ok:false,status:401,code:"unauthenticated"},"can't make a file right now"]] as const){
+   vi.restoreAllMocks();const again=waits(),looks:any[]=[running(5),out],n=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>looks.shift())}));await again.next();expect(n.text()).toContain(said);expect(again.ms()).toEqual([]);expect(n.button("Export")).toBeTruthy();
+  }
+ });
+ it("Stop counts, whichever answer comes first: a look under way before it, or one that would start meanwhile",async()=>{
+  for(const lookFirst of [true,false]){
+   const timers=waits();let looked!:(out:any)=>void,stopped!:(out:any)=>void;
+   const looks=vi.fn(async():Promise<any>=>running(100)),m=await mount(async()=>answer([row(1)]),withExport({auditExport:looks,auditExportCancel:vi.fn(()=>new Promise(done=>{stopped=done;}))}));
+   looks.mockImplementationOnce(()=>new Promise(done=>{looked=done;}));await timers.next();expect(looks).toHaveBeenCalledTimes(2);
+   await m.click("Stop");expect(m.button("Stop").disabled).toBe(true);expect(timers.ms()).toEqual([]);await m.click("Stop");expect((m.client as any).auditExportCancel).toHaveBeenCalledTimes(1);
+   const answers=[async()=>{looked(running(900));await settle(15);expect(m.text()).not.toContain("900 events");},async()=>{stopped({ok:true,state:"none"});await settle(15);}];if(!lookFirst)answers.reverse();
+   for(const next of answers)await next();
+   expect(m.button("Export"),String(lookFirst)).toBeTruthy();expect(m.button("Stop")).toBeUndefined();expect(timers.ms()).toEqual([]);expect(looks).toHaveBeenCalledTimes(2);vi.restoreAllMocks();
+  }
+ });
+ it("looks again after a Stop or a start whose answer didn't come",async()=>{
+  const timers=waits(),looks=vi.fn(async():Promise<any>=>running(100)),m=await mount(async()=>answer([row(1)]),withExport({auditExport:looks,auditExportCancel:vi.fn(async()=>({ok:false,code:"unreachable",status:0})),auditExportStart:vi.fn(async()=>({ok:false,code:"unreachable",status:0}))}));
+  await m.click("Stop");expect(m.text()).toContain("can't make a file right now");expect(timers.ms()).toEqual([4_000]);looks.mockImplementation(async()=>({ok:true,state:"none"}));await timers.next();expect(m.button("Export")).toBeTruthy();expect(m.text()).not.toContain("can't make a file");expect(timers.ms()).toEqual([]);
+  await m.click("Export");looks.mockImplementation(async()=>running(7));await timers.next();expect(m.text()).toContain("7 events so far");expect(m.text()).not.toContain("can't make a file");
+ });
+ it("every end of an export has words",()=>{const source=readFileSync("src/ui/hub-audit-export.js","utf8");for(const reason of ["manual","revoked","expired","too-large","record-behind","unavailable","server"])expect(source.match(new RegExp(`"?${reason}"?:"`,"g")),reason).toHaveLength(2);});
+});
+
 it("own dates: whole days, at most 31 of them",()=>{
  const own=(from:string,to:string)=>ui.auditQuestion({period:"own",from,to,kind:"",result:"",person:""},T0);
  expect(own("2027-01-01","2027-01-31")).toMatchObject({from:new Date("2027-01-01T00:00:00").getTime(),to:new Date("2027-01-31T23:59:59.999").getTime()});

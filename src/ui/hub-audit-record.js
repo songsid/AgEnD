@@ -1,10 +1,11 @@
 /** M-5866: the audit record, for a Hub whose recorder is on. Without one, the list of role changes is all there is. */
 import {html,useEffect,useRef,useState} from "/assets/app-html.js";
-import {register,t} from "/assets/app-i18n.js";
+import {lang,register,t} from "/assets/app-i18n.js";
 import {Empty,ErrorState,Skeleton} from "/assets/ui-states.js";
 import {dateTimeText} from "/assets/clock-text.js";
 import {RoleAudit} from "./hub-role-audit.js";
 import {auditWords} from "./hub-audit-words.js";
+import {AuditExport} from "./hub-audit-export.js";
 register("hubAudit",{
  en:{
   title:"Audit log",lead:"Who did what in this Hub: permissions, settings, sign-ins, and what members do with agents and rooms. It never holds what anyone wrote.",
@@ -45,6 +46,8 @@ register("hubAudit",{
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
 const count=n=>n.toLocaleString("en-US");
+// Between two sentences: Chinese takes no space.
+const gap=()=>lang()==="zh-TW"?"":" ";
 const zone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";}catch{return "UTC";}};
 const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
@@ -67,7 +70,7 @@ function Coverage({coverage}){
  // With parts missing it must not call itself complete: people take that word at its word here.
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
  return html`<div class="hub-audit-coverage">
-  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w(gaps.length?"coversNowBut":"coversNow",dateTimeText(since)):w(gaps.length?"coversBut":"covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
+  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w(gaps.length?"coversNowBut":"coversNow",dateTimeText(since)):w(gaps.length?"coversBut":"covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?gap()+w("waiting",count(waiting)):""}</p>
   ${running?null:html`<p class="hub-audit-warn lbar" role="status">${w("stopped")}</p>`}
   ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gapWhy(gap),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
  </div>`;
@@ -78,7 +81,7 @@ function Notices({client}){
  const seen=async id=>{let out;try{out=await client.auditRecordNoticeSeen(id);}catch{out={ok:false};}if(live.current&&out.ok)setRows(now=>now.filter(row=>row.id!==id));};
  return rows.map(row=>html`<div class="hub-audit-notice" role="status" key=${row.id}><p>${w(row.kind,row.days,row.before)}</p><button type="button" class="btn btn-sm" onClick=${()=>seen(row.id)}>${w("gotIt")}</button></div>`);
 }
-export function AuditRecord({client,onRoles}){
+export function AuditRecord({client,onRoles,exports=false}){
  const [choice,setChoice]=useState(CHOICE),[asked,setAsked]=useState(null),[page,setPage]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),[people,setPeople]=useState([]);
  // The choices don't count while one action is shown; "Show all events" leads back to them.
  const epoch=useRef(0),still=busy||!!asked?.operation;
@@ -108,6 +111,7 @@ export function AuditRecord({client,onRoles}){
   ${error==="failed"&&!page?html`<${ErrorState} message=${w("failed")} onRetry=${()=>search(asked)}/>`:error?html`<p class="err" role="alert">${w(error)}</p>`:null}
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
+  ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} disabled=${busy}/>`:null}
   ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}</td>
@@ -119,9 +123,9 @@ export function AuditRecord({client,onRoles}){
  </section>`;
 }
 export function AuditTab({client,view}){
- const [on,setOn]=useState(typeof client.auditRecord==="function"?null:false),[roles,setRoles]=useState(false);
- useEffect(()=>{if(typeof client.auditRecord!=="function")return;let live=true;Promise.resolve().then(()=>client.auditRecord()).then(out=>{if(live)setOn(out.ok===true&&out.on===true);},()=>{if(live)setOn(false);});return()=>{live=false;};},[client]);
+ const [on,setOn]=useState(typeof client.auditRecord==="function"?null:false),[roles,setRoles]=useState(false),[exports,setExports]=useState(false);
+ useEffect(()=>{if(typeof client.auditRecord!=="function")return;let live=true;Promise.resolve().then(()=>client.auditRecord()).then(out=>{if(live){setExports(out.export===true);setOn(out.ok===true&&out.on===true);}},()=>{if(live)setOn(false);});return()=>{live=false;};},[client]);
  if(on===null)return html`<${Skeleton} variant="rows" lines=${4}/>`;
  if(!on)return html`<${RoleAudit} client=${client} view=${view}/>`;
- return roles?html`<div><button type="button" class="btn btn-ghost" onClick=${()=>setRoles(false)}>${w("back")}</button><${RoleAudit} client=${client} view=${view}/></div>`:html`<${AuditRecord} client=${client} onRoles=${()=>setRoles(true)}/>`;
+ return roles?html`<div><button type="button" class="btn btn-ghost" onClick=${()=>setRoles(false)}>${w("back")}</button><${RoleAudit} client=${client} view=${view}/></div>`:html`<${AuditRecord} client=${client} exports=${exports} onRoles=${()=>setRoles(true)}/>`;
 }

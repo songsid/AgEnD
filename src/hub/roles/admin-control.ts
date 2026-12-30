@@ -39,6 +39,8 @@ export interface RoleAdminOptions {
  db:Database.Database;root:PersonKey;directory:HubDirectory;reads:Pick<HubDirectoryReads,"withDirectoryRead">;
  management:Pick<HubManagementAuthority,"require">;writer:ReturnType<typeof createHubRoleWriter>;
  audit:Pick<HubAuditStore,"appendInTransaction">;policy():HubRolePolicy;current():boolean;now?:()=>number;
+ /** The audit record is on, so there is something to export (M-5866). */
+ auditExport?:boolean;
 }
 export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminControl & {presentation(ctx:HubRequestContext):Promise<{admin:boolean;management:readonly string[]}>;close():void} {
  const {db,root,directory,reads,management,writer}=options,now=options.now??Date.now;
@@ -63,7 +65,7 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
    const rootSelfUsed=!!db.prepare("SELECT 1 FROM hub_role_root_self WHERE person=?").get(personKeyString(root));
    const ids=new Set([personKeyString(root),personKeyString(selected.actor),...(canAssign?selected.policy.assignments.flatMap(a=>a.subject.kind==="person"?[personKeyString(a.subject.person)]:[]):[])]);
    const personLabels=[...ids].map(id=>({id,name:personLabel(id)}));
-   const out={personLabels,policy:canAssign?selected.policy:null,permissions:ROLE_PERMISSIONS,root,actor:selected.actor,management:selected.permissions,rootSelfUsed};selected.assert();proof?.assertCurrent();return out;
+   const out={personLabels,policy:canAssign?selected.policy:null,permissions:ROLE_PERMISSIONS.filter(p=>p!=="audit.export"||options.auditExport===true||selected.policy.roles.some(r=>r.permissions.includes(p))),root,actor:selected.actor,management:selected.permissions,rootSelfUsed};selected.assert();proof?.assertCurrent();return out;
   },
   async search(ctx,input,feedback={}){
    const query=validated(searchInput,input),proof=await management.require(ctx,"roles.assign");live(ctx);proof.assertCurrent();

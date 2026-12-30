@@ -42,16 +42,18 @@ const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
  *  Display only: every policy proposal keeps the stored permissions. */
 export const grantedPermissions=role=>role.permissions.includes("hub.admin")&&!role.permissions.includes("rooms.create")?[...role.permissions,"rooms.create"]:role.permissions;
+/** Listed only where the Hub offers it. Here and in hub-role-forms.js: a tab from before the update has no such export there. */
+const EXPORT="audit.export",offersExport=view=>!!view?.permissions?.includes(EXPORT);
 /** Every permission the pages show, in their three groups (the Administrator's own "Edit roles and Hub settings" under Running the Hub). */
-export const shownGroups=()=>permissionGroups.map(g=>g.key==="runningHub"?{...g,permissions:[...g.permissions,"hub.admin"]}:g);
+export const shownGroups=view=>permissionGroups.map(g=>g.key==="runningHub"?{...g,permissions:[...g.permissions,...(offersExport(view)?[EXPORT]:[]),"hub.admin"]}:g);
 /** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */
-export const permissionTally=role=>{const shown=shownGroups().flatMap(g=>g.permissions);return {held:grantedPermissions(role).filter(p=>shown.includes(p)).length,total:shown.length};};
+export const permissionTally=(role,view)=>{const shown=shownGroups(view).flatMap(g=>g.permissions);return {held:grantedPermissions(role).filter(p=>shown.includes(p)).length,total:shown.length};};
 const kindText=role=>hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin");
 /** Holders in a column head: each part on its own line, no separator ("1 person" / "1 AD group"), so a role with both never
  *  widens its column past a 1024 tablet or leaves a "·" at a line end (the leader, R2 captures). */
 const holders=(view,role)=>assignmentCount(view,role).split(" · ").map(part=>html`<span class="hub-rm-part">${part}</span>`);
 function RoleMatrix({view,busy,canEdit,onOpen,onCreate,focusRole=null,onFocused}){
- const roles=adminLast(view.policy.roles),groups=shownGroups(),box=useRef(null);
+ const roles=adminLast(view.policy.roles),groups=shownGroups(view),box=useRef(null);
  // Prism (#4870): back from a role's page, focus returns to that role's button in the layout on screen.
  useEffect(()=>{if(!focusRole)return;const phone=globalThis.window?.matchMedia?.("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)")?.matches;
   [...(box.current?.querySelectorAll(phone?".hub-rm-row":".hub-rm-role")||[])].find(b=>b.getAttribute("data-role")===focusRole)?.focus?.();onFocused?.();},[]);
@@ -61,7 +63,7 @@ function RoleMatrix({view,busy,canEdit,onOpen,onCreate,focusRole=null,onFocused}
    ${groups.map(group=>html`<tbody key=${group.key}><tr class="hub-rm-group"><th scope="colgroup" colspan=${roles.length+1}>${hr(group.key)}</th></tr>
     ${group.permissions.map(p=>html`<tr key=${p}><th scope="row" title=${hr("description_"+p)}>${hr(p)}${p.startsWith("team.")?html` <span class="tag">${hr("teamFuture")}</span>`:null}</th>${roles.map(role=>{const on=grantedPermissions(role).includes(p);return html`<td key=${role.id} class=${on?"is-on":"is-off"}><span aria-hidden="true">${on?"✓":"–"}</span><span class="sr-only">${hm(on?"yes":"no")}</span></td>`;})}</tr>`)}</tbody>`)}
    <tfoot><tr><th scope="row">${hr("quota")}</th>${roles.map(role=>html`<td key=${role.id}>${role.defaultMaxFleets}</td>`)}</tr></tfoot></table></div>
-  <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role);return html`<li key=${role.id}><button type="button" class="hub-rm-row" data-role=${role.id} disabled=${busy} onClick=${()=>onOpen(role.id)}>
+  <ul class="hub-rm-narrow">${roles.map(role=>{const n=permissionTally(role,view);return html`<li key=${role.id}><button type="button" class="hub-rm-row" data-role=${role.id} disabled=${busy} onClick=${()=>onOpen(role.id)}>
     <span class="hub-rm-row-main"><strong>${roleName(role,view)}</strong><span class="hub-rm-sub">${kindText(role)} · ${assignmentCount(view,role)}</span>
      <span class="hub-rm-sub">${hm("held",n.held,n.total)} · ${hm("fleetLimit",role.defaultMaxFleets)}</span></span><span aria-hidden="true" class="hub-rm-chev">›</span></button></li>`;})}</ul></section>`;
 }
@@ -144,7 +146,7 @@ function Members({view,role,busy,canAssign,picked,onPick,onAssign,onEdit,onRemov
 function RolePage({view,role,busy,canEdit,canAssign,picked,onPick,onBack,onAssign,onEdit,onDelete,onEditAssignment,onRemoveMany}){
  const [tab,setTab]=useState("members"),editable=canEdit&&!["admin","carried-over"].includes(role.kind)&&!role.id.startsWith("root-self:");
  // Prism (#4870): Members counts holders (a person or group once), as the table's head does; each assignment keeps its row.
- const count=assignedSubjects(view,role.id).length,tally=permissionTally(role);
+ const count=assignedSubjects(view,role.id).length,tally=permissionTally(role,view);
  // The leader (#4863 captures): the role opened halfway down the page, under "Who can do what". Bring its top into view.
  const top=useRef(null);useEffect(()=>{top.current?.scrollIntoView?.({block:"start"});top.current?.querySelector("h2")?.focus?.({preventScroll:true});},[]);
  return html`<section class="hub-role-detail" ref=${top}><button type="button" class="hub-role-row-open hub-role-back" disabled=${busy} onClick=${onBack}>‹ ${hr("roles")}</button>
@@ -152,7 +154,7 @@ function RolePage({view,role,busy,canEdit,canAssign,picked,onPick,onBack,onAssig
   ${editable&&role.kind==="custom"?html`<details class="hub-role-menu"><summary>${hr("more")}</summary><button type="button" class="btn danger" disabled=${busy} onClick=${onDelete}>${hr("delete")}</button></details>`:null}</div><p class="hub-role-desc">${roleDescription(role,view)}</p>
   <${Tabs} label=${roleName(role,view)} items=${[{key:"members",label:hm("members")+" · "+count},{key:"permissions",label:hr("permissions")+" · "+hr("permissionCount",tally.held,tally.total)}]} value=${tab} disabled=${busy} onChange=${setTab}/>
   ${tab==="members"?html`<${Members} key=${role.id} view=${view} role=${role} busy=${busy} canAssign=${canAssign} picked=${picked} onPick=${onPick} onAssign=${onAssign} onEdit=${onEditAssignment} onRemove=${onRemoveMany}/>`:html`<section class="hub-role-permissions-tab">${editable?html`<div class="hub-role-members-bar"><button type="button" class="btn" disabled=${busy} onClick=${onEdit}>${hr("editPermissions")}</button></div>`:null}
-   ${role.kind==="admin"?html`<p class="s-info">${hm("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${grantedPermissions(role)} readOnly=${true} administrator=${true} marks=${{yes:hm("yes"),no:hm("no")}}/></section>`}</section>`;
+   ${role.kind==="admin"?html`<p class="s-info">${hm("adminFixed")}</p>`:null}${role.kind==="carried-over"?html`<p class="note">${hr("inherited")}</p>`:null}<${PermissionSections} permissions=${grantedPermissions(role)} readOnly=${true} administrator=${true} exporting=${offersExport(view)} marks=${{yes:hm("yes"),no:hm("no")}}/></section>`}</section>`;
 }
 // S-299 (Prism): a saved role change (root defaults too) tells Permissions' "Who can do what" to read again.
 const permissionsChanged=()=>{try{globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed"));}catch{/* no window */}};

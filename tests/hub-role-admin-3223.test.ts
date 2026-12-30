@@ -18,8 +18,15 @@ async function world(){
  w.core.deps.management=w.authority;w.core.deps.roleAdmin=control;
  return {...w,writer,control};
 }
+it("lists the audit export permission only where there is a record to export, or a role still has it (M-5866)",async()=>{
+ const w=await world();expect((await w.control.read(w.ctx.ctx)).permissions).not.toContain("audit.export");
+ const on=createHubRoleAdminControl({db:w.db,root:w.root,directory:w.directory,reads:w.pool,management:w.authority,writer:w.writer,audit:w.audit,policy:()=>w.policy,current:w.options.current,now:w.options.now,auditExport:true});
+ expect((await on.read(w.ctx.ctx)).permissions).toContain("audit.export");
+ w.policy.roles.push({id:"exporters",name:"Exporters",kind:"custom",permissions:["audit.export"],defaultMaxFleets:0});w.save(w.policy);
+ expect((await w.control.read(w.ctx.ctx)).permissions).toContain("audit.export");
+});
 it("presents a second admin and grants a request-owned admin proof without recursion",async()=>{
- const w=await world();expect(await w.control.presentation(w.ctx.ctx)).toEqual({admin:true,management:MANAGEMENT_PERMISSIONS});
+ const w=await world();expect(await w.control.presentation(w.ctx.ctx)).toEqual({admin:true,management:MANAGEMENT_PERMISSIONS.filter(p=>p!=="audit.export")});
  const view=await w.control.read(w.ctx.ctx);expect(view.policy?.assignments[0]?.subject).toEqual({kind:"person",person:w.admin});
  expect(await w.ctx.ctx.requireAdmin()).toMatchObject({kind:"directory",person:w.admin});expect(w.ctx.ctx.isCurrent?.()).toBe(true);
  w.policy.assignments=[];w.save(w.policy);expect(w.ctx.ctx.isCurrent?.()).toBe(false);
