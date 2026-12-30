@@ -246,7 +246,7 @@ describe("Loaded every session: sizes, stat only", () => {
   const dir = (name: string) => { const d = join(root, name); mkdirSync(d, { recursive: true }); return d; };
   const kb = (n: number) => "x".repeat(n * 1024);
 
-  it("flags a Claude Code CLAUDE.md over 50 KB, not one under it, and lists the memory index and inline instructions", () => {
+  it("uses the Claude memory limit only on the index, and lists the memory index and inline instructions", () => {
     const cwd = dir("claude"), home = dir("claude-home");
     writeFileSync(join(cwd, "CLAUDE.md"), kb(51));
     const mem = join(home, "projects", claudeProjectKey(cwd), "memory");
@@ -255,10 +255,10 @@ describe("Loaded every session: sizes, stat only", () => {
     const r = instructionFileSizes({ working_directory: cwd, systemPrompt: "Be terse.", operations: "Restarts are routine." }, "claude-code", { home });
     expect(r.warnBytes).toBe(INSTRUCTION_FILE_WARN_BYTES);
     const by = Object.fromEntries(r.files.map(f => [f.label, f]));
-    expect(by["CLAUDE.md"]).toMatchObject({ kind: "file", bytes: 51 * 1024, limit: 50 * 1024 });
-    expect(by["CLAUDE.md"].bytes > by["CLAUDE.md"].limit).toBe(true);
+    expect(by["CLAUDE.md"]).toMatchObject({ kind: "file", bytes: 51 * 1024 });
+    expect(by["CLAUDE.md"].budgets).toBeUndefined();
     expect(by["MEMORY.md (Claude Code memory)"]).toMatchObject({ kind: "memory", bytes: 49 * 1024 });
-    expect(by["MEMORY.md (Claude Code memory)"].bytes > by["MEMORY.md (Claude Code memory)"].limit).toBe(false);
+    expect(by["MEMORY.md (Claude Code memory)"].budgets?.[0].status).toBe("over");
     expect(by["Agent instructions"]).toMatchObject({ kind: "inline", bytes: 9 });
     expect(by["Owner and routine operations"]).toMatchObject({ kind: "inline" });
     expect(r.total).toBe(r.files.reduce((n, f) => n + f.bytes, 0));
@@ -277,7 +277,7 @@ describe("Loaded every session: sizes, stat only", () => {
     for (const cwd of [repo, nested, worktree]) {
       const row = instructionFileSizes({ working_directory: cwd }, "claude-code", { home }).files.find(f => f.kind === "memory");
       expect(row, cwd).toMatchObject({ bytes: 52224 });
-      expect(row!.bytes > row!.limit).toBe(true);
+      expect(row!.budgets?.[0].status).toBe("over");
     }
     // Control: a memory folder under the working directory's own key (not the repository's) is not what Claude reads.
     const wrong = join(home, "projects", claudeProjectKey(nested), "memory");
@@ -324,7 +324,7 @@ describe("Loaded every session: sizes, stat only", () => {
     const inst = { working_directory: cwd, systemPrompt: "Be terse.", operations: "Restarts are routine." };
     for (const backend of ["codex", "grok", "muse"]) {
       const r = instructionFileSizes(inst, backend);
-      expect(r.total, backend).toBe(100);
+      expect(r.total, backend).toBe(backend === "grok" ? 200 : 100);
       expect(r.files.filter(f => f.kind === "inline").map(f => f.includedIn)).toEqual(["AGENTS.md", "AGENTS.md"]);
     }
     // Claude Code and OpenCode read the fleet instructions from their own file: the texts add to the total.

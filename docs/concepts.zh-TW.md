@@ -339,7 +339,7 @@ agent 也可以有一份「擁有者與日常操作」（設定 → 該 agent �
 
 - 能做：告訴 agent，比方說，擁有者或管理員要求時重啟服務或讀取紀錄，就是它的正常工作。
 - 不能做：批准上面五種中的任何一種——寫在那裡也不行；不能拿它來授權或跳過任何檢查。範本匯出預設不含它（它會點名人物與系統，得由人勾選才含）。
-- 另見：詳細資訊 → 「每個 session 都會載入」列出 agent 的 CLI 每個 session 讀哪些檔與大小。單檔超過 50 KB 會警告（Codex：超過其 32 KiB project-doc 上限的部分，Codex 永遠看不到，Antigravity：超過其每檔 24,000 位元組的規則上限，CLI 會看不到其餘部分）。
+- 另見：詳細資料 →「每次對話都會讀」會列出每個檔案的大小和已知的上限。到上限的 80% 時，檔案會標示「接近上限」。有指示不會載入時，會收到私人通知。Kiro 的門檻只是建議。soul.md 是需要時才讀，不算在總量裡。
 - 程式碼：`src/instructions.ts`（`GO_AHEAD_SCOPE_RULE`、`OPERATIONS_PREFACE`）、`src/instruction-file-sizes.ts`。
 
 ## 不一致之處

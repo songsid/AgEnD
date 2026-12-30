@@ -260,16 +260,17 @@ describe("a Windows agent's pane transcript (the native runner's): the baseline 
 describe("the fleet: a status row in the agent's web chat", () => {
   const fm = (history = new WebChatHistory({ boot: "b1" }), record = false) => {
     const emitted: any[] = [];
-    const self = { compactionsTold: new Map<string, number>(), webChatHistory: history, remindSoulAfterCompact: () => {},   // M-4553: its own test
+    const checked: string[] = [];
+    const self = { scheduleInstructionCheck: (name: string) => checked.push(name), compactionsTold: new Map<string, number>(), webChatHistory: history, remindSoulAfterCompact: () => {},   // M-4553: its own test
       emitSseEvent: (e: string, data: any) => { emitted.push([e, data]); if (record) history.record(data); } };
     const note = (name: string, msg: Record<string, unknown>) => (FleetManager.prototype as any).noteCompaction.call(self, name, msg);
-    return { emitted, note };
+    return { emitted, note, checked };
   };
   let locale: ReturnType<typeof getLocale>;
   beforeEach(() => { locale = getLocale(); setLocale("en"); });
   afterEach(() => setLocale(locale));
   it("at the compaction's own time, with its record; the same one (or an older one) again, or one from the future, is not told", () => {
-    const { emitted, note } = fm(), at = Date.now() - 5_000;
+    const { emitted, note, checked } = fm(), at = Date.now() - 5_000;
     note("w", { type: "compaction", at, trigger: "auto", pre: 380_000, post: 40_000 });
     expect(emitted).toEqual([["message", { instance: "w", sender: "AgEnD", role: "status", ts: iso(at), text: "🗜 Conversation compacted automatically · about 380k → 40k", compaction: { trigger: "auto", pre: 380_000, post: 40_000 } }]]);
     note("w", { type: "compaction", at, trigger: "auto", pre: 380_000, post: 40_000 });
@@ -278,6 +279,7 @@ describe("the fleet: a status row in the agent's web chat", () => {
     note("w", { type: "compaction", at: "now" });
     expect(emitted).toHaveLength(1);
     note("other", { type: "compaction", at, trigger: null, pre: 230_000, post: null });
+    expect(checked).toEqual(["w", "other"]);
     expect(emitted[1][1]).toMatchObject({ instance: "other", text: "🗜 Conversation compacted", compaction: {} });
   });
   it("Prism r2 on #5179: a boundary written, a later reply recorded, then the poll — the line stands before the reply, live and after a reload", async () => {
