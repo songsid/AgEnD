@@ -288,7 +288,7 @@ export class HubTestQuestions {
   /** As HubRoomsService.answer: only under the Hub's own release lease for exactly it. The words are not kept. */
   async answer(incoming: HubAnswer, link: HubLinkContext): Promise<HubReceipt> {
     const a = validated(answerSchema, incoming);
-    if (messageContentDigest("answer", a.text, { attachments: a.attachments, buttonsDigest: buttonsDigest(a.buttons) }) !== a.contentDigest) throw new HubProtocolError("invalid");
+    if (a.reaction || messageContentDigest("answer", a.text, { attachments: a.attachments, buttonsDigest: buttonsDigest(a.buttons) }) !== a.contentDigest) throw new HubProtocolError("invalid");
     const first = this.core.atomic(db => readTestQuestion(db, a.messageId));
     if (!first || first.fleet_id !== link.fleetId) throw new HubProtocolError("not-found");
     const settled = (t: TestRow): HubReceipt => {

@@ -85,7 +85,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["reply", schemas.ReplyArgs,
     "Reply on the channel; routing is automatic (never pass chat_id or thread_id). Optional: buttons or a poll, stickers, files, code previews."],
   ["react", schemas.ReactArgs,
-    "React to a Discord/Telegram/web message, or a Hub room ask (message_id = hub-room- correlation id). Reactions finish acknowledgements/thanks; conclusions need reply (Hub: report_result). Hub asks finish only after accepted acknowledgement on supported links; legacy reactions stay owed. Web: use one allowed emoji (e.g. 👍 👌 ❤ 🙏 🎉 🔥 💯), never AgEnD delivery marks; refusal names allowed emoji."],
+    "React to a Discord/Telegram/web message, or a Hub ask (message_id = its correlation id). Reactions finish acknowledgements/thanks; conclusions need reply (Hub: report_result). Hub asks finish only after accepted acknowledgement on supported links; legacy reactions stay owed. Web: use one allowed emoji (e.g. 👍 👌 ❤ 🙏 🎉 🔥 💯), never AgEnD delivery marks; refusal names allowed emoji."],
   ["edit_message", schemas.EditMessageArgs,
     "Edit a message the bot previously sent. Useful for interim progress updates."],
   ["download_attachment", schemas.DownloadAttachmentArgs,

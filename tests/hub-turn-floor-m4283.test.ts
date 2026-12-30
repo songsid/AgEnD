@@ -73,6 +73,7 @@ describe("H1: what the floor refuses", () => {
     expect(hubTurnFloorCode("report_result", { target_instance: "agend-hub", correlation_id: "c" })).toBeNull();
     expect(hubTurnFloorCode("hub_room_post", { room: "r", text: "t" })).toBeNull();
     expect(hubTurnFloorCode("react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" })).toBeNull();
+    expect(hubTurnFloorCode("react", { message_id: `hub-${randomUUID()}`, emoji: "👍" })).toBeNull();
     expect(hubTurnFloorCode(CONNECTOR_CALL_TOOL, { tool: "x" })).toBeNull();
   });
 
@@ -115,6 +116,7 @@ describe("H1: what the floor refuses", () => {
     expect(compared).toBeGreaterThan(800);
     // M-4370: the react on the question goes on (its owner, hubReact, admits only that question's agent); the owner's chat doesn't.
     expect(policy("react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" })).toBeNull();
+    expect(policy("react", { message_id: `hub-${randomUUID()}`, emoji: "👍" })).toBeNull();
     expect(policy("react", { message_id: "web-1", emoji: "👍" })).toBe("hubturn");
     expect(policy("react", { message_id: "hub-room-not-a-uuid", emoji: "👍" })).toBe("hubturn");
     // …and only for a Hub person: the same react in a Hub-ingress context whose actor is unknown (the only other actor

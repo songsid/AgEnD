@@ -48,7 +48,10 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
     ...(typeof entry.messageId === "string" ? { clientId: entry.messageId } : {}),
     text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), ...(!noReply&&!deliveredLine?{delivery:stageMark(stage)}:{}),
     ...files(entry.questionFiles), ...(entry.questionFiles?.length ? { htmlFileCards: true } : {}), ...(entry.quote ? { quote: entry.quote } : {}) });
-  if (entry.answer !== undefined) {
+  if (entry.reaction && entry.answer && out.length && !entry.questionRemoved && !entry.answerRemoved) {
+    out[0].reactions = [entry.answer];
+    out[0].instance = room?.exposureName || "";
+  } else if (entry.answer !== undefined) {
     const source = entry.ownPost !== true && typeof entry.messageId === "string"
       ? { roomMessage: entry.messageId + ":answer", shareablePreview: true }
       : {};
