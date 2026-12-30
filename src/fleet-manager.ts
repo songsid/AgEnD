@@ -2769,7 +2769,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   private hostNeedsYouItems(): import('./needs-you.js').NeedsYouItem[] {
     if (this.hostMonitoringSuggested()) return [{ id:'host:monitoring-suggestion', type:'host', reason:'host_health',
-      instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on this computer.', since:0 }];
+      instance:'', detail:'Turn on host monitoring to see CPU, memory and storage use on the AgEnD computer.', since:0 }];
     const alerts=this.hostAlerts?.snapshot();if(!alerts||alerts.state==='off'||!alerts.needsYou)return [];
     if(alerts.state==='failed')return [{id:'host:unavailable',type:'host',reason:'host_health',instance:'',detail:t('needs.host_unavailable'),since:alerts.failedAt??Date.now()}];
     return alerts.active.map(record=>({id:`host:${record.key}:${record.openedAt}`,type:'host',reason:'host_health',instance:'',detail:hostAlertLabel(record,getLocale()),since:record.openedAt,hostAlert:record}));
@@ -7318,7 +7318,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * the dashboard is reached (this computer, a LAN or tailnet name, a link), for every kind of change, on a chat fleet and
    * on a web-only one alike. settings-role.ts has the checks, asked of the live session now and again at execution:
    *   - a cookie session of an admin (a guest, a read-only session, a header token, the CLI and an agent's request never);
-   *   - the owner's own knobs: the web authorization switch, "Only this computer can authorize", and the link option of a
+   *   - the owner's own knobs: the web authorization switch, "Only the AgEnD computer can authorize", and the link option of a
    *     link the session arrived over;
    *   - a chat account is still an admin of its connection, and of every connection the change touches (the scope the
    *     store holds; when that is not known, its own connection's admin list is all there is to ask).
@@ -7372,14 +7372,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /**
    * AGEND-122 (Prism P2): whether the ordinary New Agent shortcut — created at once, web-confirmed, with no held change — is open to
-   * this request. It is the same policy as Apply now: refused where "Only this computer can authorize" is on and this is not the
+   * this request. It is the same policy as Apply now: refused where "Only the AgEnD computer can authorize" is on and this is not the
    * AgEnD computer, and off the computer for an admin whose own "ask for my code" switch is on (the creation then waits as a held
    * change and takes their code). Everything else is as before the role existed.
    */
   private settingsDirectCreationAllowed(req: IncomingMessage): boolean {
     // Admin eligibility is asked with the web authorization switch taken OUT of the question (`ignoreSwitch`): that switch governs
     // what a web message carries to an agent and has never stopped a local admin creating one, but it must not stand in for the
-    // other checks — an admin tier session, the token epoch, "Only this computer can authorize", and a chat account that is
+    // other checks — an admin tier session, the token epoch, "Only the AgEnD computer can authorize", and a chat account that is
     // still an admin of its connection (or the host's / a web-only fleet's own admin). A refused role is not permission.
     const { role } = this.settingsRole(req, { ignoreSwitch: true });
     if (!role.ok) return false;
@@ -7560,7 +7560,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   settingsTotpState(store: SettingsConfirmationStore, req: IncomingMessage, id: string): "ready" | "not_set_up" | "on_host" | "host_only" | null {
     const { role } = this.settingsCodeRole(req, store.codePolicy(id));
-    // The owner turned on "Only this computer can authorize": a page that is not on this computer is told so, in plain words.
+    // The owner turned on "Only the AgEnD computer can authorize": a page that is not on this computer is told so, in plain words.
     if (!role.ok) return role.reason === "loopback_only" ? "host_only" : null;
     // Apply now is open to it (the option is off, or this is the AgEnD computer's own browser): no code is asked.
     if (!this.strictFor(role.actor) || role.onHost) return null;
@@ -7624,7 +7624,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * Refs #3061 (P2a): the new-device approval's one authority — the same one that decides an agent's request: this web-only
    * fleet's owner, asked of the LIVE session each time (a sign-out, an expiry, a revocation, the authority switch or
-   * "Only this computer can authorize" turning a session into a non-owner is seen at once). A LAN session that signed in
+   * "Only the AgEnD computer can authorize" turning a session into a non-owner is seen at once). A LAN session that signed in
    * with a one-time code, a session a device approval made, a guest, a chat fleet's admin and the CLI's header token are
    * none of them this: they are told so, and learn nothing about any request.
    */
@@ -7635,7 +7635,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * Refs #3061 (auth-api): device-code sign-in is offered — a web-only fleet with web authorization on. With
    * `web.verified_authority.enabled: false` no one is an owner (liveOwner → null), so no one could approve: the three
-   * `/auth/device-login*` routes answer 404 and the sign-in page shows no button. "Only this computer can authorize"
+   * `/auth/device-login*` routes answer 404 and the sign-in page shows no button. "Only the AgEnD computer can authorize"
    * does not close it: this computer's own session can still approve.
    */
   deviceLoginAvailable(): boolean {
@@ -22944,7 +22944,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * M-4291 (decision 7933bf90): whether a request over the public link may use Settings → AgEnD connectors — on the fixed
    * (named) link only, by a verified admin (the settings role: an admin session of the current token epoch, web authority
-   * on with the fixed-link option, an admin account or the web-only owner, not "Only this computer can authorize"). Asked
+   * on with the fixed-link option, an admin account or the web-only owner, not "Only the AgEnD computer can authorize"). Asked
    * afresh at each call. Never throws: a failed check is a refusal.
    */
   connectorsOverLink(req: IncomingMessage): boolean {
@@ -29296,7 +29296,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    *
    * Where it works: a direct connection (LAN, tailnet, the owner's own proxy — and this computer's own browser) on any fleet; on a
    * chat fleet also a public link (TOTP_SIGNIN_OVER_PUBLIC_LINK, the one switch that takes that back); on a web-only fleet a link
-   * only as before (#3008): the one "Allow connections from outside" opened. "Only this computer can authorize" closes all of it.
+   * only as before (#3008): the one "Allow connections from outside" opened. "Only the AgEnD computer can authorize" closes all of it.
    * What it makes: a chat admin's session is that account's own (owner), exactly as a sign-in code from the chat makes it; a web-only
    * fleet's is that fleet's admin session (and over the outside link the #3008 `remote` one, authorized as before). No authority beyond
    * that: no "Authorize this browser", nothing an agent would take as a go-ahead. Every success tells every admin (a Notice).
@@ -29376,7 +29376,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** Where the new-device authenticator sign-in is open: the owner's knobs and the link rules in one place (asked again as the session is made). */
   private totpSignInOpen(exposureId: string | undefined, peer: WebPeer): boolean {
-    // "Only this computer can authorize" closes this too: only this computer's own browser, never a link.
+    // "Only the AgEnD computer can authorize" closes this too: only this computer's own browser, never a link.
     if (this.webAuthorityState().loopbackOnly && (exposureId !== undefined || peer !== "loopback")) return false;
     if (exposureId === undefined) return true;
     if (this.isWebOnlyFleet()) return this.outsideLink()?.exposureId === exposureId;
@@ -29458,7 +29458,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) { this.logger.warn({ err }, "Could not store named_link: false in fleet.yaml; it stays off for this run"); }
   }
   /**
-   * #1939 §10: the switch, "Only this computer can authorize" and the revocation epoch in force for the configuration as
+   * #1939 §10: the switch, "Only the AgEnD computer can authorize" and the revocation epoch in force for the configuration as
    * it is now (a change since last seen moves the epoch first; authority-state.ts). No data directory: off.
    */
   webAuthorityState(): AuthorityState {

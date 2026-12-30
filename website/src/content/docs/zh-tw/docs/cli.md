@@ -349,7 +349,7 @@ agend secret exec --env API_KEY=github.token -- <command>
 agend secret get github.token
 ```
 
-`exec` 會把已儲存的欄位當成環境變數交給一個指令。儲存機密時要選等級：「機密」（Agent 可以用 `get` 讀取）或「極機密」（Agent 只能用 `exec` 使用、不能讀取）。這些指令只能在這台電腦上的 Agent 工作階段裡執行。
+`exec` 會把已儲存的欄位當成環境變數交給一個指令。儲存機密時要選等級：「機密」（Agent 可以用 `get` 讀取）或「極機密」（Agent 只能用 `exec` 使用、不能讀取）。這些指令只能在 AgEnD 電腦上的 Agent 工作階段裡執行。
 
 ## Shell 補全
 

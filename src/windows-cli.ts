@@ -77,11 +77,11 @@ const NEVER_PROBED: WindowsCliProbe = { clis: [], home: "", probedAt: null };
 
 /** Either Windows runtime is on (M-2255: Settings → Runtime, or its environment override): the native agent plumbing. */
 export function windowsCliEnabled(): boolean { return localWindowsCliEnabled() || remoteRuntimeEnabled(); }
-/** M-2255: what a local Windows operation says while "Use this PC's Windows CLIs" is off. */
-export const LOCAL_WINDOWS_CLI_OFF = "This PC's Windows CLIs are turned off. Turn them on in Settings → Runtime.";
+/** M-2255: what a local Windows operation says while "Use the AgEnD computer's Windows CLIs" is off. */
+export const LOCAL_WINDOWS_CLI_OFF = "The AgEnD computer's Windows CLIs are turned off. Turn them on in Settings → Runtime.";
 /**
  * M-2255: the one place a local Windows process starts from (detection, a workspace, a task): it asks the switch each
- * time, so turning "Use this PC's Windows CLIs" off starts nothing more on this PC — whatever else is on.
+ * time, so turning "Use the AgEnD computer's Windows CLIs" off starts nothing more on this PC — whatever else is on.
  */
 export async function switchedWindowsTransport(): Promise<WindowsTransport> {
   admitLocalWindowsCli();
@@ -103,7 +103,7 @@ export class WindowsBridgeUnavailableError extends Error {
   detail?: string;
 }
 export const WINDOWS_BRIDGE_MESSAGES: Record<WindowsBridgeProblem, string> = {
-  "not-wsl": "This AgEnD is not running on Windows or in WSL, so this computer has no Windows CLIs to detect. Run AgEnD on Windows or in WSL, or connect a Windows computer as a Runtime (Settings → Runtime → Connect a computer).",
+  "not-wsl": "This AgEnD is not running on Windows or in WSL, so the AgEnD computer has no Windows CLIs to detect. Run AgEnD on Windows or in WSL, or connect a Windows computer as a Runtime (Settings → Runtime → Connect a computer).",
   "interop-off": "This WSL cannot start Windows programs (interop is off). Set `[interop] enabled=true` in /etc/wsl.conf, run `wsl --shutdown` from Windows, then open WSL again and detect again.",
   "powershell-missing": "Windows PowerShell (powershell.exe) was not found from this WSL. Check that the Windows drive is mounted at /mnt/c (`ls /mnt/c/Windows`) and that Windows' PATH is not turned off (`appendWindowsPath` in /etc/wsl.conf), then detect again.",
   "powershell-failed": "Windows PowerShell was found but could not be started. Run `powershell.exe -NoProfile -Command echo ok` in this WSL to see why, then detect again.",

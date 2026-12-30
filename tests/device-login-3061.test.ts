@@ -16,7 +16,7 @@
  *    session over the link that is not the owner are 403/401 — and learn nothing about any request;
  *  - PUBLIC LINK vs LAN/tailnet: the new device's three routes are 404 through the public link (and not in its
  *    manifest); the sign-in page there has no "another device"; the owner signed in from outside CAN approve;
- *  - a chat fleet: no such routes; the switch (`web.verified_authority.enabled`) and "Only this computer can authorize"
+ *  - a chat fleet: no such routes; the switch (`web.verified_authority.enabled`) and "Only the AgEnD computer can authorize"
  *    take the owner's authority — and the approval — away at once; a rotated token or `/dashboard revoke` withdraws requests.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -343,7 +343,7 @@ describe("#3061 P2a: who may approve — only this web-only fleet's verified own
     expect(parse(await h.poll(mine.cookie)).state).toBe("pending");
   }, 30_000);
 
-  it("the switch off (`web.verified_authority.enabled: false`) or \"Only this computer can authorize\" (from outside): the owner's authority — and the approval — are gone at once", async () => {
+  it("the switch off (`web.verified_authority.enabled: false`) or \"Only the AgEnD computer can authorize\" (from outside): the owner's authority — and the approval — are gone at once", async () => {
     const off = await startFleet();
     const owner = await off.hostSignIn();
     const mine = await off.ask();
@@ -604,7 +604,7 @@ describe("#3061 P2a (review): the entrance is open only while someone could appr
     expect((await raw(h.port, "GET", "/signin", {})).body).not.toContain("data-device-login");
   }, 20_000);
 
-  it("\"Only this computer can authorize\" on: the entrance stays open (this computer's own session can still approve)", async () => {
+  it("\"Only the AgEnD computer can authorize\" on: the entrance stays open (this computer's own session can still approve)", async () => {
     const h = await startFleet({ web: { verified_authority: { enabled: true, loopback_only: true } } });
     const host = await h.hostSignIn();
     expect((await raw(h.port, "GET", "/signin", {})).body).toContain('data-device-login="1"');

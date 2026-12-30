@@ -55,7 +55,7 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   // talks `/runtime/v1/*` to this computer, which the public link never carries, so a package or command made there could
   // not connect; anyone over the link (its admin included) is told where to do it instead of handed one.
   if (gatewayRequestContext(req) && (url.pathname === "/ui/runtimes/download/windows" || url.pathname === "/ui/runtimes/installer")) {
-    json(res, 403, { error: "Download the Runtime and copy its install command on this computer's dashboard: a Runtime connects to this computer, never through the public link." });
+    json(res, 403, { error: "Download the Runtime and copy its install command on the AgEnD computer's own dashboard: a Runtime connects to that computer, never through the public link." });
     return true;
   }
   if (!nativeCliAuthorization(req, url, ctx)) { json(res, 403, { error: "Runtime settings require a local dashboard administrator" }); return true; }

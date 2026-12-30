@@ -10,11 +10,11 @@ delivery use the shared Fleet system. The coordinator itself still runs in WSL.
 ## Enable
 
 Install Windows Node.js and make `node.exe` available on Windows PATH. Install
-and sign in to a supported native Windows CLI. Then turn on **Use this PC's
+and sign in to a supported native Windows CLI. Then turn on **Use the AgEnD computer's
 Windows CLIs** in **Settings → Runtime** (fleet.yaml `runtimes.windows_cli: true`;
 off by default). Turning it on asks a fleet admin to confirm, like other access
 settings, and applies without a restart. Turning it off applies at once: a Windows
-agent turn in progress on this PC stops, and these agents stay stopped until the
+agent turn in progress on the AgEnD computer stops, and these agents stay stopped until the
 switch is on again.
 
 The environment variable `AGEND_WINDOWS_CLI` still overrides the setting, for

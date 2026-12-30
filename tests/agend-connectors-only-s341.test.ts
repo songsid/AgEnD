@@ -193,7 +193,7 @@ describe("Claude Code: --strict-mcp-config, except under a managed-mcp.json", ()
     writeFileSync(join(root, "managed-mcp.json"), "{}");
     const b = claude(join(root, "managed-mcp.json"));
     expect(await b.checkOnlyAgendConnectors(cfg(), root)).toMatchObject({ state: "not-applied", code: "managed_mcp",
-      reason: "Not applied: this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers." });
+      reason: "Not applied: the AgEnD computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers." });
     expect(b.buildCommand(cfg())).not.toContain("--strict-mcp-config");
     expect(claudeManagedMcpPath("linux")).toBe("/etc/claude-code/managed-mcp.json");
     expect(claudeManagedMcpPath("darwin")).toBe("/Library/Application Support/ClaudeCode/managed-mcp.json");

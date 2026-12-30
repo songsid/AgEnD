@@ -11,7 +11,7 @@ const input=(id:string)=>p.root.querySelector('#'+id);
 const toggle=async(id:string,value:boolean)=>{const el=input(id);el.checked=value;fire(el,'change');await settle(12)};
 describe('shared Settings monitoring card',()=>{
  it.each(['en','zh-TW'])('names actual agent and whole-computer process caps and over-limit behavior (%s)',async locale=>{
-  i18n.setLang(locale,{store:false});await p.mount(h(Component,{ctx}));const hint=p.root.querySelector('#hostMonitoringAgents-hint').textContent;expect(hint).toContain(String(FOOTPRINT_ROOTS));expect(hint).toContain(String(FOOTPRINT_ROWS));expect(hint).toContain(locale==='en'?'on this computer':'全機');expect(hint).toContain(locale==='en'?'unavailable':'無法取得');
+  i18n.setLang(locale,{store:false});await p.mount(h(Component,{ctx}));const hint=p.root.querySelector('#hostMonitoringAgents-hint').textContent;expect(hint).toContain(String(FOOTPRINT_ROOTS));expect(hint).toContain(String(FOOTPRINT_ROWS));expect(hint).toContain(locale==='en'?'on the AgEnD computer':'全機');expect(hint).toContain(locale==='en'?'unavailable':'無法取得');
  });
  it('starts host monitoring on and agent sampling off without staging changes',async()=>{
   await p.mount(h(Component,{ctx}));expect(input('hostMonitoringEnabled').checked).toBe(true);expect(input('hostMonitoringAgents').checked).toBe(false);expect(input('hostMonitoringAgents').disabled).toBe(false);expect(staged.size).toBe(0);expect(p.root.textContent).toContain('Host monitoring is on by default. Turning it off stops sampling and removes the history.');
@@ -53,7 +53,7 @@ describe('shared Settings monitoring card',()=>{
  });
 });
 describe('M-4276 WSL update notice',()=>{
- it.each([['en','This computer runs WSL 2.6.1.0.','Updating stops WSL, and AgEnD with it, until they start again.'],['zh-TW','這台電腦的 WSL 是 2.6.1.0 版。','更新會停止 WSL，AgEnD 也會一起停止，直到它們再次啟動。']])('shows the version and wsl --update as code (%s), never wsl --shutdown',async(locale,first,last)=>{
+ it.each([['en','The AgEnD computer runs WSL 2.6.1.0.','Updating stops WSL, and AgEnD with it, until they start again.'],['zh-TW','AgEnD 電腦的 WSL 是 2.6.1.0 版。','更新會停止 WSL，AgEnD 也會一起停止，直到它們再次啟動。']])('shows the version and wsl --update as code (%s), never wsl --shutdown',async(locale,first,last)=>{
   i18n.setLang(locale,{store:false});
   globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:'wsl',wslUpdate:{version:'2.6.1.0'}})}))as any;
   await p.mount(h(Component,{ctx}));await settle(12);

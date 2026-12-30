@@ -131,7 +131,7 @@ register("hostinstall", {
     err_not_npm: "Claude Code here is not an npm install, so there is nothing to switch.",
     err_still_npm: "There is no native install of Claude Code yet: switch to it first, then remove the npm copy.",
     err_no_npm_copy: "There is no npm copy of Claude Code to remove.",
-    err_npm_busy: "Another npm is installing or updating packages on this computer right now (an agent's Claude Code may be updating itself). Nothing was removed: try again in a few minutes.",
+    err_npm_busy: "Another npm is installing or updating packages on the AgEnD computer right now (an agent's Claude Code may be updating itself). Nothing was removed: try again in a few minutes.",
   },
   "zh-TW": {
     nativeOffer: "Claude Code 是用 npm 安裝的（{0}）。AgEnD 重啟時可能打斷 npm 自己的更新，讓 `claude` 只裝了一半。改用 Claude 的原生安裝就不會這樣：切換會用 claude.ai/install.sh 安裝 {1}，也就是 AgEnD 稽核過的版本。",
@@ -150,7 +150,7 @@ register("hostinstall", {
     err_not_npm: "這裡的 Claude Code 不是用 npm 安裝的，不需要切換。",
     err_still_npm: "還沒有 Claude Code 的原生安裝：請先改用原生安裝，再移除 npm 那份。",
     err_no_npm_copy: "沒有 npm 安裝的 Claude Code 可以移除。",
-    err_npm_busy: "這台電腦上有另一個 npm 正在安裝或更新套件（可能是 Agent 的 Claude Code 在自行更新）。沒有移除任何東西，請過幾分鐘再試。",
+    err_npm_busy: "AgEnD 電腦上有另一個 npm 正在安裝或更新套件（可能是 Agent 的 Claude Code 在自行更新）。沒有移除任何東西，請過幾分鐘再試。",
   },
 });
 const th = (k, ...v) => t(`hostinstall.${k}`, ...v);
@@ -226,18 +226,18 @@ async function startHostCli(path, backend, labelKey, extra = {}) {
 }
 register("hostinstall", {
   en: {
-    codexMultiple: "More than one Codex installation was found. Agents on this computer use {0}.",
+    codexMultiple: "More than one Codex installation was found. Agents on the AgEnD computer use {0}.",
     codexSwitch: "Switch to standalone Codex",
-    err_codex_standalone_unverified: "AgEnD couldn't verify standalone Codex at its audited version. Install that version on this computer, then try again.",
-    err_codex_agents_running: "Stop the Codex agents on this computer before removing the npm copy, then try again.",
+    err_codex_standalone_unverified: "AgEnD couldn't verify standalone Codex at its audited version. Install that version on the AgEnD computer, then try again.",
+    err_codex_agents_running: "Stop the Codex agents on the AgEnD computer before removing the npm copy, then try again.",
     codexSwitchOk: "This Fleet now uses standalone Codex for new sessions.",
     codexNpmRemoved: "The npm copy of Codex was removed.",
   },
   "zh-TW": {
-    codexMultiple: "偵測到多個 Codex 安裝。這台電腦上的 Agent 使用 {0}。",
+    codexMultiple: "偵測到多個 Codex 安裝。AgEnD 電腦上的 Agent 使用 {0}。",
     codexSwitch: "改用獨立版 Codex",
-    err_codex_standalone_unverified: "AgEnD 無法驗證獨立版 Codex 是否為稽核版本。請在這台電腦安裝該版本後再試一次。",
-    err_codex_agents_running: "移除 npm 那份之前，請先停止這台電腦上的 Codex Agent，然後再試一次。",
+    err_codex_standalone_unverified: "AgEnD 無法驗證獨立版 Codex 是否為稽核版本。請在 AgEnD 電腦安裝該版本後再試一次。",
+    err_codex_agents_running: "移除 npm 那份之前，請先停止 AgEnD 電腦上的 Codex Agent，然後再試一次。",
     codexSwitchOk: "這個 Fleet 的新工作階段現在會使用獨立版 Codex。",
     codexNpmRemoved: "已移除 npm 安裝的 Codex。",
   },

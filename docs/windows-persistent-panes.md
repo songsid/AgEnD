@@ -1,10 +1,10 @@
 # Persistent Windows agents (alpha)
 
-This adapter is opt-in and still marked alpha. The existing per-turn **exec** adapter remains the default. The coordinator still runs in WSL/Linux; Codex or Claude Code runs in a long-lived native Windows ConPTY on this PC or a paired Windows PC. Each agent owns its own pane and exact saved conversation. No tmux server runs on Windows.
+This adapter is opt-in and still marked alpha. The existing per-turn **exec** adapter remains the default. The coordinator still runs in WSL/Linux; Codex or Claude Code runs in a long-lived native Windows ConPTY on the AgEnD computer or a paired Windows PC. Each agent owns its own pane and exact saved conversation. No tmux server runs on Windows.
 
 ## Choose an adapter
 
-Enable the appropriate switch in **Settings → Runtime**: **Use this PC's Windows CLIs** for this PC, or **Allow other Windows PCs to pair** for a paired runtime. Explicitly detect the CLIs on that machine. In **New agent → Native Windows**, choose **Persistent terminal (alpha)** for Codex or Claude Code. Review the workspace, file-access policy and destination shown in the administrator's confirmation. Creation reserves the profile, instance and topic together; an unconfirmed cleanup keeps them held together.
+Enable the appropriate switch in **Settings → Runtime**: **Use the AgEnD computer's Windows CLIs** for that computer, or **Allow other Windows PCs to pair** for a paired runtime. Explicitly detect the CLIs on that machine. In **New agent → Native Windows**, choose **Persistent terminal (alpha)** for Codex or Claude Code. Review the workspace, file-access policy and destination shown in the administrator's confirmation. Creation reserves the profile, instance and topic together; an unconfirmed cleanup keeps them held together.
 
 **CLI versions.** AgEnD keeps a list of the Codex and Claude Code releases it has audited; the [README](../README.md) names the newest. Other versions also run, the same way CLIs on Linux do. Settings → Runtime, the CLI diagnostics and the agent's chat header label them **Not yet verified**. A newer version gets no relaxed checks. The pane still waits for a screen AgEnD recognises before it types anything, and delivery still needs a readable input box. A screen AgEnD does not recognise stops the agent and waits for you in **Needs you**. On an unverified version, "this conversation was never saved" is not taken as proof on its own: an administrator decides whether to start a new conversation. A version known not to work in panes is refused with its reason, and so is a version line AgEnD cannot read. Immediately before starting a pane, its owned helper runs a bounded version-only check with self-update disabled. This is separate from administrator-triggered inventory detection: no sign-in check, model discovery or account synchronization runs at launch. Update the inventory after an intentional CLI update.
 
@@ -25,7 +25,7 @@ instances:
 
 Create the profile through the approved New agent flow rather than inventing a profile UUID. Omitting `native_adapter`, or setting it to `exec`, selects the existing per-turn adapter. Imported/YAML profiles do not automatically create external topics. Persistent-pane creation binds the destination in its administrator approval; it never silently chooses another General connection after approval.
 
-**Concurrent Windows agents per machine** is an integer from 1 to 16, default **4**. It applies separately to this PC and each paired PC, including their active exec work and persistent panes. Lowering it blocks new starts until the count falls; it does not stop existing agents. Unknown process outcomes count against admission. Persistent agents do not share a fleet-wide single slot. The exec adapter retains its existing per-turn scheduling and five-minute limit.
+**Concurrent Windows agents per machine** is an integer from 1 to 16, default **4**. It applies separately to the AgEnD computer and each paired PC, including their active exec work and persistent panes. Lowering it blocks new starts until the count falls; it does not stop existing agents. Unknown process outcomes count against admission. Persistent agents do not share a fleet-wide single slot. The exec adapter retains its existing per-turn scheduling and five-minute limit.
 
 ## Messages and permissions
 

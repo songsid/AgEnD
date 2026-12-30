@@ -271,7 +271,7 @@ describe("runtime package download", () => {
     }
     expect(bundle).not.toHaveBeenCalled(); expect(coordinator).not.toHaveBeenCalled();
   });
-  it("M-3278 (Fable on #4107, N2): an admin session over the public link is told to use this computer's dashboard — no package, no installer pin", () => {
+  it("M-3278 (Fable on #4107, N2): an admin session over the public link is told to use the AgEnD computer's dashboard — no package, no installer pin", () => {
     const { ctx, bundle, coordinator, download } = setup(), store = new WebSessionStore(); Object.assign(ctx, { webSessions: store });
     const session = store.create({ tier: "admin", surface: "gateway", exposureId: "a".repeat(32), label: "link", tokenEpoch: tokenEpoch(token) });
     for (const p of [path, "/ui/runtimes/installer"]) {
@@ -280,7 +280,7 @@ describe("runtime package download", () => {
       bindGatewayRequest(req, { surface: "gateway", exposureId: "a".repeat(32), expectedOrigin: "https://public.example", isCurrent: () => true });
       const res = download(req);
       expect([p, res.status], p).toEqual([p, 403]);
-      expect(res.body, p).toContain("this computer's dashboard");
+      expect(res.body, p).toContain("the AgEnD computer's own dashboard");
     }
     expect(bundle).not.toHaveBeenCalled(); expect(coordinator).not.toHaveBeenCalled();
   });

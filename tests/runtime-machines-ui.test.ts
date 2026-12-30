@@ -48,7 +48,7 @@ beforeAll(async()=>{
     const diagnostic=/^\/ui\/runtimes\/machines\/([^/]+)\/(inventory|probe|tasks)$/.exec(path);
     if(diagnostic){const target=machines.find(item=>item.id===diagnostic[1]);return response(diagnostic[2]==="tasks"?{tasks:[]}:{inventory:target?.inventory || null});}
     if(path==="/api/settings/runtimes")return response({switches:{windows_cli:{on:windowsCliOn,configured:windowsCliOn,environment:null},remote_runtime:{on:enabled,configured:enabled,environment:null}},max_agents_per_machine:{value:4,min:1,max:16,default:4},local_origin:"http://127.0.0.1:19280"});
-    if(installerMode==="link"&&(path==="/ui/runtimes/installer"||path==="/ui/runtimes/download/windows"))return response({error:"Download the Runtime and copy its install command on this computer's dashboard: a Runtime connects to this computer, never through the public link."},403);
+    if(installerMode==="link"&&(path==="/ui/runtimes/installer"||path==="/ui/runtimes/download/windows"))return response({error:"Download the Runtime and copy its install command on the AgEnD computer's own dashboard: a Runtime connects to that computer, never through the public link."},403);
     if(path==="/ui/runtimes/installer"&&installerGate){await installerGate;}
     if(path==="/ui/runtimes/installer"){return installerMode==="fail"?response({error:"unavailable"},503):response({version:"2.3.5-alpha.7",scriptSha256:SCRIPT_SHA,scriptBytes:13536,bundleSha256:"c".repeat(64)});}
     if(path==="/ui/runtimes/pairing")return response({pairingId:"test",code:"PAIR-TEST-CODE",expiresAt:Date.now()+pairingTtl});
@@ -147,7 +147,7 @@ describe("remote machine UI",()=>{
     expect(cards.map((card:any)=>card.querySelector(".runtime-cli-table")!==null)).toEqual([true,true,true]);
     // the computer waiting for approval is first, then this PC, then the paired ones.
     expect(cards[0].querySelector("h3").textContent).toBe("LaptopPaired");
-    expect(cards[1].querySelector("h3").textContent).toBe("WINDOWS-DESKThis PC");
+    expect(cards[1].querySelector("h3").textContent).toBe("WINDOWS-DESKAgEnD computer");
     expect(cards[2].querySelector("h3").textContent).toBe("DesktopPaired");
     expect(cards[1].querySelector(".runtime-inspect").textContent).toBe(cards[2].querySelector(".runtime-inspect").textContent);
     expect(diagnosticDialog()).toBeNull();expect(p.root.querySelector(".runtime-local-diagnostics")).toBeNull();
@@ -579,7 +579,7 @@ describe("remote machine UI",()=>{
     });
     it.each([
       ["en",["Copy the one-time install command","Paste it on the other computer"],"connects the computer straight away: no pairing code and no approval step","It can be any computer that can reach this AgEnD's address","Manual options (pairing code, install only)","Install only (does not connect)","Treat this command like a password"],
-      ["zh-TW",["複製一次性安裝指令","在另一台電腦貼上並執行"],"然後立刻連線那台電腦：不用配對碼，也不用另外核准","不限這台電腦，只要能連到這台 AgEnD 的位址都可以","手動選項（配對碼、只安裝）","只安裝（不連線）","請把這行指令當成密碼"],
+      ["zh-TW",["複製一次性安裝指令","在另一台電腦貼上並執行"],"然後立刻連線那台電腦：不用配對碼，也不用另外核准","不限 AgEnD 電腦，只要能連到這台 AgEnD 的位址都可以","手動選項（配對碼、只安裝）","只安裝（不連線）","請把這行指令當成密碼"],
     ] as const)("describes the one-time command in %s: copy it, paste it anywhere, nothing to type or approve; the old 'type the pairing code' wording is gone",async(lang,titles,hint,anywhere,manual,installOnly,password)=>{
       const i18n=await import("/assets/app-i18n.js");i18n.setLang(lang,{store:false});
       try{
@@ -911,7 +911,7 @@ describe("remote machine UI",()=>{
 describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over a shared link",()=>{
   const linkBody=()=>p.document.body;
   afterEach(()=>{delete linkBody().dataset.publicLink;});
-  it("puts the Use this PC's Windows CLIs switch first on the page, outside Runtime policies; pairing and the limit stay in the policies",async()=>{
+  it("puts the Use the AgEnD computer's Windows CLIs switch first on the page, outside Runtime policies; pairing and the limit stay in the policies",async()=>{
     await p.mount(h(Panel,{navKey:"m4303-first"}));await settle(12);
     const first=p.root.querySelector(".runtime-local-first"), local=p.root.querySelector("#runtimeWindowsCli"), remote=p.root.querySelector("#runtimeRemoteRuntime");
     expect(first).toBeTruthy();expect(first.querySelector("#runtimeWindowsCli")).toBe(local);
@@ -920,10 +920,10 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     expect(p.root.querySelectorAll("#runtimeWindowsCli")).toHaveLength(1);
     const order=[...p.root.querySelectorAll(".runtime-local-first, .runtime-computers, .runtime-switches")].map((el:any)=>el.className.split(" ")[0]);
     expect(order[0]).toBe("runtime-local-first");
-    expect(first.textContent).toContain("Use this PC's Windows CLIs");
+    expect(first.textContent).toContain("Use the AgEnD computer's Windows CLIs");
     expect(p.root.querySelector(".runtime-policy summary").textContent).toContain("Pairing other Windows PCs and the per-PC agent limit");
   });
-  it("says what to press next once the switch is on and This PC, with its Detect again, lists no CLI yet; not before, not without the card, not after",async()=>{
+  it("says what to press next once the switch is on and the AgEnD computer card, with its Detect again, lists no CLI yet; not before, not without the card, not after",async()=>{
     await p.mount(h(Panel,{navKey:"m4303-next-off"}));await settle(12);
     expect(p.root.querySelector(".runtime-local-next")).toBeNull();
     // The card still shown (the status frame lags a switch just turned off) with no CLI: the setting is off, so no hint.
@@ -932,14 +932,14 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
       await p.mount(h(Panel,{navKey:"m4303-next-off-card"}));await settle(12);
       expect(p.root.querySelector(".runtime-native-local")).toBeTruthy();expect(p.root.querySelector(".runtime-local-next")).toBeNull();
     } finally {app.appStore.set({windowsCli:false});windowsCatalog.forgetWindowsCliCatalog();windowsInventory={...windowsInventory,clis:[cli()]};}
-    // #5049 review: the setting is on, but the status frame has not shown This PC yet: no hint pointing at a missing card.
+    // #5049 review: the setting is on, but the status frame has not shown the AgEnD computer card yet: no hint pointing at a missing card.
     await p.unmount();windowsCliOn=true;
     await p.mount(h(Panel,{navKey:"m4303-next-nocard"}));await settle(12);
     expect(p.root.querySelector(".runtime-native-local")).toBeNull();expect(p.root.querySelector(".runtime-local-next")).toBeNull();
     await p.unmount();app.appStore.set({windowsCli:true});windowsInventory={...windowsInventory,clis:[]};
     try {
       await p.mount(h(Panel,{navKey:"m4303-next-on"}));await settle(12);
-      expect(p.root.querySelector(".runtime-local-next").textContent).toBe("Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.");
+      expect(p.root.querySelector(".runtime-local-next").textContent).toBe("Next: press Detect again on the AgEnD computer card below. When it works, your Windows CLIs are listed there.");
       expect(p.root.querySelector(".runtime-native-local .runtime-probe").textContent).toContain("Detect again");
     } finally {app.appStore.set({windowsCli:false});}
     await p.unmount();windowsCatalog.forgetWindowsCliCatalog();app.appStore.set({windowsCli:true});windowsInventory={...windowsInventory,clis:[cli()]};
@@ -954,9 +954,9 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     expect(button("Reload computer list")).toBeTruthy();expect(button("Refresh machines")).toBeUndefined();
     expect(button("Download Runtime for another PC (ZIP)")).toBeTruthy();
     button("Connect a computer").click();await settle(10);
-    expect(p.root.querySelector(".runtime-pairing header .note").textContent).toBe("For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. This PC's own Windows needs only the switch at the top.");
+    expect(p.root.querySelector(".runtime-pairing header .note").textContent).toBe("For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. The AgEnD computer's own Windows needs only the switch at the top.");
   });
-  it("over a shared link: Connect makes no token and asks for no installer; it says to use this computer's dashboard, not that files are missing",async()=>{
+  it("over a shared link: Connect makes no token and asks for no installer; it says to use the AgEnD computer's dashboard, not that files are missing",async()=>{
     linkBody().dataset.publicLink="1";installerMode="link";
     await p.mount(h(Panel,{navKey:"m4303-link"}));await settle(12);
     button("Connect a computer").click();await settle(10);
@@ -964,7 +964,7 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(0);
     expect(requests.filter(item=>item.path==="/ui/runtimes/installer")).toHaveLength(0);
     const panel=p.root.querySelector(".runtime-pairing");
-    expect(panel.querySelector(".runtime-installer-link").textContent).toBe("Install commands and the ZIP are made on this computer's own dashboard, not over a shared link: a Runtime connects to this computer directly. Open AgEnD on this computer to connect another PC.");
+    expect(panel.querySelector(".runtime-installer-link").textContent).toBe("Install commands and the ZIP are made on the AgEnD computer's own dashboard, not over a shared link: a Runtime connects to that computer directly. Open the dashboard there to connect another PC.");
     expect(p.root.querySelectorAll(".runtime-pairing")).toHaveLength(1);
     expect(p.root.textContent).not.toContain("cannot offer the installer");expect(p.root.querySelector(".runtime-step")).toBeNull();expect(p.root.querySelector(".runtime-enroll-card")).toBeNull();
     button("Close").click();await settle(6);expect(p.root.querySelector(".runtime-pairing")).toBeNull();
@@ -977,7 +977,7 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     machines=[{...machine(idA,"Fake desktop"),bootId,generation:3,runtimeInfo:{version:"2.3.5-alpha.11",buildId:"b".repeat(64),capabilities:["managed-update-status-v1"]},updateReport:{bootId,generation:3,reportedAt:1,status:{state:"manual",reason:"shared"}}}];
     await p.mount(h(Panel,{navKey:"m4303-link-repair"}));await settle(12);
     p.root.querySelector(".runtime-update-notice button").click();await settle(12);
-    expect(p.root.querySelector(".runtime-installer-link").textContent).toContain("this computer's own dashboard");
+    expect(p.root.querySelector(".runtime-installer-link").textContent).toContain("the AgEnD computer's own dashboard");
     expect(p.root.querySelector(".runtime-command-text")).toBeNull();expect(requests.some(r=>r.path==="/ui/runtimes/installer")).toBe(false);
   });
   it("in zh-TW too, over a shared link",async()=>{
@@ -987,7 +987,7 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
       await p.mount(h(Panel,{navKey:"m4303-link-zh"}));await settle(12);
       expect(button("重新載入電腦清單")).toBeTruthy();expect(button("下載 Runtime 給其他電腦（ZIP）")).toBeTruthy();
       button("連接電腦").click();await settle(10);
-      expect(p.root.querySelector(".runtime-installer-link").textContent).toBe("安裝指令和 ZIP 要在這台電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到這台電腦。請在這台電腦上開啟 AgEnD 來連接其他電腦。");
+      expect(p.root.querySelector(".runtime-installer-link").textContent).toBe("安裝指令和 ZIP 要在 AgEnD 電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到那台電腦。請在那裡開啟儀表板來連接其他電腦。");
 
       expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
     } finally {setLang("en",{store:false});}

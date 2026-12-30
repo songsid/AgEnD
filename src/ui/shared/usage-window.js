@@ -3,12 +3,12 @@ import { register, t } from "./app-i18n.js";
 
 register("usageWindow", {
   en: {
-    tokens: "Tokens on this computer",
+    tokens: "Tokens on the AgEnD computer",
     pastShort: "Past 5 hours", pastLong: "Past 7 days",
     rolling: "No reset time is available. These totals cover the past hours or days shown.",
     excluded: "Models that couldn’t be matched to a pool are excluded.",
-    manualReset: "After a manual reset, this computer's totals can still include use from before it.",
-    scope: "This computer's agents only. The account meter includes all computers and apps.",
+    manualReset: "After a manual reset, the AgEnD computer's totals can still include use from before it.",
+    scope: "The AgEnD computer's agents only. The account meter includes all computers and apps.",
     short: "Current 5-hour window",
     long: "Current 7-day window",
     about: "About {0} tokens",
@@ -21,12 +21,12 @@ register("usageWindow", {
     notMeasured: "Not measured",
   },
   "zh-TW": {
-    tokens: "這台電腦使用的 token",
+    tokens: "AgEnD 電腦使用的 token",
     pastShort: "過去 5 小時", pastLong: "過去 7 天",
     rolling: "目前沒有重置時間，這裡顯示的是過去這段時間的用量。",
     excluded: "未計入無法對應到模型群組的模型。",
-    manualReset: "手動重置後，這台電腦的用量仍可能包含重置前的部分。",
-    scope: "這裡只算這台電腦上的 Agent。帳號用量包含所有電腦和 App。",
+    manualReset: "手動重置後，AgEnD 電腦的用量仍可能包含重置前的部分。",
+    scope: "這裡只算 AgEnD 電腦上的 Agent。帳號用量包含所有電腦和 App。",
     short: "目前的 5 小時額度",
     long: "目前的 7 天額度",
     about: "約 {0} 個 token",

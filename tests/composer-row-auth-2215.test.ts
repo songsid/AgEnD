@@ -103,7 +103,7 @@ describe("the composer row's authority: a few words, the rest in its tooltip", (
   it("the temporary public link: the option off says why (in the tooltip, no Settings link); on, Authorize; a guest has the same action", async () => {
     p.document.body.setAttribute("data-public-link", "1");
     const off = await row({ state: "none", reason: "quick_link_off" });
-    const why = "Over the temporary public link: turn on \"Also over the temporary public link\" in Settings → Access & security on this computer.";
+    const why = "Over the temporary public link: turn on \"Also over the temporary public link\" in Settings → Access & security on the AgEnD computer.";
     expect([off.dataset.state, off.querySelector("button.webauth-why")?.getAttribute("title"), off.querySelector("a")]).toEqual(["none", why, null]);
     // #2525 review: the switch and "Only this computer" are changed on this computer — no Settings link over the link.
     const disabled = await row({ state: "none", reason: "disabled" });
@@ -124,7 +124,7 @@ describe("#2889: a tap on 'Not verified' shows why it can't be authorized here",
     ["no_account", "This browser has no chat-account identity. Open General in Telegram or Discord and send /web to sign in as your account."],
     ["not_admin", "Your account is not a fleet admin here."],
     ["public_link", "This sign-in can't be authorized over this link."],
-    ["named_link_off", "Over your named link: turn on \"Also over my named link\" in Settings → Access & security on this computer."],
+    ["named_link_off", "Over your named link: turn on \"Also over my named link\" in Settings → Access & security on the AgEnD computer."],
     ["disabled", "Web authority is turned off."],
     ["token_rotated", "The dashboard's token changed: sign in again."],
     ["something_new", "This browser can't be authorized here."],

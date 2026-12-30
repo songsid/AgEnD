@@ -174,7 +174,7 @@ describe("this browser's authorization line", () => {
   });
   it.each([
     ["disabled", "Not verified: Web authority is turned off.", true],
-    ["loopback_only", "Not verified: Only this computer can authorize, and this browser is not on it.", true],
+    ["loopback_only", "Not verified: Only the AgEnD computer can authorize, and this browser is not on it.", true],
     ["no_account", "Not verified: This browser has no chat-account identity. Open General in Telegram or Discord and send /web to sign in as your account.", false],
     ["not_admin", "Not verified: Your account is not a fleet admin here.", false],
     ["token_rotated", "Not verified: The dashboard's token changed: sign in again.", false],
@@ -198,7 +198,7 @@ describe("this browser's authorization line", () => {
   it("the temporary public link: asks the server like any page — the option off says how to turn it on (no Settings link: not over the link)", async () => {
     p.document.body.setAttribute("data-public-link", "1");
     const c = await chip({ state: "none", reason: "quick_link_off" });
-    expect(c.textContent).toBe("Not verified: Over the temporary public link: turn on \"Also over the temporary public link\" in Settings → Access & security on this computer.");
+    expect(c.textContent).toBe("Not verified: Over the temporary public link: turn on \"Also over the temporary public link\" in Settings → Access & security on the AgEnD computer.");
     expect(c.querySelector('a[href="/settings/web"]')).toBeNull();
     expect(sent.filter(s => s.path === "/ui/authorization").length).toBe(1);
     const off = await chip({ state: "none", reason: "loopback_only" });

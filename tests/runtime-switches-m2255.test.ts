@@ -1,6 +1,6 @@
 /**
  * M-2255 (the user, hmsg-71c25c9b; user story #2953 1.1 / 1.8 / 2.1): the Windows runtimes are switched on in Settings →
- * Runtime — "Use this PC's Windows CLIs" (runtimes.windows_cli) and "Allow other Windows PCs to pair"
+ * Runtime — "Use the AgEnD computer's Windows CLIs" (runtimes.windows_cli) and "Allow other Windows PCs to pair"
  * (runtimes.remote_runtime) — and the per-PC limit (runtimes.max_agents_per_machine, 1..16, default 4) is set there.
  *  - fleet.yaml keys with the validator and loader; off by default;
  *  - the environment stays an override ("1" on, "0" off) and Settings says so; it cannot be changed there then;

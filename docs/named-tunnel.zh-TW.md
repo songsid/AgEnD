@@ -112,7 +112,7 @@ web:
     preview_hostname: preview.agend.example.com
 ```
 
-設定之後，固定連結的頁面會框入 `https://<preview_hostname>/frame`，不再開啟臨時預覽位址。AgEnD 的預覽埠只在固定連結開著時回應這個名稱。這台電腦上的儀表板仍使用它自己的本機預覽埠。有設定 `web.preview_origin` 時，它仍然優先。
+設定之後，固定連結的頁面會框入 `https://<preview_hostname>/frame`，不再開啟臨時預覽位址。AgEnD 的預覽埠只在固定連結開著時回應這個名稱。AgEnD 電腦上的儀表板仍使用它自己的本機預覽埠。有設定 `web.preview_origin` 時，它仍然優先。
 
 ## 更長的期限與重啟後自動重開
 

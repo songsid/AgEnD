@@ -29,7 +29,7 @@ export const AUDIT_ACTIONS=Object.freeze({
  "buttons.offered":["Buttons shown","顯示按鈕"],
  "company-join.admin-approved":["Fleet approved by an administrator","管理員核准 Fleet"],
  "company-join.admission":["Fleet asked to connect","Fleet 要求連線"],
- "company-join.admission-refused":["Fleet refused","拒絕 Fleet 連線"],
+ "company-join.admission-refused":["Fleet refused","拒絕 Fleet 的連線申請"],
  "company-join.cancelled":["Request to connect a Fleet cancelled","取消 Fleet 連線申請"],
  "company-join.code-approved":["Fleet approved with a join code","以加入碼核准 Fleet"],
  "company-join.configured":["Rules for connecting Fleets changed","變更 Fleet 連線規則"],

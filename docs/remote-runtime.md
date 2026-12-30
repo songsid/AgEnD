@@ -41,7 +41,7 @@ Test tasks use the existing per-turn execution protocol and task journal. An unc
 
 ## First connection
 
-Turn on **Allow other Windows PCs to pair** in **Settings → Runtime** (fleet.yaml `runtimes.remote_runtime: true`; off by default). Turning it on asks a fleet admin to confirm, like other access settings; it applies without a restart. The AgEnD computer stays your fleet; the other PC runs only the small runner below, never a fleet. Remote Windows agents work even when the AgEnD computer is a Linux machine without Windows interoperability. **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is the separate switch for the AgEnD computer's own Windows CLIs.
+Turn on **Allow other Windows PCs to pair** in **Settings → Runtime** (fleet.yaml `runtimes.remote_runtime: true`; off by default). Turning it on asks a fleet admin to confirm, like other access settings; it applies without a restart. The AgEnD computer stays your fleet; the other PC runs only the small runner below, never a fleet. Remote Windows agents work even when the AgEnD computer is a Linux machine without Windows interoperability. **Use the AgEnD computer's Windows CLIs** (`runtimes.windows_cli`) is the separate switch for the AgEnD computer's own Windows CLIs.
 
 Turning the switch off fences new work immediately and keeps machine approvals. Persistent panes drain through confirmed owned cleanup; offline or unconfirmed outcomes remain held. **Agents at once on each Windows PC** (`runtimes.max_agents_per_machine`, 1–16, default 4) limits each PC separately. Lowering it blocks new starts without stopping existing agents.
 

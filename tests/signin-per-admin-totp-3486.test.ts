@@ -7,7 +7,7 @@
  *   - nothing tells admins apart from strangers: a wrong code, a name that is nobody's, an admin with no app, one demoted since, and a
  *     name two admins share are the same answer (401 wrong_code), counted the same way (the fleet-wide sign-in limit grows for all);
  *   - one use per time step, shared with that admin's confirmations (`lastStep`); limits per admin, per typed name and fleet-wide;
- *   - rechecked as the session is made (same app, still an admin, still allowed here); "Only this computer can authorize" closes it;
+ *   - rechecked as the session is made (same app, still an admin, still allowed here); "Only the AgEnD computer can authorize" closes it;
  *   - every success is a Notice to the fleet's admins; the 8-character sign-in code is unchanged.
  * The route is driven through the real handler (handleAuthRequest) on the real FleetManager; requests are built as AgEnD sees them.
  */
@@ -649,7 +649,7 @@ describe("rechecked as the session is made", () => {
     expect([r.status, r.json]).toEqual([503, { error: "unavailable" }]);
     expect(f.any.webSessions.list(undefined, () => true)).toEqual([]);
   });
-  it.each([["lan"], ["tailnetServe"]] as const)("\"Only this computer can authorize\": refused from %s (404, nothing counted), and over a link; this computer's own browser still signs in", async where => {
+  it.each([["lan"], ["tailnetServe"]] as const)("\"Only the AgEnD computer can authorize\": refused from %s (404, nothing counted), and over a link; this computer's own browser still signs in", async where => {
     const f = fleet({ va: { loopback_only: true } });
     expect((await f.totp({ account: "alice_tg", code: codeOf(secretFor(ADMIN)) }, { where })).status).toBe(404);
     f.openLink();
@@ -1303,7 +1303,7 @@ describe("code only: the server works out which admin it is (AGEND-155)", () => 
       // a name that is nobody's still gives 401 for a right code (the name is what was asked for)
       expect(summary(await f.totp({ account: "ghost", code: codeOf(secretFor(ADMIN), 2) }))).toEqual(WRONG);
     });
-    it("\"Only this computer can authorize\" closes the code-only route: 404 from the network and over a link, nothing counted; this computer's own browser still signs in", async () => {
+    it("\"Only the AgEnD computer can authorize\" closes the code-only route: 404 from the network and over a link, nothing counted; this computer's own browser still signs in", async () => {
       const f = fleet({ va: { loopback_only: true } });
       expect((await f.totp({ code: codeOf(secretFor(ADMIN)) }, { where: "lan" })).status).toBe(404);
       f.openLink();

@@ -8,17 +8,17 @@
 import { register, t } from "/assets/app-i18n.js";
 register("joinClock", {
   en: {
-    behind: "This computer's clock is {0} seconds behind the Hub. Correct the time, then start again.",
-    ahead: "This computer's clock is {0} seconds ahead of the Hub. Correct the time, then start again.",
-    behindRecover: "This computer's clock is {0} seconds behind the Hub. The Hub may already have this request. Correct the time, then press Recover this connection.",
-    aheadRecover: "This computer's clock is {0} seconds ahead of the Hub. The Hub may already have this request. Correct the time, then press Recover this connection.",
+    behind: "The AgEnD computer's clock is {0} seconds behind the Hub. Correct the time, then start again.",
+    ahead: "The AgEnD computer's clock is {0} seconds ahead of the Hub. Correct the time, then start again.",
+    behindRecover: "The AgEnD computer's clock is {0} seconds behind the Hub. The Hub may already have this request. Correct the time, then press Recover this connection.",
+    aheadRecover: "The AgEnD computer's clock is {0} seconds ahead of the Hub. The Hub may already have this request. Correct the time, then press Recover this connection.",
     hint: "On Linux or WSL, sudo hwclock -s sets it from the hardware clock.",
   },
   "zh-TW": {
-    behind: "這台電腦的時間比 Hub 慢 {0} 秒。請校正時間後再重新開始。",
-    ahead: "這台電腦的時間比 Hub 快 {0} 秒。請校正時間後再重新開始。",
-    behindRecover: "這台電腦的時間比 Hub 慢 {0} 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。",
-    aheadRecover: "這台電腦的時間比 Hub 快 {0} 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。",
+    behind: "AgEnD 電腦的時間比 Hub 慢 {0} 秒。請校正時間後再重新開始。",
+    ahead: "AgEnD 電腦的時間比 Hub 快 {0} 秒。請校正時間後再重新開始。",
+    behindRecover: "AgEnD 電腦的時間比 Hub 慢 {0} 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。",
+    aheadRecover: "AgEnD 電腦的時間比 Hub 快 {0} 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。",
     hint: "在 Linux 或 WSL 上，可執行 sudo hwclock -s 依硬體時鐘校正。",
   },
 });

@@ -53,7 +53,7 @@ register("machines", {
   en: {
     title:"Runtime", lead:"Connect computers to run agents with each computer's own CLIs, sign-ins and files.",
     connect:"Connect a computer", download:"Download Runtime for another PC (ZIP)", downloadHint:"Download here, then transfer the ZIP to the Windows computer and extract it. Windows Node.js is required.", refresh:"Reload computer list", loading:"Loading computers…", empty:"No remote computers connected yet.",
-    disabled:"Other Windows PCs can connect once “Allow other Windows PCs to pair” is on. Turn it on under Runtime policies below.", openPolicy:"Open Runtime policies", local:"This computer", localHint:"WSL / Linux agents run on the AgEnD computer. Native Windows diagnostics are below when enabled.",
+    disabled:"Other Windows PCs can connect once “Allow other Windows PCs to pair” is on. Turn it on under Runtime policies below.", openPolicy:"Open Runtime policies", local:"The AgEnD computer", localHint:"WSL / Linux agents run on the AgEnD computer. Native Windows diagnostics are below when enabled.",
     localWindows:"Local Windows CLI diagnostics", online:"Online", offline:"Offline", pending:"Awaiting approval", revoked:"Revoked", unknown:"Not reported",
     lastSeen:"Last seen: {0}", inventoryAt:"CLI inventory: {0}", noInventory:"CLI inventory has not been reported yet.", noClis:"No installed CLIs reported.",
     approve:"Approve computer", revoke:"Revoke connection", rename:"Rename", save:"Save name", cancel:"Cancel", name:"Computer name", probe:"Refresh CLI inventory",
@@ -64,15 +64,15 @@ register("machines", {
     failed:"Could not update Runtime", cliFailed:"CLI refresh failed; the last reported inventory is still shown.", retry:"Retry", seenCached:"Showing the last successfully loaded computer list.",
     machines:"Connected computers", cli:"CLI", version:"Runtime version", platform:"Platform",
     switches:"What this fleet may use", switchesNote:"Turning one on asks a fleet admin to confirm, like other access settings. Turning one off needs no fleet admin; it applies as soon as you confirm here.",
-    windowsCli:"Use this PC's Windows CLIs", windowsCliHelp:"Agents can run the CLIs installed on Windows on this PC, such as Codex or Claude Code, with your Windows sign-ins. Windows Node.js is required.",
-    remoteRuntime:"Allow other Windows PCs to pair", remoteRuntimeHelp:"This computer stays your fleet. Another Windows PC runs only a small runner, not a fleet; once you approve it here, agents can use that PC's CLIs and files. That PC must reach this fleet at an HTTPS address, as the guide below explains.",
+    windowsCli:"Use the AgEnD computer's Windows CLIs", windowsCliHelp:"Agents can run the CLIs installed on Windows on the AgEnD computer, such as Codex or Claude Code, with your Windows sign-ins. Windows Node.js is required.",
+    remoteRuntime:"Allow other Windows PCs to pair", remoteRuntimeHelp:"The AgEnD computer stays your fleet. Another Windows PC runs only a small runner, not a fleet. Once you approve it here, agents can use that PC's CLIs and files. That PC must reach this fleet at an HTTPS address, as the guide below explains.",
     remoteRuntimeDocs:"Full guide", setByEnv:"Set by the environment ({0}={1}). To change it, remove it from AgEnD's environment and restart AgEnD.", envControlled:"Controlled by environment", envChangeSteps:"How to change",
     switchPending:"Waiting for a fleet admin to confirm. It turns on once they do.", switchFailed:"Could not change this setting: {0}", switchesUnavailable:"These switches can be changed only on this fleet's own dashboard.",
-    windowsCliOffAsk:"Turn off this PC's Windows CLIs? A Windows agent turn in progress on this PC stops, and these agents stay stopped until you turn it on again.",
+    windowsCliOffAsk:"Turn off the AgEnD computer's Windows CLIs? A Windows agent turn in progress there stops, and these agents stay stopped until you turn it on again.",
     remoteRuntimeOffAsk:"Stop accepting other Windows PCs? Paired PCs disconnect now and their agents stay stopped until you turn it on again. Approved PCs are kept.",
     limit:"Agents at once on each Windows PC", limitHelp:"Each Windows PC, this one or a paired one, runs at most this many agents at the same time ({0}–{1}, default {2}). This limit applies to persistent terminal agents. Per-message execution keeps its existing admission limit.", limitSave:"Save", limitSaved:"Saved.",
-    guide:"How another PC connects", guideAddress:"1. Give this fleet an HTTPS address the other PC can reach. Recommended: Tailscale Serve, run on this computer (on Windows, if AgEnD runs in WSL). Then use the https://….ts.net address it prints:",
-    guideSsh:"Or: an SSH tunnel, opened on the other PC (replace user@this-computer with your SSH sign-in for this computer). Then use http://localhost:{0}:", guideFunnel:"Never use Tailscale Funnel: it puts this fleet on the internet.",
+    guide:"How another PC connects", guideAddress:"1. Give this fleet an HTTPS address the other PC can reach. Recommended: Tailscale Serve, run on the AgEnD computer (on Windows, if AgEnD runs in WSL). Then use the https://….ts.net address it prints:",
+    guideSsh:"Or: an SSH tunnel, opened on the other PC (replace user@this-computer with your SSH sign-in for the AgEnD computer). Then use http://localhost:{0}:", guideFunnel:"Never use Tailscale Funnel: it puts this fleet on the internet.",
     guideLan:"A plain http:// address on your network (such as http://192.168.1.20) is refused: it would send the pairing code unencrypted.",
     guidePair:"2. Click Connect a computer, copy the one-time PowerShell command it shows and paste it on the other PC, or give it to an AI agent running there: it installs the Runtime and connects, with no pairing code and no approval. A pairing code (under Manual options) or the ZIP is the alternative.", guideApprove:"3. That PC then appears under Connected computers, with a notice and a Revoke button. Pairing-code and ZIP connections ask you to approve here.",
     turnOff:"Turn off",
@@ -80,7 +80,7 @@ register("machines", {
   "zh-TW": {
     title:"Runtime", lead:"連接電腦，讓 Agent 使用各台電腦上的 CLI、登入與檔案。",
     connect:"連接電腦", download:"下載 Runtime 給其他電腦（ZIP）", downloadHint:"下載後，將 ZIP 傳到要執行 CLI 的 Windows 電腦並解壓縮。需要 Windows Node.js。", refresh:"重新載入電腦清單", loading:"正在載入電腦…", empty:"尚未連接其他電腦。",
-    disabled:"開啟下方「Runtime 政策」中的「允許其他 Windows 電腦配對」後，其他 Windows 電腦才能連接。", openPolicy:"前往開啟", local:"這台電腦", localHint:"WSL / Linux Agent 在 AgEnD 電腦上執行。啟用後可在下方查看本機 Windows 診斷。",
+    disabled:"開啟下方「Runtime 政策」中的「允許其他 Windows 電腦配對」後，其他 Windows 電腦才能連接。", openPolicy:"前往開啟", local:"AgEnD 電腦", localHint:"WSL / Linux Agent 在 AgEnD 電腦上執行。啟用後可在下方查看本機 Windows 診斷。",
     localWindows:"本機 Windows CLI 診斷", online:"在線", offline:"離線", pending:"等待核准", revoked:"已撤銷", unknown:"尚未回報",
     lastSeen:"最近連線：{0}", inventoryAt:"CLI 清單更新：{0}", noInventory:"尚未回報 CLI 清單。", noClis:"尚未回報已安裝的 CLI。",
     approve:"核准電腦", revoke:"撤銷連線", rename:"重新命名", save:"儲存名稱", cancel:"取消", name:"電腦名稱", probe:"更新 CLI 清單",
@@ -91,15 +91,15 @@ register("machines", {
     failed:"無法更新 Runtime", cliFailed:"CLI 更新失敗，目前仍顯示上次回報的清單。", retry:"重試", seenCached:"目前顯示上次成功載入的電腦清單。",
     machines:"已連接的電腦", cli:"CLI", version:"Runtime 版本", platform:"平台",
     switches:"這個 Fleet 可以使用", switchesNote:"開啟時，和其他存取設定一樣需要 Fleet 管理員確認；關閉不需 Fleet 管理員確認，你在這裡確認後就會立即生效。",
-    windowsCli:"使用這台電腦 Windows 上的 CLI", windowsCliHelp:"Agent 可以使用這台電腦 Windows 上安裝的 CLI（例如 Codex 或 Claude Code），沿用你在 Windows 的登入。需要 Windows Node.js。",
-    remoteRuntime:"允許其他 Windows 電腦配對", remoteRuntimeHelp:"這台電腦仍是你的 Fleet。另一台 Windows 電腦只執行一個小執行程式，不是 Fleet；你在這裡核准後，Agent 就能使用那台電腦的 CLI 與檔案。那台電腦必須能用 HTTPS 位址連到這個 Fleet，做法見下方說明。",
+    windowsCli:"使用 AgEnD 電腦 Windows 上的 CLI", windowsCliHelp:"Agent 可以使用 AgEnD 電腦 Windows 上安裝的 CLI（例如 Codex 或 Claude Code），沿用你在 Windows 的登入。需要 Windows Node.js。",
+    remoteRuntime:"允許其他 Windows 電腦配對", remoteRuntimeHelp:"AgEnD 電腦仍是你的 Fleet。另一台 Windows 電腦只執行一個小執行程式，不是 Fleet。你在這裡核准後，Agent 就能使用那台電腦的 CLI 與檔案。那台電腦必須能用 HTTPS 位址連到這個 Fleet，做法見下方說明。",
     remoteRuntimeDocs:"完整說明", setByEnv:"由環境變數設定（{0}={1}）。若要變更，請從 AgEnD 的環境移除它並重新啟動 AgEnD。", envControlled:"由環境設定控制", envChangeSteps:"如何變更",
     switchPending:"等待 Fleet 管理員確認，確認後就會開啟。", switchFailed:"無法變更此設定：{0}", switchesUnavailable:"這些開關只能在這個 Fleet 自己的儀表板上變更。",
-    windowsCliOffAsk:"要關閉這台電腦的 Windows CLI 嗎？這台電腦上進行中的 Windows Agent 回合會停止，這些 Agent 會保持停止，直到你再次開啟。",
+    windowsCliOffAsk:"要關閉 AgEnD 電腦的 Windows CLI 嗎？那裡進行中的 Windows Agent 回合會停止，這些 Agent 會保持停止，直到你再次開啟。",
     remoteRuntimeOffAsk:"要停止接受其他 Windows 電腦嗎？已配對的電腦會立即中斷連線，它們的 Agent 會保持停止，直到你再次開啟。已核准的電腦會保留。",
     limit:"每台 Windows 電腦同時執行的 Agent 數", limitHelp:"每台 Windows 電腦（這台或已配對的電腦）最多同時執行這麼多個 Agent（{0}–{1}，預設 {2}）。此限制適用於持續執行的終端 Agent。每則訊息各自執行的模式維持原本的執行數限制。", limitSave:"儲存", limitSaved:"已儲存。",
-    guide:"另一台電腦如何連線", guideAddress:"1. 讓另一台電腦能用 HTTPS 位址連到這個 Fleet。建議在這台電腦上執行 Tailscale Serve（若 AgEnD 在 WSL 中執行，請在 Windows 上執行），再使用它顯示的 https://….ts.net 位址：",
-    guideSsh:"或：在另一台電腦上開啟 SSH 通道（把 user@this-computer 換成你登入這台電腦的 SSH 帳號），再使用 http://localhost:{0}：", guideFunnel:"請勿使用 Tailscale Funnel：它會把這個 Fleet 公開到網際網路。",
+    guide:"另一台電腦如何連線", guideAddress:"1. 讓另一台電腦能用 HTTPS 位址連到這個 Fleet。建議在 AgEnD 電腦上執行 Tailscale Serve（若 AgEnD 在 WSL 中執行，請在 Windows 上執行），再使用它顯示的 https://….ts.net 位址：",
+    guideSsh:"或：在另一台電腦上開啟 SSH 通道（把 user@this-computer 換成你登入 AgEnD 電腦的 SSH 帳號），再使用 http://localhost:{0}：", guideFunnel:"請勿使用 Tailscale Funnel：它會把這個 Fleet 公開到網際網路。",
     guideLan:"網路上的一般 http:// 位址（例如 http://192.168.1.20）會被拒絕：配對碼會以未加密的方式傳送。",
     guidePair:"2. 按「連接電腦」，複製頁面顯示的一次性 PowerShell 指令，貼到另一台電腦，或交給在那台電腦上執行的 AI agent：它會安裝 Runtime 並直接連線，不用配對碼，也不用核准。配對碼（在手動選項裡）或 ZIP 是另外的做法。", guideApprove:"3. 那台電腦會出現在「已連接的電腦」，並有通知和撤銷按鈕。用配對碼或 ZIP 連線時，要在這裡核准。",
     turnOff:"關閉此功能",
@@ -108,20 +108,20 @@ register("machines", {
 export { runtimeConnectCommand, runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimeWindowsConnectCommand };
 export const machineText = (key,...values) => t(`machines.${key}`,...values);
 register("machines", {
-  en: { computersTitle:"Computers and CLIs", firstConnection:"Connecting for the first time?", stepDownload:"Download the Runtime", stepRun:"Run it on another computer", stepApprove:"Return here to approve", connectionNote:"Each computer keeps its own CLI sign-ins.", fleetScope:"Whole fleet", nativeWindows:"Native Windows", nativeHint:"CLIs and existing sign-ins on this computer's Windows installation.", inventoryHint:"Open diagnostics to inspect CLI availability and sign-ins." },
-  "zh-TW": { computersTitle:"電腦與 CLI", firstConnection:"初次連接？", stepDownload:"下載 Runtime", stepRun:"在另一台電腦執行", stepApprove:"回來核准", connectionNote:"每台電腦保留自己的 CLI 登入。", fleetScope:"整個 Fleet", nativeWindows:"Windows 本機", nativeHint:"使用這台電腦 Windows 上的 CLI 與既有登入。", inventoryHint:"前往診斷查看 CLI 可用性與登入狀態。" },
+  en: { computersTitle:"Computers and CLIs", firstConnection:"Connecting for the first time?", stepDownload:"Download the Runtime", stepRun:"Run it on another computer", stepApprove:"Return here to approve", connectionNote:"Each computer keeps its own CLI sign-ins.", fleetScope:"Whole fleet", nativeWindows:"Native Windows", nativeHint:"CLIs and existing sign-ins on the AgEnD computer's Windows installation.", inventoryHint:"Open diagnostics to inspect CLI availability and sign-ins." },
+  "zh-TW": { computersTitle:"電腦與 CLI", firstConnection:"初次連接？", stepDownload:"下載 Runtime", stepRun:"在另一台電腦執行", stepApprove:"回來核准", connectionNote:"每台電腦保留自己的 CLI 登入。", fleetScope:"整個 Fleet", nativeWindows:"Windows 本機", nativeHint:"使用 AgEnD 電腦 Windows 上的 CLI 與既有登入。", inventoryHint:"前往診斷查看 CLI 可用性與登入狀態。" },
 });
 register("machines", {
-  en: { policies:"Runtime policies", policySummary:"Pairing other Windows PCs and the per-PC agent limit", diagnostics:"CLI diagnostics and test tasks", diagnosticsHint:"Use this PC's Windows CLI sign-ins and inspect one-off task results.", openDiagnostics:"View local Windows CLIs", hostRuntime:"WSL / Linux", operationsNote:"Connections, approvals and test tasks are confirmed in their own flows." },
-  "zh-TW": { policies:"Runtime 政策", policySummary:"其他 Windows 電腦配對與每台電腦的 Agent 數", diagnostics:"CLI 診斷與測試", diagnosticsHint:"使用這台電腦的 Windows CLI 登入，查看診斷或一次性測試任務。", openDiagnostics:"查看本機 Windows CLI", hostRuntime:"WSL / Linux", operationsNote:"連接、核准與測試任務會在各自流程中確認。" },
+  en: { policies:"Runtime policies", policySummary:"Pairing other Windows PCs and the per-PC agent limit", diagnostics:"CLI diagnostics and test tasks", diagnosticsHint:"Use the AgEnD computer's Windows CLI sign-ins and inspect one-off task results.", openDiagnostics:"View local Windows CLIs", hostRuntime:"WSL / Linux", operationsNote:"Connections, approvals and test tasks are confirmed in their own flows." },
+  "zh-TW": { policies:"Runtime 政策", policySummary:"其他 Windows 電腦配對與每台電腦的 Agent 數", diagnostics:"CLI 診斷與測試", diagnosticsHint:"使用 AgEnD 電腦的 Windows CLI 登入，查看診斷或一次性測試任務。", openDiagnostics:"查看本機 Windows CLI", hostRuntime:"WSL / Linux", operationsNote:"連接、核准與測試任務會在各自流程中確認。" },
 });
 register("machines", {
   en: { diagnosticComputer:"Diagnostic computer", inspect:"Open CLI diagnostics", selectComputer:"Select a computer", targetUnavailable:"Selected Runtime is unavailable" },
   "zh-TW": { diagnosticComputer:"診斷電腦", inspect:"查看 CLI 診斷", selectComputer:"選擇電腦", targetUnavailable:"所選 Runtime 無法使用" },
 });
 register("machines", {
-  en: { versionColumn:"Version", signInColumn:"Sign-in", authShort:"Unknown", noLocalClis:"No detected CLIs yet. Open diagnostics to detect installed CLIs.", lastSeenLabel:"Last connected", hostLocationNote:"WSL / Linux agents run on the AgEnD computer. Windows agents use their selected computer.", connectionHelp:"Connection guide", localBadge:"This PC", pairedBadge:"Paired", available:"Available", cliCount:"{0} CLIs", machineCount:"{0} computers", diagnosticTitle:"CLI diagnostics", machineInfo:"Computer information", machineActions:"Actions for {0}", diagnosticClose:"Close", hostName:"Host name", machineName:"Name", home:"Home directory", neverDetected:"Not detected yet", probeAgain:"Detect again", probeBusy:"Detecting…", diagnosticHint:"Version, sign-in and executable paths on this computer. Expand Test CLI only when you need to check execution." },
-  "zh-TW": { versionColumn:"版本", signInColumn:"登入", authShort:"未確認", noLocalClis:"尚未偵測到 CLI，可開啟診斷進行偵測。", lastSeenLabel:"最近連線", hostLocationNote:"WSL / Linux Agent 在 AgEnD 電腦上執行。Windows Agent 使用選定的電腦。", connectionHelp:"連線說明", localBadge:"本機", pairedBadge:"已配對", available:"可用", cliCount:"{0} 個 CLI", machineCount:"{0} 台電腦", diagnosticTitle:"CLI 診斷", machineInfo:"電腦資訊", machineActions:"{0} 的操作", diagnosticClose:"關閉", hostName:"主機名稱", machineName:"名稱", home:"使用者目錄", neverDetected:"尚未偵測", probeAgain:"重新偵測", probeBusy:"正在偵測…", diagnosticHint:"查看這台電腦的版本、登入與執行檔路徑；需要確認執行能力時，再展開「測試 CLI」。" },
+  en: { versionColumn:"Version", signInColumn:"Sign-in", authShort:"Unknown", noLocalClis:"No detected CLIs yet. Open diagnostics to detect installed CLIs.", lastSeenLabel:"Last connected", hostLocationNote:"WSL / Linux agents run on the AgEnD computer. Windows agents use their selected computer.", connectionHelp:"Connection guide", localBadge:"AgEnD computer", pairedBadge:"Paired", available:"Available", cliCount:"{0} CLIs", machineCount:"{0} computers", diagnosticTitle:"CLI diagnostics", machineInfo:"Computer information", machineActions:"Actions for {0}", diagnosticClose:"Close", hostName:"Host name", machineName:"Name", home:"Home directory", neverDetected:"Not detected yet", probeAgain:"Detect again", probeBusy:"Detecting…", diagnosticHint:"Version, sign-in and executable paths on this computer. Expand Test CLI only when you need to check execution." },
+  "zh-TW": { versionColumn:"版本", signInColumn:"登入", authShort:"未確認", noLocalClis:"尚未偵測到 CLI，可開啟診斷進行偵測。", lastSeenLabel:"最近連線", hostLocationNote:"WSL / Linux Agent 在 AgEnD 電腦上執行。Windows Agent 使用選定的電腦。", connectionHelp:"連線說明", localBadge:"AgEnD 電腦", pairedBadge:"已配對", available:"可用", cliCount:"{0} 個 CLI", machineCount:"{0} 台電腦", diagnosticTitle:"CLI 診斷", machineInfo:"電腦資訊", machineActions:"{0} 的操作", diagnosticClose:"關閉", hostName:"主機名稱", machineName:"名稱", home:"使用者目錄", neverDetected:"尚未偵測", probeAgain:"重新偵測", probeBusy:"正在偵測…", diagnosticHint:"查看這台電腦的版本、登入與執行檔路徑；需要確認執行能力時，再展開「測試 CLI」。" },
 });
 register("machines", {
   en: { revokedNote:"Revoked. It leaves this list when you refresh the page." },
@@ -132,8 +132,8 @@ register("machines", {
   "zh-TW": { versionNotReported:"此 Runtime 未提供版本資訊", versionUnreadable:"無法讀取 Runtime 版本資訊", buildId:"程式碼 Build ID", buildUnavailable:"無法取得 Build ID", protocols:"支援的協定", compatibility:"協定相容狀態", compatible:"相容", legacy:"已使用協定 v1 連線，未提供版本資訊。可重新執行安裝指令來更新", incompatible:"與這台 AgEnD 不相容：請在那台電腦重新執行安裝指令", protocolUnknown:"尚未回報協定資訊", capabilities:"回報功能", capability_exec:"單次任務", capability_mcp:"AgEnD 工具（MCP）", capability_panes:"持續終端" },
 });
 register("machines", {
-  en: { downloadBuilding:"Preparing ZIP…", stepZipHint:"Includes the address above. Extract it on the other computer.", stepLaunch:"Double-click connect-agend.bat there", stepLaunchHint:"Enter the pairing code when asked and approve the computer here. Once it is connected the Runtime moves to the background: it keeps running with no window, so closing this one does not disconnect it, and it starts again when you sign in to Windows (no administrator rights). A saved profile reconnects without a code. If that computer is already paired to another AgEnD, this one gets its own profile and the existing pairing is kept. Manage it with agend-runtime status, stop and logs; if AgEnD disconnects it, logs says why and the next step, including when jobs.json from another pairing must be deleted.",manualMultiHint:"Without agend-server.json, a profile paired to another AgEnD is never reused. Add --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\" (any folder) to keep both, and pass the same --profile to run, status, rotate and disconnect.", stepApproveHint:"Keep the window open until it says the Runtime is running in the background; after that you can close it.", pairingApprove:"A computer is waiting for your approval", copyCode:"Copy", codeCopied:"Copied", newCode:"New code", manualCommand:"Manual connection command", downloadedFor:"Downloaded for: {0}", downloadFailed:"Could not download the Runtime", pairingHint:"For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. This PC's own Windows needs only the switch at the top." },
-  "zh-TW": { downloadBuilding:"正在準備 ZIP…", stepZipHint:"已內含上方位址，請在另一台電腦解壓縮。", stepLaunch:"在那台電腦雙擊 connect-agend.bat", stepLaunchHint:"提示時輸入配對碼，並在這裡核准那台電腦。連上之後 Runtime 會轉到背景執行：沒有視窗，關掉這個視窗不會斷線，登入 Windows 時也會自動重新連線（不需要系統管理員權限）。已有配對資料時會直接重連、不用再輸入配對碼。若那台電腦已配對到另一個 AgEnD，這次會自動使用獨立的資料夾，原本的配對不受影響。可以用 agend-runtime status、stop、logs 管理；若 AgEnD 中斷連線，logs 會說明原因與下一步，包括何時需要刪除另一個配對留下的 jobs.json。",manualMultiHint:"沒有 agend-server.json 時，已配對到其他 AgEnD 的資料夾不會被重複使用。請加上 --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\"（任何資料夾皆可）讓兩個都保留，之後 run、status、rotate、disconnect 也要帶相同的 --profile。", stepApproveHint:"請保持視窗開啟，直到它顯示 Runtime 已在背景執行，之後就可以關閉。", pairingApprove:"有電腦正在等待你核准", copyCode:"複製", codeCopied:"已複製", newCode:"重新產生", manualCommand:"手動連線指令", downloadedFor:"已下載，連線位址：{0}", downloadFailed:"無法下載 Runtime", pairingHint:"用於其他 Windows 電腦：產生一次性安裝指令，貼到那台電腦執行，這一頁會顯示它加入。這台電腦自己的 Windows 只需要開啟最上方的開關。" },
+  en: { downloadBuilding:"Preparing ZIP…", stepZipHint:"Includes the address above. Extract it on the other computer.", stepLaunch:"Double-click connect-agend.bat there", stepLaunchHint:"Enter the pairing code when asked and approve the computer here. Once it is connected the Runtime moves to the background: it keeps running with no window, so closing this one does not disconnect it, and it starts again when you sign in to Windows (no administrator rights). A saved profile reconnects without a code. If that computer is already paired to another AgEnD, this one gets its own profile and the existing pairing is kept. Manage it with agend-runtime status, stop and logs; if AgEnD disconnects it, logs says why and the next step, including when jobs.json from another pairing must be deleted.",manualMultiHint:"Without agend-server.json, a profile paired to another AgEnD is never reused. Add --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\" (any folder) to keep both, and pass the same --profile to run, status, rotate and disconnect.", stepApproveHint:"Keep the window open until it says the Runtime is running in the background; after that you can close it.", pairingApprove:"A computer is waiting for your approval", copyCode:"Copy", codeCopied:"Copied", newCode:"New code", manualCommand:"Manual connection command", downloadedFor:"Downloaded for: {0}", downloadFailed:"Could not download the Runtime", pairingHint:"For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. The AgEnD computer's own Windows needs only the switch at the top." },
+  "zh-TW": { downloadBuilding:"正在準備 ZIP…", stepZipHint:"已內含上方位址，請在另一台電腦解壓縮。", stepLaunch:"在那台電腦雙擊 connect-agend.bat", stepLaunchHint:"提示時輸入配對碼，並在這裡核准那台電腦。連上之後 Runtime 會轉到背景執行：沒有視窗，關掉這個視窗不會斷線，登入 Windows 時也會自動重新連線（不需要系統管理員權限）。已有配對資料時會直接重連、不用再輸入配對碼。若那台電腦已配對到另一個 AgEnD，這次會自動使用獨立的資料夾，原本的配對不受影響。可以用 agend-runtime status、stop、logs 管理；若 AgEnD 中斷連線，logs 會說明原因與下一步，包括何時需要刪除另一個配對留下的 jobs.json。",manualMultiHint:"沒有 agend-server.json 時，已配對到其他 AgEnD 的資料夾不會被重複使用。請加上 --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\"（任何資料夾皆可）讓兩個都保留，之後 run、status、rotate、disconnect 也要帶相同的 --profile。", stepApproveHint:"請保持視窗開啟，直到它顯示 Runtime 已在背景執行，之後就可以關閉。", pairingApprove:"有電腦正在等待你核准", copyCode:"複製", codeCopied:"已複製", newCode:"重新產生", manualCommand:"手動連線指令", downloadedFor:"已下載，連線位址：{0}", downloadFailed:"無法下載 Runtime", pairingHint:"用於其他 Windows 電腦：產生一次性安裝指令，貼到那台電腦執行，這一頁會顯示它加入。AgEnD 電腦自己的 Windows 只需要開啟最上方的開關。" },
 });
 register("machines", {
   en: { installMethod:"Install method", tabWindows:"Windows (PowerShell)", tabZip:"Other install methods (ZIP)",
@@ -150,7 +150,7 @@ register("machines", {
     zipTabHint:"Prefer not to run a command? Download the ZIP here, move it to the other computer and extract it." },
   "zh-TW": { installMethod:"安裝方式", tabWindows:"Windows（PowerShell）", tabZip:"其他安裝方式（ZIP）",
     stepInstall:"複製一次性安裝指令", stepInstallHint:"在 Windows 電腦的 PowerShell 貼上這行指令（或交給 AI agent），就會自動安裝，然後立刻連線那台電腦：不用配對碼，也不用另外核准。連上後會在背景持續執行（關掉視窗不會斷線；需 Node.js 22.14+）。",
-    stepConnect:"在另一台電腦貼上並執行", stepConnectHint:"不限這台電腦，只要能連到這台 AgEnD 的位址都可以。連上後會在背景持續執行，登入 Windows 時自動重連（可用 agend-runtime status、stop、logs 或 connect-agend.bat 管理）。",
+    stepConnect:"在另一台電腦貼上並執行", stepConnectHint:"不限 AgEnD 電腦，只要能連到這台 AgEnD 的位址都可以。連上後會在背景持續執行，登入 Windows 時自動重連（可用 agend-runtime status、stop、logs 或 connect-agend.bat 管理）。",
     verifyAndHelp:"校驗碼與疑難排解",
     manualCommands:"手動選項（配對碼、只安裝）", manualCommandsHint:"適合在互動式 PowerShell 視窗前、想用配對碼的人：第一行只安裝；第二行會要求輸入下方的一次性配對碼，顯示配對指紋，並等待你在這裡核准。", installOnlyCommand:"只安裝（不連線）", manualCodeNote:"配對碼不能放進指令或變數，只能在互動式終端機輸入。AI agent 或 CI 請改用上方的一次性安裝指令。",
     installCommand:"安裝指令", connectCommand:"連線指令", copyCommand:"複製指令", commandCopied:"已複製",
@@ -309,7 +309,7 @@ const SWITCHES = [
 ];
 export const RUNTIME_DOCS = "https://github.com/songsid/AgEnD/blob/main/docs/remote-runtime.md#connecting-over-a-private-network";
 /**
- * M-2255 (the user, hmsg-71c25c9b): "Use this PC's Windows CLIs" and "Allow other Windows computers to pair", saved in
+ * M-2255 (the user, hmsg-71c25c9b): "Use the AgEnD computer's Windows CLIs" and "Allow other Windows computers to pair", saved in
  * fleet.yaml like any setting: on is confirmed by a fleet admin, off applies at once (after asking here). A switch the
  * environment sets is shown as such and cannot be changed here.
  */
@@ -380,7 +380,7 @@ function SwitchRow({ item, sw }) {
   </div>`;
 }
 /**
- * M-4303 (the user, 12/10): "Use this PC's Windows CLIs" first on the page, on its own: the same-computer path needs
+ * M-4303 (the user, 12/10): "Use the AgEnD computer's Windows CLIs" first on the page, on its own: the same-computer path needs
  * only this switch (the install command, the ZIP and pairing are for other PCs). Once it is on and This PC lists no CLI
  * yet, one line says what to press next (#5049 review: only while the This PC card, with its Detect again, is on the page).
  */
@@ -819,10 +819,10 @@ export function RuntimesPanel({navKey}) {
 
 // M-4303: the same-computer path's next step, and the install command asked for over a shared link.
 register("machines", {
-  en: { localNext:"Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.",
-    installerOnLink:"Install commands and the ZIP are made on this computer's own dashboard, not over a shared link: a Runtime connects to this computer directly. Open AgEnD on this computer to connect another PC." },
-  "zh-TW": { localNext:"下一步：按下方「本機」卡片的「重新偵測」。成功時，Windows 上的 CLI 會列在那裡。",
-    installerOnLink:"安裝指令和 ZIP 要在這台電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到這台電腦。請在這台電腦上開啟 AgEnD 來連接其他電腦。" },
+  en: { localNext:"Next: press Detect again on the AgEnD computer card below. When it works, your Windows CLIs are listed there.",
+    installerOnLink:"Install commands and the ZIP are made on the AgEnD computer's own dashboard, not over a shared link: a Runtime connects to that computer directly. Open the dashboard there to connect another PC." },
+  "zh-TW": { localNext:"下一步：按下方「AgEnD 電腦」卡片的「重新偵測」。成功時，Windows 上的 CLI 會列在那裡。",
+    installerOnLink:"安裝指令和 ZIP 要在 AgEnD 電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到那台電腦。請在那裡開啟儀表板來連接其他電腦。" },
 });
 // Ridge #3321 S17: one computer, one CLI — not "1 computers", "1 CLIs".
 register("machines", {

@@ -28,8 +28,8 @@ const EN_HINT = "On Linux or WSL, sudo hwclock -s sets it from the hardware cloc
 
 describe("the clock message", () => {
   it.each([
-    ["en", "This computer's clock is 312 seconds behind the Hub. Correct the time, then start again. " + EN_HINT, "Recover this connection", "Cancel connection"],
-    ["zh-TW", "這台電腦的時間比 Hub 慢 312 秒。請校正時間後再重新開始。 " + ZH_HINT, "恢復這次連接", "取消連接"],
+    ["en", "The AgEnD computer's clock is 312 seconds behind the Hub. Correct the time, then start again. " + EN_HINT, "Recover this connection", "Cancel connection"],
+    ["zh-TW", "AgEnD 電腦的時間比 Hub 慢 312 秒。請校正時間後再重新開始。 " + ZH_HINT, "恢復這次連接", "取消連接"],
   ])("a held attempt says how far behind (%s); Cancel is offered, Recover is not", async (lang, text, recover, cancel) => {
     const { p } = await mount(lang, () => response({ ok: true, operation: held }));
     expect(p.root.textContent).toContain(text);
@@ -37,8 +37,8 @@ describe("the clock message", () => {
     expect(buttons(p)).not.toContain(recover); expect(buttons(p)).toContain(cancel);
   });
   it.each([
-    ["en", "This computer's clock is 360 seconds behind the Hub. The Hub may already have this request. Correct the time, then press Recover this connection. " + EN_HINT, "Recover this connection"],
-    ["zh-TW", "這台電腦的時間比 Hub 慢 360 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。 " + ZH_HINT, "恢復這次連接"],
+    ["en", "The AgEnD computer's clock is 360 seconds behind the Hub. The Hub may already have this request. Correct the time, then press Recover this connection. " + EN_HINT, "Recover this connection"],
+    ["zh-TW", "AgEnD 電腦的時間比 Hub 慢 360 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。 " + ZH_HINT, "恢復這次連接"],
   ])("#4987 F1: a clock that jumped after the push went out (%s) says Recover, and Recover is offered", async (lang, text, recover) => {
     const { p } = await mount(lang, () => response({ ok: true, operation: { ...held, reason: "clock-behind-360-recover" } }));
     expect(p.root.textContent).toContain(text); expect(buttons(p)).toContain(recover);
@@ -47,12 +47,12 @@ describe("the clock message", () => {
     vi.stubGlobal("open", vi.fn());
     const { p, calls } = await mount("en", path => path.endsWith("/probe") ? response({ ok: false, reason: "clock", clockOffsetMs: -400_400 }) : response({ ok: true, operation: null }));
     const el = p.root.querySelector("#hubCompanyAddress"); el.value = "https://hub.example.test"; fire(el, "input"); await settle(4); fire(el, "blur"); await settle(10);
-    expect(p.root.textContent).toContain("This computer's clock is 400 seconds ahead of the Hub. Correct the time, then start again. " + EN_HINT);
+    expect(p.root.textContent).toContain("The AgEnD computer's clock is 400 seconds ahead of the Hub. Correct the time, then start again. " + EN_HINT);
     fire(p.root.querySelector("form"), "submit"); await settle(10);
     expect(calls.some(c => c.includes("/start"))).toBe(false); expect(globalThis.open).not.toHaveBeenCalled();
   });
   it("the words for each form the Fleet says it in; anything else is not the clock", () => {
-    expect(clock.clockMessage("clock-ahead-301")).toBe("This computer's clock is 301 seconds ahead of the Hub. Correct the time, then start again. " + EN_HINT);
+    expect(clock.clockMessage("clock-ahead-301")).toBe("The AgEnD computer's clock is 301 seconds ahead of the Hub. Correct the time, then start again. " + EN_HINT);
     expect(clock.clockMessage({ ok: false, reason: "clock", clockOffsetMs: 360_400 })).toContain("360 seconds behind");
     for (const other of ["stale", "clock-sideways-3", "clock-behind-", { ok: false, reason: "unreachable" }, { ok: true, clockOffsetMs: 900_000 }, null])
       expect(clock.clockMessage(other)).toBeNull();

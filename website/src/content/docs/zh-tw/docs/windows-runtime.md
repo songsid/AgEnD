@@ -4,13 +4,13 @@ title: 在 Windows 上執行 Agent
 
 <!-- Generated from docs/windows-runtime.zh-TW.md by scripts/build-site-docs.mjs. Edit that file, then run the script. -->
 
-先決定 Agent 要使用哪台電腦的檔案和 CLI 帳號。在 WSL 執行 AgEnD 時，「使用這台電腦的 Windows CLI」會使用同一台電腦 Windows 端的 CLI。若檔案在另一台 Windows 電腦，請啟用配對，在那台電腦安裝 Runtime。兩種方式都由原本的 Fleet 保管儀表板、對話與管理權限，預設都關閉。
+先決定 Agent 要使用哪台電腦的檔案和 CLI 帳號。在 WSL 執行 AgEnD 時，「使用 AgEnD 電腦 Windows 上的 CLI」會使用同一台電腦 Windows 端的 CLI。若檔案在另一台 Windows 電腦，請啟用配對，在那台電腦安裝 Runtime。兩種方式都由原本的 Fleet 保管儀表板、對話與管理權限，預設都關閉。
 
-## 使用這台電腦
+## 使用 AgEnD 電腦
 
 Windows Runtime 為實驗性功能。本機 Windows CLI 與配對各有獨立開關，請依 Agent 實際執行的位置啟用。
 
-先安裝 Windows 版 Node.js，並以執行 Agent 的 Windows 使用者登入支援的 CLI。管理員在本機儀表板開啟「設定 → Runtime」，啟用「使用這台電腦的 Windows CLI」並確認。在本機電腦卡片開啟 CLI 診斷，手動偵測 Windows CLI，核對版本和登入狀態，再建立使用 Windows 工作資料夾的 Agent。關閉此設定會停止本機進行中的 Windows 工作。
+先安裝 Windows 版 Node.js，並以執行 Agent 的 Windows 使用者登入支援的 CLI。管理員在本機儀表板開啟「設定 → Runtime」，啟用「使用 AgEnD 電腦 Windows 上的 CLI」並確認。在「AgEnD 電腦」卡片開啟 CLI 診斷，手動偵測 Windows CLI，核對版本和登入狀態，再建立使用 Windows 工作資料夾的 Agent。關閉此設定會停止本機進行中的 Windows 工作。
 
 ## 連接另一台電腦
 
