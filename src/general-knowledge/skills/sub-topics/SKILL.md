@@ -77,6 +77,13 @@ For a Fleet agent or ClassicBot room with a linked Discord text channel, Share t
 - A sub-topic takes its settings from its parent, and a guest page shows none
   of this. A Windows-runtime agent cannot have sub-topics.
 
+## Convert to a separate agent
+
+- On an open, idle sub-topic with nothing waiting for an answer, a Fleet admin can choose **Convert to a separate agent** （轉為獨立 Agent） from its ⋯ menu.
+- Review and edit the **Handoff summary** （交接摘要）, choose the **Tool set** （工具組, never wider than existing permissions）, and decide whether to bring along **Agent instructions** （Agent 指示） and **AgEnD connectors** （AgEnD 連接器）. The dialog shows **Account for the new agent** （新 Agent 使用的帳號, read-only: the backend's fleet default or CLI default).
+- The new agent starts a fresh conversation in a new empty folder, stays private until shared (e.g. on the Hub), and the original sub-topic is archived.
+- **Read-only** （唯讀） is available for Claude Code on Linux x64 in Terminal (tmux) mode. It drops connectors, restricts the agent to reading files in its own folder only (no edits, no commands), refuses to start if its folder is or contains the AgEnD home folder, and shows as **Read-only** in **Settings → Runtime & model**.
+
 ## zh-TW: what to tell the person
 
 - Proposing: 「我提議開一個子主題：{標題}，{一句話說明為什麼}。要開始嗎？」
