@@ -513,7 +513,8 @@ describe("#2906 wording (the user: never 公司 / company)", () => {
       "以公司帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
     ]);
     const hits = files.flatMap(f => {
-      const source = readFileSync(f, "utf8").replace(/^\s*"hub\.companyJoin\.(?:confirm|repair)":.*$/gm, "")
+      // M-5866: the audit record's names for events of joining (`company-join.requested`) are keys, never on screen; their words are checked.
+      const source = readFileSync(f, "utf8").replace(f === "src/ui/hub-audit-words.js" ? /^\s*"company-join\.[a-z-]+":(?=\[")/gm : /(?!)/, ' "join":').replace(/^\s*"hub\.companyJoin\.(?:confirm|repair)":.*$/gm, "")
         .replace(/^\s*\["hub\.company-(?:address|name)".*$/gm, "");
       const checkedSource = withoutApprovedHubSignIn(f, source);
       return literalCopy(checkedSource).filter(s => !(f === "src/ui/shared/app-shell.js" && hubSummary.has(s)) && (/\bcorporate\b/i.test(s) || !COMPANY_DICTIONARIES.has(f) && /公司|\bcompany\b/i.test(s))).map(s => `${f}: ${s.slice(0, 80)}`);
