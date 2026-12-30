@@ -82,7 +82,7 @@ describe("#4688 skew: the words, whichever dictionary a tab kept", () => {
     for (const k of FILTER_KEYS) expect(base.en[k], `${k} absent from the base dictionary (the reason for the module)`).toBeUndefined();
     const mixed = registered(BASE_STRINGS, join(UI, "settings-filter-strings.js"));
     for (const lang of ["en", "zh-TW"]) for (const k of FILTER_KEYS) expect(mixed[lang]![k], `${lang} ${k}`).toBeTruthy();
-    expect([mixed.en["settings.searchChat"], mixed["zh-TW"]["settings.searchChat"]]).toEqual(["Filter connections and ClassicBot rooms…", "篩選連線與 ClassicBot 房間…"]);
+    expect([mixed.en["settings.searchChat"], mixed["zh-TW"]["settings.searchChat"]]).toEqual(["Filter connections and rooms…", "篩選連線和房間…"]);
   });
   it("the new dictionary keeps every key the base one had (the old panel reads searchAll), in both languages", () => {
     const base = registered(BASE_STRINGS), now = registered(join(UI, "settings-strings.js"), join(UI, "settings-filter-strings.js"));

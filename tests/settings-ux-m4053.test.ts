@@ -91,7 +91,7 @@ describe("#8 each filter names its list", () => {
     channels = [{ id: "main", type: "discord", group_id: "123", bot_token_env: "DISCORD_TOKEN" }];
     classicChannels = { room1: { name: "lobby", instanceName: "classic-lobby" } };
     await show("chat");
-    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("Filter connections and ClassicBot rooms…");
+    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("Filter connections and rooms…");
     await filter("absent-example");
     const empties = p.root.querySelectorAll(".s-chat-empty");
     expect(empties.map((e: any) => e.querySelector("p").textContent)).toEqual(['No connections match "absent-example".', 'No ClassicBot rooms match "absent-example".']);
@@ -109,7 +109,7 @@ describe("#8 each filter names its list", () => {
   it("zh-TW", async () => {
     channels = [{ id: "main", type: "discord", group_id: "123", bot_token_env: "DISCORD_TOKEN" }];
     await show("chat", "zh-TW");
-    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("篩選連線與 ClassicBot 房間…");
+    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("篩選連線和房間…");
     await filter("absent-example");
     expect(p.root.querySelector(".s-chat-connections .s-chat-empty p").textContent).toBe("沒有符合「absent-example」的連線。");
     expect(p.root.querySelector(".s-chat-connections .s-chat-empty button").textContent).toBe("清除篩選");

@@ -345,7 +345,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(([...p.root.querySelectorAll(".uc-time select option")] as any[]).some((o) => o.textContent === "18:00")).toBe(true);
     const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
     // M-4032: a Save sends only what changed; with nothing changed, nothing is sent.
-    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(p.root.querySelectorAll(".uc-pause .btn-primary").length).toBe(0);   // M-5891: the times have no Save until one changed
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
     expect(saves()).toEqual([]);
     button("Add a time").click(); await settle(4);
@@ -422,6 +422,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(gets).toBe(2);
     expect(p.root.querySelectorAll(".uc-pause-row").length).toBe(2);
     expect(advancedInputs()[0].value).toBe("2.4.0");
+    expect(p.root.querySelectorAll(".uc-pause .btn-primary").length).toBe(0);   // M-5891: nothing changed, no Save
     // Only the wait limit: the pin is not sent (no pin: null), and the windows are not sent.
     await typeInto(advancedInputs()[1], "6");
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click();
@@ -432,6 +433,8 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
     await vi.waitFor(() => expect(saves().length).toBe(2)); await settle(6);
     expect(saves()[1]!.body).toEqual({ pause: [...WINDOWS, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }] });
+    // M-5891: with no change left to save, the times have no Save beside them.
+    expect(p.root.querySelectorAll(".uc-pause .btn-primary").length).toBe(0);
     // The saved value is the new baseline: pressing Save again sends nothing.
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
     expect(saves().length).toBe(2);
