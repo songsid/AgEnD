@@ -14,7 +14,7 @@ AgEnD 把你的 AI coding agent 變成系統服務，放進 Telegram 或 Discord
 - 要從 Telegram 或 Discord 聊天：Telegram bot token（跟 [@BotFather](https://t.me/BotFather) 要）或 Discord bot token。沒有 bot 也能只用網頁儀表板，見[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
 - 至少一個已安裝並登入的 AI coding CLI — 見[安裝後端](#安裝後端)
 
-支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。原生 Windows 支援是實驗性功能：AgEnD 可以用這台電腦的 Windows CLI 和已配對的 Windows 電腦（見**設定 → Runtime**）。否則請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
+支援 macOS 和 Linux。不支援 musl Linux（例如 Alpine）與沒有 systemd 的 Linux 主機：AgEnD 也許裝得起來，但沒有測試過，也不保證能用。原生 Windows 支援是實驗性功能：可以使用 AgEnD 電腦的 Windows CLI 和已配對的 Windows 電腦（見**設定 → Runtime**）。否則請在 WSL 裡執行 AgEnD，[Windows 安裝指南](/AgEnD/zh-tw/install-windows/)會幫你設好。
 
 ## 安裝
 
@@ -125,11 +125,11 @@ fleet 也會在 `http://localhost:19280/` 提供儀表板。裡面有和你的 b
 登入用的是一次性裝置登入碼，不是帶著密碼的連結。兩種方式都能拿到：
 
 ```bash
-agend web          # 在這台機器上：印出裝置登入碼並打開登入頁
+agend web          # 在 AgEnD 電腦上：印出裝置登入碼並打開登入頁
 agend web --code   # 只印出來
 ```
 
-或在 General 傳 `/web`（fleet 管理員）。bot 會私訊給你連結和裝置登入碼；手機連不到這台機器時，也可以選臨時公開連結。裝置登入碼只能用一次、5 分鐘內有效。直接連到儀表板的登入預設維持 48 小時；透過公開連結的登入最多維持 8 小時（閒置 30 分鐘），連結關閉時也會結束 — 用自己的網域可以更久（`web.session.public_link`）。
+或在 General 傳 `/web`（fleet 管理員）。bot 會私訊給你連結和裝置登入碼。手機連不到 AgEnD 電腦時，也可以選臨時公開連結。裝置登入碼只能用一次、5 分鐘內有效。直接連到儀表板的登入預設維持 48 小時。透過公開連結的登入最多維持 8 小時（閒置 30 分鐘），連結關閉時也會結束 — 用自己的網域可以更久（`web.session.public_link`）。
 
 儀表板只聽 `127.0.0.1`。要用手機開啟，以及登入期限和登出，見[網頁使用說明](/AgEnD/zh-tw/docs/web-guide/)。
 

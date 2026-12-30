@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { plainText, readHeader, SKILL_LIMITS, SKILL_PLACES, SkillInventory, textSignals, type SkillAgent, type SkillList } from "../src/skill-inventory.js";
+import { dependencySignal, plainText, readHeader, SKILL_LIMITS, SKILL_PLACES, SkillInventory, textSignals, type SkillAgent, type SkillList } from "../src/skill-inventory.js";
 import { BUNDLED_SKILLS_DIR, listBundledSkills, readBundledSkill } from "../src/bundled-skills.js";
 import { requestContextSkillText } from "../src/request-context-knowledge.js";
 
@@ -105,6 +105,26 @@ describe("agents and versions", () => {
     const l = await inv.list([agent("win", "codex", "C:\\work", { remote: "windows" }), agent("far", "codex", dir, { remote: "other" }), agent("gone", "codex", join(top, "nowhere")), agent("rel", "codex", "work")]);
     expect(l.unread).toEqual([{ agent: "win", reason: "windows" }, { agent: "far", reason: "other" }, { agent: "gone", reason: "no_folder" }, { agent: "rel", reason: "no_folder" }]);
   });
+  it("Codex: its own personal folder counts, and a skill inside another one's folder is one of its own; not so for Claude Code", async () => {
+    for (const root of [".agents/skills", ".claude/skills"]) for (const at of ["outer", "outer/inner", "outer/inner/deep", "outer/.hid", "group/lone"]) put(join(dir, root, at, "SKILL.md"), md(at.split("/").pop()!));
+    put(join(home, ".codex/skills/personal/SKILL.md"), md("personal")); put(join(home, ".codex/skills/.system/imagegen/SKILL.md"), md("imagegen"));
+    const codex = await inv.list([agent("c", "codex")]);
+    expect(codex.skills.map((k) => [k.name, k.source, k.versions[0]!.folders[0]])).toEqual([["deep", "agent", ".agents/skills/outer/inner/deep"], ["inner", "agent", ".agents/skills/outer/inner"], ["lone", "agent", ".agents/skills/group/lone"], ["outer", "agent", ".agents/skills/outer"], ["personal", "computer", "~/.codex/skills/personal"]]);
+    const inner = row(codex, "inner"); expect(await inv.text([], inner.id, inner.versions[0]!.hash)).toMatchObject({ ok: true, text: expect.stringContaining("name: inner") });
+    expect((await new SkillInventory({ home }).list([agent("a")])).skills.map((k) => k.name)).toEqual(["outer"]);
+  });
+  it("a folder that two tools share is read for each by its own rule, whichever comes first", async () => {
+    for (const at of ["outer", "outer/inner"]) put(join(dir, ".agents/skills", at, "SKILL.md"), md(at.split("/").pop()!));
+    for (const order of [["codex", "antigravity"], ["antigravity", "codex"]]) {
+      const l = await new SkillInventory({ home }).list(order.map((b) => agent(b, b)));
+      expect(row(l, "outer").versions[0]!.agents.slice().sort()).toEqual(["antigravity", "codex"]); expect(row(l, "inner").versions[0]!.agents).toEqual(["codex"]);
+    }
+  });
+  it("git decides for a skill inside another one too, by its own file", async () => {
+    execFileSync("git", ["-C", dir, "init", "-q"]); for (const at of ["outer", "outer/inner"]) put(join(dir, ".agents/skills", at, "SKILL.md"), md(at.split("/").pop()!));
+    execFileSync("git", ["-C", dir, "add", ".agents/skills/outer/inner/SKILL.md"]);
+    const l = await inv.list([agent("c", "codex")]); expect([row(l, "inner").source, row(l, "outer").source]).toEqual(["project", "agent"]);
+  });
   it("every AI tool AgEnD runs has its folders", () => {
     expect(Object.keys(SKILL_PLACES).sort()).toEqual(["antigravity", "claude-code", "codex", "grok", "kiro-cli", "muse", "opencode", "opencode2"]);
   });
@@ -115,6 +135,8 @@ describe("what a skill can do beyond its words", () => {
     ["plain", md("a"), []],
     ["a command on load", md("a", "", "Now: !`date`\n"), ["onload"]],
     ["a block run on load", md("a", "", "```!\ndate\n```\n"), ["onload"]],
+    ...["- ```!\n  date\n  ```\n", "1. ```!\n   date\n   ```\n", "Run ```!\ndate\n```\n", "Run ```!date``` now\n", "> ```!\n> date\n> ```\n", "````!\ndate\n````\n", "<!-- !`date` -->\n", "```text\n!`date`\n```\n"]
+      .map((body): [string, string, string[]] => [`a command Claude Code runs on load: ${JSON.stringify(body)}`, md("a", "", body), ["onload"]]),
     ["ordinary code", md("a", "", "Wow! `date`\n\n```sh\ndate\n```\n"), []],
     ["tools", md("a", "allowed-tools: Bash\n"), ["tools"]],
     ["a key over two lines", md("a", "? allowed-tools\n: Bash\n"), ["tools"]],
@@ -130,13 +152,20 @@ describe("what a skill can do beyond its words", () => {
   it.each(cases)("%s", (_what, text, want) => expect([...textSignals(text)].sort()).toEqual([...want].sort()));
   it("scripts, a plugin, a second skill in a dot folder and Codex's dependencies count for the whole skill", async () => {
     const at = (n: string) => join(dir, ".claude/skills", n);
-    for (const n of ["script", "exec", "plugin", "nested", "codex", "pictures"]) put(join(at(n), "SKILL.md"), md(n));
+    for (const n of ["script", "exec", "plugin", "nested", "codex", "server", "pictures"]) put(join(at(n), "SKILL.md"), md(n));
     put(join(at("script"), "run.py"), "print()\n"); put(join(at("exec"), "notes.md"), "x\n"); chmodSync(join(at("exec"), "notes.md"), 0o755);
     put(join(at("plugin"), ".claude-plugin/plugin.json"), "{}"); put(join(at("nested"), ".more/skills/b/SKILL.md"), md("b", "hooks: x\n"));
-    put(join(at("codex"), "agents/openai.yaml"), "dependencies:\n  tools: []\n"); put(join(at("pictures"), "a.png"), "x"); put(join(at("pictures"), "LICENSE"), "x");
+    put(join(at("codex"), "agents/openai.yaml"), "dependencies:\n  tools: []\n"); put(join(at("server"), "agents/openai.yaml"), "dependencies:\n  tools:\n    - type: \"mcp\"\n      value: \"x\"\n"); put(join(at("pictures"), "a.png"), "x"); put(join(at("pictures"), "LICENSE"), "x");
     const l = await inv.list([agent("a")]);
-    expect(Object.fromEntries(l.skills.map((k) => [k.name, k.versions[0]!.signals]))).toEqual({ script: ["scripts"], exec: ["scripts"], plugin: ["plugin"], nested: ["hooks"], codex: ["other"], pictures: [] });
+    expect(Object.fromEntries(l.skills.map((k) => [k.name, k.versions[0]!.signals]))).toEqual({ script: ["scripts"], exec: ["scripts"], plugin: ["plugin"], nested: ["hooks"], codex: ["other"], server: ["server"], pictures: [] });
   });
+  const mcp = 'dependencies:\n  tools:\n    - type: "mcp"\n      value: "issues"\n', words = 'interface:\n  short_description: "Has no dependencies and works without MCP"\n';
+  it.each<[string, string, "server" | "other" | null]>([
+    ["a named MCP server", mcp, "server"], ["one among others, in capitals", 'dependencies:\n  tools:\n    - type: env_var\n      value: TOKEN\n    - {type: MCP, value: issues}\n', "server"],
+    ["words about MCP only", words, null], ["an empty list beside words about MCP", `${words}dependencies:\n  tools: []\n`, "other"], ["a comment about MCP", '# dependencies: mcp\ninterface:\n  display_name: "x"\n', null],
+    ["another kind that mentions MCP", 'dependencies:\n  tools:\n    - type: env_var\n      value: MCP_TOKEN\n      description: for the mcp server\n', "other"], ["an MCP entry without a name", "dependencies:\n  tools:\n    - type: mcp\n", "other"],
+    ["dependencies of another shape", "dependencies: mcp\n", "other"], ["empty dependencies", "dependencies:\n", "other"], ["a file that does not parse", "dependencies: [mcp\n  x: }", "other"], ["a list instead of a map", "- type: mcp\n", "other"], ["an empty file", "", null],
+  ])("Codex's openai.yaml: %s", (_what, yaml, want) => expect(dependencySignal(yaml)).toBe(want));
   it("the header's name is kept when it differs from the folder", async () => {
     put(join(dir, ".claude/skills/excel/SKILL.md"), md("excel-reader"));
     expect(row(await inv.list([agent("a")]), "excel").versions[0]!.header).toBe("excel-reader");

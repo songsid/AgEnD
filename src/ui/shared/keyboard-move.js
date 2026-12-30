@@ -58,7 +58,8 @@ const GAP_PX = 8;                                    // between the message box 
 // How an iPhone's keyboard comes, measured frame by frame in the user's screen recordings (iOS 27, 60 frames a second; five
 // openings, and the same in a native app): it starts 80 to 110 ms after the focus ring is seen, which is up to a frame after the tap, and then follows a critically
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.
-export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, FIX_MS = 120;
+// On close, iOS dismisses the keyboard in ~150–180 ms (M-5923: CLOSE_MS matches that instead of trailing 150+ ms after).
+export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 200, FIX_MS = 120;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
 export function way(px, keyboard, up, steps = 24) {
@@ -77,11 +78,13 @@ export function createLift() {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
     const go = () => {
-      // One start for all, set outright: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
+      // One start for all, set outright on open: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
       // And one for the whole opening: worked out anew when the real height came, it was some ms off (the two clocks are read
       // at different moments) and the box jumped 25 px ahead of the keyboard.
+      // M-5923: when `!since` (close / post-settle fix), never pin startTime to pre-paint document.timeline.currentTime — any
+      // main-thread or layer-commit stall before frame 1 otherwise teleports the box 200–350 px on its first painted frame.
       frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
-      const start = since && began != null ? began : typeof line === "number" ? line - gone : null;
+      const start = since ? (began != null ? began : typeof line === "number" ? line - gone : null) : null;
       if (since) began = start;
       for (const [el, places] of ways) {
         const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
@@ -142,11 +145,14 @@ export function createLift() {
     }
     // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
     // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
-    if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = place(); }
+    // M-5923: if a tall-height jitter cancels a live rise and `want` still equals `px`, resume the rise instead of snapping.
+    const tallChanged = Math.abs(view + keyboard - tall) > 1;
+    const stopped = !first && tallChanged && (runs.length > 0 || !!frame);
+    if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
     else if (!runs.length && !frame) own = place();
     const want = Math.max(0, Math.round(own - view + on.gap));
     on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
-    if (want === px) { refit(); return; }
+    if (want === px) { if (stopped && rising()) rise(false); refit(); return; }
     const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
     if (on.thread) {
       chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
@@ -162,7 +168,7 @@ export function createLift() {
     drop(now = false) {
       if (!on) return;
       const ways = all(way(px, px, false), way(chat, px, false)), moved = px > 0; free(); on = null; px = 0; chat = 0;
-      if (now || !moved) stop(); else slide(ways, { duration: SPRING_MS });
+      if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });
     },
   };
 }

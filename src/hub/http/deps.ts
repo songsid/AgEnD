@@ -33,14 +33,14 @@ export interface HubIssuer {
 }
 /** Encrypted question/answer payloads (S5, under content.key). One payload per record; S5 chooses the ref. */
 export interface HubContentStore {
-  put(tx: HubTx, payload: { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot }): string;
+  put(tx: HubTx, payload: { question?: string; replyTo?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot }): string;
   /** Stores with audit-bound ciphertext seal app content to its immutable message instead of exposing an audit pointer. */
   bindMessage?(tx: HubTx, ref: string, messageId: string): void;
   removeContent?(tx: HubTx, refs: readonly string[]): void;
   removeMessage?(tx: HubTx, messageId: string, refs: readonly string[]): void;
   redactRoomContext?(tx: HubTx, ref: string, question: string): void;
   /** S3's own room projection only, after its audience check. Undefined: retention removed it (shown as expired). */
-  get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
+  get(ref: string): { question?: string; replyTo?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
   /** M-5838: an address without a gate was reached from a public network address while a gate is on. Once per address and mount. */

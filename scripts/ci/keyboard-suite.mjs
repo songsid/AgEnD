@@ -32,6 +32,7 @@ export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
   /^src\/ui\/shared\/chat-composer\.js$/,      // the composer's box: IME ownership, its height
+  /^src\/ui\/shared\/composer-focus\.js$/,     // padding taps around the composer textarea (preventScroll)
   /^src\/ui\/panel-chat\.js$/,                 // the Fleet chat's composer
   /^src\/ui\/hub-room-composer\.js$/,          // the Hub's composer
   /^src\/ui\/shared\/text-undo\.js$/,          // document listeners that read the box's selection
@@ -121,7 +122,7 @@ export const CASES = [
   { id: "open-header-drop", refs: ["M-3327", "#4171"], what: "Opening: the shell chased iOS's pan with a transform; the header dropped mid-screen over a black band, then snapped back.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts", cases: ["open (both orders)"] }],
-    revert: { file: SHELL, from: "if (!(still && kbMoveStore.get().mode === \"native\")) unpan(top);", to: "el.style.setProperty(\"transform\", `translateY(${top}px)`);" } },
+    revert: { file: SHELL, from: "if (!still) unpan(top);", to: "el.style.setProperty(\"transform\", `translateY(${top}px)`);" } },
   { id: "close-midair", refs: ["M-3327", "#4171"], what: "Closing: the box hung mid-air over a band for ~350 ms (iOS reports the taller view late), then dropped in one frame.",
     tests: { [T3111]: ["down: leaving the field, the shell takes its full height at once (easing: data-kb-closing), then its stylesheet's",
       "close — the taller view first, focusout 50 ms later: the full height at the focusout (not held 300 ms), not eased"] },
@@ -183,6 +184,34 @@ export const CASES = [
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["its place read wrong, for whatever reason: read again once the box has stopped, and put right"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: "src/ui/shared/keyboard-move.js", from: "    else if (!runs.length && !frame) own = place();\n", to: "" } },
+  { id: "padding-tap-native-pan", refs: ["M-5923"], what: "Tapping the composer padding around the 1-line textarea called focus() without preventScroll, letting iOS natively pan the page in box and chat modes.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: tapping composer padding calls preventScroll in box and chat, never in push or native"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/composer-focus.js", from: "field.focus(liftOf(field) ? { preventScroll: true } : undefined);", to: "field.focus();" } },
+  { id: "pressed-padding-pan", refs: ["M-5923"], what: "pressed() only intercepted mousedown directly on the textarea, letting taps on surrounding composer padding fall through to a late focus pan.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: pressed() takes a touch press on composer padding in box and chat (preventScroll), leaving controls and push/native alone"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: SHELL, from: "const field = pressField(e?.target);", to: "const field = e?.target;" } },
+  { id: "unpan-mid-pan", refs: ["M-5923"], what: "Calling window.scrollTo(0, 0) while iOS was actively panning collided with UIKit's pan animation, dropping the header to mid-screen over a black band.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: box and chat never call scrollTo(0, 0) while iOS is actively panning; push still unpans at once and native never while typing"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: SHELL, from: "else if (kbMoveStore.get().mode !== \"native\") settlePan(top, !typingNow || tallest - Math.round(viewHeight(typingNow)) > KEYBOARD_MIN_PX);", to: "else if (kbMoveStore.get().mode !== \"native\") unpan(top);" } },
+  { id: "tall-jitter-snaps-rise", refs: ["M-5923"], what: "A >1 px tall-height jitter mid-rise called stop() and returned early when want === px, snapping the box and chat with no spring animation.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: a tall-height jitter mid-rise when lift is unchanged resumes the spring instead of snapping"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "if (want === px) { if (stopped && rising()) rise(false); refit(); return; }", to: "if (want === px) { refit(); return; }" } },
+  { id: "close-pinned-starttime", refs: ["M-5923"], what: "Pinning close animation startTime to pre-paint document.timeline.currentTime turned any commit stall into a 200–350 px single-frame teleport.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: closing does not pin startTime before paint and matches iOS dismiss duration (CLOSE_MS)"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "const start = since ? (began != null ? began : typeof line === \"number\" ? line - gone : null) : null;", to: "const start = since && began != null ? began : typeof line === \"number\" ? line - gone : null;" } },
+  { id: "close-duration-match", refs: ["M-5923"], what: "Closing ran for the 350 ms opening spring instead of matching iOS's ~167 ms dismiss, trailing 150–200 ms after the keyboard had gone.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: closing does not pin startTime before paint and matches iOS dismiss duration (CLOSE_MS)"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });", to: "if (now || !moved) stop(); else slide(ways, { duration: SPRING_MS });" } },
+  { id: "close-tapqueue-delay", refs: ["M-5923"], what: "Tapping non-interactive space to dismiss the keyboard waited in tapQueue until click + setTimeout, freezing box and chat for 2–3 frames while the keyboard fell.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: tapping non-interactive chat space dismisses immediately in chat and box; controls still wait for click; push keeps tapQueue"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: SHELL, from: "const hold = e?.type === \"focusout\" ? holdsTap(e.target) : tapQueue.length > 0 || holdsTap(e?.relatedTarget);", to: "const hold = true;" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

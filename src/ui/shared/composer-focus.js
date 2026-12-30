@@ -1,3 +1,5 @@
+import { liftOf } from "./keyboard-move.js";
+
 // Padding is part of the input surface, not a selectable document text node.
 // Leave controls and the textarea itself to the browser (selection, IME, menus).
 export function focusComposerPadding(event, field) {
@@ -12,7 +14,8 @@ export function focusComposerPadding(event, field) {
   if (!event.target?.matches?.("[data-composer-focus]")) return;
   event.preventDefault();
   field.ownerDocument?.getSelection?.()?.removeAllRanges();
-  field.focus();
+  // M-5923: where the app lifts the box itself ("box" / "chat"), don't let iOS pan the page on a padding tap.
+  field.focus(liftOf(field) ? { preventScroll: true } : undefined);
 }
 
 // This listener belongs to the reserved dock strip, never the message list.

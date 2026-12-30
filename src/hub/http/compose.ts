@@ -2124,6 +2124,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") {
         csrf(); const b = await body();
         const files = b.files === undefined ? [] : Array.isArray(b.files) && b.files.length <= 10 ? b.files.map(uuid) : (() => { throw new HubProtocolError("invalid"); })();
+        // M-5924: what a reply answers: a message, or an answer (`<id>:answer`), of this chat.
+        const replyTo = b.replyTo === undefined ? undefined
+          : typeof b.replyTo === "string" && b.replyTo.length <= 43 ? uuid(b.replyTo.replace(/:answer$/, "")) + (b.replyTo.endsWith(":answer") ? ":answer" : "")
+          : (() => { throw new HubProtocolError("invalid"); })();
         if (b.mentions !== undefined && (!Array.isArray(b.mentions) || b.mentions.length > 64)) throw new HubProtocolError("invalid");
         if (b.mentions?.length) {
           // M-3604: the shared room composer names the room's own agent when the text @-mentions it ("@Desk …"). In a 1:1
@@ -2133,11 +2137,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         }
         const finishTiming = core.sendTiming?.start("submit");
         try {
-        const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files));
+        const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files, replyTo));
         const session = signedIn(), author = personKeyString(session.person);
         groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: author });
         return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: author, name: session.displayName },
-          text: typeof b.text === "string" ? b.text : "", mentions: [], idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
+          text: typeof b.text === "string" ? b.text : "", mentions: [], ...(replyTo ? { replyTo } : {}), idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
         } finally { finishTiming?.(); }
       }
       throw new HttpError(405, "method");
