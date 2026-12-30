@@ -149,6 +149,9 @@
   .chat-meta-dot { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
   .chat-meta.awaiting .chat-meta-dot, .chat-meta.stuck .chat-meta-dot { background: var(--warn); animation: none; }
   .chat-meta-right { display: grid; grid-auto-flow: column; grid-template-columns: minmax(min-content, 1fr); grid-auto-columns: minmax(min-content, max-content); align-items: center; gap: var(--s-2); white-space: nowrap; }   /* Focus's word goes first */
+  /* The pill on the line too: closer together, or "Not verified" ends past a 320 px screen. Each tap area keeps its 44 px. */
+  .work-line:has(> .subagent-progress) > .chat-meta { gap: var(--s-1); padding-inline-start: 0; }
+  .work-line:has(> .subagent-progress) .chat-meta-right { gap: var(--s-1); }
   .chat-meta-right .focus-switch { min-height: var(--tap); min-width: var(--tap); }
   .chat-meta-right .focus-switch { display: inline-grid; grid-template-columns: minmax(0, max-content) auto; justify-content: center; }
   .chat-meta-right .webauth-row:has(> .webauth-ask) { display: inline-grid; grid-auto-flow: column; grid-template-columns: minmax(0, max-content); grid-auto-columns: auto; }

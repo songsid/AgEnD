@@ -49,6 +49,8 @@ it("the style sheet: the percentage is placed first and never shrinks; words tha
   expect(rule(".chat-meta-doing")).toContain("grid-template-columns: auto minmax(5ch, max-content);"); expect(rule(".chat-meta-text")).toContain("grid-template-columns: minmax(0, max-content) auto;");
   expect(rule(".chat-meta-fit")).toMatch(/flex-flow: row-reverse wrap; justify-content: flex-end;[^}]*height: var\(--lh-xs\)[^}]*overflow: hidden/);
   expect(rule(".work-line > .chat-meta")).toContain("min-width: min-content;");
+  // Measured at 320 px in English with the pill and Stop: 8 px gaps put "Not verified" 5 px past the screen.
+  expect(css).toMatch(/\.work-line:has\(> \.subagent-progress\) > \.chat-meta \{ gap: var\(--s-1\); padding-inline-start: 0; \}/); expect(css).toMatch(/\.work-line:has\(> \.subagent-progress\) \.chat-meta-right \{ gap: var\(--s-1\); \}/);
   // "Not verified ·" may go only where Authorize stays, in its amber (the leader's condition): no rule cuts it anywhere else, and the button never shrinks away.
   const lets = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap(([, sel]) => sel!.split(",")).filter((sel) => /webauth-row/.test(sel) && /> \.note/.test(sel) && !/pending/.test(sel)); expect(lets.length).toBeGreaterThan(0);
   for (const sel of lets) expect(sel, sel.trim()).toContain(":has(> .webauth-ask)"); expect(rule(".chat-meta-right .webauth-row :is(button, a)")).toMatch(/min-width: var\(--tap\);[^}]*color: var\(--warn\)/);
