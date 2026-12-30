@@ -33,7 +33,7 @@ const ITEMS = [
 ];
 
 let p: AppPage;
-let N: any, app: any, chat: any, shell: any, nav: any, ctx: any, notifier: any;
+let N: any, app: any, chat: any, shell: any, nav: any, ctx: any, notifier: any, i18nMod: any, confirmMod: any;
 let staleReasons: string[] = [];
 beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/needs", storage: { agend_tour_done: "1" } });
@@ -49,6 +49,8 @@ beforeAll(async () => {
   // As the entry does: the booted chat store is published as the page's prompt owner.
   app.appStore.set({ chatOwner: chat.boot({ stream: { on() { return () => {}; } }, boot: null, deps: { fetch: fetchFake } }) });
   const i18n = await import("/assets/app-i18n.js");
+  i18nMod = i18n;
+  confirmMod = await import("/assets/ui-confirm.js");
   // The pre-S4 module falls back to these raw keys. The newly loaded panel must supply its own words.
   i18n.register("app", Object.fromEntries(["en", "zh-TW"].map(lang => [lang, {
     needs_reason_hub_proposal: "app.needs_reason_hub_proposal", needs_reason_hub_execution_hold: "app.needs_reason_hub_execution_hold",
@@ -643,5 +645,88 @@ describe("#3047 Kiro compatibility attention", () => {
     expect(open.getAttribute("href")).toBe("/ui/chat/general");
     expect(instructions.getAttribute("href")).toBe("https://github.com/songsid/AgEnD/blob/main/src/general-knowledge/skills/kiro-engine-migration/SKILL.md");
     expect(reqs).toEqual([]);expect(p.root.querySelectorAll(".n-item button")).toEqual([]);
+  });
+});
+
+describe("S-1464: safeguard trim busy label appears only after confirm", () => {
+  it.each(["en", "zh-TW"] as const)("keeps normal label while inspecting/confirming and shows busy label only after confirm (%s)", async lang => {
+    const i18n = i18nMod;
+    const normalLabel = lang === "zh-TW" ? "移除被擋下的那一輪" : "Remove flagged turn";
+    const busyLabel = lang === "zh-TW" ? "移除中…" : "Removing…";
+    const item = {
+      id: "model:worker:00000000-0000-4000-8000-000000000001:notice:00000000-0000-4000-8000-000000000002",
+      type: "instance",
+      instance: "worker",
+      reason: "model_switch",
+      canTrimSafeguard: true,
+      since: Date.now() - 60_000,
+      detail: "claude-opus-4-7 → claude-sonnet-4-6",
+      modelSwitch: { original: "claude-opus-4-7", served: "claude-sonnet-4-6", cause: "safeguards", scope: "session" },
+    };
+    const prevSave = app.appStore.get().saveNeedsRead;
+    vi.stubGlobal("confirm", undefined);
+    i18n.setLang(lang);
+    try {
+      app.appStore.set({ needs: [item], saveNeedsRead: async () => {} });
+      await mount(`needs:|1|${lang}`); await settle(4);
+
+      const trimBtn = () => p.root.querySelector(".n-item .btn-primary");
+      expect(trimBtn().textContent).toBe(normalLabel);
+      expect(trimBtn().disabled).toBe(false);
+
+      // 1. Inspect in flight -> button disabled, label stays normal
+      let resolveInspect!: (v: unknown) => void;
+      let resolveTrim!: (v: unknown) => void;
+      answer = (r) => {
+        if (r.body?.action === "inspect-trim") return new Promise(res => { resolveInspect = res; });
+        if (r.body?.action === "trim") return new Promise(res => { resolveTrim = res; });
+        return {};
+      };
+
+      trimBtn().click(); await settle(4);
+      expect(trimBtn().disabled).toBe(true);
+      expect(trimBtn().textContent).toBe(normalLabel);
+
+      // 2. Confirm dialog open -> button stays disabled with normal label (NOT busyLabel)
+      resolveInspect({ ok: true, planId: "p1", removeTurns: 2, laterTurns: 1, flaggedAt: Date.UTC(2026, 11, 30, 14, 12, 0), originalModel: "claude-opus-4-7" });
+      await settle(6);
+      const q1 = confirmMod.confirmStore.get().queue[0];
+      expect(q1).toBeTruthy();
+      expect(trimBtn().disabled).toBe(true);
+      expect(trimBtn().textContent).toBe(normalLabel);
+      expect(trimBtn().textContent).not.toBe(busyLabel);
+
+      // 3. Cancel dialog -> re-enabled with normal label, zero trim POST
+      confirmMod.answerConfirm(q1.id, false);
+      await settle(6);
+      expect(trimBtn().disabled).toBe(false);
+      expect(trimBtn().textContent).toBe(normalLabel);
+      expect(reqs.filter(r => r.body?.action === "trim")).toHaveLength(0);
+
+      // 4. Click again, inspect resolves, accept confirm -> trim POST in flight shows busyLabel
+      trimBtn().click(); await settle(4);
+      resolveInspect({ ok: true, planId: "p2", removeTurns: 2, laterTurns: 1, flaggedAt: Date.UTC(2026, 11, 30, 14, 12, 0), originalModel: "claude-opus-4-7" });
+      await settle(6);
+      const q2 = confirmMod.confirmStore.get().queue[0];
+      expect(q2).toBeTruthy();
+      expect(trimBtn().textContent).toBe(normalLabel);
+
+      confirmMod.answerConfirm(q2.id, true);
+      await settle(6);
+      expect(trimBtn().disabled).toBe(true);
+      expect(trimBtn().textContent).toBe(busyLabel);
+      expect(reqs.filter(r => r.body?.action === "trim")).toHaveLength(1);
+
+      // 5. Trim resolves -> returns to idle normal label
+      resolveTrim({ ok: true, undoId: "u1", instance: "worker", originalModel: "claude-opus-4-7" });
+      await settle(6);
+      expect(trimBtn().disabled).toBe(false);
+      expect(trimBtn().textContent).toBe(normalLabel);
+    } finally {
+      for (const q of [...confirmMod.confirmStore.get().queue]) confirmMod.answerConfirm(q.id, false);
+      app.appStore.set({ saveNeedsRead: prevSave });
+      i18n.setLang("en");
+      vi.unstubAllGlobals();
+    }
   });
 });
