@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import "/assets/chat-strings.js";
 import { PromptCard } from "/ui/js/prompt-card.js";
 import { remoteCardPrompt } from "../src/remote-card-prompt.js";
 import { setLocale } from "../src/locale.js";
