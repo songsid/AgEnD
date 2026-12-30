@@ -27,6 +27,7 @@ import { contextWindowLines, nearAutocompact } from "./context-window.js";
 import { effortDefault } from "./effort-shown.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
+import { everyShown } from "./idle-work.js";
 import { reportingTree } from "./reporting-tree.js";
 import { MAX_FAVORITES, firstCharacter } from "./grapheme.js";
 export { MAX_FAVORITES, firstCharacter };
@@ -862,7 +863,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   }, [nav.favorites]);
   // #2179: the reply times and their highlight move on by themselves — the list is drawn again every 30 s.
   const [, setTick] = useState(0);
-  useLayoutEffect(() => { const id = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(id); }, []);
+  useLayoutEffect(() => everyShown(() => setTick((n) => n + 1), 30000), []);
   // #1664: "☆ Edit" — the stars on every row (on a phone the only way to them) and ↑ ↓ on the favorites — only on the
   // full list, as drag: in a filtered one the row above may not be the one above in the list (#1677 review).
   const [editing, setEditing] = useState(false);

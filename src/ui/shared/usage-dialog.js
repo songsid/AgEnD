@@ -21,6 +21,7 @@ import "./view-strings.js";
 import * as meter from "./usage-meter.js";
 import { CompactMeter, level, resetClock, resetText, tn, usageClock, usageDuration, usageText, windowTag } from "./usage-meter.js";
 import { dateTimeText, timeText } from "./clock-text.js";
+import { everyShown } from "./idle-work.js";
 // What this file exported before the meter moved out of it (#3321), for what imports it from here.
 export { usageClock, windowTag, soonestReset } from "./usage-meter.js";
 
@@ -618,10 +619,10 @@ function useAccountReports(providers, lease) {
       running = false;
     };
     void refresh();
-    const timer = lease.interval(() => { void refresh(); update(v => v + 1); }, WINDOW_TTL_MS);
+    const stop = everyShown(() => { void refresh(); update(v => v + 1); }, WINDOW_TTL_MS, lease);
     const resets = new Set([...windows.values()].map(({ reset }) => reset).filter(Number.isFinite));
     const resetTimers = [...resets].map(reset => lease.timeout(() => update(v => v + 1), Math.max(1, reset - now)));
-    return () => { requests.dispose(); lease.clear(timer); for (const timer of resetTimers) lease.clear(timer); };
+    return () => { requests.dispose(); stop(); for (const timer of resetTimers) lease.clear(timer); };
   }, [lease, keys, cache]);
   return useMemo(() => window => cache.get(windowKey(window)), [cache, version]);
 }
@@ -741,7 +742,7 @@ export function UsageBody({ owner, focus = "" }) {
     }
     finally { reads.end(token); }
   };
-  useEffect(() => { setBusy(new Set()); setFeedback(new Map()); setSummary(null); load(false); lease.interval(() => load(false), 60_000); }, [lease]);
+  useEffect(() => { setBusy(new Set()); setFeedback(new Map()); setSummary(null); load(false); return everyShown(() => load(false), 60_000, lease); }, [lease]);
   // #1585: the server answered with the last snapshot while it fetches a fresh one — read again shortly (the same
   // cache: no vendor call of its own) so the fresh numbers replace it without waiting for the minute's tick.
   useEffect(() => {

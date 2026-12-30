@@ -27,6 +27,7 @@ import { initTextSize, initUsageRail } from "./header-tools.js";
 import { installOwnerCss } from "./owner-css.js";
 import { startThemes } from "./app-themes.js";
 import { warmModules } from "./module-warm.js";
+import { slowLoops } from "./idle-work.js";
 
 // M-5149: a signed-in member's page is served at `/` too (the installed app's start address): it is /ui from here on.
 if (location.pathname === "/") history.replaceState(history.state, "", `/ui${location.search}${location.hash}`);
@@ -39,6 +40,7 @@ const popoutRequested = new URLSearchParams(location.search).get("presentation")
 // #1523 N3: this device's text size, on the root before the first paint of any panel.
 initTextSize();
 initUsageRail();
+slowLoops();                                   // M-5936: before anything that pulses is drawn
 // "full": a signed-in page. "view-only": an anonymous reader of /view under web.view_access: open — no stream, no
 // session-only panel, nothing under /ui/ is ever imported or read (#1408 §3).
 const mode = boot.mode === "view-only" ? "view-only" : "full";

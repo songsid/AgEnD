@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 const raw=readFileSync(new URL("../src/ui/subagent-row.js",import.meta.url),"utf8");
-function observer(fetcher:any) {
- const scope:any={register:()=>{},t:(s:string)=>s,AbortController,Map,Date,Error,Number,Array,Object,fetch:fetcher};
+function observer(fetcher:any,doc?:any) {
+ const scope:any={register:()=>{},t:(s:string)=>s,AbortController,Map,Date,Error,Number,Array,Object,fetch:fetcher,...(doc?{document:doc}:{})};
  runInNewContext(raw.replace(/^import .*;$/gm,"").replace(/export /g,"")+"\nglobalThis.observe=observeSubagents",scope);
  const changed=vi.fn(),setTimer=vi.fn(),clearTimer=vi.fn();
  const o=scope.observe("dev /中文",{fetcher,changed,setTimer,clearTimer});return {...o,changed,setTimer,clearTimer};
@@ -20,6 +20,15 @@ describe("read-only progress disclosure polling",()=>{
  it("network failure makes prior completion unconfirmed and keeps retry available",async()=>{const fetcher=vi.fn().mockResolvedValueOnce(response()).mockRejectedValueOnce(Error("offline"));const o=observer(fetcher);await drain();await o.retry();const last=o.changed.mock.calls.at(-1)[0];expect(last.runs[0].state).toBe("unknown");expect(last.runs[0].summary).toBeUndefined();expect(last.runs[0].durationMs).toBeUndefined();expect(last.error).toBe(true);expect(o.setTimer.mock.calls.at(-1)[1]).toBe(6000);o.stop();});
  it("a present but unreadable/over-cap parent with no proved children stays hidden",async()=>{const o=observer(vi.fn(async()=>response("present-parent","unavailable",[])));await drain();expect(o.changed.mock.calls.at(-1)[0]).toEqual({owner:"present-parent",runs:[],error:false});await o.retry();expect(o.changed.mock.calls.at(-1)[0].error).toBe(false);o.stop();});
  it("no current child source offers no empty error disclosure",async()=>{const o=observer(vi.fn(async()=>response(null as any,"unavailable",[])));await drain();expect(o.changed.mock.calls.at(-1)[0]).toEqual({owner:null,runs:[],error:false});o.stop();});
+ it("M-5936: a hidden page asks nothing; shown again it asks at once, and stopped it lets go of the page",async()=>{
+  const on=new Set<()=>void>(),doc:any={hidden:false,addEventListener:(_:string,f:()=>void)=>on.add(f),removeEventListener:(_:string,f:()=>void)=>on.delete(f)};
+  const fetcher=vi.fn(async()=>response("one","ok",[])),o=observer(fetcher,doc);await drain();expect(fetcher).toHaveBeenCalledTimes(1);
+  const due=o.setTimer.mock.calls.at(-1)![0] as ()=>void;doc.hidden=true;due();await drain();
+  expect([fetcher.mock.calls.length,o.setTimer.mock.calls.length],"its turn came while hidden: nothing asked, no next turn set").toEqual([1,1]);
+  doc.hidden=false;for(const f of on)f();await drain();expect([fetcher.mock.calls.length,o.setTimer.mock.calls.length]).toEqual([2,2]);
+  for(const f of on)f();await drain();expect(fetcher,"shown with no turn missed").toHaveBeenCalledTimes(2);
+  o.stop();expect(on.size).toBe(0);
+ });
  it("an incompatible version never projects its rows",async()=>{const o=observer(vi.fn(async()=>({ok:true,status:200,json:async()=>({subagents:2,owner:"one",runs:[row]})})));await drain();expect(o.changed.mock.calls.at(-1)[0]).toEqual({owner:null,runs:[],error:true});o.stop();});
 });
 

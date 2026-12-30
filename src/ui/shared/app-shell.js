@@ -37,6 +37,7 @@ import {
   setTitle, setTitleCount, shellStore, showDialog, sidebarWidthStore, toggleSidebar,
 } from "./shell-core.js";
 import * as shellCore from "./shell-core.js";
+import { everyShown } from "./idle-work.js";
 
 export {
   Outlet, SIDEBAR_W, clampSidebarWidth, closeDialog, closeDrawer,
@@ -586,8 +587,7 @@ function useTick(on, ms = 1000) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (!on) return undefined;
-    const h = setInterval(() => tick(n => n + 1), ms);
-    return () => clearInterval(h);
+    return everyShown(() => tick(n => n + 1), ms);
   }, [on, ms]);
 }
 const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };

@@ -19,6 +19,7 @@ import { register, t } from "/assets/app-i18n.js";
 import { createStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
 import { unitText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 import { CAT_ICON, KIND_ICON, KeptChoices, LogRow, collapse, mergeSteps, stepLine, tl, useKept } from "./log-row.js";
 import { composeRows, groupSteps } from "./chat-activity-groups.js";
 
@@ -131,8 +132,7 @@ function useNow(live) {
   useEffect(() => {
     if (!live) return undefined;
     setNow(Date.now());
-    const h = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(h);
+    return everyShown(() => setNow(Date.now()), 1000);
   }, [live]);
   return now;
 }

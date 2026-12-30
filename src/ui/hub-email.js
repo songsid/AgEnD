@@ -3,6 +3,7 @@ import { lang, register, t } from "/assets/app-i18n.js";
 import { Skeleton } from "/assets/ui-states.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 import { he } from "./hub-email-strings.js";
 
 register("hubEmailLanguage", {
@@ -159,8 +160,8 @@ export function HubEmailNotice({ client, scope }) {
       if (active) setFailure(result.ok ? result.failure ?? null : null);
     };
     void load();
-    const timer = setInterval(load, 30_000);
-    return () => { active = false; clearInterval(timer); };
+    const stop = everyShown(load, 30_000);
+    return () => { active = false; stop(); };
   }, [client, scope]);
   return failure ? html`<section class="card"><h3>${he("failure")}</h3>
     <p>${he(`reason_${failure.reason}`)} <time dateTime=${new Date(failure.at).toISOString()}>${dateTimeText(failure.at)}</time></p>
