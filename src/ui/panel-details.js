@@ -184,7 +184,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
     const format = (unit, n) => unit === "bytes" ? bytes(n) : pt(unit, n.toLocaleString());
     const meter = b => html`<span class=${b.status === "ok" ? "" : "warn"} data-over=${b.status === "over" ? "1" : undefined}>
       ${b.effect === "guide" ? pt("guide") : ""} ${format(b.unit, b.used)} / ${format(b.unit, b.max)}
-      ${b.status === "ok" ? "" : pt(b.status)}</span>`;
+      ${b.status === "ok" ? "" : " · " + pt(b.status)}</span>`;
     const over = budgets.find(b => b.status === "over");
     return html`<section class="card d-loaded" data-instruction-files>
       <h3>${pt("loadedTitle")}</h3>
