@@ -454,7 +454,7 @@ import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
 import { assertLocalPaneWorkspaces } from "./local-pane-selection.js";
 import { hasLocalPaneLayoutFloor, localPaneLayoutFloorState } from "./local-pane-layout-floor.js";
 import { FleetWindowsRuntime, type NativeRuntimePatch, type NativeExecutionResult } from "./fleet-windows-runtime.js";
-import { INSTRUCTIONS_FILE, instructionFileSizes, confirmedLoss } from "./instruction-file-sizes.js";
+import { INSTRUCTIONS_FILE, instructionFileSizes, instructionLossState } from "./instruction-file-sizes.js";
 import { NativeMcpSessions } from "./native-mcp.js";
 import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
@@ -34292,8 +34292,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       const backend = inst.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
       const report = instructionFileSizes(inst, backend, { instanceDir: this.getInstanceDir(name) });
-      const lost = confirmedLoss(report);
-      if (!lost && report.files.some(file => file.uncertain)) return report;
+      const lost = instructionLossState(report);
+      if (lost === undefined) return report;
       // Admin dashboard only. Never route a filename, path or text to a chat adapter.
       const store = this.webNoticeStore();
       const notice = store?.instructionWarning(name, lost, t("instruction.loss", name));

@@ -35,6 +35,7 @@ export interface InstructionFileSizes {
   /** Bytes at which one file is flagged. */
   warnBytes: number;
   soulBytes?: number;
+  incomplete?: boolean;
 }
 
 /** Per file. The total is shown, never flagged on its own. */
@@ -69,9 +70,17 @@ export function confirmedLoss(report: InstructionFileSizes): boolean {
     b.status === "over" && b.effect !== "guide" && !b.shared));
 }
 
+/** Only a complete negative scan may re-arm a persisted warning. */
+export function instructionLossState(report: InstructionFileSizes): boolean | undefined {
+  if (confirmedLoss(report)) return true;
+  if (report.incomplete || report.files.some(file => file.uncertain)) return undefined;
+  return false;
+}
+
 /** Every file this agent's CLI loads at the start of a session, that exists. `home` is for tests. */
 export function instructionFileSizes(inst: Partial<InstanceConfig>, backend: string, opts: { home?: string; instanceDir?: string } = {}): InstructionFileSizes {
   const files: InstructionFile[] = [];
+  let incomplete = false;
   const cwd = typeof inst.working_directory === "string" ? inst.working_directory : "";
   const entry = INSTRUCTIONS_FILE[backend] ?? INSTRUCTIONS_FILE["claude-code"]!;
   // Where AgEnD's fleet instructions land: inside the project file (then counted there), or a file of their own.
@@ -92,7 +101,9 @@ export function instructionFileSizes(inst: Partial<InstanceConfig>, backend: str
     } else if (backend === "kiro-cli" && opts.instanceDir) home ??= join(homedir(), ".kiro");
     else if (backend === "grok" && opts.instanceDir) home ??= join(homedir(), ".grok");
     else if (backend.startsWith("opencode") && opts.instanceDir) home ??= join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
-    for (const row of measureInstructions(cwd, backend, home, memoryDir)) {
+    const scan = measureInstructions(cwd, backend, home, memoryDir);
+    incomplete = scan.incomplete;
+    for (const row of scan.rows) {
       const bytes = row.budgets?.find(b => b.unit === "bytes" && !b.shared && b.effect === "truncate");
       files.push({ label: row.label, kind: row.memory ? "memory" : "file", bytes: row.bytes,
         ...(row.budgets ? { budgets: row.budgets } : {}),
@@ -120,5 +131,5 @@ export function instructionFileSizes(inst: Partial<InstanceConfig>, backend: str
   if (ops.trim()) add("Owner and routine operations", "inline", Buffer.byteLength(ops, "utf8"));
 
   const soulBytes = cwd ? fileSize(join(cwd, "soul.md")) : null;
-  return { files, ...(soulBytes === null ? {} : { soulBytes }), total: files.reduce((n, f) => n + (f.includedIn ? 0 : f.bytes), 0), warnBytes: INSTRUCTION_FILE_WARN_BYTES };
+  return { files, ...(incomplete ? { incomplete } : {}), ...(soulBytes === null ? {} : { soulBytes }), total: files.reduce((n, f) => n + (f.includedIn ? 0 : f.bytes), 0), warnBytes: INSTRUCTION_FILE_WARN_BYTES };
 }

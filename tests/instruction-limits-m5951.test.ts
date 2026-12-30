@@ -1,10 +1,30 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
-import { confirmedLoss, instructionFileSizes } from "../src/instruction-file-sizes.js";
+import { confirmedLoss, instructionFileSizes, instructionLossState } from "../src/instruction-file-sizes.js";
 import { WebNotices } from "../src/web-notices.js";
+
+// Force failures even when the test account can read chmod 000 files.
+const fault = vi.hoisted(() => ({ path: "", kind: "" }));
+vi.mock("node:fs", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    lstatSync(path: string, ...args: unknown[]) {
+      if (path === fault.path && fault.kind === "stat") throw Object.assign(new Error(), { code: "EACCES" });
+      return Reflect.apply(fs.lstatSync, fs, [path, ...args]);
+    },
+    openSync(path: string, flags: number, mode?: number) {
+      if (path === fault.path) {
+        if (fault.kind === "open") throw Object.assign(new Error(), { code: "EACCES" });
+        if (fault.kind === "changed") fs.appendFileSync(path, "x");
+      }
+      return fs.openSync(path, flags, mode);
+    },
+  };
+});
 
 let root: string, home: string, cwd: string;
 beforeEach(() => {
@@ -102,4 +122,37 @@ it("checks only the rule header for inclusion but budgets the full size above 51
   const report = scan("antigravity");
   expect(report.files).toMatchObject([{ bytes: body.length, budgets: [{ status: "over", max: 24000 }] }]);
   expect(confirmedLoss(report)).toBe(true);
+});
+
+it.each(["stat", "open", "changed"])("preserves the warning across a transient %s failure until confirmed recovery", kind => {
+  const dir = join(home, "projects", claudeProjectKey(cwd), "memory");
+  const check = () => {
+    const lost = instructionLossState(scan("claude-code"));
+    if (lost === undefined) return undefined;
+    const store = new WebNotices(join(root, "notices.json"), { warn() {} });
+    return store.instructionWarning("build", lost, "loss");
+  };
+  put("MEMORY.md", "a\n".repeat(201), dir);
+  expect(check()?.id).toBe(1);
+  // Change size to force a fresh measurement despite the stamp cache.
+  put("MEMORY.md", "ab\n".repeat(201), dir);
+  fault.path = join(dir, "MEMORY.md");
+  fault.kind = kind;
+  try { expect(check()).toBeUndefined(); }
+  finally { fault.path = ""; }
+  expect(check()).toBeNull();
+  put("MEMORY.md", "b\n".repeat(200), dir);
+  expect(check()).toBeNull();
+  put("MEMORY.md", "b\n".repeat(201), dir);
+  expect(check()?.id).toBe(2);
+});
+
+it.each([false, true])("omits the Kiro shared meter when a count is unknown (mixed=%s)", mixed => {
+  put(".kiro/steering/a.md", "a".repeat(513 * 1024));
+  if (mixed) put(".kiro/steering/b.md", "small");
+  const { files } = scan("kiro-cli");
+  expect(files).toHaveLength(mixed ? 2 : 1);
+  expect(files[0].bytes).toBe(513 * 1024);
+  expect(files.flatMap(f => f.budgets ?? []).some(b => b.shared)).toBe(false);
+  if (mixed) expect(files[1].budgets).toMatchObject([{ used: 5, unit: "chars" }]);
 });
