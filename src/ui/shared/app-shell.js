@@ -1616,8 +1616,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // M-5688: the page may be short all the same (iOS), so what data-kb-left says for the sidebar holds there too.
       const wantLeft = still ? (tallest > 500 ? "tall" : "") : left ? (fitH > 500 ? "tall" : "") : null;
       if (!sameEl || appliedLeft !== wantLeft) {
-        if (wantLeft == null) el.removeAttribute?.("data-kb-left");
-        else el.setAttribute?.("data-kb-left", wantLeft);
+        if (still) el.setAttribute?.("data-kb-left", wantLeft);
+        else kbLeft(el, left);
         appliedLeft = wantLeft;
       }
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.

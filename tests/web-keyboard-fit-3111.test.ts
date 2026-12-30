@@ -595,12 +595,13 @@ describe("M-4055: the composer's box keeps to the view the shell is", () => {
 
       // Simulate the exact race: step() begins at 2799.5 (< 2800) so fit() keeps 844px,
       // then the clock crosses 2800.5 (>= 2800) before step() finishes.
-      const origSetProp = shell.style.setProperty.bind(shell.style);
-      let crossed = false;
-      shell.style.setProperty = (k: string, v: string) => {
-        origSetProp(k, v);
-        if (k === "--view-h" && clock === 2_799.5) { clock = 2_800.5; crossed = true; }
-      };
+      // Advance inside performance.now() rather than shell.style.setProperty so memoized
+      // unchanged-frame writes (M-5923 PR 2) still exercise the exact same straddling frame.
+      let crossed = false, readsAtEdge = 0;
+      nowSpy.mockImplementation(() => {
+        if (clock === 2_799.5 && ++readsAtEdge >= 2) { clock = 2_800.5; crossed = true; return 2_799.5; }
+        return clock;
+      });
       clock = 2_799.5;
       const runOneFrame = () => {
         const next = rafQueue.entries().next();
