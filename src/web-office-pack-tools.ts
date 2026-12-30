@@ -291,8 +291,8 @@ export interface OfficePackToolsDeps {
   offices: OfficeStore;
   /** The agents whose `office_packs` feature is on (the Office page shows them). */
   allowedAgents(): string[];
-  /** Tell the fleet's admins (General): one short message; with `pending`, the change waits for their yes (buttons). */
-  notice(text: string, pending?: PackChangeView): void;
+  /** Tell the fleet's admins (General): one short message; with `pending`, the change waits for their yes (buttons); with `failed`, part of it could not be applied (its Notice looks like an error). */
+  notice(text: string, pending?: PackChangeView, failed?: boolean): void;
   /** A pending change was decided or expired (its notice's buttons are retired with `text`). */
   settled(id: string, text: string): void;
   /** What changed, for every page: the packs' rev, the offices' rev, the agent changes (pending, approval, log). */
@@ -517,7 +517,7 @@ export class OfficePackTools {
       const done = Array.isArray(r.refused.applied) ? (r.refused.applied as Array<{ id: string }>) : [];
       if (done.length) {
         this.limiter.record(instance, bytes);
-        this.deps.notice(t("office_packs.applied", instance, `${t("office_packs.uploaded", done.map(a => a.id).join(", "))} — ${String(r.refused.message ?? r.refused.error)}`));
+        this.deps.notice(t("office_packs.applied", instance, `${t("office_packs.uploaded", done.map(a => a.id).join(", "))} — ${String(r.refused.message ?? r.refused.error)}`), undefined, true);
       }
       return r.refused;
     }
