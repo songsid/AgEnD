@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
 import {fire} from "./helpers/mini-dom.js";
 import {builtinRoles,ROLE_PERMISSIONS,MANAGEMENT_PERMISSIONS} from "../src/hub/roles/model.js";
+import {GROUP_CAPABILITIES} from "../src/hub/group-policy/model.js";
 const actor={realm:"corp",objectId:"00000000-0000-4000-8000-000000000000"};
 let ui:any,words:any;const pages:AppPage[]=[];
 beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
@@ -60,11 +61,48 @@ it("phone audit cards keep their grid: who, when and result places are unchanged
  const roles=readFileSync("src/ui/shared/hub-roles.css","utf8");
  for(const line of [".hub-role-audit tr { display:grid; grid-template-columns:minmax(0,1fr) auto;",".hub-role-audit-who { grid-column:1; grid-row:2;",".hub-role-audit-result { grid-column:2; grid-row:2/4; }"])expect(roles).toContain(line);
 });
-it.each([["en","An audit record is missing","Failed","Recorded a Hub action"],["zh-TW","缺少稽核紀錄","失敗","記錄 Hub 動作"]])("a missing record has its own words in the list, the filter and the CSV (M-5863, %s)",async(lang,words,result,other)=>{
+it.each([["en","An audit record is missing","Failed","Another event"],["zh-TW","缺少稽核紀錄","失敗","其他事件"]])("a missing record has its own words in the list, the filter and the CSV (M-5863, %s)",async(lang,words,result,other)=>{
  const gap={id:"g",at:100,actor:{id:"local-host",name:""},action:"audit.gap",result:"held"},unknown={...gap,id:"u",action:"some.other",result:"completed"};
  const {p}=await audit(lang,[gap,unknown]),line=p.root.querySelectorAll(".hub-role-audit tbody tr")[0] as any;
  expect(text(line)).toContain(words);expect(text(line.querySelector(".tag"))).toBe(result);expect(line.querySelector(".tag").classList.contains("ok")).toBe(false);
  expect([...p.root.querySelectorAll("option")].map(text)).toContain(words);
  const {auditExport}=await import("/ui/js/hub-role-audit.js"),lines=auditExport([gap,unknown,row("a",DN,DN3)]).split("\r\n");
  expect(lines).toHaveLength(4);expect(lines[1]).toContain(`"${words}"`);expect(lines[2]).toContain(`"${other}"`);expect(lines[3]).toContain("CN=Sales,OU=Groups");
+});
+
+// S-1487: this list, shown while the recorder is off, had names for role changes only; 49 of 50 rows read "Recorded a Hub action".
+const event=(id:string,action:string,name="Avery Chen")=>({id,at:100,actor:{id:"corp/avery",name},action,result:"completed"});
+it.each([["en","Message sent in a room","Signed out","Progress of a question reported","Recorded a Hub action"],["zh-TW","在房間中傳送訊息","登出","回報問題進度","記錄 Hub 動作"]])("every event says what happened, in the list, the filter and the CSV (%s)",async(lang,message,out,progress,other)=>{
+ const rows=[event("a","room.message"),event("b","session.signed-out"),event("c","receipt.delivered"),event("d","receipt.answered"),event("e","role.changed")];
+ const {p,client}=await audit(lang,rows),lines=[...p.root.querySelectorAll(".hub-role-audit-action")].map(text);
+ expect(lines).toEqual([message,out,progress,progress,lang==="en"?"Role changed":"變更角色"]);
+ const select=p.root.querySelectorAll(".hub-role-audit-filters select")[1] as any,options=[...select.querySelectorAll("option")] as any[],names=options.map(text);
+ expect(names).toContain(message);expect(names.filter(name=>name===progress)).toHaveLength(1);expect(new Set(names).size).toBe(names.length);
+ select.value=options.find(o=>text(o)===progress).value;fire(select,"change");await settle(5);fire(p.root.querySelector(".hub-role-audit-filters")!,"submit");await settle(10);
+ expect(client.roleAudit).toHaveBeenLastCalledWith(null,{action:["queued","delivered","consumed","answered","rejected","cancelled","failed","uncertain"].map(s=>`receipt.${s}`).join(",")});
+ const {auditExport}=await import("/ui/js/hub-role-audit.js"),csv=auditExport(rows);
+ for(const said of [message,out,progress])expect(csv).toContain(`"${said}"`);expect(csv+text(p.root)).not.toContain(other);
+});
+it("in the CSV only the action's column changes, whatever the person is called",async()=>{
+ const {auditExport}=await import("/ui/js/hub-role-audit.js");words.setLang("en",{store:false});
+ for(const name of ["Recorded a Hub action",'A "quoted", name\r\nin two lines','$1"$&'])
+  expect(auditExport([event("a","room.message",name),event("b","session.signed-out",name)]).slice(1).split('"1970-01-01T00:00:00.100Z"').slice(1))
+   .toEqual([`,"${name.replace(/"/g,'""')}","Message sent in a room","Done","",""\r\n`,`,"${name.replace(/"/g,'""')}","Signed out","Done","",""`]);
+});
+it.each(["en","zh-TW"])("no two events of the filter read the same (%s)",async lang=>{
+ const {AUDIT_ACTIONS}=await import("/ui/js/hub-audit-words.js"),{AUDIT_STEPS,auditFilter}=await import("/ui/js/hub-role-audit.js"),{roleAuditActions}=await import("/ui/js/hub-role-view.js");
+ const every=[...roleAuditActions,...Object.keys(AUDIT_ACTIONS),...Object.entries(AUDIT_STEPS as Record<string,string[]>).flatMap(([family,steps])=>steps.map(step=>`${family}.${step}`)),"question.cancelled"];
+ expect(every.length).toBeGreaterThan(200);
+ const {p}=await audit(lang,[...new Set(every)].map((action,i)=>event(String(i),action))),names=[...p.root.querySelectorAll(".hub-role-audit-filters select")[1]!.querySelectorAll("option")].map(text);
+ expect(names.length).toBeGreaterThan(190);expect(names.filter((name,i)=>names.indexOf(name)!==i)).toEqual([]);
+ for(const none of ["Recorded a Hub action","Another event","記錄 Hub 動作","其他事件"])expect(names).not.toContain(none);
+ expect(auditFilter("group-policy.changed")).toBe("group-policy.changed");expect(auditFilter("constructor.x")).toBe("constructor.x");expect(auditFilter("unlisted")).toBe("unlisted");
+});
+it("the names that read the same are all the names there are",async()=>{
+ const {AUDIT_STEPS:steps}=await import("/ui/js/hub-role-audit.js"),protocol=readFileSync("src/hub/protocol.ts","utf8"),init=readFileSync("src/hub/init/web-audit.ts","utf8");
+ const listed=(source:string,pattern:RegExp)=>JSON.parse(source.match(pattern)![1]!);
+ expect(steps.receipt).toEqual(listed(protocol,/receiptSchema = [^]*?stage: z\.enum\((\[[^\]]*\])\)/));
+ expect(steps.authorize).toEqual(listed(protocol,/phase: z\.enum\((\[[^\]]*\])\), operationDigest/));
+ expect(steps["hub-initialization"]).toEqual(listed(init,/operation: z\.enum\((\[[^\]]*\])\)/));
+ expect(steps["group-policy"]).toEqual(GROUP_CAPABILITIES.map(cap=>cap.replaceAll("_","-")));
 });

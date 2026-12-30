@@ -25,7 +25,8 @@ const digest=uuid;
 const applyInput=z.strictObject({policy:z.unknown(),previewDigest:digest});
 const rootInput=z.strictObject({previewDigest:digest});
 const searchInput=z.strictObject({kind:z.enum(["person","group"]),q:plain(64).trim().max(64).regex(/^[^\u0000-\u001f\u007f]+$/).refine(validPeopleQuery)});
-const auditInput=z.strictObject({cursor:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),from:epoch.optional(),to:epoch.optional(),person:plain(256).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),action:z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/).optional()}).refine(q=>q.from===undefined||q.to===undefined||q.from<=q.to);
+/** `action`: one name, or up to twelve with commas, for events that read the same on the page. */
+const auditInput=z.strictObject({cursor:z.string().regex(/^[1-9][0-9]{0,15}$/).optional(),from:epoch.optional(),to:epoch.optional(),person:plain(256).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),action:z.string().regex(/^[a-z][a-z0-9.-]{0,79}(?:,[a-z][a-z0-9.-]{0,79}){0,11}$/).optional()}).refine(q=>q.from===undefined||q.to===undefined||q.from<=q.to);
 const personHit=z.strictObject({fromDirectory:z.literal(true).optional(),person,displayName:plain(256),login:plain(256)});
 const groupHit=z.strictObject({objectId:uuid,cn:plain(256),dn:plain(4096)});
 const auditActor=z.discriminatedUnion("kind",[
@@ -116,7 +117,7 @@ export function createHubRoleAdminControl(options:RoleAdminOptions):RoleAdminCon
     // Deliberately select metadata only; never content_ref, content keys, questions or answers.
     const where=["sequence<?"],params:(string|number)[]=[cursor];
     if(body.from!==undefined){where.push("at>=?");params.push(body.from);}if(body.to!==undefined){where.push("at<=?");params.push(body.to);}
-    if(body.action){where.push("action=?");params.push(body.action);}
+    if(body.action){const actions=body.action.split(",");where.push(`action IN (${actions.map(()=>"?").join(",")})`);params.push(...actions);}
     if(body.person){where.push("(CASE WHEN json_valid(actor) THEN CASE json_extract(actor,'$.kind') WHEN 'person' THEN json_extract(actor,'$.person.realm')||'/'||json_extract(actor,'$.person.objectId') WHEN 'local-host' THEN 'local-host' WHEN 'member' THEN 'fleet:'||json_extract(actor,'$.fleetId') ELSE 'unknown' END ELSE 'unknown' END)=?");params.push(body.person);}
     const raw=db.prepare(`SELECT id,sequence,at,actor,action,result FROM hub_audit WHERE ${where.join(" AND ")} ORDER BY sequence DESC LIMIT 51`).all(...params) as {id:string;sequence:number;at:number;actor:string;action:string;result:string}[];
     const rows:RoleAuditRow[]=raw.slice(0,50).map(row=>{

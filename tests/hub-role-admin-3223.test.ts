@@ -132,6 +132,9 @@ it("keeps named historical assignment details after a later rename, and filters 
  expect((await w.control.audit(fresh.ctx,{action:"role.changed",from:101})).rows).toEqual([]);
  expect((await w.control.audit(fresh.ctx,{action:"role.changed",person:`${w.other.realm}/${w.other.objectId}`})).rows).toEqual([]);
  expect((await w.control.audit(fresh.ctx,{action:"role.changed",person:`${w.admin.realm}/${w.admin.objectId}`})).rows).toHaveLength(1);
+ // S-1487: several names at once, for events that read the same on the page.
+ const both=(await w.control.audit(fresh.ctx,{action:"role.changed,role.audit-read"})).rows.map(row=>row.action);expect(new Set(both)).toEqual(new Set(["role.changed","role.audit-read"]));
+ for(const action of ["role.changed,","role.changed,,role.audit-read","role.changed,') OR 1=1 --",Array(13).fill("role.changed").join(",")])await expect(w.control.audit(fresh.ctx,{action})).rejects.toMatchObject({code:"invalid"});
 });
 it("a malformed legacy actor or role event remains an unknown safe row rather than breaking audit",async()=>{
  const w=await world(),id=randomUUID();w.core.deps.uow.atomic(()=>w.audit.appendInTransaction({id,sequence:0,at:100,requestId:randomUUID(),actor:{kind:"local-host"},action:"role.changed",result:"completed",policyVersion:1},w.db));
