@@ -907,7 +907,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 }
 .s-section-layout .field > label { overflow-wrap: anywhere; }
 /* M-5891: what only works at the computer, folded on a phone under a line that says where to do it. */
-.card .s-at-computer > summary { display: list-item; padding: var(--s-3) 0; cursor: pointer; font-size: var(--fs-sm); }
+.s-at-computer { margin-top: calc(var(--s-2) * -1); }
+.card .s-at-computer > summary { display: block; position: relative; padding: var(--s-3) 28px var(--s-3) 0; cursor: pointer; font-size: var(--fs-sm); list-style: none; text-wrap: pretty; }
+.s-at-computer > summary::-webkit-details-marker { display: none; }
+.s-at-computer > summary::after { content: ""; position: absolute; top: calc(50% - 6px); right: var(--s-2); width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+.s-at-computer[open] > summary::after { top: calc(50% - 2px); transform: rotate(225deg); }
+:lang(zh) .s-at-computer > summary { word-break: keep-all; overflow-wrap: anywhere; }
 .s-at-computer[open] > * + * { margin-top: var(--s-3); }
 .s-ui-disclosure { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .s-ui-disclosure > summary { display: block; position: relative; padding: 16px 44px 16px 20px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold); cursor: pointer; list-style: none; }
