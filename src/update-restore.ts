@@ -21,7 +21,7 @@
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { deleteAuditAddresses, hasAuditAddresses } from "./hub/audit/address-files.js";
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { classify, isAgentSecretUserState, isAssistantInboxState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
