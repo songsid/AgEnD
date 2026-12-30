@@ -1098,6 +1098,7 @@ export interface ClaudeAutoModeNudgeState { active: boolean; cursor: "yes" | "no
 const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ \t]*$/;
 const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
 // M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
+// M-5959: 2.1.358's bypassPermissions nudge ("Yes, use auto mode next time too" / "No, keep bypass and don't ask again") stays holdOnly.
 const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
 // M-4594: 2.1.347 paints its own footer under the two options ("enter to confirm · esc to decline"); before, the nudge had
 // none (or the "↑/↓ to choose · Esc to cancel" one). Either way it is the dialog's last row, read past like the other.
