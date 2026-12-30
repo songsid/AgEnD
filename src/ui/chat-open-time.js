@@ -30,9 +30,16 @@ export function pageParts(nav) {
   const own = nav.serverTiming?.find?.((x) => x.name === "agend")?.duration;
   return { connect: at[0], server: at[1] - at[0], download: at[2] - at[1], ...(own >= 0 ? { own: Math.round(own) } : {}) };
 }
+// Only the browser sees the response after a proxy. Zero sizes mean unavailable.
+// Send a bit, never a header value or a byte count.
+function pageCompression(nav) {
+  const { encodedBodySize: encoded, decodedBodySize: decoded } = nav ?? {};
+  if (!(encoded > 0 && decoded > 0)) return {};
+  return { compressed: encoded !== decoded };
+}
 function report(first, load, copy, looked) {
   const nav = load ? performance.getEntriesByType?.("navigation")?.[0] : null;
-  const body = { how: load ? "load" : "switch", first: Math.round(first), ...(nav && nav.responseEnd > 0 ? { page: Math.round(nav.responseEnd), ...pageParts(nav) } : {}), ...(load ? { code: Math.round(codeAt) } : {}), reload: nav?.type === "reload",
+  const body = { how: load ? "load" : "switch", first: Math.round(first), ...(nav && nav.responseEnd > 0 ? { page: Math.round(nav.responseEnd), ...pageParts(nav), ...pageCompression(nav) } : {}), ...(load ? { code: Math.round(codeAt) } : {}), reload: nav?.type === "reload",
     phone: media(PHONE), app: media("(display-mode: standalone)") || navigator.standalone === true, copy };
   // Why there was no copy is known only once it has been looked up, which can be after the first message: asked when this is sent.
   const send = () => { try { const miss = copy ? null : looked?.why; void fetch("/ui/chat-opened", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, ...(miss ? { miss } : {}) }), keepalive: true }).catch(() => {}); } catch { /* not measured */ } };

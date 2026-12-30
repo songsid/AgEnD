@@ -20,7 +20,7 @@
  *   panels loaded later (Settings, Fleet…) are warmed the same way from the graph the shell carries (module-warm.js).
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, type BigIntStats } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
@@ -46,10 +46,25 @@ function filesUnder(dir: string, rel = ""): string[] {
   return out;
 }
 
+// Keep the latest observations separate from the startup hashes: a changed file must
+// stay stale on subsequent checks, and a rollback to the original bytes must recover.
+type Observed = Map<string, { stat: BigIntStats; sum: string }>;
+function fileHash(path: string, observed?: Observed): string {
+  const stat = observed && statSync(path, { bigint: true });
+  const prior = observed?.get(path);
+  if (prior && stat && prior.stat.dev === stat.dev && prior.stat.ino === stat.ino &&
+      prior.stat.size === stat.size && prior.stat.mtimeNs === stat.mtimeNs && prior.stat.ctimeNs === stat.ctimeNs) {
+    return prior.sum;
+  }
+  const sum = createHash("sha256").update(readFileSync(path)).digest("hex");
+  if (observed && stat) observed.set(path, { stat, sum });
+  return sum;
+}
+
 /** Every file of `uiDir` (its path under it) and the SHA-256 of its bytes, in a fixed order. */
-function snapshotOf(uiDir: string): Map<string, string> {
+function snapshotOf(uiDir: string, observed?: Observed): Map<string, string> {
   const files = new Map<string, string>();
-  for (const f of filesUnder(uiDir).sort()) files.set(f, createHash("sha256").update(readFileSync(join(uiDir, f))).digest("hex"));
+  for (const f of filesUnder(uiDir).sort()) files.set(f, fileHash(join(uiDir, f), observed));
   return files;
 }
 const versionOf = (files: ReadonlyMap<string, string>): string => {
@@ -68,9 +83,13 @@ export function computeAssetVersion(uiDir: string = UI_DIR): string { return ver
  * exactly what <V> named, so a versioned file is checked against this snapshot on every request (assetIntact), and the
  * shell is versioned only while the whole directory still matches (assetsUnchanged).
  */
-let memo: { dir: string; v: string; files: Map<string, string> } | null = null;
-function snapshot(uiDir: string = UI_DIR): { v: string; files: Map<string, string> } {
-  if (!memo || memo.dir !== uiDir) { const files = snapshotOf(uiDir); memo = { dir: uiDir, v: versionOf(files), files }; }
+let memo: { dir: string; v: string; files: Map<string, string>; observed: Observed; checkedAt: number; ok: boolean } | null = null;
+function snapshot(uiDir: string = UI_DIR) {
+  if (!memo || memo.dir !== uiDir) {
+    const observed: Observed = new Map();
+    const files = snapshotOf(uiDir, observed);
+    memo = { dir: uiDir, v: versionOf(files), files, observed, checkedAt: -Infinity, ok: true };
+  }
   return memo;
 }
 /** This process's <V>. */
@@ -86,23 +105,29 @@ export function assetHashMatches(rel: string, sha256Hex: string): boolean {
 export function assetIntact(rel: string, bytes: Buffer | string): boolean {
   return assetHashMatches(rel, createHash("sha256").update(bytes).digest("hex"));
 }
-let unchangedAt = { t: -Infinity, ok: true };
-/** Whether the ui directory is still the one <V> describes (re-read at most once a second): a shell is versioned only then. */
-export function assetsUnchanged(now: number = performance.now()): boolean {
-  if (now - unchangedAt.t < 1000) return unchangedAt.ok;
-  let ok: boolean;
-  try { ok = versionOf(snapshotOf(UI_DIR)) === versionOf(snapshot().files); } catch { ok = false; }
-  unchangedAt = { t: now, ok };
-  return ok;
+/** Re-enumerate at most once a second so additions and deletions also invalidate the shell. */
+export function assetsUnchanged(now: number = performance.now(), uiDir: string = UI_DIR): boolean {
+  try {
+    const snap = snapshot(uiDir);
+    if (now - snap.checkedAt < 1000) return snap.ok;
+    snap.checkedAt = now;
+    snap.ok = false;
+    const names = filesUnder(uiDir);
+    snap.ok = names.length === snap.files.size && names.every(name => {
+      const expected = snap.files.get(name);
+      return expected !== undefined && fileHash(join(uiDir, name), snap.observed) === expected;
+    });
+    return snap.ok;
+  } catch { return false; }
 }
 /** Tests: whether the snapshot was taken already (without taking it). */
 export function assetVersionTaken(): boolean { return memo !== null; }
 /** Tests: the snapshot's file hashes, to change as if the files on disk had been rewritten since (forces a re-check). */
-export function assetSnapshotForTests(): Map<string, string> { unchangedAt = { t: -Infinity, ok: true }; return snapshot().files; }
+export function assetSnapshotForTests(): Map<string, string> { const snap = snapshot(); snap.checkedAt = -Infinity; return snap.files; }
 /** Tests and smokes: forget the snapshot, or pin <V> over the files as they are (what an update looks like to an open tab). */
 export function resetAssetVersion(pin?: string): void {
-  memo = null; unchangedAt = { t: -Infinity, ok: true };
-  if (pin) memo = { dir: UI_DIR, v: pin, files: snapshotOf(UI_DIR) };
+  memo = null;
+  if (pin) snapshot().v = pin;
 }
 
 const marks = new WeakMap<IncomingMessage, { current: boolean; version: string }>();
