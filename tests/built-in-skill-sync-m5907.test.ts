@@ -17,9 +17,9 @@ let fm: FleetManager;
 
 const builtIn = (name: string, body = name) => {
   mkdirSync(join(source, name), { recursive: true });
-  writeFileSync(join(source, name, "SKILL.md"), `---\nroles: [worker]\n---\n${body}\n`);
+  writeFileSync(join(source, name, "SKILL.md"), `---\nroles: [worker, classic]\n---\n${body}\n`);
 };
-const sync = () => (fm as unknown as { syncManagedSkills(dest: string, src: string, role: string): void }).syncManagedSkills(skills, source, "worker");
+const sync = (role = "worker") => (fm as unknown as { syncManagedSkills(dest: string, src: string, role: string): void }).syncManagedSkills(skills, source, role);
 const listed = () => JSON.parse(readFileSync(join(skills, LIST), "utf8")) as string[];
 const list = (names: string[]) => writeFileSync(join(skills, LIST), JSON.stringify(names));
 
@@ -185,5 +185,53 @@ describe("M-5907: built-in skills are removed and written only where AgEnD owns 
     const names = listBundledSkills().map(skill => skill.name);
     expect(names.length).toBeGreaterThan(15);
     for (const name of names) expect(name).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
+  });
+});
+
+// The checks sit in the one function every kind of agent goes through. A ClassicBot room's agent has its workspace
+// check on top (tests/classic-skills-2163.test.ts); it is called here as the others are.
+describe.each(["worker", "general", "classic"])("M-5907: the same for a %s agent", role => {
+  it("a path as a listed name removes nothing", () => {
+    list(["alpha", "beta", "../../../outside", "mine/notes", "."]);
+    sync(role);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(readFileSync(join(skills, "mine", "notes", "keep.txt"), "utf8")).toBe("keep\n");
+    expect(listed()).toEqual(["alpha", "beta"]);
+  });
+
+  it("a linked skill folder gets nothing written where it leads", () => {
+    rmSync(join(skills, "alpha"), { recursive: true });
+    symlinkSync(outside, join(skills, "alpha"));
+    builtIn("alpha", "alpha, changed");
+    sync(role);
+    expect(readdirSync(outside)).toEqual(["keep.txt"]);
+    expect(listed()).toEqual(["beta"]);
+  });
+
+  it("a linked SKILL.md is not written through", () => {
+    rmSync(join(skills, "alpha", "SKILL.md"));
+    symlinkSync(join(outside, "keep.txt"), join(skills, "alpha", "SKILL.md"));
+    builtIn("alpha", "alpha, changed");
+    sync(role);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(listed()).toEqual(["beta"]);
+  });
+
+  it("a SKILL.md that shares its contents with a file elsewhere is replaced, not written into", () => {
+    rmSync(join(skills, "alpha", "SKILL.md"));
+    linkSync(join(outside, "keep.txt"), join(skills, "alpha", "SKILL.md"));
+    builtIn("alpha", "alpha, changed");
+    sync(role);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(readFileSync(join(skills, "alpha", "SKILL.md"), "utf8")).toContain("alpha, changed");
+  });
+
+  it("a list that is a link is not written through", () => {
+    writeFileSync(join(outside, "list.json"), JSON.stringify(["mine"]));
+    rmSync(join(skills, LIST));
+    symlinkSync(join(outside, "list.json"), join(skills, LIST));
+    sync(role);
+    expect(readFileSync(join(outside, "list.json"), "utf8")).toBe(JSON.stringify(["mine"]));
+    expect(readFileSync(join(skills, "mine", "SKILL.md"), "utf8")).toBe("mine\n");
   });
 });
