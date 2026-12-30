@@ -98,8 +98,8 @@ export class HubAuditRecord {
   private readonly db: Database.Database;
   private readonly room: RecorderRoom;
   private readonly free: () => number;
-  /** The last sign of life before this start. */
-  private readonly aliveUntil: number | null;
+  /** Up to when no refused attempt was missing, as the Hub before this start last said. */
+  private readonly wholeUntil: number | null;
   /** The classes the last batch left out. */
   private out: AuditClass[] = [];
   /** `path`: an existing private file (it may be empty). */
@@ -122,7 +122,8 @@ export class HubAuditRecord {
         if (version < 4) this.db.exec(FOURTH);
         if (version !== RECORDER_SCHEMA) this.db.pragma(`user_version = ${RECORDER_SCHEMA}`);
       }).immediate();
-      this.aliveUntil = this.db.prepare("SELECT MAX(at) FROM (SELECT at FROM audit_beat UNION ALL SELECT updated_at FROM audit_sources)").pluck().get() as number | null;
+      // Without a word about it, attempts may be missing since the record began.
+      this.wholeUntil = this.db.prepare("SELECT COALESCE((SELECT at FROM audit_beat), (SELECT MIN(started_at) FROM audit_sources))").pluck().get() as number | null;
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -152,8 +153,8 @@ export class HubAuditRecord {
       // What was being left out of an earlier generation doesn't go on: its numbers have ended.
       db.prepare("UPDATE audit_gaps SET open=0 WHERE open=1 AND source_id IN (SELECT id FROM audit_sources WHERE source=? AND id<>?)").run(batch.source, source.id);
       // A Hub that started again. What it knew only in its memory is gone, and nobody can say whether there was anything.
-      if (batch.source === "denials" && this.aliveUntil !== null)
-        db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at, from_at, until_at) VALUES(?,'restarted',0,0,0,?,?,?)").run(source.id, at, Math.min(this.aliveUntil, at), at);
+      if (batch.source === "denials" && this.wholeUntil !== null)
+        db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at, from_at, until_at) VALUES(?,'restarted',0,0,0,?,?,?)").run(source.id, at, Math.min(this.wholeUntil, at), at);
     } else if (batch.to === source.sequence) return null;   // stored before, its answer got lost
     if (batch.from !== source.sequence) return "mismatch";
     const event = db.prepare(`INSERT INTO audit_events(source_id, sequence, recorded_at, at, class, action, result, reason, actor_kind, actor, target_kind, target, room, fleet, operation, flow, affected, last_at, network)
@@ -163,6 +164,7 @@ export class HubAuditRecord {
     const gap = db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at) VALUES(?,?,?,?,?,?)");
     for (const g of batch.gaps) gap.run(source.id, g.reason, g.first, g.last, g.missing, at);
     db.prepare("UPDATE audit_sources SET sequence=?, mark=?, updated_at=? WHERE id=?").run(batch.to, batch.mark, at, source.id);
+    this.whole(batch.whole);
     return null;
   }
 
@@ -195,10 +197,14 @@ export class HubAuditRecord {
     return kept.sort((a, b) => a.sequence - b.sequence);
   }
 
-  /** A sign of life, so that a later start knows until when nothing can have been missed. */
-  beat(n: number): RecorderToHub {
+  private whole(until: number | null): void {
+    if (until !== null) this.db.prepare("INSERT INTO audit_beat(singleton, at) VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET at=excluded.at").run(until);
+  }
+  /** Nothing new, so that a later start knows until when nothing can have been missed. It leaves the last of the disk alone, too. */
+  beat(n: number, whole: number | null): RecorderToHub {
+    if (this.free() < this.room.keepFree) return { t: "no", n, reason: "full" };
     try {
-      this.db.prepare("INSERT INTO audit_beat(singleton, at) VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET at=excluded.at").run(this.now());
+      this.whole(whole);
       return { t: "ack", n, out: this.out };
     } catch (error) { return { t: "no", n, reason: refusalOf(error) }; }
   }

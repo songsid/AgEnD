@@ -27,7 +27,7 @@ function world(at = START, options: { room?: RecorderRoom; free?: () => number }
     get store() { return store; },
     put: (rows = 1, kind?: AuditEvent["class"]) => {
       const from = sequence; sequence += rows;
-      expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, gaps: [], events: Array.from({ length: rows }, (_, i) => event(from + i + 1, kind)) } satisfies RecorderBatch).t).toBe("ack");
+      expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps: [], events: Array.from({ length: rows }, (_, i) => event(from + i + 1, kind)) } satisfies RecorderBatch).t).toBe("ack");
     },
     keep: (days = 90): RecorderKept => { const answer = store.keep(++n, days); expect(answer.t).toBe("kept"); expect(readRecorderAnswer(answer)).toEqual(answer); return answer as RecorderKept; },
     /** An hourly round until there is nothing more to do. */
@@ -109,7 +109,7 @@ describe("a step", () => {
   });
   it("takes gaps and ended generations with them, but never where the Hub goes on", () => {
     const w = world(); w.keep();
-    const batch = (generation: string, gaps: RecorderBatch["gaps"]): RecorderBatch => ({ t: "batch", n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, gaps, events: [event(2)] });
+    const batch = (generation: string, gaps: RecorderBatch["gaps"]): RecorderBatch => ({ t: "batch", n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, whole: null, gaps, events: [event(2)] });
     w.store.accept(batch("00000000-0000-4000-8000-0000000000b1", [{ reason: "purged", first: 1, last: 1, missing: 1 }])); w.store.accept(batch("00000000-0000-4000-8000-0000000000b2", []));
     const rows = (table: string) => w.look.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get();
     w.until(START + 90 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([2, 1, 2]);

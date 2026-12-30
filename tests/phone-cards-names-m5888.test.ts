@@ -16,7 +16,7 @@ const card = (over: Record<string, unknown> = {}) => ({ kind: "question", identi
 describe("the question card on the dashboard", () => {
   it("its text has the question and who may answer, never the options its buttons already hold", () => {
     const p = remoteCardPrompt("api-gateway", card(), "API gateway");
-    expect(p.webMessage).toBe("🔐 API gateway asks for permission to run a tool:\nExecute `npm run deploy`\nOnly a Fleet admin can answer. The agent is waiting.");
+    expect(p.webMessage).toBe("🔐 API gateway wants to run a tool:\nExecute `npm run deploy`\nOnly a Fleet admin can answer. The agent is waiting.");
     // Nothing the list said is lost: the whole title is on the button (the chat's is cut), and what it means under it.
     expect(p.choices.map((c) => [c.webLabel ?? c.label, c.hint])).toEqual([["1. Allow once (recommended)", "Runs this command only."], [`2. ${LONG}`, undefined], ["3. Deny", undefined]]);
   });

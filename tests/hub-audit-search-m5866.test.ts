@@ -30,7 +30,7 @@ function record(looksAt?: number) {
   let n = 0, sequence = 0;
   const put = (rows: Partial<AuditEvent>[], gaps: RecorderBatch["gaps"] = []) => {
     const from = sequence; sequence += rows.length;
-    expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, gaps, events: rows.map((row, i) => event(from + i + 1, row)) }).t).toBe("ack");
+    expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps, events: rows.map((row, i) => event(from + i + 1, row)) }).t).toBe("ack");
   };
   const find = (over: Partial<AuditFilter> = {}, high: number | null = null, after: AuditPlace | null = null): RecorderFound => {
     const ask = { t: "find" as const, n: ++n, filter: filter(over), high, after }; expect(isRecorderFind(ask)).toBe(true);
