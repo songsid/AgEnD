@@ -2145,7 +2145,7 @@ img.amb-p { object-fit: contain; }
   .kv { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dot.busy, .work-bar .pulse { animation: none; }
+  .dot.busy, .work-bar .pulse, .act-block .act-spin, :is(.p-log, .act-block) .log-status .spinner { animation: none; }
   .sidebar { transition: none; }
   .toast { animation: none; }
 }

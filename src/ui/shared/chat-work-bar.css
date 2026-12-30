@@ -141,6 +141,7 @@
   .chat-meta-model .chev { flex: none; color: var(--text-3); }
   .chat-meta-dot { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
   .chat-meta.awaiting .chat-meta-dot, .chat-meta.stuck .chat-meta-dot { background: var(--warn); animation: none; }
+  @media (prefers-reduced-motion: reduce) { .chat-meta-dot { animation: none; } }
   .chat-meta-right { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, max-content); align-items: center; gap: var(--s-2); white-space: nowrap; }
   /* The pill on the line too: closer together, or "Not verified" ends past a 320 px screen. Each tap area keeps its 44 px. */
   .work-line:has(> .subagent-progress) > .chat-meta { gap: var(--s-1); padding-inline-start: 0; }
