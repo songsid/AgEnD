@@ -176,7 +176,7 @@ export const AUDIT_ACTIONS=Object.freeze({
  "retention.changed":["Data retention changed","變更 Hub 資料保留期限"],
  "role.assigned":["Role given","指派角色"],
  "role.assignment-expired":["Role ended on its date","角色到期"],
- "role.audit-read":["Audit event list read","查看稽核紀錄的事件清單"],
+ "role.audit-read":["Audit event list read","查看稽核事件清單"],
  "role.authorization-changed":["Someone's permissions changed through their role","角色變更影響權限"],
  "role.changed":["Role changed","變更角色"],
  "role.created":["Role created","建立角色"],
