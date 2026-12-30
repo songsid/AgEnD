@@ -664,6 +664,7 @@ describe("S-1464: safeguard trim busy label appears only after confirm", () => {
       modelSwitch: { original: "claude-opus-4-7", served: "claude-sonnet-4-6", cause: "safeguards", scope: "session" },
     };
     const prevSave = app.appStore.get().saveNeedsRead;
+    vi.stubGlobal("confirm", undefined);
     i18n.setLang(lang);
     try {
       app.appStore.set({ needs: [item], saveNeedsRead: async () => {} });
@@ -725,6 +726,7 @@ describe("S-1464: safeguard trim busy label appears only after confirm", () => {
       for (const q of [...confirmMod.confirmStore.get().queue]) confirmMod.answerConfirm(q.id, false);
       app.appStore.set({ saveNeedsRead: prevSave });
       i18n.setLang("en");
+      vi.unstubAllGlobals();
     }
   });
 });
