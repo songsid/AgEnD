@@ -26,7 +26,7 @@ const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-800
 const anna = { realm: "corp", objectId: id(1) }, bob = { realm: "corp", objectId: id(2) };
 const event = (sequence: number, over: Partial<AuditEvent> = {}): AuditEvent => ({ sequence, at: T0 + sequence, class: "admin", action: "grant.created", result: "completed", reason: null, actorKind: "local-host", actor: null,
   targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null, ...over });
-function world(rows = 120, limits: Partial<typeof AUDIT_EXPORT_LIMITS> = {}) {
+function world(rows = 120, limits: Partial<Record<keyof typeof AUDIT_EXPORT_LIMITS, number>> = {}) {
   mkdirSync(".artifacts", { recursive: true });
   const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-export-")); undo.push(() => rmSync(home, { recursive: true, force: true })); mkdirSync(join(home, "hub"), { mode: 0o700 });
   const path = join(home, "record.sqlite"); new Database(path).close(); chmodSync(path, 0o600);
@@ -36,16 +36,17 @@ function world(rows = 120, limits: Partial<typeof AUDIT_EXPORT_LIMITS> = {}) {
   for (let from = 0; from < rows; from += 100) { const to = Math.min(rows, from + 100);
     expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, whole: null, gaps: from ? [] : [{ reason: "restored", first: 1, last: 1, missing: 3 }],
       events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, { actorKind: "person", actor: people.code(`corp/${id(1)}`) })) }).t).toBe("ack"); }
-  const w = { now: T0 + 1_000, may: true, session: "s1", person: anna, notes: [] as unknown[][], noteFails: "", busy: false, running: true, behind: null as number | null, free: Number.MAX_SAFE_INTEGER, onFind: null as null | (() => void), hold: null as null | Promise<void>, checks: 0 };
+  const w = { now: T0 + 1_000, may: true, session: "s1", person: anna, notes: [] as unknown[][], noteFails: "", busy: false, running: true, behind: null as number | null, free: Number.MAX_SAFE_INTEGER, onFind: null as null | (() => void), hold: null as null | Promise<void>, checks: 0, signedOut: false, noDelete: false, stuck: [] as string[] };
   const files = () => { try { return readdirSync(join(home, "hub/audit/export")); } catch { return []; } };
-  const exports = createHubAuditExport({ home, now: () => w.now, free: () => w.free, limits: { watchMs: 15, tryMs: 1, ...limits },
+  const remove = (path: string) => { if (w.noDelete) throw Object.assign(new Error("no"), { code: "EPERM" }); rmSync(path, { force: true }); };
+  const exports = createHubAuditExport({ home, now: () => w.now, free: () => w.free, remove, stuck: code => w.stuck.push(code), limits: { watchMs: 15, tryMs: 1, ...limits },
     recorder: { people, status: () => ({ running: w.running, problem: null, recordedAt: w.now, waiting: w.behind === null ? {} : { chain: { rows: 1, oldestAt: w.behind } }, leftOut: ["refused"], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
       find: async (filter, high, after) => { await w.hold; w.onFind?.(); if (w.busy) throw new HubAuditRecorderBusy(); return store.find({ t: "find", n: ++n, filter, high, after }) as RecorderFound; } },
-    require: async () => { w.checks++; if (!w.may) throw new HubProtocolError("denied"); const actor = { kind: "directory" as const, person: w.person, sessionId: w.session }, until = w.now + 5_000;
-      const permit = { actor, assertCurrent: () => { if (!w.may || w.now >= until || actor.sessionId !== w.session) throw new HubProtocolError("unavailable"); } }; return [permit, permit]; },
+    require: async () => { w.checks++; if (w.signedOut) throw new HubProtocolError("unavailable"); if (!w.may) throw new HubProtocolError("denied"); const actor = { kind: "directory" as const, person: w.person, sessionId: w.session }, until = w.now + 5_000;
+      const permit = { actor, assertCurrent: () => { if (w.signedOut || !w.may || w.now >= until || actor.sessionId !== w.session) throw new HubProtocolError("unavailable"); } }; return [permit, permit]; },
     note: (_ctx, person, step, result, reason) => { if (w.noteFails === step) throw new Error("the audit is full"); w.notes.push([person.objectId === anna.objectId ? "anna" : "bob", step, result, reason ?? null, files().length]); } });
   undo.push(() => exports.close());
-  const ctx = { requestId: "r1", current: async () => ({ kind: "directory", person: w.person, sessionId: w.session }) } as unknown as HubRequestContext;
+  const ctx = { requestId: "r1", isCurrent: () => !w.signedOut, current: async () => ({ kind: "directory", person: w.person, sessionId: w.session }) } as unknown as HubRequestContext;
   const ask = { from: T0, to: T0 + DAY }, start = (over: Record<string, unknown> = {}) => exports.start(ctx, { ...ask, ...over });
   const settled = async () => { await vi.waitFor(async () => expect((await exports.status(ctx)).state).not.toBe("running"), { interval: 5, timeout: 5_000 }); return await exports.status(ctx) as { state: string; id: string; rows: number; bytes: number; reason: string }; };
   const read = async (key: string) => { const file = await exports.file(ctx, key), pieces: Buffer[] = []; for await (const piece of file.pieces()) pieces.push(Buffer.from(piece)); return Buffer.concat(pieces); };
@@ -97,6 +98,10 @@ describe("whoever asks", () => {
     expect((await pieces.next()).value).toHaveLength(1_000);
     x.w.may = false; await expect((async () => { for (;;) if ((await pieces.next()).done) return; })()).rejects.toThrow();
     await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); expect(x.w.notes.at(-1)).toEqual(["anna", "cancelled", "completed", "revoked", 0]);
+  });
+  it("a sign-out ends it as an access that is over, not as a Hub that can't", async () => {
+    const x = world(3); await x.start(); await x.settled(); const before = x.w.checks; x.w.signedOut = true;
+    await vi.waitFor(() => expect(x.w.notes.at(-1)).toEqual(["anna", "cancelled", "completed", "revoked", 0]), { timeout: 5_000 }); expect(x.w.checks - before).toBe(1); expect(x.files()).toEqual([]);
   });
   it("gets a new permit when the short one is over, and goes on", async () => {
     const x = world(); x.w.onFind = () => { x.w.now += 6_000; }; await x.start(); expect(await x.settled()).toMatchObject({ state: "ready", rows: 120 }); expect(x.w.checks).toBeGreaterThan(3);
@@ -174,6 +179,14 @@ describe("its limits", () => {
     const folder = join(y.home, "hub/audit/export"); writeFileSync(join(folder, `${id(5)}.jsonl`), "x"); writeFileSync(join(folder, "notes.txt"), "x"); sweepAuditExports(y.home); expect(readdirSync(folder)).toEqual(["notes.txt"]);
     sweepAuditExports(join(y.home, "nowhere"));
   });
+  it("a file that can't be deleted is tried until it is gone; meanwhile there is no other, and the Hub starts all the same", async () => {
+    const x = world(3); await x.start(); const done = await x.settled(); x.w.noDelete = true; expect(await x.exports.cancel(x.ctx, done.id)).toEqual({ state: "none" });
+    expect(x.files()).toEqual([`${done.id}.jsonl`]); await expect(x.exports.file(x.ctx, done.id)).rejects.toMatchObject({ code: "expired" });
+    const notes = x.w.notes.length; await expect(x.start()).rejects.toMatchObject({ code: "unavailable" }); expect(x.w.notes).toHaveLength(notes);
+    await new Promise(done => setTimeout(done, 80)); expect(x.w.stuck).toEqual(["EPERM"]);   // said once, tried often
+    const no = () => { throw new Error("no"); }; expect(sweepAuditExports(x.home, null, no)).toBe(1); expect(sweepAuditExports(x.home, done.id, no)).toBe(0);
+    x.w.noDelete = false; await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); await x.start(); expect(await x.settled()).toMatchObject({ state: "ready" });
+  });
   it("takes a search's question and nothing else", async () => {
     const x = world(1); for (const bad of [{ to: T0 + 32 * DAY }, { cursor: "a".repeat(32) }, { text: "x" }, { class: "all" }]) await expect(x.start(bad)).rejects.toMatchObject({ code: "invalid" }); expect(x.w.notes).toEqual([]);
   });
@@ -243,3 +256,14 @@ it("over the door: deleting the file cuts a download that the browser has stoppe
   // What it had been given already is less than the file, and the browser sees that it was cut.
   request.destroy(); await vi.waitFor(() => expect(ended).toBe("cut"), { timeout: 5_000 });
 }, 30_000);
+
+it("over the door: an export that goes on by itself doesn't keep the sign-in from going idle", async () => {
+  let clock = T0, go!: () => void; const hold = new Promise<void>(done => { go = done; }), r = await s3bRig({ now: () => clock }); undo.push(() => r.close()); const x = world(1);
+  r.httpDeps.auditRecord = { recorder: { people: x.people, status: () => ({ running: true, waiting: {}, leftOut: [], recordedAt: clock, since: null }), find: async () => { await hold; return { high: 0, rows: [], after: null, since: null, gaps: [], moreGaps: false }; }, notices: { open: () => [], seen: () => undefined } } as never, home: x.home };
+  let asked = 0; r.httpDeps.management = { require: async (ctx: HubRequestContext) => { asked++; const actor = await ctx.current(), until = clock + 5_000; return { actor, assertCurrent() { if (clock >= until || ctx.isCurrent?.() !== true) throw new HubProtocolError("unavailable"); } }; } } as never;
+  await r.restartHttp(); r.addPerson("anna"); const b = await r.signIn("anna"), PATH = "/hub/v1/audit/record/export", seen = () => r.db.prepare("SELECT seen_at FROM hub_sessions WHERE state='active'").pluck().all();
+  expect((await r.call(b, "POST", PATH, { from: T0, to: T0 + 1 })).json).toMatchObject({ state: "running" }); const before = seen(), first = asked; expect(before).toHaveLength(1);
+  clock += 300_000; go(); await vi.waitFor(() => expect(r.audits.some((row: any) => row.action === "audit.export-completed")).toBe(true), { timeout: 5_000 });
+  expect(asked).toBeGreaterThan(first); expect(seen()).toEqual(before);
+  expect((await r.call(b, "GET", PATH)).json).toMatchObject({ state: "ready" }); expect(seen()).toEqual([clock]);   // somebody who asks does count
+});

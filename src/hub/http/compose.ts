@@ -309,6 +309,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }) : null;
   const auditExport = deps.auditRecord?.recorder && deps.auditRecord.home ? createHubAuditExport({
     recorder: deps.auditRecord.recorder, home: deps.auditRecord.home, now: () => core.now(),
+    stuck: code => deps.log?.("warn", "an audit export could not be deleted; trying again", { code }),
     // Both rights: to read the record, and to take it out. Without roles nobody has the second one.
     require: async ctx => { if (!deps.management) throw new HubProtocolError("denied"); return [await core.management(ctx, "audit.view"), await core.management(ctx, "audit.export")]; },
     note: (ctx, person, step, result, reason) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: { requested: "audit.export-requested", completed: "audit.export-completed", downloaded: "audit.export-downloaded", cancelled: "audit.export-cancelled" }[step], result, policyVersion: 0, ...(reason ? { reasonCode: reason } : {}) })),
@@ -2233,9 +2234,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== (act === "cancel" ? "POST" : act === "file" ? "GET" : method === "POST" ? "POST" : "GET")) throw new HttpError(405, "method");
       const input = method === "POST" ? (csrf(), await body()) : (signedIn(), null);
       if (!auditExport) { if (!deps.management) throw new HubProtocolError("denied"); await guard(() => core.management(ctx, "audit.view")); await guard(() => core.management(ctx, "audit.export")); throw new HubProtocolError("unavailable"); }
-      if (!id) return send(res, 200, await guard(() => method === "POST" ? auditExport.start(ctx, input) : auditExport.status(ctx)));
-      if (act === "cancel") return send(res, 200, await guard(() => auditExport.cancel(ctx, id)));
-      const file = await guard(() => auditExport.file(ctx, id));
+      // Its checks go on after this request; they don't keep the sign-in from going idle.
+      const later = sessions.context(req, false);
+      if (!id) return send(res, 200, await guard(() => method === "POST" ? auditExport.start(later, input) : auditExport.status(later)));
+      if (act === "cancel") return send(res, 200, await guard(() => auditExport.cancel(later, id)));
+      const file = await guard(() => auditExport.file(later, id));
       res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Length": String(file.bytes), "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Disposition": `attachment; filename="${file.name}"` });

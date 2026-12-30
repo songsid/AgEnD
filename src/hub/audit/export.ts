@@ -35,20 +35,28 @@ export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "reco
   note(ctx: HubRequestContext, person: PersonKey, step: AuditExportStep, result: "allowed" | "denied" | "completed", reason?: string): void;
   now?: () => number;
   free?: () => number;
+  /** A file couldn't be deleted; it is tried again. */
+  stuck?: (code: string) => void;
+  remove?: (path: string) => void;
   limits?: Partial<Record<keyof typeof AUDIT_EXPORT_LIMITS, number>>;
 }
 interface Holder { readonly ctx: HubRequestContext; readonly person: PersonKey; readonly key: string; readonly session: string; permits: readonly AuditReadPermit[] }
 interface Job extends Holder {
   readonly id: string; readonly path: string; readonly until: number; readonly over: AbortController;
-  state: "running" | "ready" | "failed"; reason: AuditExportEnd | null; rows: number; bytes: number; reading: boolean;
+  state: "running" | "ready" | "failed"; reason: AuditExportEnd | null; rows: number; bytes: number; reading: boolean; stuck: boolean;
 }
 class Ended extends Error { constructor(readonly reason: AuditExportEnd) { super(reason); } }
 
-/** What an earlier Hub may have left. At every start, also while the recorder is off. */
-export function sweepAuditExports(home: string): void {
-  let names: string[];
-  try { names = readdirSync(join(home, FOLDER)); } catch { return; }
-  for (const name of names) if (NAME.test(name)) rmSync(join(home, FOLDER, name), { force: true });
+const remove = (path: string): void => rmSync(path, { force: true });
+/**
+ * What an earlier Hub may have left. At every start, also while the recorder is off. How many are still there: a file that
+ * can't be deleted never keeps the Hub from starting, but there is no new export next to it.
+ */
+export function sweepAuditExports(home: string, keep: string | null = null, removing = remove): number {
+  let names: string[], left = 0;
+  try { names = readdirSync(join(home, FOLDER)); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? 0 : 1; }
+  for (const name of names) if (NAME.test(name) && name !== `${keep}.jsonl`) try { removing(join(home, FOLDER, name)); } catch { left++; }
+  return left;
 }
 
 export function createHubAuditExport(options: HubAuditExportOptions) {
@@ -96,20 +104,26 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       try { it.permits = await options.require(it.ctx); current(it); }
       catch (error) {
         if (error instanceof HubProtocolError && (error.code === "denied" || error.code === "revoked" || error.code === "expired")) throw new Ended("revoked");
+        // Signed out, or the sign-in is over.
+        if (it.ctx.isCurrent?.() === false) throw new Ended("revoked");
         // The directory or the roles were busy just then.
         if (tries >= limits.tries) throw new Ended("unavailable");
         await pause(limits.tryMs, it.over.signal);
       }
     }
   };
-  const drop = (it: Job): void => { rmSync(it.path, { force: true }); };
+  /** False: it is still there. Never throws; said once per file. */
+  const drop = (it: Job): boolean => {
+    try { (options.remove ?? remove)(it.path); return true; }
+    catch (error) { if (!it.stuck) { it.stuck = true; options.stuck?.(String((error as NodeJS.ErrnoException)?.code ?? "unknown")); } return false; }
+  };
   /** The end of a job without a file, or of its file. */
   const finish = (it: Job, reason: AuditExportEnd, note = true): void => {
     if (it.state === "failed") return;
     const ready = it.state === "ready";
     it.state = "failed"; it.reason = reason; it.over.abort();
-    try { drop(it); }
-    finally { if (note && !(ready && reason === "expired")) try { options.note(it.ctx, it.person, "cancelled", "completed", reason); } catch { /* the Hub is going; the file is gone */ } }
+    drop(it);
+    if (note && !(ready && reason === "expired")) try { options.note(it.ctx, it.person, "cancelled", "completed", reason); } catch { /* the Hub is going; the file is gone */ }
   };
 
   const make = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
@@ -151,13 +165,15 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
   };
   const run = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
     // The clock may be set back meanwhile: the file goes after this much real time as well.
-    const over = setTimeout(() => { try { finish(it, "expired"); } catch { /* `run` tries again to delete it */ } }, limits.lifeMs); over.unref?.();
+    const over = setTimeout(() => finish(it, "expired"), limits.lifeMs); over.unref?.();
     try {
       await make(it, filter, words, arrived);
       // The right may go while the file waits to be fetched.
       for (;;) { await pause(Math.max(1, Math.min(limits.watchMs, it.until - now())), it.over.signal); await still(it); }
     } catch (error) { finish(it, error instanceof Ended ? error.reason : "server"); }
-    finally { clearTimeout(over); if (it.state === "failed") drop(it); }
+    finally { clearTimeout(over); }
+    // It may have been made just as it ended, or not let itself be deleted: until it is gone.
+    while (!drop(it) && !closed) await new Promise<void>(next => { setTimeout(next, limits.watchMs).unref?.(); });
   };
   const mine = (holder: Holder, id?: string): Job | null => job && job.key === holder.key && job.session === holder.session && (id === undefined || job.id === id) ? job : null;
   const show = (it: Job | null): AuditExportState => !it ? { state: "none" }
@@ -174,13 +190,14 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       if (times.length >= limits.each || asked.size >= 1_024 && !times.length) throw new HubProtocolError("backpressure");
       // One in the whole Hub. Somebody's own finished one makes room for the next, unless it is being downloaded right now.
       if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready" && !job.reading)) throw new HubProtocolError("conflict");
+      if (sweepAuditExports(options.home, job && job.state !== "failed" ? job.id : null, options.remove) > 0) throw new HubProtocolError("unavailable");
       if (free() < limits.keepFree + limits.bytes) throw new HubProtocolError("unavailable");
       const words = auditFilterWords(ask), arrived = auditArrived(options.recorder, now()), id = randomUUID();
       options.note(ctx, holder.person, "requested", "allowed", words);
       const filter = auditFilterOf(ask, options.recorder.people);
       if (job) finish(job, "manual");
       asked.set(holder.key, [...times, t]);
-      const it: Job = { ...holder, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false };
+      const it: Job = { ...holder, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false, stuck: false };
       job = it;
       void run(it, filter, words, arrived);
       return show(it);
