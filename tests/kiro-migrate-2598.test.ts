@@ -313,7 +313,7 @@ describe("FleetManager glue: the request posts a Confirm in General; only the cl
     expect(fleet.instances.wiki).toHaveProperty("kiro_ui", "tui");
     expect(f.restartSingleInstance).toHaveBeenCalledWith("wiki", { explicit: true });
     const text = t("kiro_migrate.verified", "wiki", "classic-1", "claude-sonnet-4.6", "clean");
-    expect(f.notifyFleetError).toHaveBeenCalledWith(text);
+    expect(f.notifyFleetError).toHaveBeenCalledWith(text, { tone: "info" });
     expect(f.notifyInstanceTopic).toHaveBeenCalledWith("wiki", text);
   });
 
@@ -324,7 +324,7 @@ describe("FleetManager glue: the request posts a Confirm in General; only the cl
     await f.requestKiroMigration("wiki", false);
     f.consumeNonceCallback = vi.fn(() => ({ entry: { instanceName: "wiki", messageId: "m" }, action: "confirm" }));
     await f.handleKiroMigrateCallback(click("confirm"), "tg");
-    expect(f.notifyFleetError).toHaveBeenCalledWith(expect.stringContaining("verification failed"));
+    expect(f.notifyFleetError).toHaveBeenCalledWith(expect.stringContaining("verification failed"), {});
     expect(f.notifyInstanceTopic).toHaveBeenCalledWith("wiki", expect.stringContaining("verification failed"));
   });
   it("Cancel, or a click the nonce check refuses (not a fleet admin): nothing changes", async () => {

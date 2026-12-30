@@ -39,7 +39,7 @@ describe("the own-tmux notice", () => {
     fm.announceOwnTmux();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(String(notify.mock.calls[0]![0])).toMatch(/View panel/);
-    expect(notify.mock.calls[0]![1]).toEqual({ throttle: false });
+    expect(notify.mock.calls[0]![1]).toEqual({ throttle: false, tone: "info" });
     expect(existsSync(marker(h))).toBe(true);
   });
 

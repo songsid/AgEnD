@@ -56,13 +56,13 @@ describe("FleetManager Hub hooks (S-51)", () => {
     const notice = vi.spyOn(fm, "postFleetSecurityNotice").mockImplementation(() => {});
     const webOnly = vi.spyOn(fm, "isWebOnlyFleet").mockReturnValue(false);
     hub.options.member.ownerQuestionPing("private-agent");
-    expect(notice).toHaveBeenCalledExactlyOnceWith(t("hub_owner.waiting") + " " + t("card.web_signin_hint"));
+    expect(notice).toHaveBeenCalledExactlyOnceWith(t("hub_owner.waiting") + " " + t("card.web_signin_hint"), { tone: "info" });
     expect(notice.mock.calls[0]?.[0]).toContain("/web");
     expect(notice.mock.calls[0]?.[0]).not.toMatch(/private-agent|https?:|dashboard\.example/);
     expect(fm.publicWebLink.openDashboardOrigin).not.toHaveBeenCalled();
     webOnly.mockReturnValue(true);
     hub.options.member.ownerQuestionPing("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(t("hub_owner.waiting"));
+    expect(notice).toHaveBeenLastCalledWith(t("hub_owner.waiting"), { tone: "info" });
   });
 
   it("off: nothing is imported, before or after the fleet starts, and through reloads", async () => {

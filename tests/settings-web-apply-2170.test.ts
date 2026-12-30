@@ -225,7 +225,7 @@ describe("#2453 / AGEND-122: turning a link option on is confirmed like any othe
     const p = proposeWeb(f, { [key]: true });
     expect([(await applyNow(f, s.req, p.view.id)).state, p.apply.mock.calls.length]).toEqual(["applied", 1]);
     expect(notice).toHaveBeenCalledOnce();
-    expect(notice.mock.calls[0]).toEqual([expect.stringMatching(/^🔔 A Settings change that opens a public link was confirmed from another device by \S+\.\n.*\nOutcome: Change applied\.\nIf this was not you/s), { throttle: false }]);
+    expect(notice.mock.calls[0]).toEqual([expect.stringMatching(/^🔔 A Settings change that opens a public link was confirmed from another device by \S+\.\n.*\nOutcome: Change applied\.\nIf this was not you/s), { throttle: false, tone: "info" }]);
     // General's own "confirmed from the web" message is not sent too: what a General may receive is the security Notice (to every General, besides the primary one notifyFleetError mocks).
     for (const a of f.adapters) for (const c of a.sendText.mock.calls) expect(String(c[1]), "no \"confirmed from the web\" notice").not.toMatch(/confirmed from the web/);
   });
@@ -259,7 +259,7 @@ describe("#2453 / AGEND-122: turning a link option on is confirmed like any othe
     const opens = proposeWeb(f, { [other]: true });
     expect([(await applyNow(f, req, plain.view.id)).state, notice.mock.calls.length]).toEqual(["applied", 0]);
     expect(f.store.opensLink(opens.view.id)).toBe(true);
-    expect([(await applyNow(f, req, opens.view.id)).state, notice.mock.calls.length, notice.mock.calls[0]?.[1]]).toEqual(["applied", 1, { throttle: false }]);
+    expect([(await applyNow(f, req, opens.view.id)).state, notice.mock.calls.length, notice.mock.calls[0]?.[1]]).toEqual(["applied", 1, { throttle: false, tone: "info" }]);
   });
   it.each(OPTIONS)("…with the %s option off: none (link_off); the owner's switches hold over the link too", (key) => {
     const f = fleet(), req = overLink(f, key, false), p = f.propose();

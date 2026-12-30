@@ -355,7 +355,7 @@ describe("§4.1 the fleet: the answer", () => {
       store.put("key", CANARY, { savedBy: "owner" });
       queueAgentSecretNotice(store, { kind: "split", name: "key", fields: ["value"] });
       vi.advanceTimersByTime(20_000);
-      expect(deliver).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(instance));
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(instance), "info");
       expect(JSON.stringify(deliver.mock.calls)).not.toContain(CANARY);
       expect(JSON.stringify(logged)).not.toContain("could not send an agent secret notice");
     } finally {

@@ -730,6 +730,9 @@ import {
 } from "./provider-secret-registry.js";
 
 /** What a reconcile has to say for itself beyond "it ran". */
+/** An owner notice kept until it is delivered. `tone: "info"`: nothing is wrong (S-1507), kept so a later try looks the same. */
+interface PendingOwnerNotice { id: string; text: string; folded?: number; tone?: "info" }
+
 interface ReconcileOutcome {
   /** Set when the new configuration was refused and the old one kept. */
   rejected?: string;
@@ -2733,7 +2736,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.hostAlerts ??= new HostMonitoringAlerts({platform:this.hostMonitoringPlatform(),persistence:this.hostHistory,changed:()=>this.needsYou?.poke(),
       failed:(reason,cause)=>this.logger.warn({reason,cause},'Host alerts unavailable'),
       deliver:(changes,ack)=>{
-      return this.notifyFleetError(hostAlertSummary(changes,getLocale()),{throttle:false,ack});
+      return this.notifyFleetError(hostAlertSummary(changes,getLocale()),{throttle:false,ack,...(changes.every(c=>c.transition==='resolved')?{tone:'info' as const}:{})});
     }});
     this.hostFootprint ??= new HostFootprint({roots:()=>this.hostFootprintRoots(),changed:()=>this.hostHistory?.ingest(this.hostHealthSnapshotInternal())});
     this.hostMonitor ??= new HostMonitoringRuntime({
@@ -3053,30 +3056,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private readonly ownerNoticeLive = new Set<string>();
   private readonly ownerNoticeInFlight = new Map<string, symbol>();
   private pendingOwnerNoticesFile(): string | null { return this.dataDir ? join(this.dataDir, "pending-owner-notices.json") : null; }
-  private readPendingOwnerNotices(): Array<{ id: string; text: string; folded?: number }> {
+  private readPendingOwnerNotices(): PendingOwnerNotice[] {
     const file = this.pendingOwnerNoticesFile();
     try {
       const value: unknown = file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
       if (!Array.isArray(value)) return [];
-      const rows: Array<{ id: string; text: string; folded?: number }> = [];
+      const rows: PendingOwnerNotice[] = [];
       for (const row of value) {
         if (typeof row === "string" && row.length > 0 && row.length <= 4000) rows.push({ id: `legacy-${createHash("sha256").update(row).digest("hex").slice(0, 16)}`, text: row });
         else if (row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" && typeof (row as { text?: unknown }).text === "string" && (row as { text: string }).text.length > 0 && (row as { text: string }).text.length <= 4000) {
           const folded = (row as { folded?: unknown }).folded;
-          rows.push({ id: (row as { id: string }).id, text: (row as { text: string }).text, ...(Number.isSafeInteger(folded) && (folded as number) > 0 ? { folded: folded as number } : {}) });
+          rows.push({ id: (row as { id: string }).id, text: (row as { text: string }).text, ...(Number.isSafeInteger(folded) && (folded as number) > 0 ? { folded: folded as number } : {}), ...((row as { tone?: unknown }).tone === "info" ? { tone: "info" as const } : {}) });
         }
       }
       return rows;
     } catch { return []; }
   }
-  private writePendingOwnerNotices(rows: Array<{ id: string; text: string; folded?: number }>): void {
+  private writePendingOwnerNotices(rows: PendingOwnerNotice[]): void {
     const file = this.pendingOwnerNoticesFile(); if (!file) return;
     try { if (rows.length) atomicWriteFileSync(file, JSON.stringify(rows), { mode: 0o600 }); else rmSync(file, { force: true }); }
     catch (error) { this.logger.warn({ err: error }, "Could not keep a pending owner notice"); }
   }
   static readonly OWNER_NOTICE_CAP = 100;
   /** Past the cap, the oldest are folded into one notice (a count, and where to look); it never silently disappears. */
-  private foldOwnerNotices(rows: Array<{ id: string; text: string; folded?: number }>): Array<{ id: string; text: string; folded?: number }> {
+  private foldOwnerNotices(rows: PendingOwnerNotice[]): PendingOwnerNotice[] {
     const cap = FleetManager.OWNER_NOTICE_CAP;
     if (rows.length <= cap) return rows;
     const old = rows.slice(0, rows.length - (cap - 1)), keep = rows.slice(rows.length - (cap - 1));
@@ -3086,13 +3089,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return [{ id: randomUUID(), text: t("runtime.enroll_folded", String(folded)), folded }, ...keep];
   }
   /** Keeps the notice, then tries to deliver it; it stays on disk until a delivery is acknowledged. */
-  deliverOwnerNotice(text: string): void {
-    const entry = { id: randomUUID(), text };
+  deliverOwnerNotice(text: string, tone?: "info"): void {
+    const entry: PendingOwnerNotice = { id: randomUUID(), text, ...(tone ? { tone } : {}) };
     this.writePendingOwnerNotices(this.foldOwnerNotices([...this.readPendingOwnerNotices(), entry]));
-    this.attemptOwnerNotice(entry.id, text);
+    this.attemptOwnerNotice(entry.id, text, tone);
     this.scheduleOwnerNoticeFlush();
   }
-  private attemptOwnerNotice(id: string, text: string): void {
+  private attemptOwnerNotice(id: string, text: string, tone?: "info"): void {
     if (this.ownerNoticeInFlight.has(id)) return;                                               // a send is still waiting for its answer: it keeps the claim until it settles
     const claim = Symbol(id); this.ownerNoticeInFlight.set(id, claim);
     let settled = false;
@@ -3102,12 +3105,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (delivered) this.writePendingOwnerNotices(this.readPendingOwnerNotices().filter(row => row.id !== id));
     };
     let dispatched = false;
-    try { dispatched = this.notifyFleetError(text, { throttle: false, ack: finish }); } catch { dispatched = false; }
+    try { dispatched = this.notifyFleetError(text, { throttle: false, ack: finish, ...(tone ? { tone } : {}) }); } catch { dispatched = false; }
     if (!dispatched) finish(false);
   }
   /** Tries every kept notice that has no attempt in flight (oldest first); returns how many are kept. */
   flushOwnerNotices(): number {
-    for (const row of this.readPendingOwnerNotices()) this.attemptOwnerNotice(row.id, row.text);
+    for (const row of this.readPendingOwnerNotices()) this.attemptOwnerNotice(row.id, row.text, row.tone);
     return this.readPendingOwnerNotices().length;
   }
   private scheduleOwnerNoticeFlush(delayMs = 60_000): void {
@@ -3238,7 +3241,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(entry.event==="used")try{
           const text=enrolledRuntimeNotice(entry,entry.machineId ? this.runtimeHub?.machine(entry.machineId) ?? null : null);
           // Kept first, removed only when a delivery is acknowledged (see deliverOwnerNotice): no destination yet, a refused send and a restart do not lose it.
-          if(text)this.deliverOwnerNotice(text);
+          if(text)this.deliverOwnerNotice(text,"info");
         }catch(error){this.logger.warn({err:error},"Could not announce a computer that joined with an install-command token");}
       },
       changed:event=>{
@@ -3864,7 +3867,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
    * security Notice once it is committed (hub-link-notice.ts), a web-only fleet's too. Lines name the field, never a value.
    */
-  readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who)));
+  readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who),{tone:"info"}));
   /**
    * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin — the same rule as
    * connectors (M-4291): the named link only (never the temporary one), `settingsRole` ok (admin tier, current token epoch,
@@ -3927,7 +3930,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   /** M-5838: protection removed on this computer itself; over the public link the notice book tells it, with who did it. */
   hubLocalNotice(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void{
-    this.postFleetSecurityNotice(`🔔 ${lines.map(line=>t(line.key,...(line.args??[]))).join("\n")}`);
+    this.postFleetSecurityNotice(`🔔 ${lines.map(line=>t(line.key,...(line.args??[]))).join("\n")}`,{tone:"info"});
   }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
@@ -5079,7 +5082,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         internalAddressFromOutside: origin => { if (this.hubAddressAttention().openedFromOutside(origin)) this.needsYou?.poke(); },
         externalAddressSpike: spike => {
           this.needsYou?.poke();
-          try { this.postFleetSecurityNotice(`⚠️ ${externalSpikeText(spike, t)}`, `hub-external-spike:${spike.kind}:${spike.origin}`); }
+          try { this.postFleetSecurityNotice(`⚠️ ${externalSpikeText(spike, t)}`, { id: `hub-external-spike:${spike.kind}:${spike.origin}` }); }
           catch { /* safe on a Hub host with no chat connected; Needs you and the Hub admin card still show it */ }
         },
         roomAssistant: () => createFleetRoomAssistant({
@@ -5169,7 +5172,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           attachExposures: api => this.attachHubMemberExposures(api),
           attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
           ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
-          ownerQuestionPing: () => this.postFleetSecurityNotice(this.needsYouNotice(t("hub_owner.waiting"))),
+          ownerQuestionPing: () => this.postFleetSecurityNotice(this.needsYouNotice(t("hub_owner.waiting")), { tone: "info" }),
           attachAttention: (read, retry, close) => this.attachHubExecutionAttention(read, retry, close),
           updates: { idle: () => this.hubUpdateIdle(), busy: () => !!this.webUpdateOwned || isUpdateInProgress(this.dataDir) || !!this.updateCard?.blocksAdmission(),
             canInstall: () => this.hubUpdateCanInstall(), launch: (row, control, pressed) => this.launchHubUpdate(row, control, pressed),
@@ -6941,7 +6944,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const minutes = share ? Math.round((share.expiresAt - share.createdAt) / 60_000) : 0;
     const text = event === "created" ? t("office_share.created_notice", who, office, minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`)
       : share ? t("office_share.revoked_notice", who, office) : t("office_share.revoked_all_notice", who, count);
-    this.notifyFleetError(text, { throttle: false });
+    this.notifyFleetError(text, { throttle: false, tone: "info" });
   }
   /** #2911: the open page shares changed — the page hears it; each one handed out that ended is said in its channel. */
   pageSharesChanged(_list: PageShare[], ended: PageShare[]): void {
@@ -6976,7 +6979,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return (this.officePackToolsInstance ??= new OfficePackTools({
       skins: this.officeSkins, offices: this.officeStore,
       allowedAgents: () => this.officePackAgents(),
-      notice: (text, pending) => { void this.officePackNotice(text, pending); },
+      notice: (text, pending, failed) => { void this.officePackNotice(text, pending, failed); },
       settled: (id, text) => this.settleOfficePackPrompt(id, text),
       changed: what => {
         if (what.skins !== undefined) this.emitSseEvent("office_skins", { rev: what.skins });
@@ -6998,8 +7001,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * sign-in notice). A pending one comes with Approve / Reject (a fleet admin's, as a kiro move); where no General can
    * carry buttons it is the plain message, and the Office page decides it.
    */
-  private async officePackNotice(text: string, pending?: PackChangeView): Promise<void> {
-    if (!pending) { this.notifyFleetError(text, { throttle: false }); return; }
+  private async officePackNotice(text: string, pending?: PackChangeView, failed = false): Promise<void> {
+    if (!pending) { this.notifyFleetError(text, { throttle: false, ...(failed ? {} : { tone: "info" as const }) }); return; }
     const general = this.findGeneralInstance();
     const adapterId = general ? this.getInstanceAdapterId(general) : undefined;
     const adapter = general ? this.getAdapterForInstance(general) : undefined;
@@ -7018,7 +7021,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return;
       } catch (err) { this.logger.info({ err: (err as Error).message }, "Office pack approval prompt unavailable; the plain notice and the Office page remain"); }
     }
-    this.notifyFleetError(text, { throttle: false });
+    this.notifyFleetError(text, { throttle: false, tone: "info" });
   }
   private retireOfficePackNonce(nonce: string, text: string): void {
     const entry = this.pendingNonceButtons.get(nonce);
@@ -7447,17 +7450,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
     const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
-    this.postFleetSecurityNotice(text, view.id);
+    this.postFleetSecurityNotice(text, { id: view.id, tone: "info" });
   }
   /**
    * A security Notice that must not be silent: where a fleet notice goes (General, else the primary connection's notice target,
    * else a web-only fleet's dashboard Notices) and, when nothing could be posted there, the web Notices store directly — which a
    * chat fleet's dashboard then shows (recordWebNotice itself refuses a chat fleet). Never throttled; redacted like any Notice.
    */
-  private postFleetSecurityNotice(text: string, id?: string): void {
+  private postFleetSecurityNotice(text: string, opts: { id?: string; tone?: "info" } = {}): void {
+    const { id, tone } = opts;
     // The usual fleet notice (General, else the primary connection's notice target; a web-only fleet's dashboard Notices) ...
     let sent = false;
-    try { sent = this.notifyFleetError(text, { throttle: false }); } catch (err) { this.logger.warn({ err, id }, "A security Notice could not be sent to the primary General"); }
+    try { sent = this.notifyFleetError(text, { throttle: false, ...(tone ? { tone } : {}) }); } catch (err) { this.logger.warn({ err, id }, "A security Notice could not be sent to the primary General"); }
     if (this.isWebOnlyFleet()) {
       if (sent) return;
     } else {
@@ -7467,7 +7471,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // And on a chat fleet always the shared web Notices — persisted, shown to every admin of the dashboard: a chat send reports a
     // dispatch, not a delivery, and may fail afterwards or never reach an admin of another connection.
-    const store = this.webNoticeStore(), note = store?.add({ kind: "fleet", text: stripPlaceRefs(text) });
+    const store = this.webNoticeStore(), note = store?.add({ kind: "fleet", text: stripPlaceRefs(text), ...(tone ? { tone } : {}) });
     if (note && store) this.emitSseEvent("notice", { notice: note, unread: store.unread(), rev: store.revision() });
     else this.logger.warn({ id }, "A security Notice could not be announced on the dashboard");
   }
@@ -8397,7 +8401,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.retireNonceButtons(entry, messageId, t("kiro_migrate.applying", plan.name));
     const outcome = await applyKiroMigration(this.kiroMigrateDeps(), plan);
     this.logger.info({ name: plan.name, ok: outcome.ok, classicId: plan.classicId }, "kiro classic → TUI move");
-    this.notifyFleetError(outcome.text);
+    this.notifyFleetError(outcome.text, outcome.ok ? { tone: "info" } : {});
     this.notifyInstanceTopic(plan.name, outcome.text);
     return true;
   }
@@ -8453,7 +8457,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { this.eventLog.insert(plan.name, "kiro_reconcile", { phase: outcome.ok ? "completed" : "failed", userId: data.userId, receipt: outcome.receipt, message: outcome.text }); }
     catch { this.logger.error({ name: plan.name, receipt: outcome.receipt }, "Kiro reconciliation final Log entry failed; confirmed intent remains in the audit and archive"); }
     this.logger.info({ name: plan.name, ok: outcome.ok, receipt: outcome.receipt }, "Kiro explicit reconciliation");
-    this.notifyFleetError(outcome.text); this.notifyInstanceTopic(plan.name, outcome.text); return true;
+    this.notifyFleetError(outcome.text, outcome.ok ? { tone: "info" } : {}); this.notifyInstanceTopic(plan.name, outcome.text); return true;
   }
 
   protected async handleSettingsChangeCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
@@ -8834,13 +8838,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const list = (names: string[]) => names.join(t("older.secrets.sep"));
     if (taken.size) {
       const lines = [...taken].map(([agent, { added, replaced }]) => `${agent}${t("secrets.trip.colon")}${[replaced.length ? t("secrets.trip.replaced", list(replaced)) : "", added.length ? t("secrets.trip.added", list(added)) : ""].filter(Boolean).join(t("secrets.trip.semi"))}`);
-      this.deliverOwnerNotice([`🔒 ${t("secrets.trip.title")}`, ...lines, ...([...taken.values()].some(x => x.replaced.length) ? [t("secrets.trip.replaced_note")] : [])].join("\n"));
+      this.deliverOwnerNotice([`🔒 ${t("secrets.trip.title")}`, ...lines, ...([...taken.values()].some(x => x.replaced.length) ? [t("secrets.trip.replaced_note")] : [])].join("\n"), "info");
       for (const [instance, { added, replaced }] of taken) this.deliveryOutbox?.admitSystemNotice(instance, `agent-secrets-migrated:${instance}:${randomUUID()}`,
         `🔒 AgEnD moved your secrets into its encrypted store: ${[...replaced, ...added].join(", ")}. Use agend secret list and agend secret exec.`);
     }
     for (const names of retained) this.logger.warn({ instances: names }, "AgEnD could not take over some secrets from the older version. It will retry on the next start.");
     for (const left of unmoved) this.tellUnmovedSecrets(left);   // M-5531
-    for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`);
+    for (const { agents, folder, count } of unread) this.deliverOwnerNotice(`🔒 ${t(count === 1 ? "secrets.unread.one" : "secrets.unread.many", list(agents), folder, count)}`, "info");
   }
 
   /** M-5562: kept for the owner first, then marked as told. A mark that can't be written means the same message again after the next start; it never stops this one. */
@@ -8859,7 +8863,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const names of migrated.retained) this.logger.warn({ instances: names }, "AgEnD could not move some agent secrets. It will retry on the next start.");
     for (const names of migrated.shared) this.deliverOwnerNotice(getLocale() === "zh-TW"
       ? `🔒 ${names.join("、")} 原本共用工作資料夾。AgEnD 已將其中的機密分別存給這些 Agent。`
-      : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`);
+      : `🔒 ${names.join(", ")} shared a workspace. AgEnD copied its secrets into each agent's store.`, "info");
     for (const left of migrated.unmoved) this.tellUnmovedSecrets(left);
     this.takeSecretsAfterTrip(fleet);
 
@@ -8867,7 +8871,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.secretNoticeTimer = setInterval(() => {
       if (this.shuttingDown || !existsSync(join(this.dataDir, "agent-secrets"))) return;
       for (const instance of Object.keys(this.fleetConfig?.instances ?? {})) {
-        try { drainAgentSecretNotices(new AgentSecretStore(this.dataDir, instance), text => this.deliverOwnerNotice(text)); }
+        try { drainAgentSecretNotices(new AgentSecretStore(this.dataDir, instance), text => this.deliverOwnerNotice(text, "info")); }
         catch { this.logger.warn({ instance }, "AgEnD could not send an agent secret notice."); }
       }
     }, 10_000);
@@ -9846,7 +9850,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             await peers.prepare();peerProof=peers.prove();const modes=this.requestContextModes;
             actor.execution!.commit(()=>{box.requestContextInstallation().activate({epoch:randomUUID(),owner:modes.boot.owner.owner,activatedAt:Date.now(),invalidates:[...offer.invalidates],offeredLatestDeadline:offer.latestDeadline},modes.boot.owner,update,()=>decisionCurrent()&&offer.current()&&peerProof!.current(),state.revision);modes.publish(()=>peerProof!.current());});
           }
-          this.postFleetSecurityNotice(requestContextEnabledNotice(getLocale()),`request-context:${box.requestContextInstallation().read()!.epoch}`);
+          this.postFleetSecurityNotice(requestContextEnabledNotice(getLocale()),{id:`request-context:${box.requestContextInstallation().read()!.epoch}`,tone:"info"});
         }catch(error){
           this.logger?.warn?.({err:error},"Request-context enable did not finish");
           if(stage&&box.requestContextInstallation().read()===null)await stage.rollback();
@@ -12093,7 +12097,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         snapshot.recovered.length,
         snapshot.affected.length,
         unresolved.length > 0 ? unresolved.join(", ") : t("storm.none"),
-      ));
+      ), reason !== "timeout" && unresolved.length === 0 ? { tone: "info" } : {});
     });
   }
 
@@ -19938,7 +19942,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!this.quotaNotices) {
       this.quotaNotices = new QuotaNotices({
         file: join(this.dataDir, "quota-notices.json"), policy: () => this.quotaNoticePolicy(),
-        send: (target, text) => target === "/notices" ? this.recordWebNotice("fleet", text) : this.notifyInstanceTopic(target, text),
+        send: (target, text) => target === "/notices" ? this.recordWebNotice("fleet", text, undefined, undefined, "info") : this.notifyInstanceTopic(target, text),
         warn: err => this.logger.warn({ err }, "Optional quota reminders held: could not retain dispatch state"),
       });
       this.stopQuotaObserver = onUsageSnapshot(payload => { void this.quotaNotices?.observe(payload); this.needsYou?.poke(); });
@@ -27139,7 +27143,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // (2.3 window ids found). A fresh home is marked without a notice.
     // A pending notice persisted by an earlier start counts too: that start's server record must not hide the upgrade.
     const upgraded = this.ownTmuxUpgradedHome || existsSync(pending) || existsSync(join(getAgendHome(), "tmux-migration.json"));
-    if (upgraded && !this.notifyFleetError(t("tmux.own_server_notice"), { throttle: false })) return;
+    if (upgraded && !this.notifyFleetError(t("tmux.own_server_notice"), { throttle: false, tone: "info" })) return;
     try {
       mkdirSync(dirname(marker), { recursive: true });
       writeFileSync(marker, `${new Date().toISOString()}\n`);
@@ -27171,6 +27175,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * the shared 10-minute text throttle would otherwise swallow the next
    * streak's notice, and it is neither consulted nor recorded. `sendOpts` reaches the chat send (General's topic, or the primary
    * channel's notice target): e.g. `allowedMentions` for words an agent wrote.
+   *
+   * S-1507: on the web's Notices it looks like an error (red). A caller whose notice is routine says so with `tone: "info"`;
+   * a new one that forgets looks too loud, never too quiet. Every caller is in tests/fleet-notice-tone-s1507.test.ts.
    */
   notifyFleetError(text: string, opts: { throttle?: boolean; tone?: "info"; ack?: (delivered: boolean) => void; sendOpts?: import("./channel/types.js").SendOpts } = {}): boolean {
     const throttled = opts.throttle !== false;
@@ -27204,7 +27211,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.ownerNoticeLive.add(body); if (this.ownerNoticeLive.size > 200) this.ownerNoticeLive.delete(this.ownerNoticeLive.values().next().value as string);
       this.emitSseEvent("message", { instance: general, role: "status", sender: "AgEnD", text: body, ts: new Date().toISOString() });
     }
-    if (general && !(opts.ack && generalIsNative)) {
+    // S-1507: a web-only fleet has no General topic. The notice is the fleet's own, not one about the General agent: it is kept
+    // as "Fleet" below, with its tone. A native-exec General also shows it as a passing line, as before.
+    if (this.webOnlyPromptPlace()) {
+      if (general && generalIsNative && !opts.ack) this.notifyInstanceTopic(general, body, opts.sendOpts);
+    } else if (general && !(opts.ack && generalIsNative)) {
       dispatched = this.notifyInstanceTopic(general, body, opts.sendOpts, opts.ack);
     } else {
       // No General instance — fall back to the primary channel's own notice
@@ -29551,7 +29562,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.logger.info({ again: had, here: owner.onHost }, "Authenticator app set up");
       if (owner.who === HOST_ADMIN_KEY) this.endOutsideSessions();
       // Every set-up or replacement, from anywhere, is said to the fleet's admins (#3327; AGEND-122): a set-up they did not make is noticed.
-      this.postFleetSecurityNotice(t(had ? "outside.reenrolled_notice_by" : "outside.enrolled_notice_by", this.adminName(owner.actor)));
+      this.postFleetSecurityNotice(t(had ? "outside.reenrolled_notice_by" : "outside.enrolled_notice_by", this.adminName(owner.actor)), { tone: "info" });
     }
     return r;
   }
@@ -29571,7 +29582,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3008 review (Prism P2 1): shut at once whatever the disk says; say so when it could not be saved (retried).
     const saved = store.remove(owner.who);
     if (owner.who === HOST_ADMIN_KEY) this.closeOutsideLink("outside removed");
-    this.postFleetSecurityNotice(t("outside.removed_notice_by", this.adminName(owner.actor)));
+    this.postFleetSecurityNotice(t("outside.removed_notice_by", this.adminName(owner.actor)), { tone: "info" });
     this.logger.info({ saved }, "Authenticator app removed");
     return saved ? "ok" : "unsaved";
   }
@@ -29596,7 +29607,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const r = store.setStrict(owner.who, on);
     if (r === "not_enrolled") return r;
-    this.postFleetSecurityNotice(t(on ? "outside.strict_on_notice_by" : "outside.strict_off_notice_by", this.adminName(owner.actor)));
+    this.postFleetSecurityNotice(t(on ? "outside.strict_on_notice_by" : "outside.strict_off_notice_by", this.adminName(owner.actor)), { tone: "info" });
     return r;
   }
 
@@ -29662,7 +29673,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (this.webRemoteAccess()?.setOutside(false) === "unsaved") this.logger.warn("Outside link expired; the switch's Off could not be saved yet (retried)");
       this.endOutsideSessions();
       this.logger.info("Outside link expired; connections from outside off");
-      this.recordWebNotice("fleet", t("outside.notice_ended", t("outside.reason_expired")));
+      this.recordWebNotice("fleet", t("outside.notice_ended", t("outside.reason_expired")), undefined, undefined, "info");
       return;
     }
     if (this.outsideOpening) return;                                           // that attempt's own failure: its retry
@@ -29749,7 +29760,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (outside) return this.authorizeOutsideSession(record, peer, label);
         const name = actor ? this.webPerson({ adapterId: actor.adapterId, userId: actor.userId }).name : t("settings_confirm.host_operator_label");
         this.logger.info({ handle: record.handle, surface: record.surface }, "Web sign-in with an admin's authenticator code");
-        this.postFleetSecurityNotice(t("signin.totp_notice_signed_in", name, label, t(exposureId === undefined ? "signin.totp_where_direct" : "signin.totp_where_link")));
+        this.postFleetSecurityNotice(t("signin.totp_notice_signed_in", name, label, t(exposureId === undefined ? "signin.totp_where_direct" : "signin.totp_where_link")), { tone: "info" });
         return true;
       },
     };
@@ -32049,7 +32060,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (!this.browserSignInOwnerCurrent(owner)) return;
         if (event.phase === "starting") {
           const record = owner as SessionRecord;
-          this.notifyFleetError(t("login.web_dashboard_notice", event.backend, record.label, record.handle.slice(0, 8)));
+          this.notifyFleetError(t("login.web_dashboard_notice", event.backend, record.label, record.handle.slice(0, 8)), { tone: "info" });
         }
         if (event.phase === "done") {
           void this.backendAvailability.refresh([event.backend], { force: true }).catch(() => {});
@@ -32110,7 +32121,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // The same notice as every dashboard sign-in, naming the usage sign-in (as M-4298's window did).
           if (event.phase === "starting" && this.browserSignInOwnerCurrent(owner)) {
             const record = owner as SessionRecord;
-            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", isDefaultUsageTarget(event.profile) ? "Claude Code" : event.profile), record.label, record.handle.slice(0, 8)));
+            this.notifyFleetError(t("login.web_dashboard_notice", t("login.usage_label", isDefaultUsageTarget(event.profile) ? "Claude Code" : event.profile), record.label, record.handle.slice(0, 8)), { tone: "info" });
           }
           return;
         }
@@ -32124,7 +32135,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if (!this.browserSignInOwnerCurrent(owner)) return;
         if (event.phase === "starting") {
           const record = owner as SessionRecord;
-          this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)));
+          this.notifyFleetError(t("login.web_dashboard_notice", t("login.profile_label", event.backend, event.profile), record.label, record.handle.slice(0, 8)), { tone: "info" });
         }
         // A live CLI holds the old token in memory: the agents on THIS account (and no other) wake or restart, as after the other sign-in flows.
         if (event.phase === "done" && launched && !(event.backend === "claude-code" && this.claudeEnvToken(event.profile))) void this.recoverBackendInstances(event.backend, undefined, event.profile).catch(() => this.logger.warn({ backend: event.backend, profile: event.profile }, "Post sign-in recovery failed"));
@@ -32154,7 +32165,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       isActiveFor: sink => this.loginController?.isActiveFor(sink) ?? false,
       cancelFor: (sink, opts) => this.loginController?.cancelFor(sink, opts) ?? Promise.resolve(false),
       cancel: backend => this.cancelLoginSession(backend),
-      notice: ({ shown, label, handle }) => this.notifyFleetError(t("login.web_dashboard_notice", shown, label, handle.slice(0, 8))),
+      notice: ({ shown, label, handle }) => this.notifyFleetError(t("login.web_dashboard_notice", shown, label, handle.slice(0, 8)), { tone: "info" }),
       // No details in the event: each page reads its own view (GET /ui/backend-login), as its session may see it.
       // The accounts are forgotten when ANY sign-in ends, even one a later one replaced (it may be a different account now), and not at every step of a
       // running one: `changed` only tells the pages to read again.
@@ -34962,7 +34973,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * (`allowedMentions: { parse: [] }`).
    */
   private postFleetNews(text: string): boolean {
-    return this.notifyFleetError(text, { throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+    return this.notifyFleetError(text, { throttle: false, tone: "info", sendOpts: { allowedMentions: { parse: [] } } });
   }
 
   /**

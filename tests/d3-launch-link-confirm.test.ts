@@ -216,7 +216,7 @@ describe("a link option turned on (#2453): marked opensLink; any signed-in admin
       expect((await confirm(b, ask(h, b, host.sessionId, AWAY))).state).toBe("applied");
       expect(remoteNotices(h)).toHaveLength(1);
       const [text, opts] = remoteNotices(h)[0]! as [string, unknown];
-      expect([opts, text.includes("This fleet's admin"), text.includes("opens a public link"), text.includes("Outcome: ")]).toEqual([{ throttle: false }, true, true, true]);
+      expect([opts, text.includes("This fleet's admin"), text.includes("opens a public link"), text.includes("Outcome: ")]).toEqual([{ throttle: false, tone: "info" }, true, true, true]);
       // A card's route does not take it away: General's card stays another way to confirm.
       vi.spyOn(h.any, "settingsCardPossible").mockReturnValue(true);
       const c = held(h, "link");
