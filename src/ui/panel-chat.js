@@ -371,6 +371,7 @@ import { activityDrawCtx, activityInfo, activityInfoStore, activityOffered, acti
 // #3731: namespace import with runtime feature check so a tab caching an older chat-activity-groups.js never fails to link (M-4548).
 import * as chatActivityGroups from "./chat-activity-groups.js";
 import { timeText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 import { PromptCard } from "./prompt-card.js";
 /** The composer's textarea (#2342: text put back into it is a step Ctrl+Z goes back from). */
 const composers = new Map(); // agent → current mounted refs, never a retained thread's stale closure
@@ -2047,6 +2048,8 @@ export function fitPhoneLine(line) {
     w.setAttribute("data-gone", ""); if (w.classList.contains("chat-meta-time")) time = false;
   }
 }
+/** M-5936: only the running time moved on, and is as long as before (its digits are of one width): the line fits as it did, so nothing is measured. */
+export const onlyTimeMoved = (changes) => !!changes?.length && changes.every((c) => c.type === "characterData" && c.target.parentElement?.classList.contains("chat-meta-time") && c.oldValue?.length === c.target.data.length);
 /**
  * M-3166 (Argon 0, the user's OK of round 2): a phone's meta line above the box, 26 px, 12 px text. Left: the model, its
  * effort and the context ("Opus 5.5 · high · 56%", which opens the model's pick list) — or, while the agent is busy, what it
@@ -2074,8 +2077,8 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
     if (typeof ResizeObserver !== "function" || typeof MutationObserver !== "function") return undefined;
     // The line's own room, and what is in it (the sign-in state, the subagents, the time: drawn by others too). Stop shows by style alone, as text is
     // typed: only the right end's width tells; its fit is a frame later, as it changes that width itself.
-    let frame = 0; const room = new ResizeObserver(fit), stop = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }), words = new MutationObserver(fit);
-    room.observe(line); if (right) stop.observe(right); words.observe(line, { childList: true, characterData: true, subtree: true });
+    let frame = 0; const room = new ResizeObserver(fit), stop = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }), words = new MutationObserver((changes) => { if (!onlyTimeMoved(changes)) fit(); });
+    room.observe(line); if (right) stop.observe(right); words.observe(line, { childList: true, characterData: true, characterDataOldValue: true, subtree: true });
     const field = bindings?.input?.current;
     const onEnd = () => {
       queueMicrotask(() => {
@@ -2096,8 +2099,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
   }, [name, bindings?.input?.current]);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
-    const h = lease.interval(() => { if (bindings?.composing) { missedTick.current = true; return; } tick((n) => n + 1); }, 1000);
-    return () => lease.clear(h);
+    return everyShown(() => { if (bindings?.composing) { missedTick.current = true; return; } tick((n) => n + 1); }, 1000, lease);
   }, [kind, lease]);
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];
@@ -2145,13 +2147,13 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids,
   const [, tick] = useState(0);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
-    const h = lease.interval(() => { if (bindings?.composing) { missedTick.current = true; return; } tick(n => n + 1); }, 1000);      // ticks only while it shows, cleared with the lease
+    const stop = everyShown(() => { if (bindings?.composing) { missedTick.current = true; return; } tick(n => n + 1); }, 1000, lease);      // ticks only while it shows, cleared with the lease
     const field = bindings?.input?.current;
     const onEnd = () => { queueMicrotask(() => { if (!bindings?.composing && missedTick.current) { missedTick.current = false; tick(n => n + 1); } }); };
     field?.addEventListener?.("compositionend", onEnd);
     field?.addEventListener?.("blur", onEnd);
     field?.addEventListener?.("input", onEnd);
-    return () => { lease.clear(h); field?.removeEventListener?.("compositionend", onEnd); field?.removeEventListener?.("blur", onEnd); field?.removeEventListener?.("input", onEnd); };
+    return () => { stop(); field?.removeEventListener?.("compositionend", onEnd); field?.removeEventListener?.("blur", onEnd); field?.removeEventListener?.("input", onEnd); };
   }, [kind, lease, bindings?.input?.current]);
   // M-5473: a paused agent that a message is waking: said here, not in a line of its own.
   if (!kind && s.waking[name]) return html`<${WorkBarView} barRef=${bar} ids=${ids} kind="working" label=${t("chat.waking", shown)} elapsed="" elapsedTitle="" />`;

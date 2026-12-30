@@ -10,8 +10,10 @@ import * as install from "./app-install.js";
 import { SessionLoading } from "./ui-states.js";
 import { initTextSize } from "./text-size.js";
 import { warmModules } from "./module-warm.js";
+import { slowLoops } from "./idle-work.js";
 
 initTextSize();
+slowLoops();                                   // M-5936: before anything that pulses is drawn
 appStore.set({ viewOnly: false, connection: "none" });
 install.startInstall();
 

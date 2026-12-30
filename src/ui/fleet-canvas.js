@@ -29,6 +29,7 @@ import { Empty, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { avatarOf, firstCharacter, namesOf } from "/assets/instance-nav.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "/assets/identity-color.js";
+import { everyShown } from "/assets/idle-work.js";
 import { buildOrgView, nodeText, OrgChart, OrgSummary } from "./fleet-org.js";
 import { Office, useOfficePhone } from "./fleet-office.js";
 import * as officeTalk from "./fleet-office-talk.js";
@@ -272,8 +273,8 @@ function useTraffic(lease, on) {
     }
     const hs = [
       lease.interval(() => { if (polled() && !globalThis.document?.hidden) void read(); }, POLL_MS),
-      lease.interval(() => { if (store.sweep()) bump(); }, 1000),
     ];
+    offs.push(everyShown(() => { if (store.sweep()) bump(); }, 1000, lease));
     return () => { for (const off of offs) off(); for (const h of hs) lease.clear(h); };
   }, [lease, on]);
   return useMemo(() => (on ? store.items() : []), [rev, on]);

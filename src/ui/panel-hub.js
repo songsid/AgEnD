@@ -65,6 +65,7 @@ import { composerCaret, insertQuote, installQuoteSelection, showCaret } from "/a
 import { installTableSelection } from "/assets/chat-table-select.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 
 // M-4849 W2-9: pure URL checks kept here so hub-company-join.js loads lazily only for join flows.
 register("hubJoinTitle", { en: { title: "Connect to a Hub" }, "zh-TW": { title: "連接 Hub" } });
@@ -1769,7 +1770,7 @@ function HubRoomView({ room: given }) {
 
 function HubWorkBar({ name, since }) {
   const [, tick] = useState(0);
-  useEffect(() => { const h = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(h); }, []);
+  useEffect(() => everyShown(() => tick((n) => n + 1), 1000), []);
   const R = globalThis.AgendChatRender;
   return html`<${WorkBarView} kind="working" label=${hc("working", name)} elapsed=${R && since ? R.formatElapsed(Math.max(0, Date.now() - since)) : ""} elapsedTitle=${hc("elapsed")} />`;
 }

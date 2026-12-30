@@ -2066,6 +2066,7 @@ img.amb-p { object-fit: contain; }
   }
   .sb-collapsed .sidebar { display: flex; }
   .sb-open .sidebar { transform: none; visibility: visible; }
+  .shell:not(.sb-open) .sidebar .dot.busy { animation: none; }   /* M-5936: nobody sees the closed drawer's dots, and a running animation costs battery */
   .sb-open .scrim { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 39; }
   .panel-head .sb-open { display: inline-flex; }
   .panel-head .sb-new { display: none; }
@@ -2144,7 +2145,7 @@ img.amb-p { object-fit: contain; }
   .kv { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dot.busy, .work-bar .pulse { animation: none; }
+  .dot.busy, .work-bar .pulse, .act-block .act-spin, :is(.p-log, .act-block) .log-status .spinner { animation: none; }
   .sidebar { transition: none; }
   .toast { animation: none; }
 }
@@ -3314,7 +3315,7 @@ strong.org-name { font-size: var(--fs-sm); color: var(--text); }
 .oc-flow.ph-queued { stroke-dasharray: 2 5; opacity: 0.8; }
 .oc-flow.ph-fading { stroke: var(--text-3); animation: oc-fade 12s ease-out forwards; }
 /* #1918 review: the work — a delegation in progress (a slow dash, kept until its report), its report coming back, none. */
-.oc-flow.ph-work { stroke-dasharray: 10 7; animation: oc-dash 2.4s linear infinite; }
+.oc-flow.ph-work { stroke-dasharray: 10 7; animation: oc-work 2.4s linear infinite; }
 .oc-flow.ph-return { animation: oc-fade 2.4s ease-out forwards; }
 .oc-flow.ph-stale { stroke: var(--text-3); stroke-dasharray: 3 6; animation: oc-fade 12s ease-out forwards; }
 .oc-ah.h-task { fill: var(--fx-task); } .oc-ah.h-send { fill: var(--fx-send); } .oc-ah.h-report { fill: var(--fx-report); }
@@ -3324,6 +3325,7 @@ strong.org-name { font-size: var(--fs-sm); color: var(--text); }
 .oc-fl.dim { opacity: 0.18; }
 .oc-badge rect { fill: var(--surface-2); stroke: var(--border); } .oc-badge text { fill: var(--text-2); font-size: var(--fs-2xs); }
 @keyframes oc-dash { to { stroke-dashoffset: -26; } }
+@keyframes oc-work { to { stroke-dashoffset: -26; } }   /* a name of its own: work in progress goes on for long, so it moves in slow steps (idle-work.js) */
 @keyframes oc-fade { from { opacity: 0.8; } to { opacity: 0.15; } }
 /* #2052: the key is a strip under the toolbar (its toggle is in the toolbar), never over the canvas. */
 .oc-legend { margin: 0 0 var(--s-2); font-size: var(--fs-xs); color: var(--text-2); background: var(--surface); border: 1px solid var(--border);

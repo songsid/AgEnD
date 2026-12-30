@@ -43,6 +43,7 @@ import { HostDirectoryNotices, hostDirectoryNoticesOffered } from "./hub-host-se
 // M-3770 1.4: AgEnD's own update in Needs you — only a failure or "can't update here" (design §3.1).
 import { UpdateNeedsItem, updateAttention } from "/assets/update-card-ui.js";
 import { cardDeps, updateStore } from "/assets/app-update.js";
+import { everyShown } from "/assets/idle-work.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
@@ -324,7 +325,7 @@ export function NeedsPanel({ navKey }) {
   const [, tick] = useState(0);
   useEffect(() => { setTitle(tn("title")); }, [navKey]);
   // Ages move on: a redraw every 30 s while the panel is open (display only — nothing is read).
-  useEffect(() => { lease.interval(() => tick((n) => n + 1), 30_000); }, [lease]);
+  useEffect(() => everyShown(() => tick((n) => n + 1), 30_000, lease), [lease]);
   // The chat store owns a prompt's busy/answered state; redraw when it changes (and when it arrives).
   useEffect(() => { if (owner) return owner.subscribe(() => tick((n) => n + 1)); return undefined; }, [owner, lease]);
   const updates = items.filter(item => item.runtimeUpdate);
