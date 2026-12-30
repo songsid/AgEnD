@@ -117,6 +117,12 @@ describe("the file",()=>{
    expect(said.length,`${addresses} ${lang}`).toBe(addresses==="unreadable"?1:0);if(said[0])expect(said[0].getAttribute("role")).toBe("status");
   }
  });
+ it("says that a forwarded address is only what the sender reported, when such a row is there",async()=>{
+  const from=(told:string|null)=>({list:[{seen:"10.0.0.7",told,count:1}],more:0,dropped:0});
+  for(const [lang,text] of [["en","The address after “forwarding for” is what the sender reported. It isn't verified."],["zh-TW","「為 … 轉送」中的位址由對方回報，未經驗證。"]] as const)for(const [rows,told] of [[[{...row(1),from:from("203.0.113.24")},row(2)],true],[[{...row(1),from:from(null)},{...row(2),from:"hidden"},row(3)],false],[[],false]] as [any[],boolean][]){
+   const m=await mount(async()=>answer(rows,{addresses:"shown"}),{},lang);expect([...m.p.root.querySelectorAll("p.note")].filter((p:any)=>p.textContent===text).length,`${lang} ${rows.length}`).toBe(told?1:0);
+  }
+ });
  it("says before an export that the file will have full IP addresses, only when it will",async()=>{
   for(const [addresses,told] of [["shown",true],["hidden",false],["off",false],["unreadable",false]] as const)for(const [lang,text] of [["en","with full IP addresses"],["zh-TW","和完整 IP 位址"]] as const){
    const m=await mount(async()=>answer([row(1)],{addresses}),withExport(),lang);expect(m.text().includes(text),`${addresses} ${lang}`).toBe(told);expect(m.text()).toContain(lang==="en"?"People appear as codes, not names.":"不顯示姓名");
