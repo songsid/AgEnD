@@ -33,8 +33,10 @@ has its own part, and what finds no room is counted in one `overflow` row of its
 - A page left open in a browser that is signed out, or without a device pass, isn't an attempt and isn't counted.
 - The rows wait in the Hub's memory, at most 4,096 of them. With the recorder stopped for longer, the newest are left out and
   show as a `shed` gap.
-- What the Hub had counted when it stopped is lost. The next one records a `restarted` gap: from the last sign of life (at
-  most a minute old) until its own start.
+- What the Hub had counted when it stopped is lost. The next one records a `restarted` gap until its own start.
+  It begins where something may be missing: with every message (at least one a minute) the Hub says up to when none of the
+  attempts it still holds in memory is missing from the record. An attempt that was being counted when the Hub stopped is
+  therefore always inside the gap.
 
 ## Room
 

@@ -66,6 +66,8 @@ export class HubDenials {
   private readonly used = new Map<DenialChannel, number>();
   private queue: DenialRow[] = [];
   private sequence = 0;
+  /** The first that was left out and not told yet, and the number of the last. */
+  private left: { at: number; to: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   /** Everything up to here is recorded. */
@@ -96,15 +98,25 @@ export class HubDenials {
     for (const count of this.open.values()) {
       const sequence = ++this.sequence;
       if (this.queue.length < DENIAL_LIMITS.queue) this.queue.push({ sequence, ...count });
+      else this.left = { at: Math.min(this.left?.at ?? count.at, count.at), to: sequence };
     }
     this.open.clear(); this.used.clear();
     this.ready();
+  }
+  /** The highest number given out, also to rows that were left out. */
+  get settledTo(): number { return this.sequence; }
+  /** With everything up to `recorded` in the record: since when some of what was noted may be missing there. Now, when nothing is. */
+  wholeUntil(recorded: number): number {
+    let until = Math.max(0, this.now());
+    for (const count of this.open.values()) until = Math.min(until, count.at);
+    for (const row of this.queue) if (row.sequence > recorded) until = Math.min(until, row.at);
+    return this.left && this.left.to > recorded ? Math.min(until, this.left.at) : until;
   }
   rows(after: number, limit: number): DenialRow[] {
     const start = this.queue.findIndex(row => row.sequence > after);
     return start < 0 ? [] : this.queue.slice(start, start + limit);
   }
-  recorded(to: number): void { this.recordedTo = to; this.queue = this.queue.filter(row => row.sequence > to); }
+  recorded(to: number): void { this.recordedTo = to; if (this.left && this.left.to <= to) this.left = null; this.queue = this.queue.filter(row => row.sequence > to); }
   waiting(): { rows: number; oldestAt: number | null } { return { rows: this.queue.length, oldestAt: this.queue[0]?.at ?? null }; }
   /** What was noted since is not kept: the record shows from when to when that may be so. */
   close(): void { this.closed = true; if (this.timer) clearTimeout(this.timer); this.timer = null; this.open.clear(); }

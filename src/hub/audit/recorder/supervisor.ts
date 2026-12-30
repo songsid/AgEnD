@@ -46,7 +46,7 @@ export function spawnRecorder(): ChildProcessWithoutNullStreams {
 export interface HubAuditSupervisorOptions {
   home: string;
   file?: string;
-  handover: Pick<HubAuditHandover, "attach" | "next" | "delivered" | "droppedFields" | "waiting">;
+  handover: Pick<HubAuditHandover, "attach" | "next" | "delivered" | "droppedFields" | "waiting" | "whole">;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   now?: () => number;
   start?: () => ChildProcessWithoutNullStreams;
@@ -173,7 +173,7 @@ export class HubAuditSupervisor {
     this.sent = { n, batch };
     this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
     this.stop("beat");
-    if (!batch) { this.write({ t: "beat", n }); return; }
+    if (!batch) { this.write({ t: "beat", n, whole: this.options.handover.whole() }); return; }
     const { full: _full, ...rest } = batch;
     this.write({ ...rest, n });
   }

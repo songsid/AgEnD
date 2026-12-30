@@ -91,10 +91,15 @@ describe("ten seconds of refused attempts", () => {
     for (let i = 0; i < 12; i++) { for (let p = 0; p < 512; p++) c.denials.note(wrong({ person: person(p) })); c.tenSeconds(); }
     expect(c.denials.waiting()).toEqual({ rows: DENIAL_LIMITS.queue, oldestAt: 1_000 });
     const drain = () => { for (let batch = h.of.next("denials"); batch; batch = h.of.next("denials")) { expect(r.store.accept(frame(batch)).t).toBe("ack"); h.of.delivered(batch); } };
+    c.clock.now = 50_000; expect(c.denials.wholeUntil(DENIAL_LIMITS.queue)).toBe(1_000);   // recorded or not, what was left out isn't told yet
     drain(); expect(c.denials.waiting()).toEqual({ rows: 0, oldestAt: null });
+    // Told at once, without another attempt after it.
+    const gap = { reason: "shed", first: 4_097, last: 6_144, missing: 2_048 };
+    expect(r.count("refused")).toBe(DENIAL_LIMITS.queue); expect(r.gaps()).toMatchObject([gap]); expect(h.of.whole()).toBe(50_000);
+    expect(h.of.next("denials")).toBeNull();
     c.denials.note(wrong()); c.tenSeconds(); drain();
-    expect(r.count("refused")).toBe(DENIAL_LIMITS.queue + 1);
-    expect(r.gaps()).toMatchObject([{ reason: "shed", first: 4_097, last: 6_144, missing: 2_048 }]);
+    expect(r.count("refused")).toBe(DENIAL_LIMITS.queue + 1); expect(r.gaps()).toMatchObject([gap]);
+    expect(r.look.prepare("SELECT MAX(sequence) FROM audit_events").pluck().get()).toBe(6_145);
   });
   it("leave as codes: the account's, never its name", () => {
     const c = counter(), h = handover(c.denials); h.of.attach([]);
@@ -114,7 +119,7 @@ describe("a Hub that starts again", () => {
     expect(r.store.accept(frame(hello)).t).toBe("ack"); one.of.delivered(hello); expect(one.of.next("denials")).toBeNull();
     expect(r.gaps()).toEqual([]);   // the very first Hub: nothing before it
     first.denials.note(wrong()); first.tenSeconds();
-    r.store.beat(1); r.store.close();
+    r.store.beat(1, one.of.whole()); r.store.close(); first.clock.now = 50_000;
     const again = record({ path: r.path, now: () => 50_000 });
     one.of.attach(again.store.cursors()); const more = one.of.next("denials")!;
     expect(more).toMatchObject({ fresh: false, from: 0, to: 1 }); again.store.accept(frame(more));
@@ -123,11 +128,35 @@ describe("a Hub that starts again", () => {
     two.of.attach(later.store.cursors()); expect(later.store.accept(frame(two.of.next("denials")!)).t).toBe("ack");
     expect(later.gaps()).toMatchObject([{ reason: "restarted", since: 50_000, until: 90_000 }]);
   });
+  it("counts from the first attempt that was still in memory, whatever was stored after it", () => {
+    const first = counter(10_000), r = record({ now: () => first.clock.now }), one = handover(first.denials);
+    one.of.attach([]); expect(one.of.whole()).toBeNull();   // before the Hub is known: the gap before it isn't told yet
+    const send = () => { const batch = one.of.next("denials")!; expect(r.store.accept(frame(batch)).t).toBe("ack"); one.of.delivered(batch); return batch; };
+    send(); first.clock.now = 30_000; expect(one.of.whole()).toBe(30_000);
+    first.denials.note(wrong()); first.clock.now = 35_000;
+    r.store.accept({ ...mixed(0, 4), whole: one.of.whole() }); first.clock.now = 38_000; expect(r.store.beat(1, one.of.whole()).t).toBe("ack");
+    const stops = (at: number) => { const copy = file(); rmSync(copy); r.look.prepare("VACUUM INTO ?").run(copy); chmodSync(copy, 0o600);
+      const next = record({ path: copy, now: () => at }), two = handover(counter(at).denials); two.of.attach(next.store.cursors()); next.store.accept(frame(two.of.next("denials")!)); return next.gaps(); };
+    expect(stops(40_000)).toMatchObject([{ reason: "restarted", since: 30_000, until: 40_000 }]);
+    // The ten seconds are over but the row isn't sent: still from there. Sent: from then on.
+    first.tenSeconds(); r.store.beat(2, one.of.whole()); expect(stops(41_000)).toMatchObject([{ since: 30_000 }]);
+    first.clock.now = 42_000; expect(send()).toMatchObject({ to: 1, whole: 42_000 }); expect(stops(43_000)).toMatchObject([{ since: 42_000, until: 43_000 }]);
+  });
+  it("without a word about it, attempts may be missing since the record began", () => {
+    const r = record({ now: () => 5_000 }); r.store.accept(mixed(0, 4)); r.store.close();
+    const next = record({ path: r.path, now: () => 9_000 }), two = handover(counter(9_000).denials); two.of.attach(next.store.cursors()); next.store.accept(frame(two.of.next("denials")!));
+    expect(next.gaps()).toMatchObject([{ reason: "restarted", since: 5_000, until: 9_000 }]);
+  });
+  it("a batch whose answer got lost isn't waiting any more once the recorder says where it is", () => {
+    const c = counter(), r = record(), h = handover(c.denials); h.of.attach([]); c.denials.note(wrong()); c.tenSeconds();
+    expect(r.store.accept(frame(h.of.next("denials")!)).t).toBe("ack"); expect(c.denials.waiting().rows).toBe(1);   // no `delivered`
+    h.of.attach(r.store.cursors()); expect(h.of.waiting().denials).toEqual({ rows: 0, oldestAt: null }); expect(h.of.next("denials")).toBeNull(); expect(r.count("refused")).toBe(1);
+  });
 });
 
 const GEN = "00000000-0000-4000-8000-0000000000aa";
 const event = (sequence: number, kind: AuditEvent["class"]): AuditEvent => ({ sequence, at: sequence, class: kind, action: "a.b", result: "completed", reason: null, actorKind: "local-host", actor: null, targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null });
-const mixed = (from: number, to: number): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, gaps: [],
+const mixed = (from: number, to: number): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, gaps: [], whole: null,
   events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, (["admin", "access", "activity", "refused"] as const)[i % 4]!)) });
 describe("room", () => {
   it("each kind has its own: a full one is left out, as one gap for as long as it lasts, and administrators' events always go in", () => {
@@ -151,6 +180,9 @@ describe("room", () => {
     expect(r.count("admin")).toBe(4);
     free = RECORDER_ROOM.keepFree - 1; expect(step()).toMatchObject({ t: "no", reason: "full" });
     expect(r.store.cursors()).toMatchObject([{ sequence: 16 }]);
+    // Not even that nothing happened.
+    const signs = () => r.look.prepare("SELECT at FROM audit_beat").pluck().all(); expect(r.store.beat(1, 77)).toEqual({ t: "no", n: 1, reason: "full" }); expect(signs()).toEqual([]);
+    free = RECORDER_ROOM.keepFree; expect(r.store.beat(2, 77).t).toBe("ack"); expect(signs()).toEqual([77]);
     free = Number.MAX_SAFE_INTEGER; expect(step()).toMatchObject({ out: [] });
     expect(r.gaps()).toMatchObject([{ class: "refused", missing: 3, open: 0 }, { class: "activity", missing: 2, open: 0 }, { class: "access", missing: 1, open: 0 }]);
   });

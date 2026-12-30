@@ -36,7 +36,7 @@ export class HubAuditHandover {
   private readonly reclaim: Database.Statement;
 
   constructor(db: Database.Database, private readonly people: Pick<HubAuditPeople, "code" | "together">, private readonly codeOf: AuditCodes["of"], private readonly now: () => number = Date.now,
-    private readonly denials: Pick<HubDenials, "generation" | "recordedTo" | "rows" | "recorded" | "waiting"> | null = null) {
+    private readonly denials: Pick<HubDenials, "generation" | "recordedTo" | "settledTo" | "rows" | "recorded" | "waiting" | "wholeUntil"> | null = null) {
     this.chainRows = db.prepare(`SELECT ${CHAIN_COLUMNS} FROM hub_audit WHERE sequence > ? ORDER BY sequence LIMIT ${RECORDER_LIMITS.rows}`);
     this.pendingRows = db.prepare(`SELECT ${PENDING_COLUMNS} FROM hub_audit_pending WHERE sequence > ? ORDER BY sequence LIMIT ${RECORDER_LIMITS.rows}`);
     this.chainId = db.prepare("SELECT id FROM hub_audit WHERE sequence = ?").pluck();
@@ -59,6 +59,8 @@ export class HubAuditHandover {
       if (source === "denials") {
         // These live in this process only: another generation is an earlier Hub's.
         const d = this.denials;
+        // The answer to the last batch may have been lost: what it held is recorded.
+        if (d && cursor?.generation === d.generation) d.recorded(cursor.sequence);
         if (d) this.at.set(source, cursor?.generation === d.generation ? { generation: d.generation, sequence: cursor.sequence, mark: null, fresh: false, restored: false }
           : { generation: d.generation, sequence: d.recordedTo, mark: null, fresh: true, restored: false });
         continue;
@@ -88,9 +90,9 @@ export class HubAuditHandover {
     if (!from) throw new Error("Hub audit: the recorder has not said where it is");
     const rows = source === "denials" ? this.denials!.rows(from.sequence, RECORDER_LIMITS.rows)
       : (source === "chain" ? this.chainRows : this.pendingRows).all(from.sequence) as (ChainRow | PendingRow)[];
+    const settled = source === "denials" ? this.denials!.settledTo : 0;
     // A Hub that has just started says so even with nothing to tell: what the one before it had noted is unknown.
-    if (!rows.length) return source === "denials" && from.fresh
-      ? { t: "batch", source, generation: from.generation, fresh: true, from: from.sequence, to: from.sequence, mark: null, events: [], gaps: [], full: false } : null;
+    if (!rows.length && !(source === "denials" && (from.fresh || settled > from.sequence))) return null;
     return this.people.together(() => {
       const events: AuditEvent[] = [], gaps: AuditGap[] = [], codes: AuditCodes = { person: id => this.people.code(id), of: this.codeOf };
       if (from.restored) gaps.push({ reason: "restored", first: 1, last: 1, missing: 0 });
@@ -105,7 +107,11 @@ export class HubAuditHandover {
         for (const field of lost) this.dropped.set(field, (this.dropped.get(field) ?? 0) + 1);
         bytes += size; to = row.sequence; mark = "id" in row ? this.codeOf("mark", row.id) : null;
       }
-      return { t: "batch", source, generation: from.generation, fresh: from.fresh, from: from.sequence, to, mark, events, gaps, full };
+      // Left out behind the last row there is: told now, not when the next one comes.
+      if (!full && settled > to) {
+        if (gaps.length < RECORDER_LIMITS.gaps) { gaps.push({ reason: "shed", first: to + 1, last: settled, missing: settled - to }); to = settled; } else full = true;
+      }
+      return { t: "batch", source, generation: from.generation, fresh: from.fresh, from: from.sequence, to, mark, events, gaps, whole: source === "denials" ? this.denials!.wholeUntil(to) : this.whole(), full };
     });
   }
 
@@ -119,6 +125,11 @@ export class HubAuditHandover {
     this.at.set(batch.source, { generation: batch.generation, sequence: batch.to, mark: batch.mark, fresh: false, restored: false });
     if (batch.source === "denials") this.denials?.recorded(batch.to);
     if (batch.source === "pending") this.release(batch.to);
+  }
+  /** Up to when the record has every refused attempt. Null until it knows this Hub: only then is the gap before it recorded. */
+  whole(): number | null {
+    const at = this.at.get("denials");
+    return this.denials && at && !at.fresh ? this.denials.wholeUntil(at.sequence) : null;
   }
   private release(recordedTo: number): void {
     const before = this.now() - ONCE_DAYS * DAY_MS;
