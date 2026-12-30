@@ -359,4 +359,23 @@ describe("schedule notices route to the source chat", () => {
     expect(sent(fm, "grok-persona"), "the valid source/chat fallback must survive").toHaveBeenCalledTimes(1);
     expect(sent(fm, "telegram")).not.toHaveBeenCalled();
   });
+
+  it("M-5960: web-created or CLI-created schedules with no reply_chat_id do not log a missing-adapter WARN", () => {
+    // Web-only fleet (no Telegram/Discord worlds at all)
+    const webOnly = new FleetManager(dir) as any;
+    webOnly.fleetConfig = { defaults: {}, channels: [], instances: { general: {} } };
+    const warnWebOnly = vi.spyOn(webOnly.logger, "warn");
+
+    webOnly.notifySourceTopic({ id: "s-web", label: "s1467-oneshot", source: "web", target: "general", reply_chat_id: "", reply_thread_id: null });
+    expect(warnWebOnly).not.toHaveBeenCalled();
+
+    // Multi-channel fleet with a web/CLI schedule (empty reply_chat_id)
+    const fm = makeFleet();
+    const warnMulti = vi.spyOn(fm.logger, "warn");
+    fm.notifySourceTopic({ id: "s-cli", label: "cli-job", source: "cli", target: "worker", reply_chat_id: "", reply_thread_id: null });
+    expect(warnMulti).not.toHaveBeenCalled();
+    for (const id of ["discord", "grok-persona", "telegram"]) {
+      expect(sent(fm, id)).not.toHaveBeenCalled();
+    }
+  });
 });

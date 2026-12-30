@@ -23856,6 +23856,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private notifySourceTopic(schedule: Schedule): void {
+    // M-5960: schedules created from the web dashboard, the CLI, or a web-only fleet carry no source chat id to notify.
+    if (!String(schedule.reply_chat_id || "").trim()) return;
     const adapter = this.scheduleSourceAdapter(schedule);
     if (!adapter) {
       this.logger.warn({ scheduleId: schedule.id, chatId: schedule.reply_chat_id, source: schedule.source },
