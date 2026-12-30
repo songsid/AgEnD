@@ -1512,12 +1512,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
     // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
     // to the first real dismiss signal (visualViewport resize/scroll movement, or tap release/click) instead of a fixed delay.
-    let dropWait = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false;
-    const clearDropWait = () => { if (dropTimer && typeof clearTimeout === "function") clearTimeout(dropTimer); dropTimer = 0; dropWait = false; };
+    let dropWait = false, dropOnUp = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false, tapDown = false;
+    const clearDropWait = () => { if (dropTimer && typeof clearTimeout === "function") clearTimeout(dropTimer); dropTimer = 0; dropWait = false; dropOnUp = false; };
     const releaseDrop = () => { if (!dropWait) return; clearDropWait(); dropped = true; lift.drop(); };
     const armDrop = (vh, top) => {
       if (dropWait) return;
-      dropWait = true; dropBaseH = vh; dropBaseTop = top;
+      dropWait = true; dropOnUp = tapDown; dropBaseH = vh; dropBaseTop = top;
       if (typeof setTimeout === "function") dropTimer = setTimeout(releaseDrop, TAP_MS);
     };
     const PAN_SETTLE_MS = 120;
@@ -1715,8 +1715,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    const tapped = (e) => { if (e?.type === "pointerup" && dropWait) { tapAt = 0; releaseDrop(); return; } if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } took = false; };
-    const untapped = () => { tapAt = 0; releaseDrop(); if (tapQueue.length) flushTap(); };
+    const tapped = (e) => {
+      if (e?.type === "pointerup") { tapDown = false; if (dropOnUp) { tapAt = 0; releaseDrop(); return; } }
+      else if (e?.type === "pointerdown") tapDown = true;
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
+      took = false;
+    };
+    const untapped = () => { tapDown = false; tapAt = 0; releaseDrop(); if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
