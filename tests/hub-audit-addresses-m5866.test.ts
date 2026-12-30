@@ -1,7 +1,7 @@
 /** M-5866: full IP addresses: off by default, a file for each time they are on, gone when they are turned off, seen by Hub administrators only. */
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyHubMigrations } from "../src/hub/db.js";
@@ -237,6 +237,16 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     });
     x.back(); expect(await x.read()).toMatchObject({ on: false });
   });
+  it.runIf(process.getuid?.() !== 0)("a file that is a link, or has another name, is never emptied: what it leads to stays as it is", async () => {
+    for (const lead of [symlinkSync, linkSync]) {
+      const x = world(), path = join(x.home, FILE), folder = join(x.home, "hub", "audit"), other = join(x.home, "other"); await x.turn(true); const on = readFileSync(path, "utf8");
+      await x.run(async r => {
+        rmSync(path); writeFileSync(other, on); lead(other, path); chmodSync(folder, 0o500);
+        try { await r.addresses.turn(false, 2, null).catch(() => undefined); expect(readFileSync(other, "utf8")).toBe(on); } finally { chmodSync(folder, 0o700); }
+      });
+      expect(readFileSync(other, "utf8")).toBe(on);
+    }
+  });
   it("on needs its file: when that can't be written, it stays off", async () => {
     const x = world(); await x.run(async r => {
       const blocked = vi.spyOn(atomic, "atomicWriteFileSync").mockImplementation(() => { throw new Error("ENOSPC"); });
@@ -262,6 +272,16 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
       expect(existsSync(join(x.home, "fleet.yaml"))).toBe(true); expect(existsSync(join(attempt, "restore.log"))).toBe(false);
     } finally { chmodSync(folder, 0o700); }
     expect(restoreHome(x.home, attempt, deps)).toEqual({ ok: true }); expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await x.read()).toMatchObject({ on: false }); expect(x.notes).toHaveLength(1);
+    // It says on again, and can't be read just now: that isn't the same as no file. The restore waits for it.
+    const z = world(), says = join(z.home, FILE), audit = join(z.home, "hub", "audit"), tries = join(z.home, "..", "attempt");
+    await z.turn(true); writeFileSync(join(z.home, "hub", "hub.sqlite"), "hub"); const stale = readFileSync(says, "utf8"); z.update(); await z.turn(false);
+    writeFileSync(says, stale); chmodSync(says, 0o000); chmodSync(audit, 0o500);
+    try { expect(restoreHome(z.home, tries, deps)).toMatchObject({ ok: false, manual: false, reason: expect.stringMatching(/^hub\/audit\/address-switch\.json can't be updated/) }); expect(existsSync(join(tries, "restore.log"))).toBe(false); }
+    finally { chmodSync(audit, 0o700); }
+    chmodSync(says, 0o600); expect(readFileSync(says, "utf8"), "it did say on").toBe(stale); chmodSync(says, 0o000);
+    expect(restoreHome(z.home, tries, deps)).toEqual({ ok: true }); expect(JSON.parse(readFileSync(says, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await z.read()).toMatchObject({ on: false });
+    // On, and the file can't be read just now: it stays as it is.
+    const w = world(), kept = join(w.home, FILE); await w.turn(true); chmodSync(kept, 0o000); expect(settleAddressSwitch(w.home)).toBeNull(); chmodSync(kept, 0o600); expect(await w.read()).toMatchObject({ on: true, revision: 2 });
     // The switch's own database is damaged: nobody knows, so it is off. And on stays on.
     const y = world(); await y.turn(true); expect(settleAddressSwitch(y.home)).toBeNull(); expect(await y.read()).toMatchObject({ on: true });
     writeFileSync(join(y.home, "hub/audit/people.sqlite"), "not a database"); expect(settleAddressSwitch(y.home)).toBeNull(); expect(JSON.parse(readFileSync(join(y.home, FILE), "utf8"))).toMatchObject({ on: false });
