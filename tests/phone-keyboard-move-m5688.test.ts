@@ -568,7 +568,7 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
       // Leaving before rAF clears data-kb-wait cleanly.
       await f.leave(); await p.wait(950);
       fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
-      f.el.focus(); fire(f.el, "focusin");
+      f.el.focus(); fire(f.el, "focusin"); fire(f.el, "click");
       expect(p.q("#dock").getAttribute("data-kb-wait")).toBe("");
       await f.leave();
       expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "cleaned up on stop/drop").toEqual([null, null, null]);
