@@ -19,7 +19,7 @@
  *   doesn't cover is manual-recovery. `snapshot/` and `replaced/` are never modified by a retry.
  */
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
-import { sweepAuditAddresses } from "./hub/audit/address-files.js";
+import { deleteAuditAddresses } from "./hub/audit/address-files.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
@@ -312,9 +312,9 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (skippedSecretEntries && !logged.some(l => l.step === "agent-secrets-preserved")) {
       log({ step: "agent-secrets-preserved", skippedEntries: skippedSecretEntries });
     }
-    // M-5866: full IP addresses aren't in the snapshot, and the restored version may never delete them. One that can't be
-    // deleted doesn't hold up the restore.
-    sweepAuditAddresses(home, null);
+    // M-5866: full IP addresses aren't in the snapshot, and the restored version may never delete them. So the restore isn't
+    // done before they are gone: the retry does only this. Not logged as done; there is nothing to do the next time.
+    if (!deleteAuditAddresses(home)) throw new Retryable("stored IP addresses in hub/audit can't be deleted");
     return { ok: true };
   } catch (err) {
     if (err instanceof Manual) return { ok: false, manual: true, reason: err.message };

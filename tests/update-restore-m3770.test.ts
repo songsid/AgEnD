@@ -172,6 +172,21 @@ describe("M-3770 §5.5: the restore", () => {
     writeFileSync(file, "203.0.113.11"); expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false); expect(readFileSync(join(home, "hub", "b.json"), "utf8")).toBe("old-b");
   });
 
+  it.runIf(process.getuid?.() !== 0)("addresses that can't be deleted: the restore isn't done; it is once they can be (M-5866)", () => {
+    const { home, attempt } = scenario(), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
+    mkdirSync(folder); writeFileSync(file, "203.0.113.9");
+    // Everything else is back in place when the folder refuses.
+    const io: RestoreIo = { step: name => { if (name === "log:credentials") chmodSync(folder, 0o500); } };
+    const refused = { ok: false, manual: false, reason: "stored IP addresses in hub/audit can't be deleted" };
+    try {
+      expect(restoreHome(home, attempt, { ...gone, io })).toEqual(refused); expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe("version: old\n");
+      expect(restoreHome(home, attempt, gone), "again, while it still refuses").toEqual(refused); expect(existsSync(file)).toBe(true);
+    } finally { chmodSync(folder, 0o700); }
+    const log = readFileSync(join(attempt, RESTORE_LOG), "utf8");
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false);
+    expect(readFileSync(join(attempt, RESTORE_LOG), "utf8"), "nothing else is done again").toBe(log);
+  });
+
   it("the snapshot itself is never modified", () => {
     const { home, attempt } = scenario();
     const snap = state(join(attempt, "snapshot"));

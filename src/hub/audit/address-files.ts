@@ -2,7 +2,7 @@
  * M-5866: the names of the files with full IP addresses, and deleting them. Built-ins only: AgEnD's update and its
  * recovery bundle use this too.
  */
-import { lstatSync, readdirSync, unlinkSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const FOLDER = "hub/audit";
@@ -15,7 +15,7 @@ export const isAuditAddressFile = (rel: string): boolean => rel.startsWith(`${FO
 export function sweepAuditAddresses(home: string, keep: string | null): boolean {
   let names: string[];
   try { names = readdirSync(join(home, FOLDER)); }
-  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+  catch (error) { return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""); }
   let clean = true;
   for (const name of names) {
     const epoch = NAME.exec(name)?.[1];
@@ -25,4 +25,12 @@ export function sweepAuditAddresses(home: string, keep: string | null): boolean 
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") clean = false; }
   }
   return clean;
+}
+
+/** For going back to an earlier version: all of them, and still gone after a power cut. Whether that worked. */
+export function deleteAuditAddresses(home: string): boolean {
+  if (!sweepAuditAddresses(home, null)) return false;
+  try { const fd = openSync(join(home, FOLDER), "r"); try { fsyncSync(fd); } finally { closeSync(fd); } }
+  catch (error) { return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""); }
+  return true;
 }
