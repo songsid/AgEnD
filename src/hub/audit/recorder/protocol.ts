@@ -64,10 +64,15 @@ export interface AuditEvent {
 /** `first` to `last` of a source aren't in the record: `missing` rows, 0 when nobody can tell. */
 export interface AuditGap { readonly reason: AuditGapReason; readonly first: number; readonly last: number; readonly missing: number }
 
+/**
+ * `whole`: once this message is stored, no refused attempt from before this time is missing any more, although the Hub
+ * keeps them in memory first. What a Hub that stops may take with it starts there. Null: nobody can say yet.
+ */
 export interface RecorderBatch {
   readonly t: "batch";
   readonly n: number;
   readonly source: AuditSource;
+  readonly whole: number | null;
   /** One life of a source's numbering. A restored or replaced Hub database starts a new one. */
   readonly generation: string;
   /** The first batch of a generation makes it known. */
@@ -83,7 +88,7 @@ export interface RecorderBatch {
 export type HubToRecorder =
   | { readonly t: "open"; readonly v: number; readonly home: string; readonly file: string }
   | RecorderBatch
-  | { readonly t: "beat"; readonly n: number }
+  | { readonly t: "beat"; readonly n: number; readonly whole: number | null }
   /** How many full days events stay, and one small step of cleaning up. */
   | { readonly t: "keep"; readonly n: number; readonly days: number }
   | RecorderFind;
@@ -204,11 +209,12 @@ const isFoundGap = (value: unknown): value is FoundGap => shape(value, ["reason"
   && nullOr(value.class, kind => among(AUDIT_CLASSES, kind)) && nullOr(value.from, from => isCount(from, 0)) && isCount(value.until, 0) && isCount(value.missing, 0);
 const isGap = (value: unknown): value is AuditGap => shape(value, ["reason", "first", "last", "missing"]) && among(AUDIT_GAP_REASONS, value.reason)
   && isCount(value.first, 1) && isCount(value.last, value.first as number) && isCount(value.missing, 0);
+export const isWhole = (value: unknown): value is number | null => value === null || isCount(value, 0);
 export function isRecorderBatch(value: unknown): value is RecorderBatch {
-  if (!shape(value, ["t", "n", "source", "generation", "fresh", "from", "to", "mark", "events", "gaps"])) return false;
+  if (!shape(value, ["t", "n", "source", "generation", "fresh", "from", "to", "mark", "events", "gaps", "whole"])) return false;
   const { from, to, events, gaps } = value;
   if (value.t !== "batch" || !isCount(value.n, 1) || !among(AUDIT_SOURCES, value.source) || !isId(value.generation) || typeof value.fresh !== "boolean"
-    || !isCount(from, 0) || !isCount(to, value.fresh ? from : from + 1) || !nullOr(value.mark, isCode)
+    || !isCount(from, 0) || !isCount(to, value.fresh ? from : from + 1) || !nullOr(value.mark, isCode) || !isWhole(value.whole)
     || !Array.isArray(events) || events.length > RECORDER_LIMITS.rows || !events.every(isAuditEvent) || !Array.isArray(gaps) || gaps.length > RECORDER_LIMITS.gaps || !gaps.every(isGap)) return false;
   let last = from;
   for (const event of events) { if (event.sequence <= last || event.sequence > to) return false; last = event.sequence; }

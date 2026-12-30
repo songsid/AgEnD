@@ -1730,6 +1730,23 @@ img.amb-p { object-fit: contain; }
    leaves max-height at none, so a plain fallback line before it would never apply. */
 @supports (height: 100dvh) { .prompts { max-height: calc(var(--view-h, 100dvh) * 0.45); } }
 .prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
+/* M-5898 (Lumen on #6148): a card is at most the list's height, and what gives way in it is the question: that scrolls, and the answers stay in view
+   under it, at least three lines of it. Where the answers don't fit under those, the card scrolls. The end of either fades while more is below. */
+.prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; }
+.prompts > .prompt > * { flex: none; }
+.prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; }
+/* A swipe goes on from the question to the card to the list, so the next card can be reached (Prism, #6163). A lone card leaves the list nothing to scroll,
+   and a list that doesn't scroll may hand the swipe to the page (M-4764): there the last one that scrolls keeps it. */
+.prompts > .prompt:only-child, .prompts > .prompt:only-child:not([data-scrolls]) > .prompt-q { overscroll-behavior: contain; }
+.prompts > .prompt > .prompt-q[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); }
+.prompts > .prompt[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); }   /* short: a button in it must not look switched off */
+/* A permission's end may be what matters most: all of it is one tap away, on the words or on "Show more" at the end of the fade. Open, the card scrolls as a whole. */
+.prompts > .prompt > .prompt-q.open { flex: none; }
+.prompts > .prompt > .prompt-q[tabindex] { cursor: pointer; }
+.prompts > .prompt > .prompt-more { position: relative; align-self: flex-end; margin-top: calc(-1 * var(--lh-sm)); padding: 0 0 0 var(--s-2); border: 0; border-radius: var(--r-sm); font: inherit; line-height: var(--lh-sm); font-weight: var(--fw-semibold);
+  color: var(--accent); background: linear-gradient(var(--warn-bg), var(--warn-bg)) var(--bg); cursor: pointer; }
+.prompts > .prompt > .prompt-more::after { content: ""; position: absolute; right: 0; bottom: 0; width: max(100%, var(--tap)); height: var(--tap); }   /* a full tap area, upwards only: the first answer is right below */
+.prompts > .prompt > .prompt-q.open + .prompt-more { margin-top: 0; }
 .prompt { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--warn-bg); border: 1px solid var(--warn-line); }
 .prompt.done { background: transparent; border-style: dashed; color: var(--text-2); }
 .prompt .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1749,7 +1766,7 @@ img.amb-p { object-fit: contain; }
 .prompt .prompt-detail { color: var(--text-2); }
 /* The bill sentence wraps at spaces and punctuation only (never inside 「另外」), balanced so no stub is left alone. */
 .n-usage-credits .n-detail, .prompt-usage-credits .prompt-detail { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
-.prompt-usage-credits > .txt:first-child { text-wrap: balance; }
+.prompt-usage-credits > .prompt-q > .txt:first-child { text-wrap: balance; }
 /* Phone and touch: the fold and the chat prompt's choices are tap targets, as .n-actions buttons are. */
 @media (max-width: 899px), (pointer: coarse) {
   .n-raw > summary { min-height: var(--tap); line-height: var(--tap); }
@@ -1759,6 +1776,13 @@ img.amb-p { object-fit: contain; }
 /* #2675: a prompt's typed answer. 16px keeps iOS from zooming in on focus (#1612). */
 .prompt .prompt-text { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
 .prompt .prompt-text input { flex: 1; min-width: 0; font-size: 16px; }
+/* M-5898: on a phone the card's small text has its own line height, not the messages' 24px, and a little less around it: room for the question. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .prompts > .prompt { padding: var(--s-2) var(--s-3); line-height: var(--lh-sm); }
+  .prompts > .prompt .acts { gap: var(--s-1); }
+  .prompts > .prompt .acts .btn { line-height: inherit; }
+  .prompts > .prompt .acts .btn-hint { line-height: var(--lh-xs); }
+}
 .work-bar { display: flex; gap: var(--s-2); align-items: center; padding: 0 var(--s-2); font-size: var(--fs-sm); color: var(--text-2); }
 .work-bar .lbl { flex: 1; min-width: 0; }
 .work-bar .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite; flex-shrink: 0; }
@@ -1824,6 +1848,7 @@ img.amb-p { object-fit: contain; }
 /* A guest's note and the public link's sentence are kept whole: on a narrow screen they wrap rather than lose words. */
 .composer-row .webauth-row[data-state="public"] { margin: 0; text-align: left; white-space: normal; flex-shrink: 1; }
 .webauth-row { display: inline-flex; align-items: center; gap: var(--s-1); }
+.webauth-more { display: inline-flex; align-items: center; gap: var(--s-1); }
 .webauth-row .webauth-ok, .webauth-row .webauth-ask, .webauth-row .webauth-why { font: inherit; padding: 0 2px; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .webauth-row .webauth-ok { color: var(--ok); }
 .webauth-row .webauth-ask { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
