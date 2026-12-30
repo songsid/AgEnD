@@ -102,7 +102,7 @@ try {
       const help = (got.help as string[]).join("\n");
       check(`${cn}:help`, zh(c) ? ["AI 帳號與金鑰", "存取與安全", "「儲存」", "Fleet 管理員"].every((w) => help.includes(w)) && !help.includes("套用變更")
         : ["AI accounts & keys", "Access & security", "Save", "Fleet admin"].every((w) => help.includes(w)) && !help.includes("Apply changes"), got.help);
-      check(`${cn}:filter`, (zh(c) ? got.placeholder === "篩選連線與 ClassicBot 房間…" : got.placeholder === "Filter connections and ClassicBot rooms…")
+      check(`${cn}:filter`, (zh(c) ? got.placeholder === "篩選連線和房間…" : got.placeholder === "Filter connections and rooms…")
         && (got.empties as string[]).length > 0 && !(got.empties as string[]).some((e) => /No agents match|的 Agent。/.test(e)), got);
     }
     check(`${cn}:no-errors`, errs.length === 0 && (await csp()).length === 0, { errs, csp: await csp() });

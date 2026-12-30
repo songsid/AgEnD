@@ -91,7 +91,7 @@ describe("#8 each filter names its list", () => {
     channels = [{ id: "main", type: "discord", group_id: "123", bot_token_env: "DISCORD_TOKEN" }];
     classicChannels = { room1: { name: "lobby", instanceName: "classic-lobby" } };
     await show("chat");
-    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("Filter connections and ClassicBot rooms…");
+    expect(p.root.querySelector(".s-toolbar input").getAttribute("placeholder")).toBe("Filter connections and rooms…");
     await filter("absent-example");
     const empties = p.root.querySelectorAll(".s-chat-empty");
     expect(empties.map((e: any) => e.querySelector("p").textContent)).toEqual(['No connections match "absent-example".', 'No ClassicBot rooms match "absent-example".']);

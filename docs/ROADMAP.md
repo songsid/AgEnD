@@ -6,7 +6,7 @@
 ## Shipped (v1.x)
 
 Everything through v1.12: multi-backend coding CLIs, Telegram + Discord
-channels, fleet orchestration with cron and cost guard, ClassicBot channels,
+channels, fleet orchestration with cron and cost guard, ClassicBot rooms,
 web dashboard with live monitoring, quickstart, Mirror Topic, full zh-TW
 documentation. Details are in the CHANGELOG release sections.
 

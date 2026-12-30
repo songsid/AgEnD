@@ -38,7 +38,7 @@ describe("This computer's clock", () => {
     const calls = serve(view());
     const p = await mount();
     expect(calls).toEqual([{ url: "/api/settings/host-clock?windows=1", method: "GET" }]);
-    expect(p.root.querySelector("h3")?.textContent).toBe("This computer's clock");
+    expect(p.root.querySelector("h3")?.textContent).toBe("The AgEnD computer's clock");
     expect(p.root.querySelector("[data-clock-auto]")?.textContent).toBe("Automatic time sync: on");
     expect(p.root.querySelector("[data-clock-offsets]")?.textContent).toBe("3 s ahead of the Hub · 61 s behind Windows");
     expect(p.root.querySelector("[data-clock-sync]")?.textContent).toBe("Sync time now");
@@ -51,7 +51,7 @@ describe("This computer's clock", () => {
     expect(p.root.querySelector("[data-clock-auto]")?.textContent).toBe("Automatic time sync: off");
     expect(p.root.querySelector("[data-clock-offsets]")).toBeNull();
     expect(p.root.querySelector("[data-clock-manual] code")?.textContent).toBe("sudo hwclock -s");
-    expect(text(p)).toContain("To set the time, run this on the computer:");
+    expect(text(p)).toContain("To set the time, run this on the AgEnD computer:");
   });
   it("nothing over the public link, nor where the server has no row (native Windows, macOS)", async () => {
     const calls = serve(view());
@@ -76,13 +76,13 @@ describe("This computer's clock", () => {
     serve(view(), { status: 409, body: { ok: false, error: "failed", method: "hwclock", stepMs: 0, before: {}, after: {} } });
     const p = await mount();
     fire(p.root.querySelector("[data-clock-sync]"), "click"); await settle(12);
-    expect(p.root.querySelector("[data-clock-failed]")?.textContent).toBe("The time could not be set. Run the command below on the computer.");
+    expect(p.root.querySelector("[data-clock-failed]")?.textContent).toBe("The time could not be set. Run the command below on the AgEnD computer.");
     expect(p.root.querySelector("[data-clock-manual] code")?.textContent).toBe("sudo hwclock -s");
   });
   it("Traditional Chinese", async () => {
     setLang("zh-TW"); serve(view());
     const p = await mount();
-    expect(p.root.querySelector("h3")?.textContent).toBe("這台電腦的時鐘");
+    expect(p.root.querySelector("h3")?.textContent).toBe("AgEnD 電腦的時鐘");
     expect(p.root.querySelector("[data-clock-auto]")?.textContent).toBe("自動校時：開啟");
     expect(p.root.querySelector("[data-clock-offsets]")?.textContent).toBe("比 Hub 快 3 秒 · 比 Windows 慢 61 秒");
     expect(p.root.querySelector("[data-clock-sync]")?.textContent).toBe("立即校時");
