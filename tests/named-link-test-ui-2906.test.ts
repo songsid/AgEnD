@@ -42,7 +42,7 @@ describe("#2906 Test connection on the page", () => {
     answer = steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", true, "ok"], ["dns", true, "ok"], ["reach", true, "ok"]]);
     expect(await run()).toEqual([
       "✓ The domain, port and token — Filled in correctly.",
-      "✓ This machine answers on port 19282 — Answered for this test.",
+      "✓ The AgEnD computer answers on port 19282 — Answered for this test.",
       "✓ The tunnel connects to Cloudflare — Connected to Cloudflare.",
       "✓ agend.example.com can be looked up — Found.",
       "✓ agend.example.com reaches this AgEnD — It works: agend.example.com reached this AgEnD.",
@@ -53,25 +53,25 @@ describe("#2906 Test connection on the page", () => {
     answer = steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", false, "auth"]]);
     expect(await run()).toEqual([
       "✓ 網域、連接埠與權杖 — 填寫正確。",
-      "✓ 這台主機在連接埠 19282 回應 — 這次測試有回應。",
+      "✓ AgEnD 電腦在連接埠 19282 回應 — 這次測試有回應。",
       "✗ 通道連上 Cloudflare — Cloudflare 拒絕這個權杖：它是錯的或已被更換。請到 Cloudflare 的通道頁面複製目前的權杖再貼上。",
       "– 查得到 agend.example.com — 未測試（前面的步驟失敗）。",
       "– agend.example.com 連得到這台 AgEnD — 未測試（前面的步驟失敗）。",
     ]);
   });
-  it("this machine's network can't open its own address: the words the user asked for, both languages", async () => {
+  it("the AgEnD computer's network can't open its own address: the words the user asked for, both languages", async () => {
     answer = steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", true, "ok"], ["dns", true, "ok"], ["reach", false, "self-unreachable"]]);
-    expect((await run()).at(-1)).toBe("✗ agend.example.com reaches this AgEnD — The tunnel is connected, but this machine's network can't open agend.example.com (some networks filter new domains). From another network, such as a phone on mobile data, it may still work. Ask the network administrator to allow agend.example.com.");
+    expect((await run()).at(-1)).toBe("✗ agend.example.com reaches this AgEnD — The tunnel is connected, but the AgEnD computer's network can't open agend.example.com (some networks filter new domains). From another network, such as a phone on mobile data, it may still work. Ask the network administrator to allow agend.example.com.");
     i18n.setLang("zh-TW"); await p.unmount();
-    expect((await run()).at(-1)).toBe("✗ agend.example.com 連得到這台 AgEnD — 通道已連上，但這台主機所在的網路打不開 agend.example.com（有些網路會擋新的網域）。從其他網路（例如手機行動網路）可能可以正常使用。請網路管理員允許 agend.example.com。");
+    expect((await run()).at(-1)).toBe("✗ agend.example.com 連得到這台 AgEnD — 通道已連上，但 AgEnD 電腦所在的網路打不開 agend.example.com（有些網路會擋新的網域）。從其他網路（例如手機行動網路）可能可以正常使用。請網路管理員允許 agend.example.com。");
   });
   it("M-4278: the tunnel's configuration proves it while this network can't open it: a warning (!), not ✗, both languages", async () => {
     answer = { status: 200, body: { hostname: "agend.example.com", port: 19282, steps: [
       ...["values", "origin", "tunnel", "dns"].map(step => ({ step, ok: true, code: "ok" })), { step: "reach", ok: true, code: "config-proven", warn: true }] } };
-    expect((await run()).at(-1)).toBe("! agend.example.com reaches this AgEnD — This machine's network can't open agend.example.com, but the tunnel's settings in Cloudflare send agend.example.com to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask your network administrator to allow agend.example.com.");
+    expect((await run()).at(-1)).toBe("! agend.example.com reaches this AgEnD — The AgEnD computer's network can't open agend.example.com, but the tunnel's settings in Cloudflare send agend.example.com to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask your network administrator to allow agend.example.com.");
     expect(p.root.querySelector('[data-step="reach"]').className).toBe("nt-warn");
     i18n.setLang("zh-TW"); await p.unmount();
-    expect((await run()).at(-1)).toBe("! agend.example.com 連得到這台 AgEnD — 這台主機所在的網路打不開 agend.example.com，但 Cloudflare 的通道設定會把 agend.example.com 送到這台 AgEnD，所以連結會開啟。其他網路（例如手機行動網路）應該可以開啟。如果也要在這個網路使用，請網路管理員允許 agend.example.com。");
+    expect((await run()).at(-1)).toBe("! agend.example.com 連得到這台 AgEnD — AgEnD 電腦所在的網路打不開 agend.example.com，但 Cloudflare 的通道設定會把 agend.example.com 送到這台 AgEnD，所以連結會開啟。其他網路（例如手機行動網路）應該可以開啟。如果也要在這個網路使用，請網路管理員允許 agend.example.com。");
   });
   it("every code the server can answer has words in both languages (no raw key shown)", async () => {
     const all: Record<string, string[]> = {
@@ -91,9 +91,9 @@ describe("#2906 Test connection on the page", () => {
   });
   it("#2907: the deadline, an ended sign-in, and a connector whose stop could not be proven", async () => {
     answer = steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", false, "timeout"]]);
-    expect((await run())[2]).toBe("✗ The tunnel connects to Cloudflare — The test took too long and was stopped. Test again; if it repeats, check this machine's network.");
+    expect((await run())[2]).toBe("✗ The tunnel connects to Cloudflare — The test took too long and was stopped. Test again; if it repeats, check the AgEnD computer's network.");
     answer = steps([["values", true, "ok"], ["origin", false, "cancelled"]]); await p.unmount();
-    expect((await run())[1]).toBe("✗ This machine answers on port 19282 — Your sign-in ended, so nothing was started. Sign in again and test again.");
+    expect((await run())[1]).toBe("✗ The AgEnD computer answers on port 19282 — Your sign-in ended, so nothing was started. Sign in again and test again.");
     answer = { status: 200, body: { ...(steps([["values", true, "ok"], ["origin", true, "ok"], ["tunnel", true, "ok"], ["dns", true, "ok"], ["reach", true, "ok"]]).body), cleanup: "unconfirmed" } };
     i18n.setLang("zh-TW"); await p.unmount(); await run();
     expect(p.root.querySelector(".named-test [role=alert]").textContent).toBe("無法確認測試用的連接器已經停止。請先重新啟動 AgEnD（立即重新啟動，或在 General 傳 /restart），再測試或開啟連結。");

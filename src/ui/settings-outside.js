@@ -58,7 +58,7 @@ register("outside", {
     hereOnly: "只能在執行 AgEnD 的那台電腦上變更。",
     switchHere: "從外面連線的開關，要在執行 AgEnD 的那台電腦上操作。",
     lostPhone: "手機遺失？請在 AgEnD 電腦上選「重新綁定驗證器」。沒有電子郵件或備援碼復原。",
-    noRecovery: "遺失驗證器時，請回 AgEnD 主機重新綁定。沒有電子郵件或備援碼復原。",
+    noRecovery: "遺失驗證器時，請回 AgEnD 電腦重新綁定。沒有電子郵件或備援碼復原。",
     appsLabel: "可使用的驗證器 App", appOther: "其他 TOTP 驗證器",
     step1: "1. 在驗證器中新增 AgEnD", step2: "2. 輸入 6 位數驗證碼以完成綁定",
     activate: "驗證並啟用", removeTitle: "停用驗證器？",

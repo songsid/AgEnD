@@ -4,7 +4,7 @@
  * the answer route) — nothing installs: every launch path is stubbed before the first press.
  *   1 offered on a service install (two sentences; Update when idle / Pick a time / Not now) · 2 Pick a time · 3 scheduled ·
  *   4 waiting for idle (who is busy; Update now / Pick a time / Cancel) · 5 a press-only machine (no-write: no button, the
- *   words) · 6 Settings → Version and update (state, "Updates on this machine", Don't update during, Advanced) ·
+ *   words) · 6 Settings → Version and update (state, "Updates on the AgEnD computer", Don't update during, Advanced) ·
  *   7 Needs you when AgEnD can't update here.
  * Desk light en and phone dark zh-TW for all; desk dark zh-TW and phone light en for frame 1.
  *   CHROME=<chromium> PW_DIR=<playwright-core> REPO=<checkout> OUT=<dir> npx tsx scripts/manual/update-card-web-s237/capture.mts
@@ -130,7 +130,7 @@ async function walk(c: any, full: boolean) {
     await page.waitForSelector("#settings-update .uc-settings", { timeout: 20000 }); await page.waitForTimeout(600);
     await page.evaluate(`document.querySelector("#settings-update")?.scrollIntoView({ block: "start" })`);
     const s = await page.evaluate(`document.querySelector("#settings-update").innerText`) as string;
-    check(`${tag} 6: Updates on this machine ◐ with the reason; Don't update during with the saved window`,
+    check(`${tag} 6: Updates on the AgEnD computer ◐ with the reason; Don't update during with the saved window`,
       s.includes("◐") && s.includes("example") && s.includes(W(zh, "Don't update during", "這些時段不更新")) && (await page.locator(".uc-pause-row").count()) === 1, s.slice(0, 600));
     if (phone) check(`${tag} 6: 44 px controls`, (await taps(page)).every((h: number) => h >= 44), await taps(page));
     check(`${tag} 6: no top line while Settings is open`, (await page.locator(".update-line").count()) === 0, await lineText(page));
@@ -149,7 +149,7 @@ async function walk(c: any, full: boolean) {
     setPreflight(pre([{ id: "P9", ok: false, code: "container" }]));
     await page.goto(fx.base + "/ui/needs"); await mounted(page, 30000); await page.waitForTimeout(1200);
     const n = await page.evaluate(`(document.querySelector(".uc-needs") || {}).innerText || ""`) as string;
-    check(`${tag} 7: Needs you: the one line`, n.includes(W(zh, "AgEnD runs in a container; update the image.", "AgEnD 在容器裡執行，請更新映像檔。")) && !n.includes(W(zh, "can't update itself", "無法在這台機器上自行更新")), n);
+    check(`${tag} 7: Needs you: the one line`, n.includes(W(zh, "AgEnD runs in a container; update the image.", "AgEnD 在容器裡執行，請更新映像檔。")) && !n.includes(W(zh, "can't update itself", "無法在這裡自行更新")), n);
     check(`${tag} 7: and not on the banner too`, (await page.locator(".update-line").count()) === 0, await lineText(page));
     const page7 = await page.evaluate(`document.querySelector(".p-needs")?.innerText || ""`) as string;
     check(`${tag} 7: no "nothing needs you" above it; counted (#4487 review P2)`, !page7.includes(W(zh, "Nothing needs you right now", "目前沒有需要你處理的事")) && page7.includes(W(zh, "1 waiting", "1 件待處理")), page7.slice(0, 300));

@@ -87,7 +87,7 @@ On an account (Claude Code, Codex, Kiro; #3212): **+ Add account** (a named acco
 **Switch account**, **Move agents here** (agents and ClassicBot rooms), and the card's **Fleet default**. **Keep
 connection alive** (Claude Code, Codex; off unless ticked, #3292): about once a day AgEnD renews an account no agent
 uses, with the CLI's own status check, no model request (**Backup renewal** allows one tiny request); Needs you says
-when it must be connected again. A CLI that is not installed has **Install** (its official installer on the AgEnD host);
+when it must be connected again. A CLI that is not installed has **Install** (its official installer on the AgEnD computer);
 an installed one older than the version AgEnD has checked has **Update to *version*** where the CLI can be updated
 from here (#3521; Antigravity: **Update to latest (not audited by AgEnD)**; Muse updates itself and only shows the
 installed and checked versions). A paired Windows computer's Claude Code accounts are listed under **On *computer***.
@@ -254,7 +254,7 @@ Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `prev
 `upload_max_total_mb` (changed in Web dashboard → Chat uploads), `web_terminal.bind`, `web_terminal.tunnel`.
 
 **Updates** (`/settings/updates`) — **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
-**Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
+**Last checked**, **Check for updates**, the update card with its buttons, **Updates on the AgEnD computer**, **Don't update
 during** and its own **Advanced** (pin, longest wait for idle) (see [Updating AgEnD](#updating-agend)). The default updater doesn't offer Go back.
 For up to seven days after a trial update, **Settings → Updates** offers
 **Go back** to the previous version. Settings explains why this option is unavailable on Fleets

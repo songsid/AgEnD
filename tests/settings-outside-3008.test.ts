@@ -450,7 +450,7 @@ describe("Owner verification and Web authorization: the reference page's words",
       expect([text(w.$("#outsideCard h3")), text(w.$("#outState")), w.$("#outSetUp").textContent]).toEqual(["擁有者驗證", "尚未設定", "設定驗證器"]);
       expect(text(w.$("#outLead"))).toBe("使用驗證器 App 的 6 位數驗證碼，從外面證明你是這個 Fleet 的擁有者。");
       expect([...w.$("#outApps").querySelectorAll(".tag")].map((e: any) => text(e))).toEqual(["Google Authenticator", "Microsoft Authenticator", "其他 TOTP 驗證器"]);
-      expect(text(w.$("#outNoRecovery"))).toBe("遺失驗證器時，請回 AgEnD 主機重新綁定。沒有電子郵件或備援碼復原。");
+      expect(text(w.$("#outNoRecovery"))).toBe("遺失驗證器時，請回 AgEnD 電腦重新綁定。沒有電子郵件或備援碼復原。");
       const on = await open({ enrolled: true, enrolledAt: Date.UTC(2026, 10, 4) });
       expect([text(on.$("#outState")), on.$("#outState").className.includes("is-usable"), on.$("#outAgain").textContent, on.$("#outRemove").textContent])
         .toEqual(["驗證器已設定", true, "重新綁定驗證器", "停用"]);

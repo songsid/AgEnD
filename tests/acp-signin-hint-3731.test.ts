@@ -1,7 +1,7 @@
 /**
  * #3731: an ACP instance whose CLI is not signed in says where to sign in on THIS host:
  * - Settings → AI accounts & keys (Connect or Reconnect on the default account under the UI product heading) when the dashboard can sign it in;
- * - for Antigravity when the dashboard button is unavailable or probe fails: update agy or sign in on the host with `agy`, never `/login` (chat declines it);
+ * - for Antigravity when the dashboard button is unavailable or probe fails: update agy or sign in on the AgEnD computer with `agy`, never `/login` (chat declines it);
  * - for Grok when the dashboard cannot connect it: chat `/login grok` (supported by LOGIN_FLOWS) or a terminal / `grok login` on the host.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -41,7 +41,7 @@ describe("FleetManager.signInHint — Antigravity (agy)", () => {
       expect(hint).toContain("default Antigravity account in Settings → AI accounts & keys");
       expect(hint).toContain("Connect or Reconnect");
       expect(hint).toContain("update agy to 1.5.0 or newer");
-      expect(hint).toContain("sign in on the host with `agy`");
+      expect(hint).toContain("sign in on the AgEnD computer with `agy`");
       expect(hint).not.toContain("/login");
       expect(hint).not.toContain("next to agy");
     }
@@ -64,7 +64,7 @@ describe("FleetManager.signInHint — Grok (grok)", () => {
     ];
     for (const targets of cases) {
       const hint = fleet(targets).signInHint("grok", "grok");
-      expect(hint).toContain("The dashboard cannot connect Grok on this host");
+      expect(hint).toContain("The dashboard cannot connect Grok on the AgEnD computer");
       expect(hint).toContain("`/login grok`");
       expect(hint).toContain("`grok login`");
       expect(hint).not.toContain("Settings → AI accounts & keys");

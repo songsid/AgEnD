@@ -189,8 +189,8 @@ describe("the page", () => {
   it("marks the backend as this host's and says why in a grey line — not a warning", async () => {
     await open();
     const be = field("g-be");
-    expect(text(be.querySelector(".s-host"))).toBe("this host");
-    expect(text(be.querySelector(".s-info"))).toContain("Only this host is checked. For a CLI on a Windows PC, open that agent's settings and choose Change runtime / CLI.");
+    expect(text(be.querySelector(".s-host"))).toBe("AgEnD computer");
+    expect(text(be.querySelector(".s-info"))).toContain("Only the AgEnD computer is checked. For a CLI on a Windows PC, open that agent's settings and choose Change runtime / CLI.");
     expect(be.querySelector(".feedback.warning, .tag.warn")).toBeNull();
   });
 
@@ -633,7 +633,7 @@ describe("the words", () => {
     expect(pillTip("g-dash")).toContain("自己設定的：辦公室: ops。");
     expect(pill("g-model")).toBe("5/6 套用中 · artist 自訂");
     expect($("#g-tp").querySelectorAll(".s-seg-opt").map(text)).toEqual(["關", "標準", "詳細"]);
-    expect(text(field("g-be").querySelector(".s-info"))).toContain("只檢查這台主機。Windows 電腦上的 CLI，請在個別 Agent 的設定裡按「切換 Runtime／CLI」。");
+    expect(text(field("g-be").querySelector(".s-info"))).toContain("只檢查 AgEnD 電腦。Windows 電腦上的 CLI，請在個別 Agent 的設定裡按「切換 Runtime／CLI」。");
     await choose("g-model", "gpt-5.5-mini");
     expect(notes("g-model")).toEqual(["5 個 Agent 的後端或模型會改變；其他後端保留各自的預設模型。", "受影響：dev-t1, reviewer-t2, tester-t4, ops-t5, general", "儲存的預設值會等到下次重啟才套用，除非你選擇立即重啟。已停止或暫停的 Agent 不會啟動；其他修改仍依各自的套用方式處理。"]);
     expect(text($(".s-pending .note"))).toBe("下次重啟時（現在不重啟）");

@@ -164,7 +164,7 @@ key is refused, as before. AgEnD writes only that room's lines in `classicBot.ya
 (comments and other rooms stay), restarts the room as a Settings save does (Claude
 Code's conversation goes along), and the reply's `launched_profile` is the account
 the room actually restarted on. `null` goes back to the fleet default. An account
-that does not exist on this host or is not signed in is refused, with nothing
+that does not exist on the AgEnD computer or is not signed in is refused, with nothing
 written. Never hand-edit `classicBot.yaml` for this.
 
 A fleet admin can also add a named account (**+ Add account**: creates its

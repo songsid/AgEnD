@@ -281,7 +281,7 @@ describe("Refs #3061: the authenticator set-up is a dialog", () => {
       let d = w.dialog();
       expect([text(d.querySelector(".dlg-title")), text(d.querySelector("#outStep1")), text(d.querySelector("#outStep2")), text(d.querySelector("#outCancel")), text(d.querySelector("#outConfirm"))])
         .toEqual(["設定驗證器", "1. 在驗證器中新增 AgEnD", "2. 輸入 6 位數驗證碼以完成綁定", "取消", "驗證並啟用"]);
-      expect(text(d.querySelector("#outEnrollNoRecovery"))).toBe("遺失驗證器時，請回 AgEnD 主機重新綁定。沒有電子郵件或備援碼復原。");
+      expect(text(d.querySelector("#outEnrollNoRecovery"))).toBe("遺失驗證器時，請回 AgEnD 電腦重新綁定。沒有電子郵件或備援碼復原。");
       await w.type(w.$("#outCode"), "123456");
       answers["POST /ui/outside/enroll/confirm"] = { status: 400, body: { error: "wrong" } };
       await w.click(w.$("#outConfirm"));
