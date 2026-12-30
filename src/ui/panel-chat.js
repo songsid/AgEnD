@@ -2195,7 +2195,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
   const guest = guestPage();
-  const guestAllowed = useStore(appStore, (s) => (guest ? (s.instances.find((i) => i.name === name)?.commands ?? EMPTY_LIST) : EMPTY_LIST));
+  const guestAllowed = useStore(appStore, (s) => (guest ? (s.instances.find((i) => i.name === name)?.commands ?? EMPTY_LIST) : null));
   // M-5944: only subscribe to the fleet roster when the @-mention menu could open (never on plain typing or mid-composition).
   const menInstances = useStore(appStore, (s) => (!bindings.composing && !/^\s*\//.test(value) && value.includes("@") ? s.instances : null));
   const attachmentsSupported = supportsInstanceFeature(inst,"attachments"), commandsSupported = supportsInstanceFeature(inst,"commands");
@@ -2206,7 +2206,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
   const machineUnavailable = !early && !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = early || machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
-  const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed?.length) ? null : paletteFor(value, guestAllowed || undefined);
+  const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed?.length) ? null : paletteFor(value, guest ? guestAllowed : undefined);
   // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;

@@ -305,28 +305,33 @@ describe("M-5944: Fleet chat leaves value, selection and dock untouched while co
   it("guest slash command submission does not throw when inst.commands is missing", async () => {
     vi.resetModules();
     const harness = await import("./helpers/app-harness.js");
-    const p = harness.page({ url: "http://127.0.0.1:19280/ui/chat/fleet-lead?guest=1", storage: { agend_tour_done: "1" }, matchNarrow: false });
+    const p = harness.page({ url: "http://127.0.0.1:19280/ui/chat/fleet-lead", storage: { agend_tour_done: "1" }, matchNarrow: false });
     pages.push(p);
+    (p.document.body as any).dataset = { tier: "guest" };
     (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const app = await import("/assets/app-store.js" as string);
     const panel = await import("/ui/js/panel-chat.js" as string);
-    const toasts: string[] = [];
-    const fetch = async (path: string) => ({ ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) });
+    let sendCalls = 0;
+    const fetch = async (path: string, init?: any) => {
+      if (init?.method === "POST") sendCalls++;
+      return { ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) };
+    };
     const stream = fakeStream();
     stream.on("status", app.applyStatus);
-    panel.boot({ stream, boot: null, deps: { fetch, toast(m: string) { toasts.push(m); }, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) } });
+    panel.boot({ stream, boot: null, deps: { fetch, toast() {}, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) } });
     stream.emit("status", { uptime: 1, instances: [{ name: "fleet-lead", status: "running", state: "idle", backend: "claude-code" }] });
     await p.mount(harness.h("main", { id: "main" }, harness.h(panel.ChatPanel, { route: { panel: "chat", instance: "fleet-lead" }, navKey: "chat|w" })));
     await settle(6);
 
     const box = p.root.querySelector("#msgIn") as any;
     box.focus(); fire(box, "focusin");
-    box.value = "/help"; box.selectionStart = 5; box.selectionEnd = 5;
-    fire(box, "input", { inputType: "insertText", data: "/help" });
+    box.value = "/status"; box.selectionStart = 7; box.selectionEnd = 7;
+    fire(box, "input", { inputType: "insertText", data: "/status" });
     await settle(4);
     expect(() => fire(box, "keydown", { key: "Enter", keyCode: 13 })).not.toThrow();
     await settle(4);
-    expect(toasts.length, "refusal toast shown without throwing").toBeGreaterThan(0);
+    expect(sendCalls, "disallowed guest slash command refused without sending").toBe(0);
+    expect(box.value, "draft kept to edit after refusal").toBe("/status");
   });
 });
 
@@ -430,6 +435,7 @@ describe("M-5944: Hub room composer never reads selectionStart/End inside compos
     composing = false;
     box.value = "機 @Bot "; sel = 2;
     fire(box, "compositionend", { data: "機 " });
+    await settle(2);
     fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: "機 " });
     await settle(4);
 
@@ -637,22 +643,22 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     let thBottom = 500;
     sc.getBoundingClientRect = () => ({ bottom: 700 });
     th.getBoundingClientRect = () => ({ bottom: thBottom });
-    cbox.getBoundingClientRect = () => ({ bottom: 830 - (parseFloat(dock.style.getPropertyValue("--kb-lift")) || 0) });
+    cbox.getBoundingClientRect = () => ({ bottom: 830 - parseFloat(dock.style["--kb-lift"] || "0") });
     dock.getBoundingClientRect = () => ({ bottom: 844, height: 60 });
 
     box.focus(); fire(box, "focusin"); await settle();
     vv.height = 500; vv.emit("resize"); await settle();
-    expect(sc.style.getPropertyValue("--kb-lift")).toBe("138px");
+    expect(sc.style["--kb-lift"]).toBe("138px");
 
     // Wait past FOLLOW_MS (800 ms), then compose and grow thread via ResizeObserver with NO viewport change.
     await new Promise((r) => setTimeout(r, 850));
     fire(box, "compositionstart", { data: "" });
     thBottom = 680;
     for (const cb of roCbs) cb();
-    expect(sc.style.getPropertyValue("--kb-lift"), "thread refit deferred while composing").toBe("138px");
+    expect(sc.style["--kb-lift"], "thread refit deferred while composing").toBe("138px");
 
     fire(box, "compositionend", { data: "好" });
-    expect(sc.style.getPropertyValue("--kb-lift"), "deferred thread refit flushed on compositionend after followUntil").toBe("318px");
+    expect(sc.style["--kb-lift"], "deferred thread refit flushed on compositionend after followUntil").toBe("318px");
   });
 
   it("push mode: unpan skips scrollTo while composing, and active compositionupdate keeps imeOpen from dropping .kb-open", async () => {
@@ -793,8 +799,8 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     fire(box, "compositionstart", { data: "" });
     fire(box, "compositionupdate", { data: "ㄐ" });
     vv.height = 844; vv.emit("resize");
-    // No further events: grace timer + DOWN_HOLD_MS must clear .kb-open automatically.
-    await new Promise((r) => setTimeout(r, 720));
+    // No further events: grace timer (320 ms) + roomSince hold (320 ms) + downSince hold (320 ms) clears .kb-open automatically.
+    await new Promise((r) => setTimeout(r, 1150));
     expect(shellStore.get().keyboard, "dismissed keyboard cleared after grace deadline with no further events").toBe(false);
   });
 
@@ -835,24 +841,24 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
 
     const dock = pg.root.querySelector("#dock") as any, cbox = pg.root.querySelector("#cbox") as any;
     const box = pg.root.querySelector("#box") as any;
-    cbox.getBoundingClientRect = () => ({ bottom: 830 - (parseFloat(dock.style.getPropertyValue("--kb-lift")) || 0) });
+    cbox.getBoundingClientRect = () => ({ bottom: 830 - parseFloat(dock.style["--kb-lift"] || "0") });
     dock.getBoundingClientRect = () => ({ bottom: 844, height: 60 });
 
     box.focus(); fire(box, "focusin"); await settle();
     vv.height = 500; vv.emit("resize"); await settle();
-    expect(dock.style.getPropertyValue("--view-h")).toBe("500px");
+    expect(dock.style["--view-h"]).toBe("500px");
 
     // Implicit composing input with NO compositionstart: viewport change and pan must not refit or scrollTo.
     fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄐ" });
     vv.height = 460; vv.offsetTop = 36; vv.emit("resize"); vv.emit("scroll");
     await new Promise((r) => setTimeout(r, 180));
-    expect(dock.style.getPropertyValue("--view-h"), "no lift refit during implicit composition").toBe("500px");
+    expect(dock.style["--view-h"], "no lift refit during implicit composition").toBe("500px");
     expect(scrolls, "no settlePan during implicit composition").toEqual([]);
 
     // Commit without compositionend clears implicit state and flushes both lift and pan.
     fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: "機" });
     await new Promise((r) => setTimeout(r, 220));
-    expect(dock.style.getPropertyValue("--view-h"), "lift flushed after implicit commit").toBe("460px");
+    expect(dock.style["--view-h"], "lift flushed after implicit commit").toBe("460px");
     expect(scrolls.length, "settlePan flushed after implicit commit").toBeGreaterThan(0);
   });
 
@@ -861,12 +867,11 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     vi.resetModules();
     const harness = await import("./helpers/app-harness.js");
     const p = harness.page({ storage: { agend_tour_done: "1" }, matchNarrow: false });
-    pages.push(p);
     (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const app = await import("/assets/app-store.js" as string);
     const panel = await import("/ui/js/panel-chat.js" as string);
     const undo = await import("/assets/text-undo.js" as string);
-    offs.push(undo.installTextUndo({ doc: (globalThis as any).document, win: { Event: MiniEvent }, mac: false }) || (() => {}));
+    const offUndo = undo.installTextUndo({ doc: (globalThis as any).document, win: { Event: MiniEvent }, mac: false }) || (() => {});
     const sentFleet: string[] = [];
     const fetch = async (path: string, init?: any) => {
       if (init?.method === "POST" && init?.body) {
@@ -900,12 +905,12 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     fire(fbox, "keydown", { key: "Enter", keyCode: 13 });
     await settle(4);
     expect(sentFleet, "Fleet chat sent full text").toContain("機器");
+    offUndo(); await p.unmount(); p.restore();
 
     // 2. Hub RoomComposer: compositionend -> composing insertText -> plain typing -> Send.
     vi.resetModules();
     const h2 = await import("./helpers/app-harness.js");
     const pgHub = h2.page({ storage: { agend_tour_done: "1" }, matchNarrow: false });
-    pages.push(pgHub);
     (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const hubSend = vi.fn(async () => ({ ok: true }));
     const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
@@ -927,6 +932,7 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     await settle(4);
     expect(hubSend).toHaveBeenCalledTimes(1);
     expect((hubSend.mock.calls[0] as any[])[0], "Hub RoomComposer sent full text").toBe("機器");
+    await pgHub.unmount(); pgHub.restore();
 
     // 3. app-shell.js: compositionend -> composing insertText does not re-latch composing (unpan runs).
     vi.resetModules();
