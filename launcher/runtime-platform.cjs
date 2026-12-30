@@ -2,7 +2,9 @@
 // #1450 C3: the one answer to "can this host run AgEnD's bundled Node?", shared by preinstall, postinstall and the
 // launcher. CommonJS that very old Nodes still parse (var, function, no optional chaining): it may run on the host's
 // own old Node, before anything decides which Node AgEnD itself will use.
+var fs = require("fs");
 var os = require("os");
+var path = require("path");
 
 /** The runtime packages AgEnD ships: official glibc Linux builds and macOS builds (no musl, #1450). */
 var SHIPPED = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
@@ -83,4 +85,16 @@ function satisfiesEngines(version, range) {
   });
 }
 
-module.exports = { SHIPPED: SHIPPED, hostPlatform: hostPlatform, runtimeSupport: runtimeSupport, satisfiesEngines: satisfiesEngines, glibcVersion: glibcVersion };
+/**
+ * S-1502: is the package pinned as `pin` installed BESIDE AgEnD (<x>/node_modules/@songsid/agend next to
+ * <x>/node_modules/<name>) instead of inside it? npm lays it out so without -g, and so do some other package managers.
+ * Only for saying what is wrong: AgEnD still runs nothing from there (runtime-select.cjs, tmux-bundle.cjs).
+ */
+function installedBeside(pkgDir, pin) {
+  try {
+    var m = JSON.parse(fs.readFileSync(path.join(pkgDir, "..", "..", pin.name, "package.json"), "utf8"));
+    return !!m && m.name === pin.name && m.version === pin.version;
+  } catch (e) { return false; }
+}
+
+module.exports = { installedBeside: installedBeside, SHIPPED: SHIPPED, hostPlatform: hostPlatform, runtimeSupport: runtimeSupport, satisfiesEngines: satisfiesEngines, glibcVersion: glibcVersion };

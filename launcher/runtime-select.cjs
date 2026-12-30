@@ -209,10 +209,11 @@ function selectRuntime(launcherDir, deps) {
     if (candidate.exists || receipt.state !== "absent" || !absent(path.join(pkg.dir, KEY))) {
       return { ok: false, reason: "the bundled Node (" + pin.name + "@" + pin.version + ") is missing, incomplete or changed since it was verified", recovery: recovery };
     }
+    var beside = platform.installedBeside(pkg.dir, pin);   // S-1502: installed without -g
     if (qualifies(running, engines)) {
-      return { ok: true, node: realpath(execPath) || execPath, source: "system", pkgDir: pkg.dir, warning: "the bundled Node was not installed (--ignore-scripts or --omit=optional?); using this Node " + running.node };
+      return { ok: true, node: realpath(execPath) || execPath, source: "system", pkgDir: pkg.dir, warning: (beside ? "the bundled Node was installed beside AgEnD, not inside it (npm does this without -g)" : "the bundled Node was not installed (--ignore-scripts or --omit=optional?)") + "; using this Node " + running.node };
     }
-    return { ok: false, reason: "the bundled Node was not installed, and this Node " + running.node + " is older than AgEnD needs (" + engines + ")", recovery: recovery };
+    return { ok: false, reason: "the bundled Node was " + (beside ? "installed beside AgEnD, not inside it (npm does this without -g)" : "not installed") + ", and this Node " + running.node + " is older than AgEnD needs (" + engines + ")", recovery: recovery };
   }
 
   // 4. No runtime for this host (unsupported, or none pinned in this release): the running Node, if it qualifies.

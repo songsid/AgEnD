@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BundledTmuxStartupError, guardMessage } from "../src/bundled-tmux-guard.js";
 import { startFleetOrExit } from "../src/fleet-process-handlers.js";
+import { setLocale } from "../src/locale.js";
+import { TmuxUnavailableError } from "../src/tmux-binary.js";
 
 afterEach(() => vi.useRealTimers());
 describe("shared CLI startup refusal boundary (#3437)", () => {
@@ -16,6 +18,16 @@ describe("shared CLI startup refusal boundary (#3437)", () => {
     expect(r.manager.stopAll).toHaveBeenCalledOnce();
     expect(r.runtime.exit).toHaveBeenCalledExactlyOnceWith(1);
     expect(r.manager.stopAll.mock.invocationCallOrder[0]).toBeLessThan(r.runtime.exit.mock.invocationCallOrder[0]!);
+  });
+  it.each(["en", "zh-TW"] as const)("S-1502 (%s): no usable tmux is a refusal too: its text once, no stack trace, exit 1", async (locale) => {
+    const r = rig(), error = TmuxUnavailableError.missing("beside", "npm install -g example");
+    r.manager.startAll.mockImplementation(async () => { throw error; });
+    setLocale(locale);
+    try { await r.run(); } finally { setLocale("en"); }
+    expect(r.output.error.mock.calls).toEqual([[error.textIn(locale)]]);
+    expect(error.textIn(locale)).toMatch(locale === "en" ? /^AgEnD's bundled tmux is installed beside AgEnD/ : /^AgEnD 內建的 tmux 裝在 AgEnD 旁邊/);
+    expect(r.manager.stopAll).toHaveBeenCalledOnce();
+    expect(r.runtime.exit).toHaveBeenCalledExactlyOnceWith(1);
   });
   it("still exits when cleanup rejects", async () => {
     const r = rig(vi.fn(async () => { throw Error("synthetic cleanup failure"); }));

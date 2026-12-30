@@ -59,6 +59,10 @@ function checkBundledTmux(pkg, host, log, d) {
   var pin = tmuxBundle.pinnedTmux(pkg.manifest, host);
   if (!pin) return;
   var candidate = tmuxBundle.tmuxCandidate(pkg.dir, pin);
+  if (!candidate.exists && platform.installedBeside(pkg.dir, pin)) {
+    log("  ⚠ AgEnD's bundled tmux was installed beside AgEnD, not inside it (npm does this without -g). AgEnD will not start from here. Install AgEnD globally: " + allowScripts.installCommand("@songsid/agend@" + pkg.manifest.version));
+    return;
+  }
   if (!candidate.exists) {
     log("  ⚠ AgEnD's bundled tmux (" + pin.name + ") was not installed (--omit=optional, or a registry mirror without it); AgEnD will not start until it is.");
     return;
@@ -141,12 +145,13 @@ function main(deps) {
       log("  ✓ AgEnD will run on its bundled Node " + seen.node + " (verified: N-API " + seen.napi + ", a database opened in the main thread and a worker)");
       return installed();
     }
+    var beside = platform.installedBeside(pkg.dir, pin);   // S-1502: installed without -g
     if (select.qualifies(running, engines)) {
-      log("  ⚠ AgEnD's bundled Node was not installed (--omit=optional?); it will run on this Node " + running.node);
+      log("  ⚠ AgEnD's bundled Node was " + (beside ? "installed beside AgEnD, not inside it (npm does this without -g)" : "not installed (--omit=optional?)") + "; it will run on this Node " + running.node);
       return installed();
     }
-    refuse("its bundled Node (" + pin.name + ") was not installed, and this Node " + running.node + " is older than AgEnD needs (" + engines + ")",
-      "If optional dependencies were omitted or a registry mirror blocks " + pin.name + ", allow it and retry; or install Node " + engines + " first.");
+    refuse("its bundled Node (" + pin.name + ") was " + (beside ? "installed beside AgEnD, not inside it (npm does this without -g)" : "not installed") + ", and this Node " + running.node + " is older than AgEnD needs (" + engines + ")",
+      beside ? "Install AgEnD globally: " + allowScripts.installCommand("@songsid/agend@" + pkg.manifest.version) : "If optional dependencies were omitted or a registry mirror blocks " + pin.name + ", allow it and retry; or install Node " + engines + " first.");
   }
   if (select.qualifies(running, engines)) return installed();
   refuse((pin ? support.reason : "this release bundles no Node") + ", and this Node " + running.node + " is older than AgEnD needs (" + engines + ")",

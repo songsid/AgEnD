@@ -725,12 +725,13 @@ describe("S-92: a web-only fleet restarts from Settings, its trace the dashboard
   }
   it("announced as a fleet Notice and logged, the attempt recorded first, launched with the web's own target — no chat needed", async () => {
     const dir = tempDir();
-    const { fm, notices, webRestart, chatRestart } = webOnly(dir);
+    const { fm, record, notices, webRestart, chatRestart } = webOnly(dir);
     let attemptsAtLaunch = -1;
     webRestart.mockImplementation(async () => { attemptsAtLaunch = recordedAttempts(dir).length; return true; });
     const result = await fm.requestSettingsSelfRestart(null, "key-s92-webonly-1");
     expect(result).toMatchObject({ ok: true });
     expect(notices).toEqual(["🔄🔄 AgEnD is restarting — requested from the Settings page."]);
+    expect(record.mock.calls[0]).toEqual(["fleet", notices[0], undefined, "info"]);   // S-1502: asked for, so no red icon
     expect([attemptsAtLaunch, webRestart.mock.calls.length, chatRestart.mock.calls.length]).toEqual([1, 1, 0]);
   });
   it("the notice cannot be recorded: refused in plain words (no command), nothing launched, the attempt still spent", async () => {
@@ -771,10 +772,11 @@ describe("S-92: the fleet that comes up from a web-only Settings restart says it
     const dir = tempDir();
     const { fm } = fleetWith(dir, ["defaults:", "  locale: en", "instances: {}", ""]);
     const any = fm as any, notices: string[] = [];
-    vi.spyOn(any, "recordWebNotice").mockImplementation((_k: unknown, text: unknown) => { notices.push(String(text)); return true; });
+    const record = vi.spyOn(any, "recordWebNotice").mockImplementation((_k: unknown, text: unknown) => { notices.push(String(text)); return true; });
     const at = (operation: string, adapterId: string, surface?: "web") => ({ progress: { operation, stage: "starting", target: { ...(surface ? { surface } : {}), adapterId, chatId: "c", messageId: "m" } } });
     expect(await any.announceWebRestartDone(at("full-restart", "web-settings", "web"))).toBe(true);
     expect(notices).toEqual([expect.stringMatching(/^✅ AgEnD is back — the restart requested from the Settings page is done \(version .+\)\.$/)]);
+    expect(record.mock.calls[0]).toEqual(["fleet", notices[0], undefined, undefined, "info"]);   // S-1502
     // #3373 review P3: a chat connection may itself be called "web-settings": known by the surface, never the id.
     for (const other of [at("full-restart", "telegram"), at("full-restart", "web-settings"), at("update", "web-settings", "web"), null]) expect(await any.announceWebRestartDone(other)).toBe(false);
     expect(notices).toHaveLength(1);

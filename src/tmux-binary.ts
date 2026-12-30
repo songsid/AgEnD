@@ -21,8 +21,43 @@ export const TMUX_BIN_ENV = "AGEND_TMUX_BIN";
 /** The real home's socket once the bundled tmux is on: AgEnD's own, never tmux's default. */
 export const BUNDLED_TMUX_SOCKET = "agend";
 
+/**
+ * S-1502: why the bundled tmux can't be used: installed beside AgEnD, not inside it (npm without -g); not installed at
+ * all; installed but never checked (the install step did not run); or no longer the file that was checked.
+ */
+export type TmuxMissing = "beside" | "absent" | "unchecked" | "changed";
+/** Both languages are here, not in locale.ts: the tmux helper process imports this module and must stay small. */
+const MISSING_TEXT: Record<"en" | "zh-TW", Record<TmuxMissing | "override", string>> = {
+  en: {
+    beside: "AgEnD's bundled tmux is installed beside AgEnD, not inside it, so AgEnD can't use it. npm does this when AgEnD is installed without -g. Install AgEnD globally: ",
+    absent: "AgEnD's bundled tmux isn't installed. Either optional packages were left out (--omit=optional), or your npm registry doesn't have it. Reinstall AgEnD: ",
+    unchecked: "AgEnD's install step didn't run, so its bundled tmux was never checked. npm 12 skips install scripts unless they are allowed. Reinstall AgEnD: ",
+    changed: "AgEnD's bundled tmux has changed since it was checked. Reinstall AgEnD: ",
+    override: `Or set ${TMUX_BIN_ENV} to the absolute path of a tmux 3.6a or newer.`,
+  },
+  "zh-TW": {
+    beside: "AgEnD 內建的 tmux 裝在 AgEnD 旁邊，不在它裡面，所以 AgEnD 無法使用。不加 -g 安裝時，npm 就會這樣放。請改用全域安裝：",
+    absent: "AgEnD 內建的 tmux 沒有安裝。可能是安裝時略過了選用套件（--omit=optional），或你的 npm registry 沒有它。請重新安裝 AgEnD：",
+    unchecked: "AgEnD 的安裝步驟沒有執行，所以內建的 tmux 從未檢查過。npm 12 會略過未獲允許的安裝腳本。請重新安裝 AgEnD：",
+    changed: "AgEnD 內建的 tmux 在檢查之後有變動。請重新安裝 AgEnD：",
+    override: `也可以把 ${TMUX_BIN_ENV} 設成 tmux 3.6a 或更新版本的絕對路徑。`,
+  },
+};
+/** The command ends its line, so it can be copied whole. */
+const missingText = (why: TmuxMissing, install: string, locale: "en" | "zh-TW") =>
+  `${MISSING_TEXT[locale][why]}${install}\n${MISSING_TEXT[locale].override}`;
+
 export class TmuxUnavailableError extends Error {
-  constructor(message: string) { super(message); this.name = "TmuxUnavailableError"; }
+  constructor(message: string, private readonly missing: { why: TmuxMissing; install: string } | null = null) {
+    super(message); this.name = "TmuxUnavailableError";
+  }
+  static missing(why: TmuxMissing, install: string): TmuxUnavailableError {
+    return new TmuxUnavailableError(missingText(why, install, "en"), { why, install });
+  }
+  /** What to show a person, in their language (only the "bundled tmux can't be used" texts are translated). */
+  textIn(locale: "en" | "zh-TW"): string {
+    return this.missing ? missingText(this.missing.why, this.missing.install, locale) : this.message;
+  }
 }
 
 export interface TmuxResolution {
@@ -36,6 +71,8 @@ export interface TmuxResolution {
 }
 
 interface Bundle {
+  RECEIPT: string;
+  tmuxCandidate(pkgDir: string, pin: { name: string }): { exists: boolean };
   pinnedTmux(manifest: unknown, host: { id: string }): { name: string; version: string } | null;
   readReceipt(pkgDir: string, pin: { version: string } | null): { tmuxPath: string; tmux: string; sha256: string; size: number } | null;
 }
@@ -81,18 +118,30 @@ function overrideBinary(raw: string): TmuxResolution {
   return { binary: path, terminfo: null, source: "override", version: null };
 }
 
+/** No receipt this start can trust: which of the four reasons it is. Only for the words; nothing is run from here. */
+function whyMissing(req: NodeJS.Require, bundle: Bundle, pkgDir: string, pin: { name: string; version: string }): TmuxMissing {
+  if (!bundle.tmuxCandidate(pkgDir, pin).exists) {
+    const { installedBeside } = req("./launcher/runtime-platform.cjs") as { installedBeside(dir: string, pin: { name: string; version: string }): boolean };
+    return installedBeside(pkgDir, pin) ? "beside" : "absent";
+  }
+  return existsSync(join(pkgDir, bundle.RECEIPT)) ? "changed" : "unchecked";
+}
+
 function bundledBinary(deps: TmuxResolveDeps, home: string): TmuxResolution {
   const pkgDir = deps.packageDir ?? PACKAGE_DIR;
   const req = createRequire(join(pkgDir, "package.json"));
   const bundle = req("./launcher/tmux-bundle.cjs") as Bundle;
   const hostId = deps.hostId ?? `${process.platform}-${process.arch}`;
-  const reinstall = `Reinstall AgEnD (npm install -g --allow-scripts=@songsid/agend @songsid/agend), or set ${TMUX_BIN_ENV} to a tmux 3.6a or newer.`;
-  let manifest: unknown = null;
+  let manifest: { version?: unknown } | null = null;
   try { manifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")); } catch { /* refused below */ }
+  // This version by name: without it, a beta's repair command would install the stable release.
+  const version = typeof manifest?.version === "string" ? `@${manifest.version}` : "";
+  const install = (req("./launcher/npm-allow-scripts.cjs") as { installCommand(spec: string): string }).installCommand(`@songsid/agend${version}`);
+  const reinstall = `Reinstall AgEnD (${install}), or set ${TMUX_BIN_ENV} to a tmux 3.6a or newer.`;
   const pin = bundle.pinnedTmux(manifest, { id: hostId });
   if (!pin) throw new TmuxUnavailableError(`This release has no bundled tmux for ${hostId}. ${reinstall}`);
   const receipt = bundle.readReceipt(pkgDir, pin);
-  if (!receipt) throw new TmuxUnavailableError(`AgEnD's bundled tmux (${pin.name}@${pin.version}) is not installed or not verified. ${reinstall}`);
+  if (!receipt) throw TmuxUnavailableError.missing(whyMissing(req, bundle, pkgDir, pin), install);
   const pkgTmuxDir = dirname(dirname(receipt.tmuxPath));
   const dest = join(home, "tmux", `${receipt.tmux}-${receipt.sha256.slice(0, 12)}`);
   const bin = join(dest, "bin", "tmux");

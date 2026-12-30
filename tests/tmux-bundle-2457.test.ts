@@ -206,9 +206,14 @@ exit 0
 `;
 
 /** A fixture @songsid/agend with this repo's launcher/, pinning the tmux package for HOST, and (optionally) that package. */
-function fixture(opts: { pin?: string | null; tmux?: "ok" | "none" | "tampered" | "wrong-name" } = {}) {
+function fixture(opts: { pin?: string | null; tmux?: "ok" | "none" | "tampered" | "wrong-name"; beside?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "agend tmux-")); roots.push(root);
-  const pkg = join(root, "pkg");
+  const pkg = opts.beside ? join(root, "node_modules", "@songsid", "agend") : join(root, "pkg");
+  if (opts.beside) {
+    const sibling = join(root, "node_modules", "@songsid", `agend-tmux-${HOST.id}`);
+    mkdirSync(sibling, { recursive: true });
+    writeFileSync(join(sibling, "package.json"), JSON.stringify({ name: `@songsid/agend-tmux-${HOST.id}`, version: PIN }));
+  }
   mkdirSync(join(pkg, "dist"), { recursive: true });
   cpSync(LAUNCHER, join(pkg, "launcher"), { recursive: true });
   const pin = opts.pin === undefined ? PIN : opts.pin;
@@ -343,6 +348,15 @@ describe("postinstall proves the bundled tmux before the install is accepted", (
     const r = postinstall(f);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toMatch(/bundled tmux .* was not installed/);
+    expect(existsSync(receipt(f))).toBe(false);
+  });
+
+  it("S-1502: installed beside AgEnD, not inside it (npm without -g): the warning says so and names the global install", () => {
+    const f = fixture({ tmux: "none", beside: true });
+    const r = postinstall(f);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("⚠ AgEnD's bundled tmux was installed beside AgEnD, not inside it (npm does this without -g). AgEnD will not start from here. Install AgEnD globally: npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.0");
+    expect(r.stdout).not.toMatch(/bundled tmux .*was not installed/);
     expect(existsSync(receipt(f))).toBe(false);
   });
 

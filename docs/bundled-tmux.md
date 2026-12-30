@@ -19,7 +19,7 @@ The tmux is one of four npm packages, `@songsid/agend-tmux-<os>-<cpu>` (Linux an
 
 The package's tmux is copied to `~/.agend/tmux/<version>-<hash>/`, and the server runs from that copy, so an update never replaces the binary under a running server.
 
-**There is no fallback to the host's tmux.** If this platform has no package, or the package was left out (`npm install --omit=optional`, or a registry mirror without it), AgEnD refuses to start and says so. To run anyway on such a host, set `AGEND_TMUX_BIN` to the absolute path of a tmux 3.6a or newer.
+**There is no fallback to the host's tmux.** If this platform has no package, or the package was left out (`npm install --omit=optional`, or a registry mirror without it), AgEnD refuses to start and says so. The same happens when AgEnD is installed without `-g`: npm then puts the package beside AgEnD, not inside it. Install AgEnD globally. To run anyway on such a host, set `AGEND_TMUX_BIN` to the absolute path of a tmux 3.6a or newer.
 
 **Offline hosts.** On a connected machine, run `npm pack @songsid/agend @songsid/agend-tmux-<platform> @songsid/agend-node-<platform>`. Then, on the offline host, run `npm install -g --allow-scripts="$PWD/songsid-agend-<version>.tgz" ./*.tgz` (npm 12 allows a tarball's install scripts only by its absolute path).
 

@@ -185,7 +185,10 @@ describe("#2910 D2 the routes", () => {
       h.fm.notifyFleetError("one"); h.fm.notifyFleetError("two");
       const list = JSON.parse((await raw(h.port, "GET", "/ui/notices/list", { cookie: h.S.cookie })).body);
       // The sign-in itself was the first notice (web.login_notice: a sign-in General would have been told of).
-      expect([list.enabled, list.items.map((n: any) => n.text).slice(0, 2), /^🔐 New web sign-in: .* If this was not you, use Sign out everywhere in the session menu/.test(list.items[2].text), list.unread]).toEqual([true, ["two", "one"], true, 3]);
+      expect([list.enabled, list.items.map((n: any) => n.text).slice(0, 2), /^🔐 New web sign-in: .* If this wasn't you, press Sign out everywhere in Settings → Access & security → Devices & sign-in\.$/.test(list.items[2].text), list.unread]).toEqual([true, ["two", "one"], true, 3]);
+      // S-1502: a sign-in is information, an error is not; the page picks its icon by this.
+      expect(list.items.map((n: any) => n.tone)).toEqual([undefined, undefined, "info"]);
+      expect(JSON.parse(readFileSync(join(h.dir, WEB_NOTICES_FILE), "utf8")).items.map((n: any) => n.tone)).toEqual(["info", undefined, undefined]);
       const seen = await raw(h.port, "POST", "/ui/notices/seen", h.S, JSON.stringify({ id: list.items[1].id }));
       expect([seen.status, JSON.parse(seen.body)]).toEqual([200, { seen: 2, unread: 1 }]);
       expect((await raw(h.port, "POST", "/ui/notices/seen", h.S, JSON.stringify({ id: "2" }))).status).toBe(400);
