@@ -841,6 +841,14 @@ jobs:
   install-smoke:
     runs-on: ${{ matrix.os }}
     needs: [detect-changes, setup]
+    # Share one release ARM runner request across install-smoke and rollback.
+    # Keep all pending cells. Other jobs get independent groups.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-latest'
+            && format('release-macos-smoke-{0}', github.sha)
+            || format('install-smoke-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
