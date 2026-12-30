@@ -72,7 +72,7 @@ r.on.note = await page.evaluate("(document.querySelector('.pv-cdn-note')||{}).te
 await page.screenshot({ path: shotPath(SMOKE, c, "3-on-loaded") });
 r.csp = await csp(); r.errors = errors;
 r.pass = r.off.page === "libs=none fetch refused" && r.off.asked.length === 0 && /cdn\.jsdelivr\.net/.test(r.off.note ?? "") && Number(r.off.chip) >= 1
-  && /cdnjs \/ jsDelivr/.test(r.settingText[0]) && /those requests leave this machine/.test(r.settingText[1]) && r.saved
+  && /cdnjs \/ jsDelivr/.test(r.settingText[0]) && /those requests leave the AgEnD computer/.test(r.settingText[1]) && r.saved
   && r.on.page === "libs=cdnjs,npm fetch refused" && JSON.stringify(r.on.asked) === JSON.stringify(["cdnjs", "npm"]) && r.on.note === null
   && !r.errors.length && !r.csp.length;
 const results = { browser: fx.browser.version(), cases: { "desk-light-en": r } };

@@ -192,22 +192,22 @@ describe("the header and the child's notice", () => {
     const sub = await import("/ui/js/sub-topics.js") as any;
     return { pg, sub };
   }
-  it("offers conversion only while open, with a new managed folder and opt-in connectors", async () => {
+  it("offers conversion only while open, with the curated-folder warning and opt-in connectors", async () => {
     const topic = child("open");
     const { pg, sub } = await load([parent, topic]);
     const action = (row: any) => sub.subTopicMenuItems(row.name, row, [parent, row]).find((x: any) => x.key === "subTopicConvert");
     expect(action(child("archived"))).toBeUndefined();
     const calls = fetchStub({ "/ui/sub-topics/preview_conversion": {
-      token: "example", title: "Review", profiles: ["minimal"], summary: "Draft", backend: "claude-code", connectors: ["examples"],
+      token: "example", title: "Review", profiles: ["minimal"], summary: "Draft", backend: "codex", connectors: ["examples"],
     } });
     expect(action(topic).icon).toBe("external");
     action(topic).onSelect();
     await pg.mount(h(sub.SubTopicStartHost, { name: topic.name }));
     await settle();
-    expect(calls[0]?.body).toEqual({ child: topic.name });
+    expect(calls[0]?.body).toEqual({ child: topic.name, path: "" });
     expect(pg.root.textContent).toContain("The tool set doesn't limit which files the agent can read.");
     expect(pg.root.textContent).toContain("examples");
-    expect(pg.root.textContent).not.toContain("Let it read an existing folder");
+    expect(pg.root.textContent).not.toContain("Let it use an existing folder");
     expect(pg.root.textContent).toContain("New empty folder");
     expect(pg.root.textContent).toContain("Account for the new agent: CLI default account");
     expect(pg.root.querySelector(".sub-topic-conversion")).toBeTruthy();

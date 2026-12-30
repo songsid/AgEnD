@@ -46,7 +46,7 @@ describe("where to confirm it", () => {
     const c = await card(view({ confirmation: { kind: "posting", code: ID } }));
     expect(c.text()).toContain("Sending the confirm card to General…");
     const fold = c.p.root.querySelector(".pending-card details.pending-host") as any;
-    expect([fold?.querySelector("summary").textContent, fold?.querySelector("code").textContent, fold?.open ?? false]).toEqual(["Advanced: confirm on the host", `agend settings confirm ${ID}`, false]);
+    expect([fold?.querySelector("summary").textContent, fold?.querySelector("code").textContent, fold?.open ?? false]).toEqual(["Advanced: confirm on the AgEnD computer", `agend settings confirm ${ID}`, false]);
   });
   it("chat: names the platform the card was posted on — a connection with an id of its own by it too; none known: both", async () => {
     expect((await card(view({ confirmation: { kind: "chat", code: ID, where: [{ platform: "telegram", connection: "telegram" }] } }))).text()).toContain("To apply it, press Confirm on the card in General on Telegram.");
@@ -58,7 +58,7 @@ describe("where to confirm it", () => {
   it("host_cli: says no General could take it, never as a host command; the command only folded under Advanced; nothing to authorize", async () => {
     const c = await card(view({ confirmation: { kind: "host_cli", code: ID } }));
     expect(c.text()).toContain("No General could take the confirm card for this change.");
-    expect(c.text()).not.toContain("Confirm it on the host");
+    expect(c.text()).not.toContain("Confirm it on the AgEnD computer");
     const fold = c.p.root.querySelector(".pending-card details.pending-host") as any;
     expect([fold?.querySelector("code").textContent, fold?.open ?? false]).toEqual([`agend settings confirm ${ID}`, false]);
     expect(c.button("Authorize this browser")).toBeUndefined();
@@ -86,7 +86,7 @@ describe("where to confirm it", () => {
   it("zh-TW", async () => {
     const c = await card(view({ confirmation: { kind: "chat", code: ID, where: [{ platform: "discord", connection: "discord" }] } }), undefined, "zh-TW");
     expect(c.text()).toContain("要套用，請到 Discord 的 General，在確認卡上按「確認」。");
-    expect(c.p.root.querySelector(".pending-host summary").textContent).toBe("進階：在主機上確認");
+    expect(c.p.root.querySelector(".pending-host summary").textContent).toBe("進階：在 AgEnD 電腦上確認");
   });
 });
 
@@ -186,9 +186,9 @@ describe("one next step, by state", () => {
   };
   // The change details fold (`.pending-details`) is not one of the confirmation folds.
   const folds = (c: Awaited<ReturnType<typeof card>>) => [...c.p.root.querySelectorAll(".pending-card details:not(.pending-details)")] as any[];
-  /** The fold named by its summary: "Other ways to confirm" or the bare command's "Advanced: confirm on the host". */
+  /** The fold named by its summary: "Other ways to confirm" or the bare command's "Advanced: confirm on the AgEnD computer". */
   const fold = (c: Awaited<ReturnType<typeof card>>, summary: string) => folds(c).find(d => d.querySelector("summary").textContent === summary);
-  const OTHERS = "Other ways to confirm", ADVANCED = "Advanced: confirm on the host";
+  const OTHERS = "Other ways to confirm", ADVANCED = "Advanced: confirm on the AgEnD computer";
   const noHostCommandPromotion = (c: Awaited<ReturnType<typeof card>>) => {
     expect(c.text()).not.toMatch(/run:|run this command|執行：|執行這行指令/);
     expect([...c.p.root.querySelectorAll(".pending-card button")].map((b: any) => b.textContent.trim())).not.toContain("Copy");
@@ -223,7 +223,7 @@ describe("one next step, by state", () => {
       for (const lang of ["en", "zh-TW"]) {
         const c = await card(view({ confirmation: NOCHAT, ...v }), undefined, lang);
         noHostCommandPromotion(c);
-        expect(fold(c, lang === "en" ? ADVANCED : "進階：在主機上確認").querySelector("code").textContent).toBe(`agend settings confirm ${ID}`);
+        expect(fold(c, lang === "en" ? ADVANCED : "進階：在 AgEnD 電腦上確認").querySelector("code").textContent).toBe(`agend settings confirm ${ID}`);
       }
     }
   });

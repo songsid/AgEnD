@@ -883,7 +883,7 @@ In **Needs you**, an admin can **Dismiss** a failed update. The warning clears b
   **Reload this tab to use the new version.** A tab left open across an update may show **This tab is older than AgEnD
   now.** (這個分頁比 AgEnD 舊。) with **Reload this tab**; nothing saved is lost.
 
-**Updates on this machine** (「這台機器的更新」, in Version and update): AgEnD checks whether it can update itself here,
+**Updates on the AgEnD computer** (「AgEnD 電腦的更新」, in Version and update): AgEnD checks whether it can update itself here,
 when it starts, once a day, and again right before every update. Three outcomes:
 - **✓ AgEnD can update itself here.** Scheduled and idle-waited updates are allowed.
 - **◐ Updates here need you:** only an admin's own press updates it (no schedule), with each reason as a sentence. Not
@@ -957,7 +957,7 @@ Settings → **Look**, card by card:
   **Save and try**, then **Keep** within 15 s or it reverts; **Turn off (all devices)**; earlier versions **Use
   this**. If something is hidden or broken, open the page with `?safe=1`, or tick **Turn off custom CSS on this
   device** (in the same card).
-- **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
+- **Restore defaults** — resets this fleet's appearance settings (it lists what it resets first).
 - **Phone keyboard** (「手機鍵盤」, this device, trial, immediate) — **The page moves up (default)**, **Only the input box moves**, **The chat moves with the keyboard**, or **The phone moves the page**.
 
 **Effects: follow the system's reduced-motion setting** is for this device only (off by default): on, ambient effects stay still while
@@ -998,7 +998,7 @@ listener unavailable", the port could not be bound.
 
 **Public link fails at once.** Read the step list the bot posts and daemon.log's "Public web link … startup failed":
 - "another tunnel is still running" — a `/login` link or an unconfirmed old tunnel; wait for it to end, or close it;
-- "Cloudflare is limiting new temporary links from this machine" (HTTP 429) — try later; the local dashboard still
+- "Cloudflare is limiting new temporary links from the AgEnD computer" (HTTP 429) — try later; the local dashboard still
   works. On a preview, the notice links to **Set up a fixed preview address** (Settings → Access, at the fixed
   address); Download still opens the file;
 - "cloudflared stopped before it gave a public address" / "could not be started" / "the download did not complete"

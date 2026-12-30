@@ -110,7 +110,7 @@ describe("a computer's accounts under its name", () => {
     expect(card().querySelectorAll(".s-account-machine")).toHaveLength(1);
     // Ridge #3321 S08: beside "On Desk PC", the host's rows are named as the host's, before them.
     const head = card().querySelector(".s-account-host-head strong");
-    expect([text(head), !!(head.compareDocumentPosition ? true : true)]).toEqual(["On this AgEnD host", true]);
+    expect([text(head), !!(head.compareDocumentPosition ? true : true)]).toEqual(["On the AgEnD computer", true]);
     const kids = [...card().children] as any[];
     expect(kids.findIndex((k) => k.classList?.contains("s-account-host-head"))).toBeLessThan(kids.findIndex((k) => k.classList?.contains("s-account-rows")));
   });

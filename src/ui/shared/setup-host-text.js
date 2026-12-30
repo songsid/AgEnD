@@ -12,7 +12,7 @@ export const HOST_MESSAGES = [
   // The code page (setup-host.ts redeem / afterFailure / the cookie gate).
   ["incorrect — {0} attempts left", "設定碼不正確 —— 還可以再試 {0} 次"],
   ["incorrect — {0} attempt left", "設定碼不正確 —— 還可以再試 {0} 次"],
-  ["too many failed attempts — run `agend setup` again on the host", "錯誤次數太多 —— 請在主機上再執行一次 `agend setup`"],
+  ["too many failed attempts — run `agend setup` again on the host", "錯誤次數太多 —— 請在 AgEnD 電腦上再執行一次 `agend setup`"],
   ["enter the setup code", "請輸入設定碼"],
   ["enter the setup code first", "請先輸入設定碼"],
   ["cross-site request rejected", "已拒絕跨站請求"],
@@ -58,7 +58,7 @@ export const HOST_MESSAGES = [
   ["Discord replied {0}", "Discord 回應 {0}"],
   ["Telegram replied {0}", "Telegram 回應 {0}"],
   // The plan's warning (quickstart-api.ts planQuickstart and the web-only plan).
-  ["{0} was not found on this host; the agent will fail to start until it is installed.", "這台電腦上找不到 {0}，安裝之前 Agent 無法啟動。"],
+  ["{0} was not found on this host; the agent will fail to start until it is installed.", "AgEnD 電腦上找不到 {0}，安裝之前 Agent 無法啟動。"],
 ];
 
 /** What the host answers with a code instead of words (the confirmation gate, settings-effect.ts; the finish step). */
@@ -69,26 +69,26 @@ export const HOST_CODES = {
     invalid_quickstart: "This setup is not valid. Review it and try again.",
     connection_exists: "That connection already exists — a new connection never replaces one.",
     agent_conflict: "That agent name is taken, or that agent does not exist.",
-    too_many_pending_changes: "Too many changes are waiting for confirmation. Deal with them on the host first.",
+    too_many_pending_changes: "Too many changes are waiting for confirmation. Deal with them on the AgEnD computer first.",
     idempotency_key_reused: "This request was already sent with different content. Review it and send it again.",
-    settings_confirmation_unavailable: "Host confirmation is not available right now. Try again shortly.",
-    session_required: "This setup session has ended. Reopen setup on the host.",
+    settings_confirmation_unavailable: "Confirmation is not available right now. Try again shortly.",
+    session_required: "This setup session has ended. Reopen setup on the AgEnD computer.",
     invalid_json: "The request was not valid JSON.",
     invalid_settings_body: "The request was not valid.",
-    signin_cleanup_failed: "The login process could not be confirmed closed. Close it on the host and restart setup before retrying.",
+    signin_cleanup_failed: "The login process could not be confirmed closed. Close it on the AgEnD computer and restart setup before retrying.",
   },
   "zh-TW": {
     "setup cleanup failed; inspect configuration on the host": "設定的復原失敗；部分已儲存的變更可能未能撤銷。這個頁面無法修復未完成的復原",
     invalid_quickstart: "這份設定無效。請檢查後再試一次。",
     connection_exists: "這個連線已存在 —— 新的連線不會取代既有的連線。",
     agent_conflict: "這個 Agent 名稱已被使用，或那個 Agent 不存在。",
-    too_many_pending_changes: "等待確認的變更太多。請先在主機上處理它們。",
+    too_many_pending_changes: "等待確認的變更太多。請先在 AgEnD 電腦上處理它們。",
     idempotency_key_reused: "這個請求已經用不同的內容送出過。請重新檢查後再送出。",
-    settings_confirmation_unavailable: "目前無法要求主機確認。請稍後再試。",
-    session_required: "這個設定工作階段已結束。請在主機上重新開啟設定。",
+    settings_confirmation_unavailable: "目前無法要求確認。請稍後再試。",
+    session_required: "這個設定工作階段已結束。請在 AgEnD 電腦上重新開啟設定。",
     invalid_json: "請求內容不是有效的 JSON。",
     invalid_settings_body: "請求無效。",
-    signin_cleanup_failed: "無法確認登入程序已關閉。請在主機上關閉它，並重新開始設定後再試。",
+    signin_cleanup_failed: "無法確認登入程序已關閉。請在 AgEnD 電腦上關閉它，並重新開始設定後再試。",
   },
 };
 

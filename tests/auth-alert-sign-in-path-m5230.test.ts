@@ -52,7 +52,7 @@ describe("the expired-sign-in alert", () => {
     const { text, offer } = await alert("antigravity", profile, dashboard(row));
     expect(text).toContain("Press Connect or Reconnect on its account in Settings → AI accounts & keys on the dashboard");
     expect(text).not.toContain("/login antigravity");
-    expect(text).not.toMatch(/on the host/);
+    expect(text).not.toMatch(/on the (?:host|AgEnD computer)/);
     expect(offer).not.toHaveBeenCalled();
   });
   it.each([
@@ -60,7 +60,7 @@ describe("the expired-sign-in alert", () => {
   ])("Antigravity %s: the button may not be there, so it also says what to do without it", async (_what, row) => {
     for (const profile of [undefined, "work"]) {
       const { text, offer } = await alert("antigravity", profile, dashboard(row));
-      expect(text).toContain("If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update agy to 1.5.0 or newer, or sign in on the host with `");
+      expect(text).toContain("If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update agy to 1.5.0 or newer, or sign in on the AgEnD computer with `");
       expect(text).toContain("and wake the affected instance(s). `/login` does not work for antigravity.");
       if (profile) expect(text).toMatch(/with `[^`]*agy [^`]*--app_data_dir[^`]*work[^`]*` and wake/); else expect(text).toContain("with `agy` and wake");
       expect(text).not.toContain("/login antigravity");
@@ -72,7 +72,7 @@ describe("the expired-sign-in alert", () => {
   });
   it("Muse: says AgEnD has no sign-in for it and names Muse's own, no `/login`, no button", async () => {
     const { text, offer } = await alert("muse");
-    expect(text).toContain("AgEnD has no sign-in for Muse: run `muse login` on the host, then wake the affected instance(s).");
+    expect(text).toContain("AgEnD has no sign-in for Muse: run `muse login` on the AgEnD computer, then wake the affected instance(s).");
     expect(text).not.toContain("/login");
     expect(offer).not.toHaveBeenCalled();
   });

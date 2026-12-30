@@ -149,7 +149,7 @@ register("contactAuth", {
     laterForbidden: "This account is not an administrator for this room. Sign in with that room’s administrator account, then try again.",
     laterMissing: "This reminder or its action is no longer available. Refresh this page, then try again.",
     laterNetwork: "Could not reach AgEnD. Check your connection, then choose Later again.",
-    laterUnavailable: "Could not save this reminder. Check free space and file permissions on the AgEnD host, then try again.",
+    laterUnavailable: "Could not save this reminder. Check free space and file permissions on the AgEnD computer, then try again.",
     suggestSwitch: "Switch this room", suggestView: "See the impact and allowed contacts", suggestLater: "Later",
   },
   "zh-TW": {
@@ -280,7 +280,7 @@ register("contactAuth", {
     laterForbidden: "這個帳號不是該房間的管理員。請以該房間的管理員帳號登入後再試。",
     laterMissing: "這則提醒或操作已不存在。請重新整理頁面後再試。",
     laterNetwork: "無法連上 AgEnD。請確認網路連線，再按「稍後」。",
-    laterUnavailable: "無法儲存這則提醒。請檢查 AgEnD 主機的可用空間與檔案權限後再試。",
+    laterUnavailable: "無法儲存這則提醒。請檢查 AgEnD 電腦的可用空間與檔案權限後再試。",
     suggestSwitch: "切換這個房間", suggestView: "查看影響與常用轉交", suggestLater: "稍後",
   },
 });

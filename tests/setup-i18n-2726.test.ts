@@ -118,7 +118,7 @@ describe("#2726 one table for the setup pages and the dashboard (src/ui/shared/s
     expect(hostText("invalid_quickstart", "en")).toBe("This setup is not valid. Review it and try again.");
     expect(hostText("invalid_quickstart", "zh-TW")).toBe("這份設定無效。請檢查後再試一次。");
     expect(hostText("guild id must be numeric", "zh-TW")).toBe("伺服器 id 必須是數字");
-    expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "zh-TW")).toBe("這台電腦上找不到 codex，安裝之前 Agent 無法啟動。");
+    expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "zh-TW")).toBe("AgEnD 電腦上找不到 codex，安裝之前 Agent 無法啟動。");
     expect(hostText("codex was not found on this host; the agent will fail to start until it is installed.", "en")).toBe("codex was not found on this host; the agent will fail to start until it is installed.");
     expect([hostText("Unauthorized", "zh-TW"), hostText(undefined, "zh-TW"), hostText("constructor", "zh-TW"), hostText("toString", "en")]).toEqual(["Unauthorized", undefined, "constructor", "toString"]);
   });
@@ -160,7 +160,7 @@ describe("#2726 the setup form in a language", () => {
     await p.$("preview").onclick();
     const output = p.$("planOut");
     expect(output.hidden).toBe(false);
-    const translated = original.replace(warning, "這台電腦上找不到 claude-code，安裝之前 Agent 無法啟動。");
+    const translated = original.replace(warning, "AgEnD 電腦上找不到 claude-code，安裝之前 Agent 無法啟動。");
     expect(output.textContent).toBe(translated);
     expect(JSON.stringify(plan, null, 2)).toBe(original);
     p.$("lang").onclick();
@@ -174,7 +174,7 @@ describe("#2726 the setup form in a language", () => {
     expect(p.document.title).toBe("設定 AgEnD");
     expect(p.$("finish").textContent).toBe("建立並啟動 AgEnD");
     expect(p.$("platformHint").textContent).toBe(SETUP_FORM_STRINGS["zh-TW"].hintTelegram);
-    expect(p.$("backendHint").textContent).toBe("在這台主機上找到：kiro-cli");
+    expect(p.$("backendHint").textContent).toBe("在 AgEnD 電腦上找到：kiro-cli");
     expect(p.$("dirHint").textContent).toBe("留空的話，Agent 會有自己的資料夾 /root/.agend/workspaces/general，由 AgEnD 建立。若要填寫，必須是絕對路徑。");
   });
   it("English otherwise; the default follows the agent's name", async () => {
