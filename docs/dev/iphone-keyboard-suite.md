@@ -9,11 +9,12 @@ The reverts are synthetic: each one undoes the fix in the code as it is today. T
 ## When it runs
 
 - **Every PR.** `tests/keyboard-suite-m3357.test.ts` runs in the unit shards. It checks that each listed test title is still in its file and each smoke exists. It also checks that each revert's text appears exactly once in its file. If a refactor moves a fix, update that case's revert so it undoes the fix in the code as it now stands.
-- **A change to the keyboard's code** (`KEYBOARD_PATHS`), or to the suite itself, runs CI's `keyboard-suite` job, which `build` requires. The keyboard's code is the shell's keyboard fit (`app-shell.js`), `app.css`, `app.html`'s viewport, the Fleet and Hub composers, and the document listeners that read the box (`text-undo.js`, `chat-quote.js`). The job runs:
+- **A change to the keyboard's code** (`KEYBOARD_PATHS`), or to the suite itself, runs CI's `keyboard-suite` job, which `build` requires. The keyboard's code is the shell's keyboard fit (`app-shell.js`), `app.css`, `app.html`'s viewport, the Fleet and Hub composers, and the document listeners that read the box (`text-undo.js`, `chat-quote.js`). The job runs four parts in parallel: one for the tests and the smokes, and three that share the reverts (`--reverts --shard 1/3` and so on). `build` needs all four. Together they run:
   1. `--unit`: every case's tests pass (each one found and run, never skipped);
-  2. `--reverts`: each fix undone, one at a time, turns at least one of its own tests red (about 4 minutes);
+  2. `--reverts`: each fix undone, one at a time, turns at least one of its own tests red. This is by far the slowest check, up to a minute and a half for one case, so CI splits it. Every third case goes to the same part; there is no list to keep up to date. The log shows the seconds of each case;
   3. `--smokes`: the keyboard smokes in WebKit (Safari's engine), from the digest-pinned Playwright image.
 - A push, a tag or a manual run has no diff to judge, so the job runs everything (fail closed).
+- **When a part of the reverts gets near 15 minutes**, add another one: in `ci.yml`, change the parts to `reverts 1/4` … `reverts 4/4`. A test checks that the parts together run every case once.
 - The smokes run in the image's node (24) on the node_modules the runner installed with node 22. This works because no native module is on the smokes' path. If one ever is, for example the fixture opening SQLite, run `npm rebuild` in the image or match the runner's node to the image's.
 
 Locally:
@@ -21,7 +22,7 @@ Locally:
 ```sh
 node scripts/ci/keyboard-suite.mjs --list            # the cases, their tests, smokes and reverts
 node scripts/ci/keyboard-suite.mjs --unit
-node scripts/ci/keyboard-suite.mjs --reverts [id…]   # rewrites one source file at a time and always puts it back, also on Ctrl+C / SIGTERM (not on SIGKILL): run it in a worktree
+node scripts/ci/keyboard-suite.mjs --reverts [id… | --shard k/n]   # rewrites one source file at a time and always puts it back, also on Ctrl+C / SIGTERM (not on SIGKILL): run it in a worktree
 # The WebKit smokes, as CI runs them (node_modules from `npm ci` on the host):
 docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -e PW_ENGINE=webkit -e PW_DIR="$PWD" -e REPO="$PWD" -e OUT=/tmp/kb \

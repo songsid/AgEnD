@@ -11,6 +11,8 @@
 //   node scripts/ci/keyboard-suite.mjs --unit               every listed unit test passes (each one found and run)
 //   node scripts/ci/keyboard-suite.mjs --reverts [ids…]     each case's fix undone, alone: at least one of its listed tests
 //                                                           fails (the file is always put back, on Ctrl+C or SIGTERM too)
+//   node scripts/ci/keyboard-suite.mjs --reverts --shard 2/3  one of n parallel jobs (CI: M-5935): every n-th case from the
+//                                                           k-th, in CASES' order, so each case is in exactly one shard
 //   node scripts/ci/keyboard-suite.mjs --smokes [files…]    the smokes, one after another, PW_ENGINE as set (CI: webkit in
 //                                                           the pinned Playwright image), each on its own port
 //
@@ -22,6 +24,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { shardOf } from "./shard.mjs";
 
 /** The keyboard's code: a change to any of these runs the whole suite (and so does a change to the suite itself). */
 export const KEYBOARD_PATHS = [
@@ -40,7 +43,7 @@ export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/app\.js$/,                // installs text-undo's document listeners, mounts the Shell
   /^src\/ui\/panel-hub\.js$/,                 // the Hub conversation's quote listeners
   /^src\/ui\/chat-workspace\.js$/,            // the desktop panes' quote listeners
-  /^scripts\/ci\/keyboard-suite\.mjs$/,
+  /^scripts\/ci\/(keyboard-suite|shard)\.mjs$/,           // shard: which case runs in which job
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
   /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
@@ -320,8 +323,11 @@ export async function runUnit(root = process.cwd()) {
  * on an error, and on Ctrl+C or a SIGTERM (#4210 review: a stop must never leave a fix undone in someone's checkout) —
  * the run in progress is stopped, the file put back, and the exit is 130 / 143.
  */
-export async function runReverts(root = process.cwd(), only = []) {
-  const bad = [];
+export async function runReverts(root = process.cwd(), only = [], shard = null) {
+  const cases = CASES.filter((k) => !only.length || only.includes(k.id));
+  const mine = shard ? shardOf(cases, shard) : cases, bad = [];
+  // A typo in an id, or more shards than cases: say so instead of passing with nothing run.
+  if (!mine.length) return [`no case to run (${shard ? `shard ${shard}` : only.join(", ")})`];
   let restore = null;
   const stop = (signal) => {
     try { running?.kill(signal); } catch { /* already gone */ }
@@ -331,15 +337,16 @@ export async function runReverts(root = process.cwd(), only = []) {
   };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
   try {
-    for (const c of CASES.filter((k) => !only.length || only.includes(k.id))) {
+    for (const c of mine) {
       const path = join(root, c.revert.file), before = readFileSync(path, "utf8");
       if (before.split(c.revert.from).length !== 2) { bad.push(`${c.id}: its revert does not apply (see --list / the manifest test)`); continue; }
       let seen;
+      const from = performance.now();
       restore = () => writeFileSync(path, before);
       try { writeFileSync(path, before.replace(c.revert.from, () => c.revert.to)); seen = await vitest(root, Object.keys(c.tests)); }
       finally { if (restore) { restore(); restore = null; } }
       const failed = Object.entries(c.tests).flatMap(([f, ts]) => ts.filter((t) => statusOf(seen, f, t) === "failed"));
-      console.log(`${failed.length ? "red  " : "GREEN"} ${c.id} (${c.refs.join(", ")}): ${failed.length} of its tests failed with the fix undone`);
+      console.log(`${failed.length ? "red  " : "GREEN"} ${c.id} (${c.refs.join(", ")}): ${failed.length} of its tests failed with the fix undone, ${Math.round((performance.now() - from) / 1000)} s`);
       if (!failed.length) bad.push(`${c.id}: its fix undone, none of its tests failed — the suite no longer pins it`);
     }
   } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
@@ -389,9 +396,14 @@ async function main(argv) {
   const errors = check(root);
   if (errors.length) return fail(errors);
   if (mode === "--unit") return fail(await runUnit(root));
-  if (mode === "--reverts") return fail(await runReverts(root, rest));
+  if (mode === "--reverts") {
+    if (rest[0] !== "--shard") return fail(await runReverts(root, rest));
+    if (rest.length !== 2) { console.error("--shard takes one k/n, and no ids"); return 2; }
+    try { shardOf(CASES, rest[1]); } catch (err) { console.error(err.message); return 2; }
+    return fail(await runReverts(root, [], rest[1]));
+  }
   if (mode === "--smokes") return fail(runSmokes(root, rest));
-  console.error("usage: keyboard-suite.mjs --list | --touches [files…] | --unit | --reverts [ids…] | --smokes [files…]");
+  console.error("usage: keyboard-suite.mjs --list | --touches [files…] | --unit | --reverts [ids… | --shard k/n] | --smokes [files…]");
   return 2;
 }
 
