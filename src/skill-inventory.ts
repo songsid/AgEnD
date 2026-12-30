@@ -23,12 +23,12 @@ import { isHiddenPath } from "./workspace-file-policy.js";
 
 export const SKILL_LIMITS = Object.freeze({ perAgent: 200, rootEntries: 2000, files: 500, depth: 8, textBytes: 1024 * 1024, headerChars: 64 * 1024, parents: 40, description: 300, name: 80, path: 300 });
 
-/** Where one AI tool looks. `own`: below the agent's folder, `parents`: the same below each parent up to the repository's root, `home`: below the person's home, `system`: absolute. */
-interface SkillPlaces { own: readonly string[]; parents: boolean; home: readonly string[]; system?: readonly string[]; sameName: "computer" | "agent" | "unknown" }
-/** From each tool's documentation (M-5906, design note 2.2). `sameName`: which one the tool uses when an agent's skill and one on the computer share a name. */
+/** Where one AI tool looks. `own`: below the agent's folder, `parents`: the same below each parent up to the repository's root, `nested`: a skill inside another one's folder is a skill too, `home`: below the person's home, `system`: absolute. */
+interface SkillPlaces { own: readonly string[]; parents: boolean; nested?: boolean; home: readonly string[]; system?: readonly string[]; sameName: "computer" | "agent" | "unknown" }
+/** From each tool's documentation (M-5906, design note 2.2); Claude Code 2.1.358, Codex 0.180.0 and Kiro 3.3.0 were also tried. `sameName`: which one the tool uses when an agent's skill and one on the computer share a name. */
 export const SKILL_PLACES: Readonly<Record<string, SkillPlaces>> = Object.freeze({
   "claude-code": { own: [".claude/skills"], parents: true, home: [".claude/skills"], sameName: "computer" },
-  "codex": { own: [".agents/skills"], parents: true, home: [".agents/skills"], system: ["/etc/codex/skills"], sameName: "unknown" },
+  "codex": { own: [".agents/skills"], parents: true, nested: true, home: [".agents/skills", ".codex/skills"], system: ["/etc/codex/skills"], sameName: "unknown" },
   "kiro-cli": { own: [".kiro/skills"], parents: false, home: [".kiro/skills"], sameName: "agent" },
   "grok": { own: [".grok/skills", ".agents/skills", ".claude/skills", ".cursor/skills"], parents: true, home: [".grok/skills", ".agents/skills", ".claude/skills", ".cursor/skills"], sameName: "agent" },
   "muse": { own: [".agents/skills", ".claude/skills", ".codex/skills"], parents: false, home: [".agents/skills", ".claude/skills", ".codex/skills"], sameName: "unknown" },
@@ -38,7 +38,7 @@ export const SKILL_PLACES: Readonly<Record<string, SkillPlaces>> = Object.freeze
 });
 
 export type SkillSource = "builtin" | "agent" | "project" | "computer";
-export type SkillSignal = "onload" | "tools" | "hooks" | "plugin" | "scripts" | "other";
+export type SkillSignal = "onload" | "tools" | "hooks" | "plugin" | "server" | "scripts" | "other";
 /** Why a text is not shown. "link": SKILL.md itself is a link. "unreadable": it is there and cannot be read as a plain file. */
 export type SkillWithheld = { reason: "secret"; line: number } | { reason: "too_large" | "link" | "unreadable" };
 export interface SkillAgent {
@@ -90,10 +90,11 @@ export function readHeader(raw: string): Header {
   const said = (key: string): string => (typeof parsed[key] === "string" ? parsed[key] as string : new RegExp(`^${key}:[ \\t]*(.*)$`, "m").exec(block)?.[1]?.replace(/^["']|["']$/g, "") ?? "");
   return { fields, name: said("name").trim() || null, description: said("description").trim() };
 }
-/** Signals of one SKILL.md. `!` before a backtick, and a code block opened with `!`, run as the skill loads (Claude Code). */
+/** Signals of one SKILL.md. `!` before a backtick, and a code block opened with `!`, run as the skill loads (Claude Code):
+ * the block also in a list or after other words on its line (M-5906, measured on 2.1.358). */
 export function textSignals(text: string, { fields }: Pick<Header, "fields"> = readHeader(text)): Set<SkillSignal> {
   const out = new Set<SkillSignal>();
-  if (/!`/.test(text) || /^[ \t>]*(?:`{3,}|~{3,})[ \t]*!/m.test(text)) out.add("onload");
+  if (/!`|`{3}!/.test(text) || /^[ \t>]*(?:`{3,}|~{3,})[ \t]*!/m.test(text)) out.add("onload");
   for (const f of fields) {
     const flat = f.replace(/[_-]/g, "");
     if (flat === "allowedtools") out.add("tools"); else if (f === "hooks") out.add("hooks"); else if (!KNOWN_FIELDS.has(f)) out.add("other");
@@ -193,7 +194,7 @@ async function readSkill(dir: string, name: string, shipped: Map<string, Set<str
       if (runs && !(e.link && path === file.name)) signals.add("scripts");
       // A second skill, or a Codex description that names tools to add, counts as part of this one.
       if (path !== file.name && e.name.toLowerCase() === "skill.md") { const r = await readRegular(abs); if ("text" in r) for (const x of textSignals(r.text)) signals.add(x); }
-      if (/(?:^|\/)agents\/openai\.ya?ml$/i.test(path)) { const r = await readRegular(abs); if (!r.ok || /dependencies/i.test(r.text)) signals.add("other"); }
+      if (/(?:^|\/)agents\/openai\.ya?ml$/i.test(path)) { const r = await readRegular(abs); if (!r.ok) signals.add("other"); else if (/dependencies/i.test(r.text)) signals.add(/\bmcp\b/i.test(r.text) ? "server" : "other"); }
       if (isHiddenPath(path) || secretLine(path) !== null) hiddenFiles++; else files.push(plainLine(path, SKILL_LIMITS.path));
     }
   };
@@ -210,7 +211,7 @@ const linkedSkill = (dir: string, name: string): Found => ({ name, dir, main: "S
 // ── The whole list ──
 
 interface FolderRead { skills: Found[]; linked: boolean; cut: boolean }
-interface Place { base: string; rel: string; source: "computer" | "own" | "parent" }
+interface Place { base: string; rel: string; source: "computer" | "own" | "parent"; nested?: boolean }
 interface Kept { row: SkillRow; texts: Map<string, { path: string; textHash: string }> }
 
 async function placesOf(agent: SkillAgent, root: string, home: string, system: (p: string) => string): Promise<Place[]> {
@@ -237,7 +238,7 @@ async function placesOf(agent: SkillAgent, root: string, home: string, system: (
     } else out.push({ base: home, rel, source: "computer" });
   }
   for (const abs of where.system ?? []) { const p = system(abs); out.push({ base: dirname(p), rel: basename(p), source: "computer" }); }
-  return out;
+  return where.nested ? out.map((p) => ({ ...p, nested: true })) : out;
 }
 
 export interface SkillInventoryOptions { home?: string; bundled?: string; system?: (path: string) => string }
@@ -271,7 +272,7 @@ export class SkillInventory {
     const kept = new Map<string, Kept>(), unread: SkillList["unread"] = [], linkedFolders = new Set<string>();
     const show = (path: string, root: string | null): string => nameLine(root && under(path, root) ? relative(root, path) : under(path, home) ? `~/${relative(home, path)}` : path, SKILL_LIMITS.path);
     const folder = (p: Place): Promise<FolderRead> => {
-      const key = join(p.base, p.rel);
+      const key = `${p.nested ? "+" : ""}${join(p.base, p.rel)}`;
       let r = folders.get(key);
       if (!r) folders.set(key, r = readFolder(p, shipped));
       return r;
@@ -295,7 +296,7 @@ export class SkillInventory {
           if (source === "agent") {
             let t = tracked.get(at);
             if (!t) tracked.set(at, t = trackedFiles(root, place.rel));
-            if ((await t).has(`${place.rel}/${found.name}/${found.main}`)) source = "project";
+            if ((await t).has(join(relative(root, found.dir), found.main))) source = "project";
           }
           const id = sha(source, found.name);
           mine.push({ key: id, found, computer });
@@ -334,13 +335,26 @@ async function readFolder(p: Place, shipped: Map<string, Set<string>>): Promise<
   const kind = await folderKind(p.base, p.rel);
   if (kind !== "dir") return { skills: [], linked: kind === "link", cut: false };
   const at = join(p.base, p.rel), { entries, cut } = await entriesOf(at, SKILL_LIMITS.rootEntries), skills: Found[] = [];
-  let more = cut;
+  let more = cut, visited = 0;
+  // Codex also loads a skill inside another one's folder, but none below a folder whose name starts with a dot.
+  const below = async (dir: string, depth: number): Promise<void> => {
+    const inside = await entriesOf(dir, SKILL_LIMITS.files);
+    more ||= inside.cut;
+    for (const e of inside.entries) {
+      if (!e.dir || e.name.startsWith(".")) continue;
+      if (depth > SKILL_LIMITS.depth || ++visited > SKILL_LIMITS.files || skills.length > SKILL_LIMITS.perAgent) { more = true; return; }
+      const found = await readSkill(join(dir, e.name), e.name, shipped);
+      if (found) skills.push(found);
+      await below(join(dir, e.name), depth + 1);
+    }
+  };
   for (const e of entries) {
     if (skills.length > SKILL_LIMITS.perAgent) { more = true; break; }
     if (e.link) { skills.push(linkedSkill(join(at, e.name), e.name)); continue; }
     if (!e.dir) continue;
     const found = await readSkill(join(at, e.name), e.name, shipped);
     if (found) skills.push(found);
+    if (p.nested && !e.name.startsWith(".")) await below(join(at, e.name), 1);
   }
   return { skills, linked: false, cut: more };
 }
