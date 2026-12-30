@@ -378,7 +378,7 @@ Items, grouped by instance, oldest first:
 - the CLI waiting: "Permission needed", "Dangerous command held: review it", "Waiting to connect its AI account", "Waiting at a dialog", "May be
   waiting for input", "Waiting at its terminal", "Not responding", "Exited", "Unsent text is blocking this agent's messages" (Antigravity/Muse unsent draft waited >10 min; use `agend attach` on the AgEnD computer to send or clear it);
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);
-- sub-topic prompts, Codex re-sign-in and Claude safeguards: CLI prompts from a sub-topic appear under that sub-topic in **Needs you** (chat posts only a short detail-free notice); Codex sign-in refresh failures surface under **Paused: AI account not connected** / **AI account needs connecting** (**Connect account**) while keeping its saved model list; "Safeguards stopped this agent's reply" (terminal Claude Code) lets fleet admins **Switch model** or **Go back to before the flagged message** (backs up the conversation first, then restarts);
+- sub-topic prompts, Codex re-sign-in and Claude safeguards: CLI prompts from a sub-topic appear under that sub-topic in **Needs you** (chat posts only a short detail-free notice); Codex sign-in refresh failures surface under **Paused: AI account not connected** / **AI account needs connecting** (**Connect account**) while keeping its saved model list; "Safeguards stopped this agent's reply" (terminal Claude Code) lets fleet admins **Switch model** or **Go back to before the flagged message** (backs up the conversation first, then restarts); when Claude Code switches models because of safeguards, fleet admins can also choose **Remove flagged turn** (移除被擋下的那一輪) to back up the conversation (kept 7 days), cut the flagged turn and later turns, and restart on the original model, with **Undo** (復原) available until the next message;
 - **AI accounts** (quota-paused agents): agents on the same AI account show as one line with a count and an expandable list of paused agents (counted once in chat digests). **Got it** (「知道了」) hides the line across restarts until the paused set changes, the reset passes, or a resume fails (24 h max); the line clears itself when they resume;
 - deliveries from the last 24 h: "Could not confirm delivery", "Delivery failed" (source → target · kind). Only messages someone must act on: AgEnD's own notices and broadcasts are left out, and a row whose later proof arrives (the CLI's own record shows the message taken) clears itself.
 
@@ -422,8 +422,8 @@ preserved. Closing is final: the same message cannot be retried, but the asker m
 the item in place and explain what to do. **Try again** remains a separate action that can deliver the question.
 
 **Notices**: on a fleet with no chat connection, what General would have posted (a version's new features, a
-restart, a sign-in) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
-chat**).
+restart, a sign-in, fleet errors) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
+chat**; fleet-level notices show the **Fleet** label and an alert icon).
 
 ## Search
 
@@ -456,11 +456,8 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 (`/ui/fleet/config` leads to Settings → Shared agent settings: each of its settings lives in Settings).
 On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab as an icon with its short name, in a
 row that scrolls sideways.
-- **Skills** (zh "Skill", `/ui/fleet/skills`, administrators only) — a read-only list of the agents' skills: source (Built-in,
-  Agent's own, Project, The AgEnD computer), agents that have it, and tags (⚠: it can act without asking first). Search or filter;
-  open a row for its folder, files and SKILL.md. A text that looks like it contains a password or key is not shown. AgEnD does
-  not review the skills under The AgEnD computer. Agents on Windows or on another computer are named but not read.
-  Skills that come with an AI tool or its plugins are not listed.
+- **Skills** (zh "Skill", `/ui/fleet/skills`, administrators only) — read-only list of agents' skills: source (Built-in,
+  Agent's own, Project, The AgEnD computer), agents that have it, and tags (⚠: can act without asking first; grey tags such as **Names an MCP server** are extra info — read a skill before trusting it, as an untagged skill can still ask an agent to do things). Search or filter; open a row for its folder, files and SKILL.md. Linked folders/files or unreadable SKILL.md are not followed and note that tags are unknown or may be missing. Text that looks like a password or key is hidden. AgEnD does not review skills under The AgEnD computer, and Codex agents do not auto-install MCP servers named in a skill's `mcp.json`. Windows or remote agents are named but not read; skills bundled with an AI tool or its plugins are not listed.
 The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet tab open the Fleet tab this device used last
 (`agend_last_fleet_tab`; the Org chart the first time). The sidebar has no separate Fleet (Details) or View row.
 - **Tasks** — the task board: Home lists **projects** (with % done) and what waits for the person (**Confirm** /
@@ -536,147 +533,62 @@ for validation rules.
 skin-pack manifest format and its limits, Edit layout and seat reservations, bedtime, share links, agents' office and
 pack tools, and rolling back. Point people there for more than the summary below; it lists the version each feature came in.
 
-**Office** (the third view, remembered per device; its bar is one row — Office, Show, People on the left; Edit
-offices, Share… and **⚙ Display options** on the right, a dropdown holding Style, Hide paused and stopped, Drag and pat,
-Bedtime, Lobby tile, Dialogue, Talk and Key; a phone's ⋯ sheet lists the same in that order — on a phone the bar is Find, the
-Canvas / List / Office switch and ⋯ in one row, or on a narrow phone (under 370 px) Find on its own row with the switch
-and ⋯ under it; a Hub room's gear opens the same dropdown) draws the same fleet as a pixel office: a room per team, a desk
-per instance with a name tag, General and "Not in a team" in the **Lobby**. Each little person is its state: typing
-with the lamp on (working), tea break (idle), asleep behind a **Closed** sign (paused/stopped), a hand up under a
-blinking light (needs you, crashed, looks stuck). With **Live** on, each message, delegation and report is carried
-desk to desk along the corridors in the Key's colours; a delegation in progress is a purple folder on the worker's
-desk. Hover a desk for its name, state and backend; a click or tap (or Enter in the desk list) opens the
-person's profile card (a 320 px popover beside them, following them; Esc, a press elsewhere or the same person
-again closes it; on a phone a bottom sheet; a skin pack can style it with `card`, see `docs/office.md`): level and XP, office and area, model, backend, today, first seen, the
-activity line, **Find in office** and **Chat** (in a skin pack's office, **Preview pose** plays a picked strip on that person in place, from its first frame, with **Replay**; viewer-only, and a caller is always drawn calling). In **Whole fleet** with the auto desk layout, reports
-sit near their manager within the same room. The profile card names the direct manager when both are visible in
-the signed-in dashboard. A double-click opens the chat directly. Each name tag has a level badge
-(lifetime work, docs/office.md § Levels; **Settings → Web dashboard → Office levels**, `web.office_levels`; the
-fleet's own titles for every office in **Settings → Web dashboard → Level titles for every office**, a pack's `levels`
-JSON shape, admin only, kept in `web-offices.json` — a pack's own titles still win in its offices, its pinned titles
-name by name). **Find** dims
-the rest. **Show** picks a team or the Lobby and **People** pins chosen instances (both kept per browser); the
-**Office** switcher lists offices kept on the host (`web-offices.json`, `GET`/`PUT /ui/offices`). An admin session (never a read-only one or a guest) gets **Edit offices**: add, rename and delete offices, pick who is
-in each (Everyone, Picked: whole teams or single instances, or Nobody: its style's NPCs only; none picked = everyone) and its style,
-**Idle people stay in their own area** (per office, off by default: idle strolls stay in the seat's area, no visits),
-**Drag and pat** in ⚙ Display options (per device, on by default, off with reduced motion: one line under it in Display options says why, with no override; never on a share link): drag
-someone onto another valid seat in their area to seat them there immediately (persisted per device/office/style, swapping cleanly and respecting reserved seats and `stayInArea`) or drop on empty floor to walk back; while held they play a `dragged` pose; their card's Pat/Feed show hearts and words; nothing reaches the agent unless that card's
-**Tell <agent> (with their next message)** is ticked (per agent, off) — then one `[Office] … patted your head ×N` line rides
-its next real message's `[Recent reactions: …]` (never a wake; capped); a pack's `bubbles.<lang>.pat` / `.feed` give the words; packs with optional `snacks` show a floating snack tray (bottom-left; above zone pills on phone) for drag-to-feed, tap-to-arm, and placed snacks (up to 6 on floor, 30 s TTL, up to 4 nearest idle racers honoring `stayInArea`, first eats and others scatter; packs without `snacks` stay unchanged), and upload or delete **skin packs** (an
-artist's pictures: `manifest.json` plus PNG or WebP pictures, format v1, kept in `web-office-skins/` in the AgEnD home; the host
-checks every rule (picture sizes, sheet sizes, the canvas's shape; at most 220 files, 42 MiB and 64 Mpx decoded) and never changes a pack; strips, walking directions, `pat`, `stand` and frame lists are in
-`docs/office.md` in the AgEnD repository on GitHub). An agent with **Office skin
-packs** on (`office_pack_access`, Dashboard access) can check, upload, replace, delete and restore packs itself (one
-previous version kept per pack); **Agents changing packs** under the packs names those agents, sets whether their changes
-**Need my yes** (the default) or **Apply at once**, and approves or rejects the waiting ones (also from the notice's
-buttons in General); every change is logged and told in General. **Style** (per office for a stored one; for the whole fleet, an admin's pick is kept on the host for every device and share link, anyone else's stays in their browser): **Desks**,
-**Studio** (one scene — Work, Lounge, Help desk, Nap corner — where each instance walks to the area for its state; the Help
-desk is for an agent that is calling: a Needs you item that names it, such as a held contact request to approve, a failed
-delivery, a crash or a prompt waiting at its terminal. A ClassicBot room's low-key "can switch to restricted mode"
-suggestion alone does not send it there, and the org chart doesn't mark it calling for it either),
-**Cozy** (the same in a warm pixel-art office drawn as one picture; its notice board says a skin pack can
-restyle it; the default for a browser that has not picked a style and for a new office — a saved office keeps its
-own), **Guild** and **School** (two more pictures on the Cozy's arrangement — an adventurers' guild hall and a
-classroom) or an uploaded pack; one the page cannot load is drawn as Desks with a note. On a stored office in Studio,
-Cozy, Guild, School or a pack,
-**Edit layout** (admin only) shows the pack's coordinate grid (1280×720, or its `canvas`) and lets you drag seats, furniture, the door, the mail drop
-(an envelope: where letters from other offices land; dashed on a pack without a `mailDrop`) and
-waypoints (or Tab to one and use the arrow keys, Shift for 10), add or remove waypoints and join or unjoin
-corridors; an item that sleeps at bedtime (a pack's `night`) has a night handle too ("Item {id} (night)": its night
-picture faint, a moon, a line to its day place; on the day place while it sleeps in place) — drag it to give the item
-its own night place, **Back to the pack's night place** undoes it; a selected seat has **Reserved for** (the
-office's members, several allowed) and **Lend when away** — whoever it is for sits there first when they come
-to its area, nobody else does unless it is lent while they are all away (a borrower moves off when one comes), and a
-reserved seat's handle is ringed; a pack can reserve seats as well; **Save layout** keeps the moves as that
-office's overrides (the pack stays as uploaded), **Reset** goes back to the pack's own. While it is open the office picker and Edit offices wait (**Cancel** closes it); if someone
-saved the offices meanwhile, Save says so and keeps your layout — Save again puts it on the current list. A crowded area packs extra people into a tighter grid, then shows "+N" in its corner; there
-only calls and work get bubbles (a few at most) and name tags show on hover or focus. **Hide paused and stopped**
-(per browser, off by default) leaves the sleepers out. Now and then someone says a short line for their state in a
-bubble (never message content): a pack's lines for that instance (`bubblesByInstance`), else its character set's
-(`characters.<set>.bubbles`), else the pack's `bubbles`, else the page's own. Reduced motion: still poses,
-nothing in the air, bubbles shown whole.
-**All offices** (in the switcher once two or more offices are stored, kept per device) shows every stored office as
-a tile on one canvas, each exactly as its own view (its style, members, seats, bubbles, walking), labelled with its
-name and head count, each as large as its office's content, packed to fill the panel; **Lobby tile** (on by
-default; disabled when everyone is in an office) adds the instances in no office. Below 75% name tags show on hover
-only. Hover and click work across
-tiles; it is where the Office opens until another office is picked in the switcher; a tile's label, or a click on the
-tile (off its people), opens that office for this visit and **← All offices** goes back; traffic between offices flies
-straight across. Edit offices and Edit layout wait for a single office.
-**Talk** (in ⚙ Display options, per browser, dashboard only): what **Chat** does in the Office — **Pop-up window**
-(default), **Side panel** (a bottom sheet on a phone), **Dialogue box** (a visual-novel box over the foot of the scene:
-the reply typed two lines a page, click for the rest / next page / close, **History** for both sides) or **Over their
-head** (the reply over the agent, styled by a pack's `dialogBox.bubble`); reading **Click** / **Auto** / **Fast**,
-**Skip** closes every reply. Same conversation as the chat (`/ui/history`, `/ui/send`); never on a share link.
-**Share…** (an admin session, never read-only or a guest; the URL shows only to its maker, in the dialog) makes an Office share
-link: anyone who opens it watches **Whole fleet** (in the fleet's style), one office or **All offices** live, in the link's **Look** (Light, Dark or the viewer's device; default what the maker's dashboard shows now), read-only, with no sign-in — names, identity
-colours and states, every 5 s; no chat, no settings (a click shows a card with name, title, state, office and level only); agents' `office_set` lines only when
-**Include agents' own status lines** is ticked; hidden instances never. 1 h by default, 15 min to 24 h
-(`web.office_share.max_hours`); at most 10 open. Its own quick tunnel (`https://<random>.trycloudflare.com/o/<token>`)
-starts with the first link and stops with the last; the token is shown once. There is no chat command: the button only. Open links and **Revoke** are in **Settings → Access
-& security → Office share links**; each made or revoked link is announced in General (never its URL). A Cloudflare 429
-says to try again in a few minutes (no retry). `web.office_share.enabled: false` turns it off and ends open links.
+**Office** (the third view, remembered per device; bar: Office, Show, People on the left; Edit offices, Share… and
+**⚙ Display options** on the right, holding Style, Hide paused and stopped, Drag and pat, Bedtime, Lobby tile, Dialogue,
+Talk and Key; same order in a phone's ⋯ sheet or a Hub room's gear) draws the fleet as a pixel office: one room per team,
+one desk per instance, General and unassigned agents in the **Lobby**. States: working (typing, lamp on), idle (tea break),
+paused/stopped (asleep behind **Closed**), needs you/crashed/stuck (hand up under blinking light). With **Live** on,
+messages, delegations and reports travel corridors in the Key's colours; an active delegation puts a purple folder on the
+worker's desk. Click/tap a person for their profile card (popover on desktop, bottom sheet on phone; skin packs style it
+via `card`, see `docs/office.md`): level/XP, office/area, model, backend, today, first seen, activity, **Find in office**,
+**Chat**, direct manager when visible, and in skin packs **Preview pose** with **Replay** (viewer-only). In **Whole fleet**
+auto layout, reports sit near their manager. Double-click opens chat. Name tags show level badges (**Settings → Web
+dashboard → Office levels**, `web.office_levels`; fleet-wide titles in **Level titles for every office**, `web-offices.json`,
+pack titles still win). **Find** dims non-matches; **Show** filters by team/Lobby; **People** pins instances; **Office**
+switches host-stored offices (`web-offices.json`, `GET`/`PUT /ui/offices`). Admins get **Edit offices** (add/rename/delete,
+members, style, **Idle people stay in their own area**), **Drag and pat** in ⚙ Display options (per device, off with reduced
+motion or share links; drag to valid seats in-area, persisted per device/office/style; Pat/Feed card actions stay visual
+unless **Tell <agent> (with their next message)** is ticked; packs with `snacks` show a snack tray for drag/tap/placed
+snacks, up to 6 on floor, 30 s TTL), and **skin packs** (`manifest.json` + PNG/WebP v1 in `web-office-skins/`, up to 220
+files / 42 MiB / 64 Mpx decoded; `docs/office.md`). Agents with **Office skin packs** (`office_pack_access`) can check,
+upload, replace, delete and restore packs (one prior version kept); **Agents changing packs** sets **Need my yes** (default)
+or **Apply at once** and approves/rejects pending ones. **Style** (per stored office; admin's whole-fleet pick is host-wide):
+**Desks**, **Studio** (Work, Lounge, Help desk for calling agents — low-key ClassicBot suggestions excluded, Nap corner),
+**Cozy** (default for new offices/browsers), **Guild**, **School**, or an uploaded pack. **Edit layout** (admin, stored
+offices) drags/nudges seats, furniture, door, mail drop and waypoints, edits night positions (**Back to the pack's night
+place**), sets seat **Reserved for** and **Lend when away**, and saves per-office overrides (**Save layout** / **Reset**).
+Crowded areas pack tighter with "+N" and hover name tags. **Hide paused and stopped** hides sleepers. Speech bubbles show
+state lines only (never message content); reduced motion keeps still poses.
+**All offices** (when ≥2 offices exist, default until another is picked) tiles every stored office with **Lobby tile** (on by
+default), showing cross-office traffic; click a tile to open it (**← All offices** returns).
+**Talk** (⚙ Display options, dashboard only): **Pop-up window** (default), **Side panel** (bottom sheet on phone),
+**Dialogue box** (visual-novel box with **History**, **Click** / **Auto** / **Fast**, **Skip**) or **Over their head**.
+**Share…** (admin only) creates a live read-only Office share link (refreshes every 5 s, **Look** Light/Dark/device, optional
+**Include agents' own status lines**, hidden instances excluded; 15 min–24 h, default 1 h, `web.office_share.max_hours`,
+max 10 open) via its own quick tunnel; manage/revoke in **Settings → Access & security → Office share links** (`web.office_share.enabled: false` disables it).
 
-**Test Room** (preview, a fourth view beside Canvas, List and Office; an admin session on the dashboard
-reached directly only — never read-only, a guest, a share link or the public link): a person's own HTML scenes, run in
-the preview listener's sandboxed `/scene` frame (the `/frame` policy, no CDN; needs `web.preview`). Upload a scene with a
-manifest — `actions: [{id, label, parameters?: {name: {enum}|{int: [min, max]}|{text: maxLen}}, long?: seconds ≤ 600,
-cancels?: true}]`, `state: {key: {enum|int|text|bool, persist?: true}}`, `interactions: [{id, label}]` — checked at
-upload (refused whole with the reason); at most 8 scenes, 8 MiB each, 32 MiB a person, kept under
-`web-scenes/<hash of the person>/` and listed, opened or deleted by that person only. An agent can be in it when its
-**Test Room** switch (`scene_access`, Dashboard access; off unless on) is on; it reads the scene with `scene_actions` and
-acts with `scene_act` only while the scene's own **Agent actions** switch is on and only in a turn the person started
-from that scene — a message typed there, or an in-game interaction the host recorded after a real click or key (sent
-as the host's own words, shown as a host-drawn line). An interaction needs a real click in the scene. Schedules (even one the agent made in that turn), task cards,
-other agents, Hub questions, the ordinary chat and other people's turns get `no_lease`. 3 accepted actions a turn; 6
-calls a minute and 12 reads a minute per agent, refusals counted; the person's messages and interactions there 12 a
-minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
-scene expands to the exact state text the agent read; state kept between visits has **Reset**. The stage's bar has three views: **Normal**, **Focus** (the scene fills the Fleet panel; the scene list, settings, intro and Fleet bars hide) and **Full screen** (only the scene; Esc or Normal leaves it; offered only where the browser allows full screen). Switching never reloads the scene. A scene may draw its
-pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
-plus per-character packs at saved versions, checked when saved and on every use — a replaced member's files are
-unavailable; a set that is no longer ok has **Use the current versions**, `GET`/`POST /ui/office-pack-sets/<id>/repin`,
-which names the members whose pack was replaced and re-pins them only when you confirm those exact versions, checked as
-a save is; a deleted member cannot be re-pinned and stays). A scene's own **Agent signals** switch (off by default) lets
-it hear when the agents in its room messaged each other (`traffic`) and when one was talked to or answered (`heard` /
-`answered`): names and times only, never what was said, and never a hidden agent. Each action is in the Log (agent, scene sha256, action, arguments — never the state). Removing a person
-from a connection's allowed users or their guest grant deletes their scenes and saved state.
+**Test Room** (preview, fourth view beside Canvas/List/Office; direct admin dashboard only, never guest/share/public link):
+user-uploaded HTML scenes in the sandboxed `/scene` preview frame (needs `web.preview`, no CDN). Manifests define `actions`,
+`state` and `interactions` (validated on upload; max 8 scenes, 8 MiB each, 32 MiB/person under `web-scenes/<hash>/`, private
+to uploader). Agents with **Test Room** (`scene_access`) use `scene_actions`/`scene_act` only while **Agent actions** is on
+and only during a turn started from that scene (typed message or real click/key interaction; schedules/tasks/other chats get
+`no_lease`; 3 accepted actions/turn, 6 calls/min, 12 reads/min, 12 user inputs/min). Long actions show **Cancel** and end
+silently; state chip expands and has **Reset**. Stage views: **Normal**, **Focus**, **Full screen** (no reload on switch).
+Scenes can use **pack sets** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`, **Use the current
+versions** repin via `/repin`) and **Agent signals** (`traffic`/`heard`/`answered` metadata only, off by default). Actions
+are logged (no state values); removing a user deletes their scenes/state.
 
-Test Room face dialogue shows as many lines as fit, paging at punctuation unless a phrase alone is too long.
-With `talkDock`, a face dock in `talk.open` or `talk.anchor` may include `style`. Omit it for theme defaults. The scene
-supplies the backdrop. Use #RGB or #RRGGBB for `color` (text). For `background` (controls), `edge`, `primary` (Send),
-`hover` (control background), `disabled` (an object with `background` and/or `color`), `marker` (next page) and
-`historyBackground`, you can also use #RGBA or #RRGGBBAA with an alpha of at least 4 in #RGBA or 40 in #RRGGBBAA. History uses the dock's
-text, font, background, edge and radius unless you override its background. Choose `font` from serif, sans-serif,
-system-ui, monospace or cursive. Use unitless numbers for `maxSize` (12–40 px), `leading` (1.2–2.0 times the font
-size, a ceiling on automatic line spacing), `radius` (0–24 px), `edgeWidth` (0–3 px) and `inputInset` (0–0.5 of the
-width reserved on the right for a portrait). History and Close sit above the box. Leave space there in the scene.
+Test Room face dialogue pages at punctuation and accepts optional `talkDock` `style` (`color`, `background`, `edge`,
+`primary`, `hover`, `disabled`, `marker`, `historyBackground` in `#RGB`/`#RRGGBB` or `#RGBA`/`#RRGGBBAA` with alpha ≥ 4/40;
+`font`: serif/sans-serif/system-ui/monospace/cursive; `maxSize` 12–40, `leading` 1.2–2.0, `radius` 0–24, `edgeWidth` 0–3,
+`inputInset` 0–0.5; History and Close sit above the box). Set `dock.style.fontFile` to a WOFF2 file in the pack set or private
+assets (max 2 MiB per pack, fallback `style.font`). Drop or paste PNG/JPEG/GIF/WebP images onto face/side dialogue (chat
+attachment limits apply; remove thumbnail before Send to exclude).
 
-For a face dialogue, set `dock.style.fontFile` to the exact name of a WOFF2 file in the scene’s Office pack set or
-private asset library. Each pack can include one font up to 2 MiB. Set `fontFile` on the pack upload. With
-`office_pack_upload`, put the file under `dir` or give its path in `files`. For a private upload, put its base64 data
-in `files`. For a pinned suite, list the font in both the member and artwork file lists. Use `style.font` for the fallback.
-
-In Test Room, drop a PNG, JPEG, GIF or WebP image on the face dialogue or the dialogue beside the stage,
-or paste it into the message field. Remove a thumbnail before Send to leave it out. Chat attachment limits apply.
-Wait for the character to finish replying. The image goes to that character’s conversation and history marks the attachment.
-
-The Office fills the Fleet panel and moves like the Canvas: drag to pan, the wheel or a pinch to zoom,
-**+** / **−** / **Fit** / **Fill** at the top right (the zoom shown as a percentage above them; on a phone, outside
-fullscreen, a row along the top of the scene) or the `+ - 0` keys (with the office focused), an overview at the bottom right to jump (not on a phone; hidden while a single office
-is all in view). It takes the whole panel: the
-Fleet area's full width, down to the window's foot. **Fit** shows the whole scene as large as the panel allows
-(any scale, so it fills the panel's width or height); **Fill** (a toggle, kept per office) fills the panel instead,
-cropping what overflows — drag to see it. **+** / **−** step in pixel levels (each logical unit a whole number of
-screen pixels); drawing is always unsmoothed. A resize fits a fitted view again; the scene can never be dragged off
-the panel. The zoom, centre and Fit/Fill are kept per device for each office and style. Around the 16:9 scene the
-whole panel is a matte: a pack's own `matte` (`#rrggbb`), else its background's edge colour, else the skin's own
-(Studio's hall floor; Desks: the dashboard's background). Hover, click, name tags and Edit layout all work at any zoom: a drag on a handle moves it,
-anywhere else pans; zoom and pan are never animated.
-**Fullscreen** (the button under **Fit**, or `f`; Esc leaves) shows the office alone: the dashboard's header, tabs
-and bars go, and the zoom buttons, the overview (not on a phone), a small office switcher and Exit float over it. It
-uses the browser's fullscreen; where a page cannot have it (an iPhone) or the browser refuses, the office covers the
-window instead. Opening a chat leaves it, and it is never remembered.
-Pack authors: `foreground` (also covers items in the air), a furniture item's `depth`, `activeOn` and `hides`, `straight` walks and `idleVisits` are in `docs/office.md` in the AgEnD repository on GitHub.
+The Office pans/zooms like Canvas (**+** / **−** / **Fit** / **Fill** or `+ - 0`, pixel-stepped unsmoothed zoom, overview
+minimap on desktop, remembered per device/office/style) inside a matte around the 16:9 scene. **Fullscreen** (`f`, Esc exits)
+hides dashboard chrome (falls back to full-window cover where browser fullscreen is unavailable; not remembered). Pack
+authors: see `docs/office.md` for `foreground`, `depth`, `activeOn`, `hides`, `straight` and `idleVisits`.
 
 **Live traffic** (**Live** switch, on by default; **Key** in the toolbar explains it, as a strip above the canvas): a line for each message between instances.
 Colour by kind — task (delegate_task) purple, send/query/update teal, report pink, broadcast orange; between teams
@@ -743,7 +655,7 @@ closes that pane).
   Everyone who may open the View sees it — a signed-in admin, an anonymous reader under `view_access: open`, a Trusted
   guest for its agents; the Log tab's switch plays no part.
 - **Log** — [the Log tab](#the-log-tab).
-- **Settings** (was Details) — the agent's facts beside its settings: Configuration (display name, description, directory, bound to, tags), Runtime (backend, model, effort, cost, context, 5 h and 7 d rate), Recent
+- **Settings** (was Details) — the agent's facts beside its settings: Configuration (display name, description, directory, bound to, tags), Runtime (backend, model, effort, cost, context, 5 h and 7 d rate), **Loaded every session** (每次對話載入: lists instruction files read each session with sizes and total, warns when over the backend's limit, skips symlinks and shows a non-text placeholder for non-UTF-8 files; on Windows agents, links to the agent's folder), Recent
   activity, its identity card and widget. The ⋯ menu: Start / Restart / Stop instance, Pause / Wake, Colour…, **Page
   colours** (the agent's choice / on the whole page / only its chat — host prefs `theme.pageByInstance`), and
   the theme lock/reset.
@@ -1012,9 +924,10 @@ a new code**, or `agend web` on the host. "No session — open the dashboard lin
 cookies for the site.
 
 **No live updates ("it only refreshes every few seconds").** The page normally keeps one live stream; if nothing
-arrives within 15 s, it stays silent 30 s, or a proxy buffers it, the page polls every 5 s instead and retries the
-stream in the background. Nothing is lost except immediacy (the Log tab may lag up to 30 s). The temporary link
-always polls. "Can't reach AgEnD — it may be restarting" means even polling failed.
+arrives within 15 s, it stays silent 30 s, or a proxy buffers it, the page polls every 5 s instead (every 30 s while
+the tab is hidden, then right away on return) and retries the stream in the background. Nothing is lost except
+immediacy (the Log tab may lag up to 30 s). The temporary link always polls. "Can't reach AgEnD — it may be
+restarting" means even polling failed.
 
 **Usage meters missing.** `web.usage_panel: false`, the window is narrower than 1200 px (use the Usage button), or
 no instance uses that provider.

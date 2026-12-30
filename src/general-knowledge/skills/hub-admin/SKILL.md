@@ -469,3 +469,4 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
   then changes it back and saves again; the Fleets then reconnect by themselves. **Reconnect** or **Remove this
   connection** on the Fleet also works, but the Fleet joins as a new one and every shared agent must be shared again.
 - **"Only Hub administrators can see this"** on Administration: you are signed in, but not as a Hub administrator.
+- **After the Hub computer's clock moves backward:** the Hub detects the clock setback and resets its internal session and rate-limit timers automatically, so new sign-ins and connections do not stall.
