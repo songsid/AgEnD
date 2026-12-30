@@ -57,7 +57,7 @@ const REASONS: Readonly<Record<string, AuditTargetKind | "stays" | "person" | "f
   "device.registered": "device", "device.removed": "device", "team.created": "team", "team.updated": "team", "team.deleted": "team",
   "preview-share.created": "share", "preview-share.stopped": "share",
   "person.directory-checked": "person", "person.eligibility-changed": "person",
-  "audit.search": "filters",
+  "audit.search": "filters", "audit.export-requested": "filters",
   "audit.gap": "stays", "audit.purge": "stays", "browser-certificate.selected": "stays", "device.cap-updated": "stays", "hub.settings.rename": "stays", "hub.update.check": "stays",
   "hub.update.outcome": "stays", "retention.changed": "stays", "role.assignment-expired": "stays", "session.limits-updated": "stays", "settings.directory-mount-ready": "stays",
   "member-origin.pending": "stays", "member-origin.confirmed": "stays", "web-origin.updated": "stays", "external-agent.rules-saved": "stays", "external-agent.rules-cleared": "stays",
@@ -75,8 +75,8 @@ export const REASON_WORDS: ReadonlySet<string> = new Set([
   "extend", "grant", "intro", "previous-use", "quota", "revoke", "room-discovery", "room-remove", "sharing", "test",
   "absolute-limit", "active-to-disabled", "address-removed", "answer", "answered-together", "asker-withdrawn", "author", "authority", "automatic", "cannot-answer", "client-disconnected", "closed", "answered", "code", "device-pass-ended",
   "directory-changed", "disabled", "disabled-to-active", "eligible", "enabled", "finished-without-answer", "first-share", "fleet-offline", "idle-limit", "language", "limits-lowered", "manager", "manual", "muted",
-  "not-eligible", "off", "on", "owner", "owner-close-pending", "owner-declined", "owner-stopped-sharing", "password", "paused", "personal-people-only", "policy-unavailable", "provider-unavailable", "publication-changed", "publication-refused",
-  "question", "refresh-reuse", "resumed", "room-manager", "sender", "server", "share-needs-reshare", "turned-off", "turned-on", "unmuted", "web-address-changed", "withdrawn",
+  "not-eligible", "off", "on", "owner", "owner-close-pending", "owner-declined", "owner-stopped-sharing", "password", "record-behind", "paused", "personal-people-only", "policy-unavailable", "provider-unavailable", "publication-changed", "publication-refused",
+  "question", "refresh-reuse", "resumed", "room-manager", "sender", "server", "share-needs-reshare", "too-large", "turned-off", "turned-on", "unmuted", "web-address-changed", "withdrawn",
 ]);
 
 export type DroppedField = "action" | "reason" | "id" | "actor" | "result";

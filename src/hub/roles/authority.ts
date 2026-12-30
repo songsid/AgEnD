@@ -7,7 +7,7 @@ import { personKeyString } from "../identity.js";
 import type { HubActor, HubRequestContext, PersonKey } from "../types.js";
 import { epoch, HubProtocolError, identifier, person, validated } from "../validation.js";
 import { evaluateRolePolicy, snapshotRolePersonFacts, type RolePersonFacts } from "./evaluate.js";
-import { MANAGEMENT_PERMISSIONS } from "./model.js";
+import { MANAGEMENT_PERMISSIONS, SEPARATE_PERMISSIONS } from "./model.js";
 import type { HubCanonicalPolicy } from "./read.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
@@ -192,7 +192,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         factsUntil = snapshot.observedAt + HUB_ELIGIBILITY_STALE_MS;
         await identity(); common();
       }
-      const allowed = (at: number) => before.kind === "group" ? personKeyString(who) === personKeyString(root)
+      const allowed = (at: number) => before.kind === "group" ? personKeyString(who) === personKeyString(root) && !(SEPARATE_PERMISSIONS as readonly string[]).includes(cap)
         : adminCanCreate(at) || evaluateRolePolicy(before.policy, who, cap, null, { subject: facts }, at, root).outcome === "allow";
       if (!allowed(common().wall)) throw new HubProtocolError("denied");
       const authority = () => {

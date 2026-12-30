@@ -14,6 +14,7 @@ import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubDeviceGate } from "../device-gate/gate.js";
 import { auditNetworkOf } from "../audit/denials.js";
 import { createHubAuditSearch } from "../audit/search.js";
+import { createHubAuditExport } from "../audit/export.js";
 import { rolePersonLabel } from "../roles/audit-details.js";
 import { hubDeviceCookieName, hubDevices, readNamedCookie, type HubDevice } from "../device-gate/devices.js";
 import { HubEmail } from "../email/service.js";
@@ -144,7 +145,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-audit-record.js", "hub-audit-words.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-audit-record.js", "hub-audit-words.js", "hub-audit-export.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -305,6 +306,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     recorder: deps.auditRecord.recorder, now: () => core.now(), require: ctx => core.management(ctx, "audit.view"),
     name: person => core.readAtomic(db => rolePersonLabel(db, person)),
     note: (ctx, person, result, filters) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: "audit.search", result, policyVersion: 0, reasonCode: filters })),
+  }) : null;
+  const auditExport = deps.auditRecord?.recorder && deps.auditRecord.home ? createHubAuditExport({
+    recorder: deps.auditRecord.recorder, home: deps.auditRecord.home, now: () => core.now(),
+    stuck: code => deps.log?.("warn", "an audit export could not be deleted; trying again", { code }),
+    // Both rights: to read the record, and to take it out. Without roles nobody has the second one.
+    require: async ctx => { if (!deps.management) throw new HubProtocolError("denied"); return [await core.management(ctx, "audit.view"), await core.management(ctx, "audit.export")]; },
+    note: (ctx, person, step, result, reason) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: { requested: "audit.export-requested", completed: "audit.export-completed", downloaded: "audit.export-downloaded", cancelled: "audit.export-cancelled" }[step], result, policyVersion: 0, ...(reason ? { reasonCode: reason } : {}) })),
   }) : null;
   // S-345: the intro comes from hub_agent_intros only (agent-intro-v1); the agent catalog is never reported.
   const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof intros.projection>[1],_state?:unknown)=>intros.projection(e.id,batchDb);
@@ -2210,12 +2218,42 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (path.endsWith("/search")) {
         if (method !== "POST") throw new HttpError(405, "method");
         csrf(); const input = await body();
-        if (!auditSearch) throw new HubProtocolError("unavailable");
+        // Whether the recorder is on is only for whoever may read the record.
+        if (!auditSearch) { await guard(() => core.management(ctx, "audit.view")); throw new HubProtocolError("unavailable"); }
         return send(res, 200, await guard(() => auditSearch.search(ctx, input)));
       }
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); const permit = await guard(() => core.management(ctx, "audit.view")); permit.assertCurrent();
-      return send(res, 200, { on: !!deps.auditRecord, coverage: auditSearch?.coverage() ?? null });
+      const mayExport = !!auditExport && await auditExport.may(ctx); permit.assertCurrent();
+      return send(res, 200, { on: !!deps.auditRecord, coverage: auditSearch?.coverage() ?? null, export: mayExport });
+    }
+    if ((r = m(/^\/hub\/v1\/audit\/record\/export(?:\/([0-9a-f-]{36})\/(cancel|file))?$/))) {
+      // M-5866: the record as a file, for whoever may view and export it. No address gives it without the sign-in that asked.
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      const id = r[1] ? uuid(r[1]) : null, act = r[2];
+      if (method !== (act === "cancel" ? "POST" : act === "file" ? "GET" : method === "POST" ? "POST" : "GET")) throw new HttpError(405, "method");
+      const input = method === "POST" ? (csrf(), await body()) : (signedIn(), null);
+      if (!auditExport) { if (!deps.management) throw new HubProtocolError("denied"); await guard(() => core.management(ctx, "audit.view")); await guard(() => core.management(ctx, "audit.export")); throw new HubProtocolError("unavailable"); }
+      // Its checks go on after this request; they don't keep the sign-in from going idle.
+      const later = sessions.context(req, false);
+      if (!id) return send(res, 200, await guard(() => method === "POST" ? auditExport.start(later, input) : auditExport.status(later)));
+      if (act === "cancel") return send(res, 200, await guard(() => auditExport.cancel(later, id)));
+      const file = await guard(() => auditExport.file(later, id));
+      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Length": String(file.bytes), "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
+        "Content-Disposition": `attachment; filename="${file.name}"` });
+      // Cut short, not finished with less: the length above tells the browser. The end of the file cuts it as well, also while the browser takes nothing.
+      const cut = () => { res.destroy(); };
+      file.over.addEventListener("abort", cut); res.once("close", () => file.over.removeEventListener("abort", cut));
+      try {
+        for await (const piece of file.pieces()) {
+          if (!live()) cut();
+          if (res.destroyed) break;
+          if (!res.write(piece)) await new Promise<void>(next => { const on = () => { res.off("drain", on); res.off("close", on); next(); }; res.on("drain", on); res.on("close", on); });
+        }
+        if (!res.destroyed) res.end();
+      } catch { cut(); }
+      return;
     }
     if (path === "/hub/v1/audit/record/notices" || /^\/hub\/v1\/audit\/record\/notices\/[1-9][0-9]{0,8}\/seen$/.test(path)) {
       // M-5865: how long the record keeps events, told to every administrator until they put it away.
@@ -2700,6 +2738,6 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); unansweredNotices.disconnected(fleetId); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
     agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_CANNOT_ANSWER_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; deviceGate.close(); previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of [...streams.keys()]) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; auditExport?.close(); deviceGate.close(); previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of [...streams.keys()]) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

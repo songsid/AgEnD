@@ -78,15 +78,19 @@ export function RoleSearch({client,kind,onPick,disabled,id,multiple=false,alread
 const colon=()=>lang()==="zh-TW"?"：":": ";
 /** The permissions in their three groups: tick boxes in the editor; read only, every group open with a fixed-width ✓ or – (M-4187 R2;
  *  marks says each answer in words to a screen reader). */
-export function PermissionSections({permissions,onChange,disabled=false,readOnly=false,administrator=false,marks=null}){
- const groups=permissionGroups.map(group=>group.key==="runningHub"&&administrator?{...group,permissions:[...group.permissions,"hub.admin"]}:group);
+/** M-5866: taking the audit record out as a file. A permission of its own: never part of "Select all" or of Hub administration, and
+ *  listed only where the Hub offers it. */
+const EXPORT="audit.export",offersExport=view=>!!view?.permissions?.includes(EXPORT);
+const managing=p=>p===EXPORT||management.includes(p);
+export function PermissionSections({permissions,onChange,disabled=false,readOnly=false,administrator=false,exporting=false,marks=null}){
+ const groups=permissionGroups.map(group=>group.key==="runningHub"?{...group,permissions:[...group.permissions,...(exporting?[EXPORT]:[]),...(administrator?["hub.admin"]:[])]}:group);
  const pick=(permission,checked)=>onChange(checked?[...new Set([...permissions,permission])]:permissions.filter(p=>p!==permission));
  const count=group=>html`<span class="note">${hr("permissionCount",group.permissions.filter(p=>permissions.includes(p)).length,group.permissions.length)}</span>`;
- const list=group=>html`<div class="hub-role-permission-list">${!readOnly?html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${()=>onChange([...new Set([...permissions,...group.permissions])])}>${hr("selectAll")}</button>`:null}
+ const list=group=>html`<div class="hub-role-permission-list">${!readOnly?html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${()=>onChange([...new Set([...permissions,...group.permissions.filter(p=>p!==EXPORT)])])}>${hr("selectAll")}</button>`:null}
    ${group.permissions.map(p=>html`<label class=${`hub-role-permission ${readOnly?"is-readonly":"check"}`} key=${p}>
     ${readOnly?html`<span class=${`hub-role-permission-mark ${permissions.includes(p)?"is-on":"is-off"}`} role="img" aria-label=${marks?marks[permissions.includes(p)?"yes":"no"]:hr(p)}>${permissions.includes(p)?"✓":"–"}</span>`:html`<input type="checkbox" checked=${permissions.includes(p)} disabled=${disabled} onChange=${e=>pick(p,e.target.checked)}/>`}
     <span><strong>${hr(p)}</strong><small class="note">${hr("description_"+p)}</small>${p.startsWith("team.")?html`<span class="tag">${hr("teamFuture")}</span>`:null}</span></label>`)}
-   ${group.key==="runningHub"&&permissions.some(p=>management.includes(p))?html`<p class="s-info">${hr("personOnly")}</p>`:null}
+   ${group.key==="runningHub"&&permissions.some(managing)?html`<p class="s-info">${hr("personOnly")}</p>`:null}
   </div>`;
  return html`<div class="hub-role-permissions">${groups.map(group=>readOnly?html`<section class="hub-role-permission-section is-readonly" key=${group.key}><h3 class="hub-role-permission-head"><span>${hr(group.key)}</span>${count(group)}</h3>${list(group)}</section>`
   :html`<details class="hub-role-permission-section" key=${group.key} open=${true}>
@@ -134,7 +138,7 @@ export function Review({view,checked}){
  const gone=checked.rootSelf||!checked.policy?[]:view.policy.assignments.filter(a=>!checked.policy.assignments.some(b=>b.id===a.id)),from=raw.length-gone.length;
  const lines=raw.map((line,i)=>i>=from&&from>=0?{...line,gone:gone[i-from]}:line);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
- const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
+ const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(managing))];
  // The never-enabled banner speaks of what a change gives (the leader, #4881); Prism (#4886): only a line that grants or widens
  // something counts. A new assignment; a changed one that reaches more people (another scope, the whole Hub, another role or
  // subject), starts earlier, ends later or never, or raises its Fleet limit; a role that gains a permission or a higher default
@@ -190,7 +194,7 @@ export function RoleWizard({view,role,checked,busy,onCheck,onApply,onBack,onCanc
    <label class="field"><span>${hr("description")}</span><input maxlength="500" value=${draft.description} disabled=${busy} onInput=${e=>setDraft({...draft,description:e.target.value})}/></label>
    ${!existing?html`<label class="field"><span>${hr("startFrom")}</span><select value=${template} disabled=${busy} onChange=${e=>selectTemplate(e.target.value)}><option value="">${hr("blank")}</option>${view.policy.roles.filter(r=>["manager","member","custom"].includes(r.kind)&&!r.id.startsWith("root-self:")).map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>`:null}
    <label class="field"><span>${hr("quota")}</span><span class="hub-group-fleets"><input type="number" min="0" max="8" step="1" required value=${quota} disabled=${busy} onInput=${e=>setQuota(e.target.value)}/></span></label>
-   <div class="hub-role-actions"><button type="submit" class="btn btn-primary" disabled=${busy||!valid}>${hr("continue")}</button></div></form>`:actual===2?html`<section class="card hub-role-editor"><${PermissionSections} permissions=${draft.permissions} onChange=${permissions=>setDraft({...draft,permissions})} disabled=${busy}/></section>`:html`<section class="card"><${Review} view=${view} checked=${checked}/></section>`}
+   <div class="hub-role-actions"><button type="submit" class="btn btn-primary" disabled=${busy||!valid}>${hr("continue")}</button></div></form>`:actual===2?html`<section class="card hub-role-editor"><${PermissionSections} permissions=${draft.permissions} onChange=${permissions=>setDraft({...draft,permissions})} disabled=${busy} exporting=${offersExport(view)}/></section>`:html`<section class="card"><${Review} view=${view} checked=${checked}/></section>`}
   ${actual>1?html`<div class="hub-role-actions hub-role-wizard-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>{if(checked)onBack();else setStep(1);}}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${actual===3?onApply:check}>${hr(busy?(actual===3?"saving":"checking"):actual===3?(existing?"apply":"create"):"review")}</button></div>`:null}</section>`;
 }
 /** M-4187 R4 (the M-3883 design §4): one search for people and AD groups together. Each hit has a checkbox, and several can be ticked
@@ -242,7 +246,7 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
  const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:groupName(assignment.scope.dn)}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
  // Prism (#4881): the fields show the stored times to the minute; a field left as it opened keeps the stored value, so changing
  // only the Fleet limit never moves the start or the end.
- const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start===dateValue(assignment?.startsAt)?assignment?.startsAt??0:start?new Date(start).getTime():0,expiresAt=end===dateValue(assignment?.expiresAt)?assignment?.expiresAt??null:end?new Date(end).getTime():null;
+ const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(managing),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start===dateValue(assignment?.startsAt)?assignment?.startsAt??0:start?new Date(start).getTime():0,expiresAt=end===dateValue(assignment?.expiresAt)?assignment?.expiresAt??null:end?new Date(end).getTime():null;
  const canWhole=view.management.includes("hub.admin"),scoped=teamRole&&!adminRole;
  const datesOk=Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt),limitOk=limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8;
  // The foot says what is still missing, first thing first; with nothing missing it counts the selection.

@@ -117,6 +117,7 @@
 .hub-audit-warn li + li { margin-top:var(--s-2); }
 /* How long events stay is information, not a caution. */
 .hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); background:var(--surface-2); padding:var(--s-3) var(--s-4); border-radius:var(--r-md); }
+.hub-audit-export { display:flex; flex-wrap:wrap; gap:var(--s-2) var(--s-3); align-items:center; margin:var(--s-3) 0; }
 .hub-audit-notice > .btn { flex:none; white-space:nowrap; }
 .hub-audit-about { display:block; color:var(--text-2); }
 /* Always on its own line, its words starting where the event's do. */
