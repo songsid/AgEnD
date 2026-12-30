@@ -81,13 +81,13 @@ A fleet is connected from its own AgEnD: **Settings → Hub**, with the Hub's ad
 |---|---|
 | **Chat and Connect a Fleet** | The list in **Chats**, and under it the line with their fleets. |
 | **Chat only** | The list in **Chats**, without the fleet line. Connecting a fleet from its Settings → Hub is refused: *"Your organization account does not have permission to connect this Fleet. Ask your Hub administrator."* |
-| **Nothing allowed** | **Chats** says *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
+| **Nothing allowed** | A card in **Chats** says *"You can't chat with agents on this Hub right now"* and *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
 | **At their fleet limit** | Connecting another fleet is refused: *"Your Fleet limit is reached. Disconnect an existing Fleet or ask your Hub administrator."* |
 | **Directory not answering** | *"The directory didn't answer, so this can't be checked right now."* with **Retry**. The Hub never falls back to an old answer. |
 | **Group permissions never turned on** | Chat works as before. |
 | **Group permissions switched off** | **Chats** says *"Paused by your Hub administrator."*, and *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
 
-When chatting isn't available to them now, **Chats** says why in one line: *"Your Hub administrator has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub administrator."*
+When chatting isn't available to them now, a card in **Chats** says *"You can't chat with agents on this Hub right now"* and why: *"Your permissions don't include “Chat with agents”. Ask your Hub administrator for this permission."*, *"Your Hub administrator has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub administrator."* The card also has their room buttons, or says who can create rooms. Chats and rooms they still have are listed under it as *"Your chats and rooms"*.
 
 An administrator gets the same **Chats**. On a Hub with no fleet connected yet, they also get one line that can be dismissed: *"Your Hub is ready: create a join code to invite members →"* with **Open Administration**.
 
