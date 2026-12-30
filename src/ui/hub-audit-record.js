@@ -69,8 +69,9 @@ export function auditFromLines(from){
 }
 const gapWhy=gap=>gap.reason==="shed"&&gap.class==="refused"?w("flood"):gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason);
 const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("between",dateTimeText(gap.from),dateTimeText(gap.until));
-/** Whether the record has all of the period asked about. Only then does "nothing found" mean that nothing happened. */
-export const auditCovered=(asked,{running,since,completeUntil,waiting,gaps})=>since!==null&&completeUntil!==null&&!gaps.length&&asked.from>=since&&(asked.to<=completeUntil||running&&!waiting);
+/** Whether the record has all of the period asked about. Only then does "nothing found" mean that nothing happened.
+ *  While events wait, `completeUntil` is the time of the first one that is missing, and a search includes its last moment. */
+export const auditCovered=(asked,{running,since,completeUntil,waiting,gaps})=>since!==null&&completeUntil!==null&&!gaps.length&&asked.from>=since&&(waiting?asked.to<completeUntil:running||asked.to<=completeUntil);
 function Coverage({coverage}){
  // With parts missing it must not call itself complete: people take that word at its word here.
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
