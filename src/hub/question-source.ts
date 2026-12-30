@@ -9,7 +9,6 @@
 import { z } from "zod";
 import type Database from "better-sqlite3";
 import { HubProtocolError } from "./validation.js";
-import type { HubHttpMigration } from "./http/schema.js";
 import type { HubAskerEnvelope, HubRequestContext } from "./types.js";
 
 /** Travels on the connect header (HUB_HEADER_FEATURES), both ways. */
@@ -35,6 +34,7 @@ export function sourceFor(link: { features: ReadonlySet<string> }, issuer: { sig
   return { source: issuer.signQuestionSource(identity, source) };
 }
 
-export const HUB_QUESTION_ENTRY_MIGRATION: HubHttpMigration = Object.freeze({ component: "s3-question-entry", version: 1, up(db: Database.Database) {
+/** Untyped here on purpose: identity.ts loads this file, and naming the Hub server's own type would lead the setup host to the whole Fleet. */
+export const HUB_QUESTION_ENTRY_MIGRATION = Object.freeze({ component: "s3-question-entry", version: 1, up(db: Database.Database) {
   db.exec("ALTER TABLE hub_messages ADD COLUMN entry TEXT CHECK(entry IN ('hub-web','ai-app'))");
 } });
