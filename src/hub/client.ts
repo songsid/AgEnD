@@ -1,3 +1,4 @@
+import { HUB_DIRECT_REPLY_CAPABILITY } from "./direct-reply-model.js";
 import { HUB_SECRET_CAPABILITY } from "./protocol.js";
 import type { SecretResult, SecretPacket } from "./secret-transfer.js";
 import type { SecretSnapshot } from "./secret-authority.js";
@@ -387,6 +388,7 @@ export class HubMemberClient implements HubMemberTransport {
     if(frame.type==="room.members-result"&&frame.payload.ok&&"v2" in frame.payload&&!view.features.has(HUB_ROOM_MEMBERS_CAPABILITY))throw new HubProtocolError("incompatible");
     if (frame.type === "question.close-result" && !view.features.has(HUB_QUESTION_CLOSE_CAPABILITY)) throw new HubProtocolError("incompatible");
     if(frame.type==="question"&&frame.payload.askerName!==undefined&&!view.features.has(HUB_ASKER_NAME_CAPABILITY))throw new HubProtocolError("incompatible");
+    if(frame.type==="question"&&frame.payload.repliedTo!==undefined&&!view.features.has(HUB_DIRECT_REPLY_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.ask"&&frame.payload.askerIdentity&&!view.features.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.ask"&&frame.payload.brief&&!view.features.has(HUB_ROOM_BRIEF_CAPABILITY))throw new HubProtocolError("incompatible");
     if ((frame.type === "room.context-state-result" || frame.type === "room.context-input-result"

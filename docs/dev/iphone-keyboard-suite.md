@@ -66,7 +66,9 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `tall-jitter-snaps-rise` | M-5923 | A small height jitter mid-rise stopped the animation and returned early when the lift was unchanged, snapping the box and chat without animating. |
 | `close-pinned-starttime` | M-5923 | Pinning the close animation's `startTime` before paint turned any commit stall into a single-frame teleport on dismiss. |
 | `close-duration-match` | M-5923 | Closing ran for the full 350 ms opening spring instead of matching iOS's ~167 ms keyboard dismiss, leaving the box gliding down after the keyboard had gone. |
-| `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, freezing the box and chat for 2–3 frames while the keyboard fell. |
+| `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, blocking viewport-driven dismissal while interactive controls still wait for `click`. |
+| `close-start-alignment` | M-5923 | Starting `drop()` on `focusout` while a touch tap was still in flight ran ahead of iOS's keyboard dismiss and tucked the box behind the keyboard; aligning to the first `visualViewport` movement or tap release keeps it above the keyboard. |
+| `close-gentle-curve` | M-5923 | Running the steep opening spring `way()` over 200 ms dropped over half the distance in the first quarter and slipped behind the falling keyboard; `closeWay()` uses a smooth S-curve over `CLOSE_MS` (170 ms). |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

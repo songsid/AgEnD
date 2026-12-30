@@ -37,6 +37,10 @@ describe("parseQuery / snippetOf", () => {
     expect(parseQuery("a b c d e f g h i j").short).toHaveLength(QUERY_MAX_TERMS);
     expect(parseQuery("   ")).toEqual({ long: [], short: [] });
   });
+  it("splits on control characters too, so none is ever part of a term (M-5934)", () => {
+    expect(parseQuery("nginx\0 re\u0007start \u0085config")).toEqual({ long: ["nginx", "start", "config"], short: ["re"] });
+    expect(parseQuery("\0\u0001\u001f\u007f")).toEqual({ long: [], short: [] });
+  });
   it("a window around the first hit, marked, with … where it was cut", () => {
     const text = "x".repeat(100) + " the nginx config " + "y".repeat(300);
     const s = snippetOf(text, ["nginx"]);
@@ -63,6 +67,13 @@ describe("SearchStore", () => {
     s.add([doc({ text: 'he said "hello" OR NOT' }), doc({ text: "nothing" })]);
     expect(keys(s.search({ q: '"hello" OR' }))).toEqual([`chat:dev:b-${n - 1}`]);
     expect(() => s.search({ q: 'NEAR( "unbalanced * ^ -' })).not.toThrow();
+  });
+  it("a NUL or another control character in a query never fails the search (M-5934)", () => {
+    const s = store();
+    s.add([doc({ text: "nginx restart 改" }), doc({ text: "nothing" })]);
+    const found = [`chat:dev:b-${n - 1}`];
+    for (const q of ["nginx\0", "\0nginx", "nginx\0restart", "ngi\u0001 改\0", "改\0"]) expect(keys(s.search({ q })), JSON.stringify(q)).toEqual(found);
+    expect(s.search({ q: "\0" })).toEqual({ hits: [], limited: false });
   });
   it("masks secrets before they are stored: the token is not found and its snippet shows [REDACTED]", () => {
     const s = store();
