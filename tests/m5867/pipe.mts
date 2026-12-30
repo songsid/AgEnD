@@ -2,14 +2,14 @@
 import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { batch } from "./events.mts";
-const [repo, out, core] = process.argv.slice(2) as [string, string, string], at = (p: string) => import(join(repo, p));
+const [repo, out] = process.argv.slice(2) as [string, string], at = (p: string) => import(join(repo, p));
 const { default: Database } = await import(join(repo, "node_modules/better-sqlite3/lib/index.js"));
-const { spawnRecorder } = await at("src/hub/audit/recorder/supervisor.ts"), { encodeFrame, FrameReader, RECORDER_PROTOCOL } = await at("src/hub/audit/recorder/protocol.ts"), { execFileSync } = await import("node:child_process");
+const { spawnRecorder } = await at("src/hub/audit/recorder/supervisor.ts"), { encodeFrame, FrameReader, RECORDER_PROTOCOL } = await at("src/hub/audit/recorder/protocol.ts");
 const q = (l: number[], p: number) => { const s = [...l].sort((a, b) => a - b); return Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]! * 100) / 100; };
 mkdirSync(join(out, "hub/audit"), { recursive: true, mode: 0o700 }); const path = join(out, "hub/audit/record.sqlite"); new Database(path).close(); chmodSync(path, 0o600);
 let over = false, child: any, reader: any, answer: (m: any) => void = () => {}, n = 0;
 const ask = (m: unknown) => new Promise<any>(done => { answer = done; child.stdin.write(encodeFrame(m)); });
-const launch = async () => { child = spawnRecorder(); execFileSync("/usr/bin/taskset", ["-pc", core, String(child.pid)], { stdio: "ignore" }); reader = new FrameReader(); child.on("exit", (code: number) => { if (!over) { console.log(`the recorder ended ${code}`); process.exit(2); } }); child.stdout.on("data", (d: Buffer) => { for (const m of reader.push(d)) answer(m); }); return ask({ t: "open", v: RECORDER_PROTOCOL, home: out, file: "hub/audit/record.sqlite", addresses: null }); };
+const launch = async () => { child = spawnRecorder(); reader = new FrameReader(); child.on("exit", (code: number) => { if (!over) { console.log(`the recorder ended ${code}`); process.exit(2); } }); child.stdout.on("data", (d: Buffer) => { for (const m of reader.push(d)) answer(m); }); return ask({ t: "open", v: RECORDER_PROTOCOL, home: out, file: "hub/audit/record.sqlite", addresses: null }); };
 const memory = () => { const s = readFileSync(`/proc/${child.pid}/status`, "utf8"), kb = (k: string) => Math.round(Number(new RegExp(`${k}:\\s+(\\d+)`).exec(s)?.[1] ?? 0) / 1024), v = readFileSync(`/proc/${child.pid}/stat`, "utf8").split(") ")[1]!.split(" "); return { rss: kb("VmRSS"), own: kb("RssAnon"), mapped: kb("RssFile"), cpuS: (Number(v[11]) + Number(v[12])) / 100 }; };
 const opened = await launch(); if (opened.t !== "ready") throw Error(JSON.stringify(opened)); console.log(`start ${JSON.stringify(memory())}`); const rows: any[] = [];
 async function many(name: string, count: number, size: number, extra = false) { const ms: number[] = [], c0 = memory().cpuS, t0 = performance.now();
