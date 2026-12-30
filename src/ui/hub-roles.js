@@ -4,7 +4,7 @@ import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
 import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,groupPath,pathText,endText,sameNamed} from "./hub-role-forms.js";
-import {RoleAudit} from "./hub-role-audit.js";
+import {AuditTab} from "./hub-audit-record.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 const copy=value=>structuredClone(value);
@@ -214,7 +214,7 @@ export function HubRoles({client}){
    ${view?html`
    ${checked?.origin==="page"?html`<section class=${`card${roleFlow?" hub-role-page-review":""}${checked.rootSelf?" hub-role-root-review":""}`}><h2 tabindex="-1">${hr("review")}</h2><${Review} view=${view} checked=${checked}/><div class="hub-role-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>setChecked(null)}>${hr("back")}</button><button type="button" class=${`btn ${deleting||removalOnly?"danger":"btn-primary"}`} disabled=${busy} onClick=${apply}>${confirm}</button></div></section>`:
     wizard?html`<${RoleWizard} key=${wizard.id} view=${view} role=${wizard} checked=${checked?.origin==="wizard"?checked:null} busy=${busy} onCheck=${policy=>preview(policy,"wizard")} onApply=${apply} onBack=${()=>setChecked(null)} onCancel=${close}/>`:
-    tab==="audit"?html`<${RoleAudit} key=${reload} client=${client} view=${view}/>`:
+    tab==="audit"?html`<${AuditTab} key=${reload} client=${client} view=${view}/>`:
     page?.kind==="person"?html`<${PersonRoles} view=${view} subject=${page.subject} busy=${busy} onBack=${()=>setPage(null)} onEdit=${a=>openAssign(a.roleId,a)} onRemove=${remove}/>`:
     selectedRole?html`<${RolePage} key=${selectedRole.id} view=${view} role=${selectedRole} busy=${busy} canEdit=${canEdit} canAssign=${canAssign} onBack=${()=>{setBack(selectedRole.id);setPage(null);}} picked=${picked} onPick=${setPicked} onRemoveMany=${removeMany} onEditAssignment=${a=>openAssign(a.roleId,a)} onAssign=${()=>openAssign(selectedRole.id)} onEdit=${()=>{setChecked(null);setWizard(selectedRole);}} onDelete=${()=>{const next=copy(view.policy);next.roles=next.roles.filter(r=>r.id!==selectedRole.id);next.assignments=next.assignments.filter(a=>a.roleId!==selectedRole.id);preview(next);}}/>`:
     tab==="people"?html`<${People} view=${view} busy=${busy} onOpen=${subject=>setPage({kind:"person",subject})} onAssign=${canAssign?()=>openAssign(null):null}/>`:

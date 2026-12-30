@@ -1,0 +1,93 @@
+/** M-5866: the audit record's page: what is asked, what is said about gaps, and words for every event. */
+import {afterEach,beforeAll,describe,expect,it,vi} from "vitest";
+import {readdirSync,readFileSync} from "node:fs";
+import {join} from "node:path";
+import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
+import {fire} from "./helpers/mini-dom.js";
+import {DENIAL_CHANNELS} from "../src/hub/audit/denials.js";
+import {HUB_PENDING_EVENTS} from "../src/hub/audit/pending.js";
+import {HUB_REMOVAL_ACTIONS} from "../src/hub/audit/removals.js";
+import {AUDIT_GAP_REASONS} from "../src/hub/audit/recorder/protocol.js";
+
+let ui:any,words:any,i18n:any;const pages:AppPage[]=[];
+beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-audit-record.js");words=await import("/ui/js/hub-audit-words.js");i18n=await import("/assets/app-i18n.js");p.restore();});
+afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
+const DAY=86_400_000,T0=Date.UTC(2027,0,5),CODE="a".repeat(32);
+const row=(id:number,over:any={})=>({id,at:T0+id,class:"admin",action:"grant.created",result:"completed",reason:null,actorKind:"person",actor:CODE,targetKind:null,target:null,room:null,fleet:null,operation:null,flow:null,affected:1,last:null,network:null,by:{person:"corp/a",name:"Anna"},about:null,...over});
+const whole={running:true,since:T0-DAY,completeUntil:T0,gaps:[],moreGaps:false,waiting:0,leftOut:[]};
+const answer=(rows:any[],over:any={},coverage:any={})=>({ok:true,rows,cursor:null,coverage:{...whole,...coverage},...over});
+async function mount(search:any,over:any={},lang="en"){
+ const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);i18n.setLang(lang,{store:false});
+ const client={auditRecord:vi.fn(async()=>({ok:true,on:true})),auditRecordSearch:vi.fn(search),auditRecordNotices:vi.fn(async()=>({ok:true,notices:[]})),auditRecordNoticeSeen:vi.fn(async()=>({ok:true})),roleAuditFiltersV1:true,roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),...over};
+ await p.mount(h(ui.AuditTab,{client,view:{}}));await settle(15);
+ const text=()=>p.root.textContent.replace(/\s+/g," "),button=(label:string)=>[...p.root.querySelectorAll("button")].find((b:any)=>b.textContent.trim()===label) as any;
+ return{p,client,text,button,click:async(label:string)=>{fire(button(label),"click");await settle(15);}};
+}
+
+describe("the page",()=>{
+ it("asks for the last day, and shows who did what to whom",async()=>{
+  const m=await mount(async()=>answer([row(2,{about:{person:"corp/b",name:null}}),row(1,{actorKind:"local-host",actor:null,by:null,action:"hub.settings.rename"})])),[question]=m.client.auditRecordSearch.mock.calls[0]! as any;
+  expect(question.to-question.from).toBe(DAY);expect(Object.keys(question)).toEqual(["from","to"]);
+  expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub's computer");expect(m.text()).toContain("Hub renamed");
+  expect(m.text()).toContain("is complete until");expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
+ });
+ it("says nothing matches only when nothing is missing",async()=>{
+  expect((await mount(async()=>answer([]))).text()).toContain("Nothing is missing from this period");
+  const gap={reason:"restored",class:null,from:null,until:T0,missing:4},m=await mount(async()=>answer([],{},{gaps:[gap]}));
+  expect(m.text()).toContain("not all of this period is in the record");expect(m.text()).toContain("A backup was put back: some time before");expect(m.text()).toContain("4 events");
+  for(const coverage of [{running:false,completeUntil:null},{waiting:3}])expect((await mount(async()=>answer([],{},coverage))).text()).toContain("not all of this period");
+ });
+ it("goes on with the mark alone, also from a page without a line",async()=>{
+  let n=0;const m=await mount(async()=>[answer([],{cursor:"c1"}),answer([row(2)],{cursor:"c2"}),answer([row(1,{action:"team.created"})])][n++]);
+  expect(m.text()).toContain("There are older events to look through");expect(m.text()).not.toContain("Nothing matches");
+  await m.click("Keep looking");await m.click("Show older");
+  expect(m.client.auditRecordSearch.mock.calls.slice(1)).toEqual([[{cursor:"c1"}],[{cursor:"c2"}]]);expect(m.p.root.querySelectorAll("tbody tr")).toHaveLength(2);expect(m.button("Show older")).toBeUndefined();
+ });
+ it("says when a list is too old to go on and keeps what it shows",async()=>{
+  let n=0;const m=await mount(async()=>n++?{ok:false,code:"expired"}:answer([row(1)],{cursor:"c1"}));await m.click("Show older");
+  expect(m.text()).toContain("too old to go on");expect(m.p.root.querySelectorAll("tbody tr")).toHaveLength(1);
+ });
+ it("shows everything of one action, and goes back",async()=>{
+  const m=await mount(async()=>answer([row(1,{operation:CODE})]));await m.click("Show everything from this action");
+  expect(m.client.auditRecordSearch.mock.calls[1]).toEqual([{from:T0+1-DAY,to:T0+1+DAY,operation:CODE}]);expect(m.text()).toContain("Showing everything from one action");
+  await m.click("Show all again");expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
+ });
+ it("a failed read offers another try",async()=>{
+  let n=0;const m=await mount(async()=>n++?answer([row(1)]):{ok:false});expect(m.text()).toContain("could not be read");fire(m.p.root.querySelector(".error-state button")!,"click");await settle(15);expect(m.text()).toContain("Anna");
+ });
+ it("tells how long events stay until it is put away",async()=>{
+  const m=await mount(async()=>answer([]),{auditRecordNotices:vi.fn(async()=>({ok:true,notices:[{id:4,kind:"longer",before:30,days:90,at:1}]}))});
+  expect(m.text()).toContain("keeps events for 90 days, longer than the 30 days");await m.click("Got it");expect(m.client.auditRecordNoticeSeen).toHaveBeenCalledWith(4);expect(m.text()).not.toContain("longer than");
+ });
+ it("is the list of role changes while the recorder is off, or in an older Hub",async()=>{
+  for(const over of [{auditRecord:vi.fn(async()=>({ok:true,on:false}))},{auditRecord:undefined},{auditRecord:vi.fn(async()=>({ok:false}))}]){const m=await mount(async()=>answer([]),over);expect(m.client.auditRecordSearch).not.toHaveBeenCalled();expect(m.client.roleAudit).toHaveBeenCalled();}
+  const m=await mount(async()=>answer([]));await m.click("Role changes in detail");expect(m.client.roleAudit).toHaveBeenCalled();await m.click("Back to the whole audit log");expect(m.client.auditRecordSearch).toHaveBeenCalledTimes(2);
+ });
+});
+
+it("own dates: whole days, at most 31 of them",()=>{
+ const own=(from:string,to:string)=>ui.auditQuestion({period:"own",from,to,kind:"",result:"",person:""},T0);
+ expect(own("2027-01-01","2027-01-31")).toMatchObject({from:new Date("2027-01-01T00:00:00").getTime(),to:new Date("2027-01-31T23:59:59.999").getTime()});
+ for(const [from,to] of [["2027-01-01","2027-02-01"],["2027-01-02","2027-01-01"],["","2027-01-01"],["2027-01-01",""]])expect(own(from!,to!)).toBeNull();
+ expect(ui.auditQuestion({period:"month",from:"",to:"",kind:"refused",result:"denied",person:"corp/a"},T0+90*DAY)).toEqual({from:T0+59*DAY,to:T0+90*DAY,class:"refused",result:"denied",person:"corp/a"});
+});
+
+describe("words",()=>{
+ const NAME=/["`]([a-z][a-z-]*\.(?:[a-z][a-z.-]*|\$\{))/g,HELPER=/\b(?:audit|audited|auditRequired|auditHubRemoval|change|endOwned|note|noteHubAuditGap|record|recordHubEnding|recordRead|refusedPress)\(/g,named=new Set<string>();
+ for(const name of readdirSync(join(import.meta.dirname,"..","src","hub"),{recursive:true,encoding:"utf8"}).filter(n=>n.endsWith(".ts")&&!n.includes("recorder"))){
+  const text=readFileSync(join(import.meta.dirname,"..","src","hub",name),"utf8");
+  for(const line of text.split("\n"))if(/\baction:/.test(line))for(const m of line.slice(line.indexOf("action:")).matchAll(NAME))named.add(m[1]!);
+  if(name.startsWith("execution"))continue;
+  for(const call of text.matchAll(HELPER)){let depth=0,end=call.index+call[0].length-1;do{if(text[end]==="(")depth++;else if(text[end]===")")depth--;end++;}while(depth&&end<text.length);for(const m of text.slice(call.index,end).matchAll(NAME))named.add(m[1]!);}
+ }
+ it("every event the Hub records has some, in both languages, and no two the same",()=>{
+  const all=[...named,...HUB_REMOVAL_ACTIONS,...Object.keys(HUB_PENDING_EVENTS),...DENIAL_CHANNELS.map(c=>`refused.${c}`)];expect(all.length).toBeGreaterThan(200);
+  const missing=all.filter(a=>!Object.hasOwn(words.AUDIT_ACTIONS,a)&&!(a.endsWith("${")&&Object.hasOwn(words.AUDIT_FAMILIES,a.split(".")[0]!)));expect([...new Set(missing)]).toEqual([]);
+  for(const [action,pair] of Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][]){expect(pair,action).toHaveLength(2);expect(pair[0],action).toMatch(/^[A-Z][^—;]{3,60}$/);expect(pair[1],action).toMatch(/[\u4e00-\u9fff]/);expect(pair[1],action).not.toMatch(/；|公司|代理/);}
+ });
+ it("a name nobody has listed says so and shows nothing of it",()=>{
+  i18n.setLang("en",{store:false});for(const action of ["brand-new.thing","unlisted","constructor.x","toString"])expect(words.auditWords(action)).toBe("Another event");expect(words.auditWords("settings.brand-new")).toBe("Hub settings changed");
+  i18n.setLang("zh-TW",{store:false});expect(words.auditWords("team.created")).toBe("建立團隊");i18n.setLang("en",{store:false});
+ });
+ it("every kind of gap has some",()=>{const source=readFileSync("src/ui/hub-audit-record.js","utf8");for(const reason of AUDIT_GAP_REASONS)expect(source.match(new RegExp(`${reason}:"`,"g")),reason).toHaveLength(2);});
+});

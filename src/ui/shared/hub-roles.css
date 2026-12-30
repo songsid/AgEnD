@@ -104,6 +104,13 @@
 .hub-role-review li > small { display:block; }
 .hub-role-review details > summary { cursor:pointer; padding:var(--s-2) 0; }
 .hub-role-audit-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; gap:var(--s-3); align-items:end; margin:var(--s-4) 0; }
+/* M-5866: the audit record. */
+.hub-audit-filters { grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); }
+.hub-audit-coverage { display:grid; gap:var(--s-3); margin:var(--s-4) 0; }
+.hub-audit-warn { --lbar-color:var(--warn); background:var(--surface-2); padding:var(--s-3) var(--s-4); }
+.hub-audit-warn ul { padding-inline-start:var(--s-4); }
+.hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); }
+.hub-audit-about { display:block; color:var(--text-2); }
 .hub-role-audit-values { margin-top:var(--s-3); }
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
