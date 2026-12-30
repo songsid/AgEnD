@@ -66,7 +66,10 @@ describe("the page",()=>{
   expect(m.client.auditRecordSearch.mock.calls[1]).toEqual([{from:T0+1-DAY,to:T0+1+DAY,operation:CODE}]);expect(m.text()).toContain("Showing everything from one action");
   // The choices don't count here, so they can't be made.
   const choices=()=>[...m.p.root.querySelectorAll("form select"),m.button("Search")].map((x:any)=>x.disabled);expect(choices()).toEqual([true,true,true,true,true]);
-  await m.click("Show all events");expect(choices()).toEqual([false,false,false,false,false]);expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
+  const off=()=>m.p.root.querySelector("form")!.className.includes("hub-audit-filters-off");expect(off()).toBe(true);
+  // Said right above the list it is about.
+  const html=m.p.root.innerHTML;expect(html.indexOf("hub-audit-coverage")).toBeLessThan(html.indexOf("hub-audit-one"));expect(html.indexOf("hub-audit-one")).toBeLessThan(html.indexOf("<table"));
+  await m.click("Show all events");expect(choices()).toEqual([false,false,false,false,false]);expect(off()).toBe(false);expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
  });
  it("a failed read offers another try",async()=>{
   let n=0;const m=await mount(async()=>n++?answer([row(1)]):{ok:false});expect(m.text()).toContain("could not be read");fire(m.p.root.querySelector(".error-state button")!,"click");await settle(15);expect(m.text()).toContain("Anna");
