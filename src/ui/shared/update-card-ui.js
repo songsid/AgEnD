@@ -18,12 +18,12 @@ register("updatecard", {
     continues: "Your work continues.",
     backPhase1: "Your work continues; if the new version won't start, AgEnD tries to roll back to {0}.",
     noWayBack: "Your work continues; this setup needs AgEnD restarted by hand, so check on it after the update.",
-    howTo: "How to update", pressOnlyLine: "AgEnD can't update itself on this machine; update it by hand.", sep: ", ", more: " and {0} more",
+    howTo: "How to update", pressOnlyLine: "AgEnD can't update itself here; update it by hand.", sep: ", ", more: " and {0} more",
     whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", updateNow: "Update now", cancel: "Cancel",
     waiting: "Updating to {0} as soon as your agents are idle.", waitingFor: "Waiting for: {0}", waitingSince: "Waiting since {0}",
     scheduled: "Updating to {0} at {1}, when your agents are idle.", notNowUntil: "You chose Not now. The card comes back on {0}.",
     waitingShort: "AgEnD updates when idle", scheduledShort: "AgEnD updates {0}", foldOpen: "Change", foldClose: "Hide",
-    starting: "Starting the update to {0}…", cantTitle: "AgEnD can't update itself on this machine.",
+    starting: "Starting the update to {0}…", cantTitle: "AgEnD can't update itself here.",
     nowTitle: "Update AgEnD to {0} now?", nowBody: "{0} agents are working ({1}). They stop for a few minutes while AgEnD restarts. Some may need you to tell them to continue afterwards.", nowBodyOne: "1 agent is working ({1}). It stops for a few minutes while AgEnD restarts. You may need to tell it to continue afterwards.",
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
@@ -39,7 +39,7 @@ register("updatecard", {
     loginPathDifferent: "Your login shell selects a different launcher. On this computer, run {0}.",
     loginPathNvm: " nvm default is {0}. This copy is installed under Node {1}.",
     loginPathUnavailable: "The PATH check didn't finish this time. Run `agend doctor` in a terminal to check.",
-    machine: "Updates on this machine", self: "AgEnD can update itself here.", adminOnly: "Updates here need you:",
+    machine: "Updates on the AgEnD computer", self: "AgEnD can update itself here.", adminOnly: "Updates here need you:",
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
     pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", endOfDay: "End of day", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
@@ -67,12 +67,12 @@ register("updatecard", {
     c_linked: "This AgEnD is linked from a development folder ({path}); an update replaces the link.",
     c_vendored: "This AgEnD sits inside another project ({path}).",
     c_low_disk: "Updating needs about {need} free on {path}; there's {have}.",
-    c_npm_unreachable: "The update source can't be reached from this machine (network or proxy).",
+    c_npm_unreachable: "The update source can't be reached from the AgEnD computer (network or proxy).",
     c_rehearsal: "A rehearsal or test is running here; updates wait until it ends.",
     c_update_running: "An update is already running.",
     c_container: "AgEnD runs in a container; update the image.",
     c_windows_runtime: "This computer's AgEnD Runtime updates itself.",
-    c_node_too_old: "AgEnD {0} needs Node {needs}; this machine has {node}.",
+    c_node_too_old: "AgEnD {0} needs Node {needs}; the AgEnD computer has {node}.",
     c_other: "A check didn't pass ({0}).",
     fixIt: "Keep AgEnD running after sign-out", fixing: "Turning it on…", fixedLinger: "Done: AgEnD keeps running after the {0} account signs out.",
     fixHint: "AgEnD turns it on for you; nothing restarts and your agents keep working. If this computer doesn't allow it, run the command yourself.",
@@ -96,13 +96,13 @@ register("updatecard", {
     ready: "AgEnD {0} 可以更新了。",
     continues: "工作不會中斷。",
     backPhase1: "工作照常進行；新版起不來時，AgEnD 會嘗試退回 {0}。",
-    noWayBack: "工作照常進行；這台機器需要手動重新啟動 AgEnD，更新後請確認一下。",
-    howTo: "如何更新", pressOnlyLine: "這台機器上 AgEnD 無法自行更新，請手動更新。", sep: "、", more: "，另有 {0} 個",
+    noWayBack: "工作照常進行。AgEnD 需要手動重新啟動，更新後請確認一下。",
+    howTo: "如何更新", pressOnlyLine: "AgEnD 無法在這裡自行更新，請手動更新。", sep: "、", more: "，另有 {0} 個",
     whenIdle: "閒置時更新", pickTime: "選個時間", notNow: "先不要", updateNow: "立即更新", cancel: "取消",
     waiting: "Agent 一閒置就更新到 {0}。", waitingFor: "正在等：{0}", waitingSince: "從 {0} 開始等",
     scheduled: "排定在 {1}，等 Agent 閒置後更新到 {0}。", notNowUntil: "你選了「先不要」，{0} 會再提醒。",
     waitingShort: "AgEnD 閒置時更新", scheduledShort: "AgEnD {0} 更新", foldOpen: "變更", foldClose: "收起",
-    starting: "正在開始更新到 {0}…", cantTitle: "AgEnD 無法在這台機器上自行更新。",
+    starting: "正在開始更新到 {0}…", cantTitle: "AgEnD 無法在這裡自行更新。",
     nowTitle: "現在就把 AgEnD 更新到 {0}？", nowBody: "有 {0} 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘。更新後，有些可能需要你請它繼續。", nowBodyOne: "有 1 個 Agent 正在工作（{1}）。AgEnD 重新啟動時會停下幾分鐘。更新後，可能需要你請它繼續。",
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
@@ -118,7 +118,7 @@ register("updatecard", {
     loginPathDifferent: "登入 shell 會選到不同的啟動程式。請在這台電腦執行 {0}。",
     loginPathNvm: "nvm 的預設版本是 {0}，這份 AgEnD 安裝在 Node {1} 下。",
     loginPathUnavailable: "這次的 PATH 檢查沒有完成，請在終端機執行 `agend doctor` 檢查。",
-    machine: "這台機器的更新", self: "AgEnD 可以在這裡自行更新。", adminOnly: "這裡的更新需要你來進行：",
+    machine: "AgEnD 電腦的更新", self: "AgEnD 可以在這裡自行更新。", adminOnly: "這裡的更新需要你來進行：",
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
     pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", endOfDay: "一天結束", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
@@ -146,12 +146,12 @@ register("updatecard", {
     c_linked: "這份 AgEnD 是從開發資料夾連結的（{path}），更新會取代這個連結。",
     c_vendored: "這份 AgEnD 位於另一個專案裡（{path}）。",
     c_low_disk: "更新需要 {path} 約 {need} 的可用空間，目前只有 {have}。",
-    c_npm_unreachable: "這台機器連不到更新來源（網路或 Proxy 設定）。",
+    c_npm_unreachable: "AgEnD 電腦連不到更新來源（網路或 Proxy 設定）。",
     c_rehearsal: "這裡正在進行演練或測試，更新會等它結束。",
     c_update_running: "已經有一個更新在進行中。",
     c_container: "AgEnD 在容器裡執行，請更新映像檔。",
     c_windows_runtime: "這台電腦的 AgEnD Runtime 會自行更新。",
-    c_node_too_old: "AgEnD {0} 需要 Node {needs}，這台機器是 {node}。",
+    c_node_too_old: "AgEnD {0} 需要 Node {needs}，AgEnD 電腦上是 {node}。",
     c_other: "有一項檢查沒有通過（{0}）。",
     fixIt: "登出後讓 AgEnD 繼續執行", fixing: "開啟中…", fixedLinger: "完成：{0} 這個帳號登出後，AgEnD 仍會繼續執行。",
     fixHint: "AgEnD 會替你開啟；不會重新啟動，Agent 照常工作。若這台電腦不允許，請自己執行上面的指令。",
@@ -591,7 +591,7 @@ function CardStatus({ info }) {
     : null;
   return line ? html`<p class="uc-status" role="status">${line}</p>` : null;
 }
-/** "Updates on this machine": ✓ / ◐ / ✗, then each check that did not pass, worded, and the ones not run yet. */
+/** "Updates on the AgEnD computer": ✓ / ◐ / ✗, then each check that did not pass, worded, and the ones not run yet. */
 export function MachineLine({ info, deps }) {
   const pf = info && info.preflight;
   if (!pf) return html`<div class="uc-machine"><strong>${tc("machine")}</strong> <span class="muted">${tc("checking")}</span></div>`;
@@ -718,7 +718,7 @@ export function UpdatesControls() {
       </div>`)}
       <div class="uc-row-actions">
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => [...rows, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }])}>${tc("pauseAdd")}</button>
-        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged(pauseChanged() ? { pause } : {})}>${tc("save")}</button>
+        ${pauseChanged() ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged({ pause })}>${tc("save")}</button>` : null}
       </div>
     </fieldset>
     <details class="s-ui-disclosure uc-advanced"><summary>${tc("advanced")}</summary><div class="s-disclosure-body">

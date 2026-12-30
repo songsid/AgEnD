@@ -251,7 +251,7 @@ describe("M-2738: /ui/update on the dashboard", () => {
       await vi.waitFor(async () => expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.progress).toMatchObject({ stage: "failed", failed_stage: "preparing" }));
       expect(preflight.calls).toEqual([{ localOnly: true }]);
       expect(spawned).toEqual([]);
-      expect((await raw(f.port, "GET", "/ui/update/log", admin.read)).body.error).toMatch(/^This machine can't be updated from here: this AgEnD runs from a source checkout/);
+      expect((await raw(f.port, "GET", "/ui/update/log", admin.read)).body.error).toMatch(/^The AgEnD computer can't be updated from here: this AgEnD runs from a source checkout/);
       expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.preflight).toMatchObject({ class: "stop", pressHere: false });
     } finally { await f.stop(); }
   });

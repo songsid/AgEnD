@@ -5,11 +5,14 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { additionalFolderDialog, ClaudeCodeBackend } from "../src/backend/claude-code.js";
+import { agentEndpointOps, dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { Daemon } from "../src/daemon.js";
+import { outboundHandlers } from "../src/outbound-handlers.js";
 import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
@@ -71,6 +74,50 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.checkToolPermission("ipc-outbound", "dev", "propose_sub_topic").allowed).toBe(true);
     // §12: never shared on the Hub — not even offered.
     expect(h.fm.hubMemberAgents().map((a: { name: string }) => a.name)).toEqual(["dev"]);
+  });
+
+  it.each([
+    ["spawn", { topic_name: "extra", directory: "/tmp/x" }],
+    ["deploy", { template: "team", directory: "/tmp/x" }],
+    ["replace", { name: "dev-sub1" }],
+  ])("M-5913: agend-agent %s refuses a child as the MCP path does, whatever its tool set, and reaches no handler", async (op, args) => {
+    const h = fleet();
+    const create = vi.spyOn(h.fm.lifecycle, "handleCreate").mockImplementation(async (_args: unknown, respond: any) => { respond({ success: true }); });
+    const handler = vi.spyOn(outboundHandlers, "get");
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record };
+    for (const tool_set of ["full", "coordinator", "worker", "minimal", undefined]) {
+      h.fm.fleetConfig.instances["dev-sub1"].tool_set = tool_set;
+      const call = dispatchAgentOperation(h.fm, "dev-sub1", op, args);
+      await expect(call, String(tool_set)).rejects.toBeInstanceOf(ToolNotPermittedError);
+      await expect(call, String(tool_set)).rejects.toThrow(SUB_TOPIC_CREATE_REFUSAL);
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("M-5914: a read-only agent's commands get the MCP path's answer, one by one: only reply and report_result pass this check", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances.dev.tool_set = "full";
+    h.fm.fleetConfig.instances.dev.workspace_read_only = true;
+    const handler = vi.spyOn(outboundHandlers, "get"), passed: string[] = [];
+    for (const op of agentEndpointOps) {
+      const tool = toolForAgentOp(op)!, mcp = h.fm.checkToolPermission("ipc-outbound", "dev", tool);
+      if (mcp.allowed) { passed.push(op); continue; }
+      const call = dispatchAgentOperation(h.fm, "dev", op, {});
+      await expect(call, op).rejects.toBeInstanceOf(ToolNotPermittedError);
+      await expect(call, op).rejects.toThrow("read_only_unavailable");
+      expect(mcp.message, op).toBe("read_only_unavailable");
+    }
+    expect(passed.sort()).toEqual(["reply", "report"]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("M-5913: the same command from an ordinary agent with that tool set still creates one", async () => {
+    const h = fleet();
+    const create = vi.spyOn(h.fm.lifecycle, "handleCreate").mockImplementation(async (_args: unknown, respond: any) => { respond({ success: true }); });
+    h.fm.fleetConfig.instances.dev.tool_set = "full";
+    await dispatchAgentOperation(h.fm, "dev", "spawn", { topic_name: "extra", directory: h.parentDir });
+    expect(create).toHaveBeenCalledOnce();
   });
 
   it("a child's reply goes to its web chat on a channel fleet, never to the group (and not 'retry shortly')", async () => {
@@ -930,5 +977,207 @@ describe("conversion uses an independent private instance", () => {
     expect(await host.conversion.rollback(name, nonce)).toBe(true);
     expect(fm.fleetConfig.instances[name]).toBeUndefined();
     expect(fm.fleetConfig.instances.dev).toEqual(parent);
+  });
+
+  it("leaves an existing folder intact on start failure", async () => {
+    const { fm, dataDir } = fleet();
+    const folder = mkdtempSync(join(tmpdir(), "curated-")); dirs.push(folder);
+    const { readFileSync, readdirSync } = await import("node:fs");
+    writeFileSync(join(folder, "README"), "preserved");
+    const host = fm.subTopicHost();
+    vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    const name = "converted", nonce = "test-nonce";
+    const folderId = host.conversion.folder(folder);
+    expect(folderId).toBeTruthy();
+    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code",
+      conversion_reference: { path: folderId.path, dev: String(folderId.dev), ino: String(folderId.ino), nonce } };
+    expect(await host.conversion.launch({ name, nonce, settings, current: () => true })).toBe(false);
+    expect(fm.lifecycle.start).toHaveBeenCalledWith(name, expect.objectContaining({
+      working_directory: join(dataDir, "workspaces", name), conversion_reference: settings.conversion_reference,
+    }), true);
+    expect(await host.conversion.rollback(name, nonce)).toBe(true);
+    expect(fm.fleetConfig.instances[name]).toBeUndefined();
+    expect(readdirSync(folder)).toEqual(["README"]);
+    expect(readFileSync(join(folder, "README"), "utf8")).toBe("preserved");
+  });
+});
+
+describe("Claude session folder approval", () => {
+  const pane = readFileSync(join(__dirname, "fixtures", "claude-2.1.358-add-dir-dialog.pane.txt"), "utf8");
+  const dialog = additionalFolderDialog("/tmp/reference", "launch");
+  const identity = dialog.remoteCard!(pane)!.identity;
+  function relay() {
+    const keys: string[] = [];
+    const state = { pane, current: true, admin: true };
+    const daemon = Object.assign(Object.create(Daemon.prototype), {
+      folderRequest: { identity, current: () => state.current },
+      runtimeDialogs: () => [dialog],
+      logger: { info: vi.fn() },
+      paneWriteLock: { run: (fn: () => unknown) => fn() },
+      tmux: {
+        capturePane: async () => state.pane,
+        sendSpecialKey: async (key: string) => {
+          keys.push(key);
+          state.pane = key === "Down" ? pane.replace("❯ No", "  No").replace("   Yes", " ❯ Yes") : "";
+          return true;
+        },
+      },
+    });
+    const click = (n: number) => daemon.answerRemoteCard(identity, { kind: "option", n }, () => state.admin);
+    return { daemon, keys, state, click };
+  }
+
+  const operator = { platform: "host", adapterId: "host", userId: "operator", label: "Operator" };
+
+  it.each([1, 2])("lets the verified web-only operator answer folder choice %i", async n => {
+    const { fm } = fleet("");
+    const { daemon, keys } = relay();
+    vi.spyOn(fm.lifecycle, "folderAnswerTarget").mockReturnValue(daemon);
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      const [card] = fm.projectWebPrompts({ actor: operator });
+      expect(card.kind).toBe("answer");
+      const click = (actor: typeof operator | null) =>
+        fm.clickWebPrompt("dev", card.nonce, `opt-${n}`, undefined, true, undefined, undefined, () => ({ actor }));
+      for (const actor of [null, { ...operator, adapterId: "other" }, { ...operator, userId: "other" }, { ...operator, platform: "telegram" }]) {
+        expect(fm.projectWebPrompts({ actor })).toEqual([]);
+        expect((await click(actor)).status).toBe(409);
+      }
+      expect(keys).toEqual([]);
+      expect((await click(operator)).status).toBe(200);
+      expect(keys).toEqual(n === 1 ? ["Enter"] : ["Down", "Enter"]);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("refuses a web-only operator who loses verification during a folder click", async () => {
+    const { fm } = fleet("");
+    const { daemon, keys } = relay();
+    vi.spyOn(fm.lifecycle, "folderAnswerTarget").mockReturnValue(daemon);
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      const [card] = fm.projectWebPrompts({ actor: operator });
+      const read = vi.fn(() => ({ actor: null as typeof operator | null })).mockReturnValueOnce({ actor: operator });
+      const result = await fm.clickWebPrompt("dev", card.nonce, "opt-2", undefined, true, undefined, undefined, read);
+      expect(result.status).toBe(409);
+      expect(keys).toEqual([]);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("keeps the folder private and refuses a dashboard click after admin revocation", async () => {
+    const { fm } = fleet();
+    const actor = { platform: "telegram", adapterId: "owner", userId: "1" };
+    fm.worlds.set("owner", { adapter: { type: "telegram" } });
+    const admin = vi.spyOn(fm, "isFleetAdmin").mockReturnValue(true);
+    const send = vi.spyOn(fm, "remoteCardPlace");
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      expect(send).not.toHaveBeenCalled();
+      expect(fm.projectWebPrompts({ actor: operator })).toEqual([]);
+      expect(fm.projectWebPrompts({ actor: null })).toEqual([]);
+      const [card] = fm.projectWebPrompts({ actor });
+      expect(card.kind).toBe("answer");
+      expect(JSON.stringify(card)).toContain("/tmp/reference");
+      admin.mockReturnValue(false);
+      expect(fm.projectWebPrompts({ actor })).toEqual([]);
+      const click = await fm.clickWebPrompt("dev", card.nonce, card.actions[0].id, undefined, true, undefined, undefined, () => ({ actor }));
+      expect(click.status).toBe(409);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("requires this launch’s exact folder list even when a prior session had access", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-reference-")); dirs.push(dir);
+    const backend = new ClaudeCodeBackend(dir);
+    const path = "/tmp/reference";
+    const write = (id: string, added_dirs: string[]) => writeFileSync(join(dir, "statusline.json"),
+      JSON.stringify({ _agendLaunchId: id, workspace: { added_dirs } }));
+    expect(backend.referenceGranted(path)).toBeNull();
+    write("previous", [path]);
+    expect(backend.referenceGranted(path)).toBeNull();
+    const { id } = backend.modelObservationLaunch();
+    for (const dirs of [[], [path + "2"], [path, "/other"]]) {
+      write(id, dirs);
+      expect(backend.referenceGranted(path)).toBe(false);
+    }
+    write(id, [path]);
+    expect(backend.referenceGranted(path)).toBe(true);
+  });
+
+  it.each([true, false])("checks the terminal answer against the active launch (granted %s)", async granted => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, keys, state } = relay();
+      daemon.config = { conversion_reference: { path: "/tmp/reference" } };
+      daemon.folderRequest = undefined;
+      daemon.referenceCurrent = () => true;
+      daemon.trackRemoteCard = vi.fn();
+      daemon.killProcessTree = vi.fn();
+      daemon.tmux.killWindow = vi.fn();
+      daemon.firstDeliveryDelay = { recordReady: vi.fn() };
+      daemon.backend = { readInputRow: () => ({ text: "" }), referenceGranted: vi.fn().mockReturnValueOnce(null).mockReturnValue(granted) };
+      const starting = daemon.confirmReferenceStart();
+      const result = granted ? expect(starting).resolves.toBeUndefined() : expect(starting).rejects.toThrow("referenceCancelled");
+      await vi.advanceTimersByTimeAsync(500);
+      state.pane = "composer";
+      await vi.advanceTimersByTimeAsync(1000);
+      await result;
+      expect(daemon.firstDeliveryDelay.recordReady).toHaveBeenCalledTimes(granted ? 1 : 0);
+      expect(daemon.tmux.killWindow).toHaveBeenCalledTimes(granted ? 0 : 1);
+      expect(keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("holds an unanswered menu until timeout and stops only the pending launch", async () => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, keys } = relay();
+      daemon.folderRequest = undefined;
+      daemon.referenceCurrent = () => true;
+      daemon.trackRemoteCard = vi.fn();
+      daemon.killProcessTree = vi.fn();
+      daemon.tmux.killWindow = vi.fn();
+      const stopped = expect(daemon.confirmReferenceStart()).rejects.toThrow("referenceCancelled");
+      await vi.advanceTimersByTimeAsync(121_000);
+      await stopped;
+      expect(daemon.tmux.killWindow).toHaveBeenCalledOnce();
+      expect(daemon.folderRequest).toBeUndefined();
+      expect(keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps the settled No row selected until a verified click for this launch", async () => {
+    expect(dialog).toMatchObject({ keys: [], humanOnly: true, holdOnly: true });
+    expect(dialog.remoteCard!(pane)).toMatchObject({ cursor: 0, humanOnly: true, webOnly: true, noSkip: true });
+    const { daemon, keys, state, click } = relay();
+    const yes = { kind: "option", n: 2 };
+    expect(await daemon.answerRemoteCard(identity, yes)).toEqual({ outcome: "stale" });
+    expect(await daemon.answerRemoteCard("claude-reference:old", yes, () => true)).toEqual({ outcome: "stale" });
+    state.admin = false;
+    expect(await click(2)).toEqual({ outcome: "stale" });
+    state.admin = true;
+    state.current = false;
+    expect(await click(2)).toEqual({ outcome: "stale" });
+    state.current = true;
+    for (const wrong of [pane.replace("/tmp/reference", "/tmp/reference2"), pane.replace("Learn more", "Trust forever"), ""]) {
+      state.pane = wrong;
+      expect(await click(2)).toEqual({ outcome: "stale" });
+    }
+    expect(keys).toEqual([]);
+  });
+
+  it("rechecks the administrator after moving the cursor and before Enter", async () => {
+    const { daemon, keys } = relay();
+    const result = await daemon.answerRemoteCard(identity, { kind: "option", n: 2 }, () => !keys.length);
+    expect(result.outcome).toBe("stopped");
+    expect(keys).toEqual(["Down"]);
+    expect(daemon.folderRequest.answer).toBeUndefined();
+  });
+
+  it.each([1, 2])("relays the verified choice %i just once", async n => {
+    const { daemon, keys, click } = relay();
+    expect(await click(n)).toEqual({ outcome: "answered" });
+    expect(daemon.folderRequest.answer).toBe(n);
+    expect(await click(n)).toEqual({ outcome: "stale" });
+    expect(keys).toEqual(n === 1 ? ["Enter"] : ["Down", "Enter"]);
   });
 });

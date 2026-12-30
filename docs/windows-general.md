@@ -2,7 +2,7 @@
 
 AgEnD keeps running on its coordinator host. In Settings → Shared agent settings → **Run General on**, choose an approved, online Windows PC, its detected Claude Code or Codex, and model. Save creates the existing administrator confirmation card. General must be idle. The switch stops its previous process and requires positive exit evidence before starting the selected location. The chat and administrator authority stay on the coordinator.
 
-Host and Windows conversations stay separate. Switching does not copy or merge their history. Each Windows binding keeps its own managed workspace and saved session. **This AgEnD host** switches back through the same confirmation, resuming the saved host conversation when available. The old Windows conversation stays saved.
+Conversations on the AgEnD computer and on Windows stay separate. Switching does not copy or merge their history. Each Windows binding keeps its own managed workspace and saved session. **The AgEnD computer** switches back through the same confirmation, resuming the conversation saved there when available. The old Windows conversation stays saved.
 
 When the PC is offline, AgEnD answers locally with the offline explanation and lists it in Needs you. It does not send that request later or select another computer. Reconnect the PC, or use the confirmed switch-back action. Unconfirmed old input remains failed or uncertain in Needs you; it never becomes the other conversation's input.
 

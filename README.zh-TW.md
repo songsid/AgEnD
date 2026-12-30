@@ -93,7 +93,7 @@ AgEnD（**Agent Engineering Daemon**）把你的 Telegram、Discord 或瀏覽器
 
 📊 **訂閱用量** — `/usage`（儀表板和 `get_usage` 工具也看得到）顯示 Claude、Codex、Kiro、Grok、Muse、Antigravity 訂閱還剩多少額度，每個訂閱各佔一列。
 
-🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 頻道改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex、Claude Code 和 Antigravity）。詳見[英文版設定參考](docs/reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
+🔑 **多組登入（credential profile）** — 用 `backend_options.<backend>.credential_profile`，讓 instance 或 ClassicBot 房間改用同一個 backend 的第二個訂閱（目前支援 kiro-cli、Codex、Claude Code 和 Antigravity）。詳見[英文版設定參考](docs/reference/configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
 🌐 **用手機完成登入** — `/login`（僅限 fleet 管理員）不必 SSH 就能讓 CLI 登入：Codex、Grok 這類裝置碼登入會把網址和代碼貼在聊天室；需要終端機的登入，則會在主機上開一個有時限、要權杖才能進入的瀏覽器終端機。kiro-cli 和 Claude Code 在你確認後，還能透過 Cloudflare Quick Tunnel 開一個暫時的公開連結；主機上沒有 `cloudflared` 時，AgEnD 會自動下載。要關掉這個功能，設定 `web_terminal.tunnel.allow_public: false`。詳見 [Configuration](docs/reference/configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
@@ -146,7 +146,7 @@ agend quickstart                # 2. 設定 — 預設只用網頁（bot 可選�
 agend start                     # 3. 啟動 fleet 🎉（quickstart 已安裝成系統服務就不用）
 ```
 
-打開網頁儀表板 `http://localhost:19280/`，用這台機器上 `agend web --code` 印出的登入碼登入——只用網頁的 fleet 這樣就夠了。如果接了 Telegram 或 Discord bot，傳訊息給它就能用手機工作，傳 `/web` 給它也能拿到登入碼。
+打開網頁儀表板 `http://localhost:19280/`，用 AgEnD 電腦上 `agend web --code` 印出的登入碼登入——只用網頁的 fleet 這樣就夠了。如果接了 Telegram 或 Discord bot，傳訊息給它就能用手機工作，傳 `/web` 給它也能拿到登入碼。
 
 或用 Docker：把 [在 Docker 中執行 AgEnD](docs/reference/docker.zh-TW.md) 交給 agent（General，或你機器上的 Claude Code）。這是一份操作手冊，agent 會依它替你在容器裡架設 AgEnD 並持續維護。
 
@@ -263,7 +263,7 @@ quickstart 會設定 `fleet.yaml`，並詢問是否設定 `classicBot.yaml`。�
 | `/effort`、`/collab` | 管理員 | 僅限 Discord：推理強度、collab 模式 |
 | `/stop`、`/load` | ClassicBot 管理員 | 停止目前頻道的 agent；載入已儲存的對話（`/load` 僅限 Discord） |
 
-在 Discord 上，「管理員」指 fleet 管理員或 ClassicBot 管理員（`admin_users`）。在 Telegram 上，既有 agent 的 `/pause`、`/wake`、`/compact`、`/save` 接受所屬 fleet 管理員或 ClassicBot 管理員。`/usage`、`/status` 這類全 fleet 的指令，在 Discord 的 ClassicBot 頻道裡也能用。誰能 `/start`：Discord 上是 ClassicBot 管理員，或明確允許的伺服器裡的使用者；未列入的新聊天室可向 General 請求核准。Telegram 私訊可由 ClassicBot 管理員或明確列入 `allowed_users` 的使用者啟動；群組必須由 ClassicBot 管理員執行 `/start@你的bot`。
+在 Discord 上，「管理員」指 fleet 管理員或 ClassicBot 管理員（`admin_users`）。在 Telegram 上，既有 agent 的 `/pause`、`/wake`、`/compact`、`/save` 接受所屬 fleet 管理員或 ClassicBot 管理員。`/usage`、`/status` 這類全 fleet 的指令，在 Discord 的 ClassicBot 房間裡也能用。誰能 `/start`：Discord 上是 ClassicBot 管理員，或明確允許的伺服器裡的使用者；未列入的新房間可向 General 請求核准。Telegram 私訊可由 ClassicBot 管理員或明確列入 `allowed_users` 的使用者啟動；群組必須由 ClassicBot 管理員執行 `/start@你的bot`。
 
 在 Discord 上，`/start` 會開啟 collab 模式：@ 這個 bot 就能跟它對話。實際用法請見[使用情境](docs/use-cases.zh-TW.md)。
 
@@ -279,10 +279,10 @@ defaults:
     - "9876543210123456789"
 ```
 
-- `allowed_guilds` **留空或不寫**，不會讓非管理員取得在新聊天室啟動的權限。
-- **ClassicBot 管理員**略過名單；已登錄的聊天室繼續運作。主要 fleet 伺服器本身不會授予 ClassicBot 啟動權限。
-- **明確允許的伺服器**可由非管理員啟動 ClassicBot 頻道。
-- **非管理員在未列入的新聊天室執行 `/start`**，會向 General 請求核准。
+- `allowed_guilds` **留空或不寫**，不會讓非管理員取得在新房間啟動的權限。
+- **ClassicBot 管理員**略過名單；已登錄的房間繼續運作。主要 fleet 伺服器本身不會授予 ClassicBot 啟動權限。
+- **明確允許的伺服器**可由非管理員啟動 ClassicBot 房間。
+- **非管理員在未列入的新房間執行 `/start`**，會向 General 請求核准。
 - **重新載入** — 每 30 秒偵測變更；啟動設定改變會重啟執行中的 agent，支援的執行期設定則直接套用。
 
 ### 每個頻道指定 backend

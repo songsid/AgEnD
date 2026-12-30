@@ -1,6 +1,6 @@
 /** M-5865: events leave the audit record after their full days, a little at a time, and never because a clock was wrong for an hour. */
 import Database from "better-sqlite3";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HubAuditNotices } from "../src/hub/audit/recorder/notices.js";
@@ -22,7 +22,7 @@ function world(at = START, options: { room?: RecorderRoom; free?: () => number }
   let store = open(), sequence = 0, n = 0; undo.push(() => store.close());
   const look = new Database(path); undo.push(() => look.close());
   const w = {
-    clock, look,
+    clock, look, path,
     reopen: () => { store.close(); store = open(); },
     get store() { return store; },
     put: (rows = 1, kind?: AuditEvent["class"]) => {
@@ -69,6 +69,26 @@ describe("90 full days", () => {
   });
 });
 
+it("what is deleted is gone from the files' bytes, too", () => {
+  const w = world(); w.keep(); const code = "c0de".repeat(8), kept = "beef".repeat(8), rows = 1_200;
+  const put = (from: number, to: number, actor: string) => { for (let at = from; at < to; at += 100) expect(w.store.accept({ t: "batch", n: 1, source: "chain", generation: GEN, fresh: at === 0, from: at, to: at + 100, mark: null, whole: null, gaps: [],
+    events: Array.from({ length: 100 }, (_, i) => ({ ...event(at + i + 1), actorKind: "person" as const, actor })) }).t).toBe("ack"); };
+  const holds = (text: string) => ["", "-wal"].some(end => existsSync(w.path + end) && readFileSync(w.path + end).includes(text));
+  put(0, rows, code); w.until(START + 10 * DAY); put(rows, rows + 100, kept); expect(holds(code)).toBe(true);
+  w.until(START + 91 * DAY); expect(w.left()).toHaveLength(100); expect(holds(code)).toBe(false); expect(holds(kept)).toBe(true);
+});
+
+describe("a longer setting from long ago", () => {
+  it("counts for a day's share of the room only as long as something is there from then", () => {
+    const w = world(START, { room: { ...RECORDER_ROOM, rows: { ...RECORDER_ROOM.rows, refused: 910 } } }), periods = () => w.look.prepare("SELECT from_day AS day, days FROM audit_keep ORDER BY from_day").all();
+    const share = () => { const before = w.left().length; w.put(100, "refused"); return w.left().length - before; };
+    w.round(181); w.put(1); expect(share()).toBe(5);   // 910 rows over 182 days
+    w.clock.now += HOUR; w.round(90); w.until(START + 180 * DAY, 90); expect(periods()).toHaveLength(2); expect(share()).toBe(5);
+    w.until(START + 183 * DAY, 90); expect(periods()).toEqual([{ day: 0, days: 90 }]); expect(share()).toBe(10);   // 91 days
+    w.clock.now = START + 2 * DAY; w.put(1); expect(() => w.round(90)).not.toThrow();   // back to before that
+  });
+});
+
 describe("a clock that is wrong", () => {
   it("ahead: nothing goes for a day, then two recorded days a day at most", () => {
     const w = world(); w.keep();
@@ -86,7 +106,7 @@ describe("a clock that is wrong", () => {
     w.clock.now = START; w.keep(); w.put();                  // back by 100 days for a while
     w.clock.now = START + 101 * DAY; expect(w.keep().held).toBe(true);
     w.until(START + 190 * DAY); expect(w.left()).toEqual([1, 2]);
-    expect(w.keep().unused).toBe(0);                              // and its people's codes, too
+    expect(w.round().unused).toBe(Math.floor(START / DAY) - 1);   // and its people's codes, too
     w.until(START + 191 * DAY); expect(w.left()).toEqual([]);
   });
   it("a recorder that was off for weeks cleans up what is over, after a day", () => {
@@ -115,6 +135,16 @@ describe("a step", () => {
     w.until(START + 90 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([2, 1, 2]);
     w.until(START + 91 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([0, 0, 1]);
     expect(w.store.cursors()).toMatchObject([{ source: "pending", generation: "00000000-0000-4000-8000-0000000000b2", sequence: 2 }]);
+  });
+  it("is 500 ended generations at most, never beside something else", () => {
+    const w = world(); w.keep(); w.put();
+    const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, sources = () => w.look.prepare("SELECT COUNT(*) FROM audit_sources").pluck().get() as number;
+    for (let i = 1; i <= 2; i++) expect(w.store.accept({ t: "batch", n: 1, source: "pending", generation: id(i), fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: i === 1 ? [{ reason: "purged", first: 1, last: 1, missing: 1 }] : [], events: [event(1)] }).t).toBe("ack");
+    w.look.transaction(() => { const add = w.look.prepare("INSERT INTO audit_sources(source, generation, sequence, mark, started_at, updated_at) VALUES('pending',?,1,NULL,?,?)"); for (let i = 3; i <= 1_201; i++) add.run(id(i), START, START); })();
+    w.clock.now += HOUR; const taken: number[] = [], rows = () => (w.look.prepare("SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_gaps) + (SELECT COUNT(*) FROM audit_sources)").pluck().get() as number);
+    w.until(START + 90 * DAY + 23 * HOUR); w.clock.now = START + 91 * DAY;
+    for (let more = true; more;) { const before = rows(); more = w.keep().more; if (more) taken.push(before - rows()); }
+    expect(taken.every(some => some > 0 && some <= RECORDER_CLEANING.rows), taken.join()).toBe(true); expect(sources()).toBe(2); expect(rows()).toBe(2);
   });
   it("answers in a closed shape", () => {
     const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, daysLeft: null, tight: [] };
@@ -151,6 +181,13 @@ describe("what administrators are told", () => {
     expect(notices.setting(30)).toBe(90); expect(notices.open("corp/ben").map(n => n.kind)).toEqual(["longer", "shorter", "shorter", "longer"]);
     clock.now += 401 * DAY; notices.prune(); expect(notices.open("corp/ben")).toEqual([]); expect(db.prepare("SELECT COUNT(*) FROM audit_keep_seen").pluck().get()).toBe(0);
   });
+  it("old ones go 500 rows at a time, with who had read them", () => {
+    const db = new Database(":memory:"), clock = { now: START }, notices = new HubAuditNotices(db, () => clock.now); undo.push(() => db.close()); db.pragma("foreign_keys = ON");
+    notices.setting(30); for (let i = 0; i < 1_100; i++) notices.seen(1, `corp/p${i}`); clock.now += 401 * DAY;
+    const rows = () => (db.prepare("SELECT (SELECT COUNT(*) FROM audit_keep_seen) + (SELECT COUNT(*) FROM audit_keep_notices)").pluck().get() as number), taken: number[] = [];
+    for (let more = true; more;) { const before = rows(); more = notices.prune(); taken.push(before - rows()); }
+    expect(taken).toEqual([500, 500, 101]); expect(rows()).toBe(0);
+  });
   it("says nothing when the Hub's own setting is long enough", () => {
     const db = new Database(":memory:"), notices = new HubAuditNotices(db); undo.push(() => db.close());
     expect(notices.setting(180)).toBe(180); expect(notices.open("corp/anna")).toEqual([]);
@@ -164,15 +201,26 @@ describe("people's codes", () => {
     const anna = people.code("corp/anna"), ben = people.code("corp/ben"); w.put();
     w.until(START + 25 * DAY); expect(people.code("corp/ben")).toBe(ben); w.put();
     const forget = (at: number) => people.forget(w.until(at).unused);
-    expect(forget(START + 95 * DAY)).toBe(0); expect(forget(START + 96 * DAY)).toBe(0);   // gone from the record; one day more for midnight
+    expect(forget(START + 95 * DAY)).toBe(0); expect(forget(START + 96 * DAY)).toBe(1);   // with the last event from then
     w.until(START + 115 * DAY); expect(w.left()).toEqual([2]); expect(people.code("corp/ben")).toBe(ben);
-    expect(forget(START + 116 * DAY)).toBe(1); expect(db.prepare("SELECT person FROM audit_people").pluck().all()).toEqual(["corp/ben"]);
+    expect(forget(START + 116 * DAY)).toBe(0); expect(db.prepare("SELECT person FROM audit_people").pluck().all()).toEqual(["corp/ben"]);
     expect(people.code("corp/anna")).not.toBe(anna);
   });
   it("a list of the first version learns when its codes were used", () => {
     const db = new Database(":memory:"); undo.push(() => db.close());
     db.exec(`CREATE TABLE audit_people (person TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, made_at INTEGER NOT NULL); INSERT INTO audit_people VALUES('corp/anna', '${"a".repeat(32)}', ${3 * DAY + 5})`);
     const people = new HubAuditPeople(db, () => 9 * DAY);
-    expect(people.forget(3)).toBe(0); expect(people.code("corp/anna")).toBe("a".repeat(32)); expect(people.forget(9)).toBe(0); expect(people.forget(10)).toBe(1);
+    // It may have been used again just before the update, for an event that stays for months.
+    expect(people.forget(4)).toBe(0); expect(people.forget(9)).toBe(0); expect(people.code("corp/anna")).toBe("a".repeat(32)); expect(people.forget(10)).toBe(1);
+  });
+  it("the last ones go as well when nothing new comes in", () => {
+    const w = world(START + 5 * DAY); w.keep(); const db = new Database(":memory:"), people = new HubAuditPeople(db, () => w.clock.now); undo.push(() => db.close());
+    people.code("corp/anna"); w.put(); const left = (at: number) => { people.forget(w.until(at).unused); return db.prepare("SELECT COUNT(*) FROM audit_people").pluck().get(); };
+    expect(left(START + 95 * DAY)).toBe(1); expect(w.left()).toEqual([1]); expect(left(START + 96 * DAY)).toBe(0); expect(w.left()).toEqual([]);
+    // Used around midnight, for an event that isn't stored yet.
+    people.code("corp/ben"); w.clock.now += DAY; expect(left(w.clock.now)).toBe(1); expect(left(w.clock.now + DAY)).toBe(0);
+  });
+  it("a clock that jumped forgets nobody", () => {
+    const w = world(); w.keep(); w.put(); w.until(START + 92 * DAY); w.clock.now += 300 * DAY; expect(w.round()).toMatchObject({ held: true, unused: 0 });
   });
 });

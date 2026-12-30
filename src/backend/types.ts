@@ -141,6 +141,8 @@ export interface CliBackendConfig {
   kiroUi?: "legacy" | "tui" | "v3";
   /** When true, backend should not resume a previous session (crash recovery). */
   skipResume?: boolean;
+  /** Checked by the daemon at launch, never supplied by backend options. */
+  conversionReference?: string;
   /** Daemon-owned same-session CLI repair only; never a new conversation fallback. */
   resumeSessionId?: string;
   /** Fleet instructions content to inject into the CLI's additive system prompt mechanism. */
@@ -842,6 +844,8 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+  /** null until this launch reports its session directories. */
+  referenceGranted?(folder: string): boolean | null;
   /** M-5325: for a CLI without `readInputRow`: true when AgEnD can see text in the box. False or absent proves nothing. */
   inputBoxHoldsText?(pane: string): boolean;
   /**

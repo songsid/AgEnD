@@ -6,7 +6,7 @@
 import Database from "better-sqlite3";
 import { statfsSync } from "node:fs";
 import { dirname } from "node:path";
-import { AUDIT_CLASSES, RECORDER_KEEP_DAYS, RECORDER_PAGE, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type AuditPlace, type FoundEvent, type FoundGap, type RecorderBatch, type RecorderCursor, type RecorderFind, type RecorderKept, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
+import { AUDIT_CLASSES, RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS, RECORDER_PAGE, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type AuditPlace, type FoundEvent, type FoundGap, type RecorderBatch, type RecorderCursor, type RecorderFind, type RecorderKept, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
 
 export const RECORDER_SCHEMA = 4;
 const MIB = 1024 * 1024, HOUR_MS = 3_600_000, DAY_MS = 24 * HOUR_MS;
@@ -17,7 +17,7 @@ export const auditDay = (at: number): number => Math.floor(at / DAY_MS);
  * clock that is wrong takes little before somebody sees it. `evenMs`: a longer pause between two looks at the clock, or a
  * step back of more than `backMs`, may be a clock that jumped; nothing goes until it has gone on evenly for `settledMs`.
  */
-export const RECORDER_CLEANING = Object.freeze({ rows: 500, days: 2, evenMs: 26 * HOUR_MS, backMs: 5 * 60_000, settledMs: DAY_MS });
+export const RECORDER_CLEANING = Object.freeze({ rows: RECORDER_CLEANING_ROWS, days: 2, evenMs: 26 * HOUR_MS, backMs: 5 * 60_000, settledMs: DAY_MS });
 /** An event with its places in the indexes, measured. */
 const EVENT_BYTES = 530;
 /**
@@ -100,6 +100,8 @@ export class HubAuditRecord {
   private readonly free: () => number;
   /** Up to when no refused attempt was missing, as the Hub before this start last said. */
   private readonly wholeUntil: number | null;
+  /** Something was deleted, maybe by the process before this one, and its bytes may still be there. */
+  private traces = true;
   /** The classes the last batch left out. */
   private out: AuditClass[] = [];
   /** `path`: an existing private file (it may be empty). */
@@ -113,6 +115,7 @@ export class HubAuditRecord {
       this.db.pragma("synchronous = FULL");
       this.db.pragma("foreign_keys = ON");
       this.db.pragma("cache_size = -2048");
+      this.db.pragma("secure_delete = ON");   // what is deleted is overwritten, too
       this.db.transaction(() => {
         const version = Number(this.db.pragma("user_version", { simple: true }));
         if (version > RECORDER_SCHEMA) throw new RecorderSchemaError();
@@ -213,7 +216,12 @@ export class HubAuditRecord {
    * waits for those before it, and one from a clock that was ahead holds back what came after it: in doubt they stay longer.
    */
   keep(n: number, days: number): RecorderToHub {
-    try { return { t: "kept", n, ...this.db.transaction(() => this.clean(days)).immediate(), out: this.out }; }
+    try {
+      const done = this.db.transaction(() => this.clean(days)).immediate();
+      if (done.more) this.traces = true;
+      else if (this.traces) this.flush();
+      return { t: "kept", n, ...done, out: this.out };
+    }
     catch (error) { return { t: "no", n, reason: refusalOf(error) }; }
   }
   /** A page of events, newest first, and what is missing from the stretch asked about. Reads only. */
@@ -247,6 +255,11 @@ export class HubAuditRecord {
     const gone = this.db.prepare("SELECT gone_day FROM audit_clean").pluck().get() as number | null | undefined;
     return gone === null || gone === undefined ? this.db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null : (gone + 1) * DAY_MS;
   }
+  /** What was deleted is still in the log beside the file, and maybe in the file, until this has got through; the next round tries again. */
+  private flush(): void {
+    const [answer] = this.db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
+    this.traces = answer?.busy !== 0;
+  }
   /** The most days any of the events stays. */
   private longest(): number { return (this.db.prepare("SELECT MAX(days) FROM audit_keep").pluck().get() as number | null) ?? RECORDER_KEEP_DAYS.least; }
   /** Whether the disk lasts until as many events leave as come in, going by the last week. */
@@ -258,6 +271,16 @@ export class HubAuditRecord {
     const aDay = (this.db.prepare("SELECT COUNT(*) FROM audit_events WHERE recorded_at>=?").pluck().get(now - over * DAY_MS) as number) / over;
     const space = Math.max(0, this.free() - this.room.keepFree) / EVENT_BYTES, coming = aDay * (days + 1) - rows.reduce((sum, r) => sum + r.rows, 0);
     return { daysLeft: coming <= space ? null : Math.floor(space / aDay), tight };
+  }
+  /**
+   * Periods that nothing in the record is from any more, and nothing will be: a longer one from long ago would go on making
+   * a day's share of the room smaller. The first that is left counts for everything before it, whatever the clock says then.
+   */
+  private retire(today: number): void {
+    const db = this.db, oldest = db.prepare("SELECT MIN(at) FROM (SELECT MIN(recorded_at) AS at FROM audit_events UNION ALL SELECT MIN(recorded_at) FROM audit_gaps)").pluck().get() as number | null;
+    const gone = db.prepare(`DELETE FROM audit_keep WHERE from_day IN (SELECT from_day FROM audit_keep WHERE from_day < (SELECT MAX(from_day) FROM audit_keep WHERE from_day<=?) ORDER BY from_day LIMIT ?)`)
+      .run(oldest === null ? today : Math.min(today, auditDay(oldest)), RECORDER_CLEANING.rows).changes;
+    if (gone) db.prepare("UPDATE audit_keep SET from_day=0 WHERE from_day=(SELECT MIN(from_day) FROM audit_keep)").run();
   }
   private clean(days: number): Omit<RecorderKept, "t" | "n" | "out"> {
     const db = this.db, now = this.now(), today = auditDay(now);
@@ -292,17 +315,21 @@ export class HubAuditRecord {
       } else if (gaps.length) db.prepare("DELETE FROM audit_gaps WHERE open=0 AND id<=?").run(gaps.at(-1)!.id);
       if (events.length || gaps.length) db.prepare(`INSERT INTO audit_cleaned(day, events, gaps, gone_day) VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET events=events+excluded.events, gaps=gaps+excluded.gaps, gone_day=excluded.gone_day`)
         .run(today, events.length, gaps.length, state.gone ?? 0);
-      // Then a look at the gaps, too.
-      more = events.length > 0 || gaps.length === RECORDER_CLEANING.rows;
-      if (!more) db.prepare(`DELETE FROM audit_sources WHERE id NOT IN (SELECT MAX(id) FROM audit_sources GROUP BY source)
-        AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.source_id=audit_sources.id) AND NOT EXISTS (SELECT 1 FROM audit_gaps g WHERE g.source_id=audit_sources.id)`).run();
+      // Then a look at the gaps, and at what is behind them, too.
+      more = events.length > 0 || gaps.length > 0;
     }
+    if (!held && !more) {
+      more = db.prepare(`DELETE FROM audit_sources WHERE id IN (SELECT id FROM audit_sources WHERE id NOT IN (SELECT MAX(id) FROM audit_sources GROUP BY source)
+        AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.source_id=audit_sources.id) AND NOT EXISTS (SELECT 1 FROM audit_gaps g WHERE g.source_id=audit_sources.id) LIMIT ?)`).run(RECORDER_CLEANING.rows).changes > 0;
+    }
+    if (!held && !more) this.retire(today);
     db.prepare(`INSERT INTO audit_clean(singleton, seen_at, even_from, run_day, until_day, gone_day) VALUES(1,?,?,?,?,?)
       ON CONFLICT(singleton) DO UPDATE SET seen_at=excluded.seen_at, even_from=excluded.even_from, run_day=excluded.run_day, until_day=excluded.until_day, gone_day=excluded.gone_day`)
       .run(state.seen, state.even, state.run, state.until, state.gone);
     const start = db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null, oldest = db.prepare("SELECT MIN(recorded_at) FROM audit_events").pluck().get() as number | null;
-    // The day a code was used and the day its event was stored can be two, around midnight.
-    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: this.since(), unused: state.gone === null ? 0 : Math.max(0, Math.min(state.gone, oldest === null ? state.gone : auditDay(oldest) - 1)) };
+    // No event has a code that was last used before the oldest one was stored, nor before today with none left. The day a
+    // code was used and the day its event was stored can be two, around midnight.
+    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: this.since(), unused: held || more ? 0 : Math.max(0, (oldest === null ? today : Math.min(today, auditDay(oldest))) - 1) };
   }
   ready(): RecorderToHub { return { t: "ready", v: RECORDER_PROTOCOL, cursors: this.cursors() }; }
   close(): void { this.db.close(); }

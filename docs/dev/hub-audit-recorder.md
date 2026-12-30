@@ -45,7 +45,7 @@ Each class of event has its own room, so that what strangers and members cause n
 
 | Class | At most | Left out below this much free disk |
 |---|---|---|
-| `refused` | 2,000,000 rows, and an equal share of them for each day | 2 GiB |
+| `refused` | 2,000,000 rows, and an equal share of them for each day: 21,978 with 90 days. A flood can use that up in about four minutes; for the rest of that day there is only how many were refused, and from when to when | 2 GiB |
 | `activity` | 8,000,000 rows | 1 GiB |
 | `access` | 2,000,000 rows | 512 MiB |
 | `admin` | no limit | never |
@@ -79,6 +79,9 @@ setting, as before.
 - **A wrong clock.** After a pause of more than 26 hours, or a step back of more than five minutes, nothing is deleted for a
   day. After that, at most two recorded days go in one day. A clock that jumps ahead by less than 26 hours isn't noticed: then
   events go up to that much too early.
+  Smaller steps add up: whoever controls the computer's clock for days can make events go early. The recorder doesn't
+  protect from that.
+- What is deleted is overwritten in the file, and the log beside it is emptied after the last step.
 - Events go in the order they were stored. One that was stored while the clock was behind waits for those before it. One that
   was stored while the clock was ahead holds back what came after it until its own date has passed. In doubt, events stay longer.
 - **Not recorded yet.** The Hub's own audit rows that the recorder doesn't have wait 30 days longer than the Hub's setting, and
@@ -88,8 +91,8 @@ setting, as before.
 - `status().daysLeft` says when the disk will be full, going by the last week; the log warns 14 days ahead. `status().tight`
   names the classes that have used 80 % of their room.
 - `status().since` is the first time the record can speak for. Before it nothing is claimed.
-- **People.** `people.sqlite` notes the day a person's code was last used. When every event of that day is gone, so is the
-  line, and nobody can tell any more who it was. Somebody who comes back gets a new code.
+- **People.** `people.sqlite` notes the day a person's code was last used. When every event from that day or
+  before is gone, so is the line, also in a Hub where nothing new happens, and nobody can tell any more who it was. Somebody who comes back gets a new code.
 
 ### Turning it off again
 

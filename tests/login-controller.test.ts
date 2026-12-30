@@ -240,7 +240,7 @@ describe("authorization gate", () => {
     expect(LOGIN_FLOWS.antigravity.remoteLogin).toBe("unsupported");
     const { controller, sessions, buttons, events } = make();
     const expected = t("login.remote_unsupported_agent_cli", "antigravity", "agy");
-    expect(expected).toContain("Sign in to antigravity on the host");
+    expect(expected).toContain("Sign in to antigravity on the AgEnD computer");
     expect(await controller.start("agy", chat(adapterOf("discord")), CONFIRMED)).toBe(expected);
     expect(await controller.start("antigravity", chat(adapterOf("discord")))).toBe(expected);   // unconfirmed path too: no buttons
     expect(sessions).toHaveLength(0);

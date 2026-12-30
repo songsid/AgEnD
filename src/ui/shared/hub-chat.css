@@ -251,6 +251,10 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-chat-about { min-height: var(--tap); justify-content: center; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .hub-chat-about strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .hub-chat-about .s { line-height: var(--lh-xs); }
+/* The app's chevron (it points down), turned to point right beside the name: pressing the title opens the card. */
+.hub-about-name { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
+.hub-about-name strong { flex: 0 1 auto; min-width: 0; }
+.hub-about-chev { flex: none; color: var(--text-3); transform: rotate(-90deg); }
 .hub-about p { margin: 0 0 var(--s-2); overflow-wrap: anywhere; }
 
 /* M-3311 (1): the Fleet chat's drop card over a Hub conversation, shown while files are dragged over it (app.css's
