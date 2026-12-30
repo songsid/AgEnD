@@ -573,7 +573,11 @@ describe("the chat panel (the real page modules)", () => {
     fire(c.p.root.querySelector("#stopBtn"), "click");
     await settle();
     expect(c.posts().map(x => [x.method, x.path])).toEqual([["POST", "/ui/cancel/w"]]);
-    expect(c.toasts).toEqual([["w: Stopped", true]]);
+    expect(c.toasts).toEqual([["w: Stopping…", true]]);
+    c.stream.emit("activity", { instance: "w", state: "idle" });
+    await settle();
+    await c.store().cancelReply("w");
+    expect(c.toasts.at(-1)).toEqual(["w: Stopped", true]);
     await c.store().cancelReply("a/b");
     expect(c.posts().at(-1)!.path).toBe("/ui/cancel/a%2Fb");
     expect(c.toasts.at(-1)).toEqual(["a/b is not running", false]);

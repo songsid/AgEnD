@@ -26,6 +26,8 @@ The first time you share an agent on a Hub, the Hub asks it one short test quest
 
 If the result asks you to update your Fleet, update it before testing.
 
+If a shared agent leaves two questions in a row unanswered, counted over all its rooms, you get one item in **Needs you**: *Hasn't answered the last 2 questions from Hub rooms, since …*. It goes away the next time the agent answers or reacts in any room. The Hub's **My agents → Shared agents** says the same, so this also works with an older Fleet. It never says which room, who asked or what the question was.
+
 ## Change who may ask on the Hub
 
 You can also change who may ask an agent you already share from the Hub itself, away from your Fleet. Open **My agents** in the Hub's sidebar and choose the agent under **Shared agents**. Its page lists **Who may ask** with **Allow…**, and each entry's menu has **Extend…** and **Revoke…**. It also has **Pause sharing** or **Resume sharing**, **Recent questions** and the rooms the agent is in. Changes on the Hub apply at once, in your own name. Fleet **Settings → Hub** shows them the next time it loads, and the Hub shows changes made in the Fleet the same way. Only a Hub administrator can add or extend an AD group. To share another agent or turn **Share** off, use the Fleet.

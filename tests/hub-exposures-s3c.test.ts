@@ -114,6 +114,14 @@ describe("S3c: the member's exposure store", () => {
     expect(f.store.exposure(v1.exposure.id)).toEqual(v1.exposure);
     await expect(f.admission.admit(f.question(v1.exposure.id, 2))).rejects.toThrow();
   });
+  it("M-5863: sharing is withdrawn also when that can't be recorded; publishing still needs its record", async () => {
+    const f = rig(), v1 = publishExposure(f.store, f.input(), f.readiness);
+    f.db.exec("CREATE TRIGGER no_audit BEFORE INSERT ON hub_audit BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    expect(f.store.withdraw(v1.exposure.id, 1).exposure).toMatchObject({ revision: 2, state: "withdrawn" });
+    expect(f.store.localExposure(v1.exposure.id)).toBeNull(); expect(f.store.snapshot().exposures).toEqual([]);
+    await expect(f.admission.admit(f.question(v1.exposure.id, 1))).rejects.toThrow();
+    expect(() => publishExposure(f.store, f.input({ expectedRevision: 2 }), f.readiness)).toThrow();
+  });
   it("a withdrawn exposure is fenced: admission refuses, S4 sees null, the snapshot leaves it out; withdrawing twice is a conflict", async () => {
     const f = rig();
     const v1 = publishExposure(f.store, f.input(), f.readiness);

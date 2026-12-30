@@ -6,12 +6,13 @@
  * /ui/accounts (accounts-view.ts `accountsViewForKeys`). A key added later goes here with the next generation, and the
  * pages send that number (src/ui/shared/usage-dialog.js and src/ui/accounts-view.js `USAGE_KEYS`).
  */
-export const USAGE_KEYS_GENERATION = 4;
+export const USAGE_KEYS_GENERATION = 5;
 const USAGE_KEY_GENERATION: ReadonlyMap<string, number> = new Map([
   ["usage.error.codex_profile_token_expired", 1], ["usage.error.codex_profile_token_rejected", 1],
   ["usage.error.codex_usage_refused", 4], ["usage.error.codex_profile_usage_refused", 4],
   ["usage.error.opencode2_ultra", 3], ["opencode2.wake_limit", 3],
   ["usage.error.agy_subscription_required", 2], ["usage.error.agy_access_denied", 2],
+  ["usage.metric.agy_account_cap", 5],
 ]);
 /** Whether a page of `generation` has text for this reference (none: nothing to drop). */
 export function usageRefKnownTo(ref: { key: string } | undefined, generation: number): boolean {

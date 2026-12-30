@@ -469,7 +469,6 @@
     "spacing-px margin-block-end: -6px": 1,
     "spacing-px margin-block: calc((22px - var(--tap)) / 2)": 2,
     "spacing-px margin-bottom: calc((var(--composer-line, 36px) - var(--composer-ctl, 36px)) / 2)": 1,
-    "spacing-px margin: -3px 0": 1,
     "spacing-px padding: 0 6px": 1,
     "spacing-px padding: 4px 4px 0": 1
   },
@@ -508,7 +507,6 @@
     "spacing-px gap: 8px": 4,
     "spacing-px margin-top: 2px": 1,
     "spacing-px margin-top: 8px": 1,
-    "spacing-px padding-inline-start: calc(8px + var(--s-2))": 1,
     "spacing-px padding: 0 16px": 1,
     "spacing-px padding: 10px 14px": 1,
     "spacing-px padding: 24px": 1,

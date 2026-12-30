@@ -156,7 +156,7 @@ describe("the sealed writer's web-aliases op (v6)", () => {
       expect(() => crash.webAliases.commit(crash.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), yes)).toThrow(`crash at ${at}`);
       expect(crash.pending()).toBe(true);
       const journal = JSON.parse(readFileSync(join(home, SETTINGS_JOURNAL), "utf8"));
-      expect(journal).toMatchObject({ v: 6, op: "web-addresses" });
+      expect(journal).toMatchObject({ v: 7, op: "web-addresses" });
       writer().recover();
       if (at === "staged") { expect(hub.webAliases).toBeUndefined(); expect(readFileSync(manifestPath(), "utf8")).toBe(initialManifest); }
       else expect(hub.webAliases).toEqual([CF]);
@@ -164,7 +164,22 @@ describe("the sealed writer's web-aliases op (v6)", () => {
       expect(leftovers()).toEqual([false, 0]);
     });
   }
-  it("a v6 journal with any other key is refused, not guessed at", () => {
+  it.each([6, 7])("recovers a committed v%i address journal with its complete row", v => {
+    const crash = writer({ step: s => { if (s === "committed") throw new Error("crash"); } });
+    const preview = v === 7 ? "https://preview.example.org" : undefined;
+    const input = ext(CF);
+    if (preview) Object.assign(input.external[0]!, { preview });
+    expect(() => crash.webAliases.commit(crash.webAliases.prepare(input, owner(), yes).ref, owner(), yes)).toThrow("crash");
+    const file = join(home, SETTINGS_JOURNAL);
+    const journal = JSON.parse(readFileSync(file, "utf8"));
+    expect(journal.v).toBe(7);
+    if (v === 6) writeFileSync(file, JSON.stringify({ ...journal, v }), { mode: 0o600 });
+    writer().recover();
+    expect(hub.webAliases).toEqual([CF]);
+    expect(hub.webAliasPreviews).toEqual(preview ? { [CF]: preview } : undefined);
+    expect(verifies()).toBe(true);
+  });
+  it("a v7 journal with any other key is refused, not guessed at", () => {
     const crash = writer({ step: (s) => { if (s === "committed") throw new Error("crash"); } });
     expect(() => crash.webAliases.commit(crash.webAliases.prepare(ext(CF), owner(), yes).ref, owner(), yes)).toThrow("crash");
     const j = JSON.parse(readFileSync(join(home, SETTINGS_JOURNAL), "utf8"));

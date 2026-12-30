@@ -27,6 +27,7 @@ export const USAGE_I18N_KEYS = [
   "usage.value.disabled", "usage.value.cap", "usage.value.unlimited", "usage.hint.q_developer_monthly_limit", "usage.note.binding",
   "usage.note.binding_severity", "usage.note.busiest_model", "usage.note.busiest_models",
   "usage.metric.agy_claude_others", "usage.metric.agy_claude_others_session", "usage.metric.agy_claude_others_weekly",
+  "usage.metric.agy_account_cap",
   "usage.hint.statusline_now", "usage.hint.statusline_minutes",
   "usage.hint.statusline_token_now", "usage.hint.statusline_token_minutes", "usage.hint.statusline_token_hours", "usage.hint.claude_api_key",
   "usage.hint.login_claude", "usage.hint.login_agy", "usage.hint.no_quota",

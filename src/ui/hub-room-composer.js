@@ -21,7 +21,7 @@ register("hubExternalComposer",{
 });
 import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
-import { silentHint, silentLine } from "./hub-room-silent.js";
+import { silentHint } from "./hub-room-silent.js";
 import { presenceDot } from "./hub-room-presence.js";
 import { pasteToAttach } from "./hub-attachments.js";
 import { holdSend, registerDraftSource } from "/assets/page-reload.js";
@@ -461,7 +461,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   draftMarksChanged(true);
   return true;
 }
-export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null }) {
+export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null, onNamed = null, roomHint = false }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -509,7 +509,11 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   const room = detail?.room || {}, group = room.kind === "group";
   const short = useShortPlaceholder();
   // M-4399: the button is Withdraw only with nothing in the box to send; Esc follows the button (M-4431).
-  const showsWithdraw = !!withdraw && !value.trim() && !canSendEmpty && !waiting;
+  // M-5893: with Withdraw in the row above (`inRow`) the button stays Send; Esc takes that question back as before.
+  const escWithdraws = !!withdraw && !value.trim() && !canSendEmpty && !waiting, showsWithdraw = escWithdraws && !withdraw.inRow;
+  // The agents the draft names, for that row: one known to be silent is said before the question goes out.
+  const namedNow = group && value.includes("@") ? boundMentions(value, detail, bindings.current).join(",") : "";
+  useEffect(() => { onNamed?.(namedNow ? namedNow.split(",") : []); }, [namedNow]);
   const [slow, setSlow] = useState(false);
   useEffect(() => { setSlow(false); if (!waiting) return undefined; const timer = setTimeout(() => setSlow(true), SLOW_READ_MS); return () => clearTimeout(timer); }, [waiting]);
   // M-3117: the Fleet chat's box takes the focus when its conversation opens (panel-chat.js Composer): a room's too.
@@ -535,11 +539,19 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     const el = input.current;
     if (!el?.addEventListener) return undefined;
     const at = () => ({ start: el.selectionStart, end: el.selectionEnd });
+    // M-5877: a blur ends the mark (its compositionend may never come, and Enter and the @ menu waited for it); from then to
+    // the next start or end, each input says whether the IME still composes, as the Fleet chat's box has it (panel-chat.js).
+    let cut = false;
+    const again = (e) => { if (cut) edit.current.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
     const on = {
-      beforeinput: () => { if (!edit.current.composing) edit.current.input = at(); },
-      keydown: () => { edit.current.key = at(); },
-      compositionstart: () => { edit.current.composing = true; edit.current.ime = at(); },
-      compositionend: () => { edit.current.composing = false; },
+      beforeinput: (e) => { again(e); if (!edit.current.composing) edit.current.input = at(); },
+      input: again,
+      blur: () => { cut = cut || edit.current.composing; edit.current.composing = false; },
+      // An IME's own key (the checks onKeyDown makes): the selection is not read (M-3356: iOS redraws its candidate bar), and
+      // an earlier key's is not kept for it.
+      keydown: (e) => { edit.current.key = e.isComposing || e.keyCode === 229 || edit.current.composing ? null : at(); },
+      compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = at(); },
+      compositionend: () => { cut = false; edit.current.composing = false; },
     };
     for (const [k, fn] of Object.entries(on)) el.addEventListener(k, fn);
     return () => { for (const [k, fn] of Object.entries(on)) el.removeEventListener(k, fn); };
@@ -602,7 +614,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     if (palette && e.key === "Escape") { e.preventDefault(); setCaret(-1); return; }
     // M-4399: Esc withdraws my open question (the Fleet chat's Esc stops its reply) — not while something Esc closes is open.
     // M-4431 (PR3): only while the button shows Withdraw — an empty box (nothing typed, nothing to send) — never over a draft.
-    if (e.key === "Escape" && showsWithdraw && !withdraw.busy && !closed && !e.defaultPrevented
+    if (e.key === "Escape" && escWithdraws && !withdraw.busy && !closed && !e.defaultPrevented
       && !document.querySelector("dialog[open], .menu-list, .pop")) { e.preventDefault(); withdraw.onClick(); return; }
     // Enter sends, Shift+Enter is a new line — the Fleet chat's own rule (and a phone's).
     if (globalThis.AgendChatRender?.composerKey(e, { touch: touchScreen() }) === "send") { e.preventDefault(); void send(); }
@@ -622,10 +634,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   if (closed) return html`<p class="hub-banner warn" role="status">${detail?.room?.kind === "direct" && detail.room.state === "closed" ? closedChatText("closed") : hroom(detail?.room?.archived ? "errArchived" : "errNotMember")}</p>`;
   // M-4052: no box while the shared agent is paused; why, in its place (the caller's words).
   if (blockedNote) return html`<p class="hub-banner warn hub-share-paused" role="status">${blockedNote}</p>`;
-  // S-679: an agent that left the last questions here unanswered: said before the next one is asked, whatever else the room shows.
-  const silent = group ? silentLine(detail?.members, value.includes("@") ? boundMentions(value, detail, bindings.current) : []) : null;
-  return html`${silent ? html`<p class="note hub-room-silent" role="status">${silent}</p>` : null}
-  <div class="composer-box hub-room-composer">
+  return html`<div class="composer-box hub-room-composer">
     ${pending}
     ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${hroom("mentionAll")}>
       ${palette.map((o) => html`<li key=${o.key} id=${optId(o)} role="option" aria-selected=${o === chosen ? "true" : "false"} class=${o === chosen ? "on" : ""}
@@ -644,6 +653,6 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   </div>
   ${filesLost && !waiting ? html`<p class="note hub-draft-files-lost" role="status">${t("hubDraftFiles.lost")}</p>` : null}
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
-  ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and a group room's @agent hint after it. */ ""}
-  <div class=${`composer-row${group ? " hub-hints" : ""}`}><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span>${group ? html`<span class="hint hub-room-hint">${hroom("composerHint")}</span>` : null}</div>`;
+  ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and, until I have written in a group room, its @agent hint after it. */ ""}
+  <div class=${`composer-row${group && roomHint ? " hub-hints" : ""}`}><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span>${group && roomHint ? html`<span class="hint hub-room-hint">${hroom("composerHint")}</span>` : null}</div>`;
 }

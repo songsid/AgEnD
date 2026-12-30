@@ -7,8 +7,74 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { hubWebAddressesOf } from "./hub/web-addresses.js";
+import type { ExternalSpike, ExternalSpikeKind, ExternalUsageReport } from "./hub/device-gate/external-usage.js";
 
 export interface HubAddressInput { origin: string; kind: "verify" | "public"; since: number }
+export interface HubExternalSpikeInput {
+  origin: string;
+  kind: ExternalSpikeKind;
+  count1h: number;
+  threshold: number;
+  since: number;
+  detail: string;
+  capPerHour?: number;
+  pausedUntil?: number | null;
+}
+
+const SPIKE_QUIET_MS = 60 * 60_000;
+
+/** Format a human-readable spike alert line for Needs you (`detail`) and admin security notices. */
+export function externalSpikeText(
+  spike: Pick<ExternalSpike, "origin" | "kind" | "count1h" | "threshold" | "capPerHour">,
+  translate: (key: string, ...args: (string | number)[]) => string,
+): string {
+  const host = spike.origin ? spike.origin.replace(/^https:\/\//, "") : "";
+  if (spike.kind === "cap_hit") return translate("needs.hub_external_spike_cap_hit", spike.capPerHour ?? spike.threshold);
+  if (spike.kind === "limits_full") {
+    return host
+      ? translate("needs.hub_external_spike_limits_full", host)
+      : translate("needs.hub_external_spike_limits_full_hub");
+  }
+  return translate(`needs.hub_external_spike_${spike.kind}`, host, spike.count1h);
+}
+
+/**
+ * M-5856: Needs-you dismissal state for external-address spikes on the Hub host computer.
+ * Stored in its own `hub-external-spike-notices.json` (0600) so downgrading never collides with `hub-address-notices.json`.
+ */
+export class HubExternalSpikeAttention {
+  private readonly file: string;
+  private readonly quiet: Map<string, number>;
+  constructor(dataDir: string, private readonly now: () => number = Date.now) {
+    this.file = join(dataDir, "hub-external-spike-notices.json");
+    let saved: unknown = null;
+    try { if (existsSync(this.file)) saved = JSON.parse(readFileSync(this.file, "utf8")); } catch { /* unreadable: show again */ }
+    this.quiet = new Map(Object.entries(saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {})
+      .filter((e): e is [string, number] => typeof e[1] === "number").slice(0, 64));
+  }
+  private key(origin: string, kind: string): string { return `${origin}\n${kind}`; }
+  gotIt(origin: string, kind: string): void {
+    const now = this.now();
+    this.quiet.set(this.key(origin, kind), now);
+    atomicWriteFileSync(this.file, `${JSON.stringify(Object.fromEntries([...this.quiet].filter(([, at]) => now - at < SPIKE_QUIET_MS)))}\n`, { mode: 0o600 });
+  }
+  items(report: ExternalUsageReport | null, translate: (key: string, ...args: (string | number)[]) => string): HubExternalSpikeInput[] {
+    if (!report || !report.activeSpikes.length) return [];
+    const now = this.now();
+    return report.activeSpikes
+      .filter(s => now - (this.quiet.get(this.key(s.origin, s.kind)) ?? -Infinity) >= SPIKE_QUIET_MS)
+      .map(s => ({
+        origin: s.origin,
+        kind: s.kind,
+        count1h: s.count1h,
+        threshold: s.threshold,
+        since: s.at,
+        detail: externalSpikeText(s, translate),
+        ...(s.capPerHour !== undefined ? { capPerHour: s.capPerHour } : {}),
+        ...(s.pausedUntil !== undefined ? { pausedUntil: s.pausedUntil } : {}),
+      }));
+  }
+}
 const QUIET_MS = 30 * 24 * 60 * 60_000;
 export class HubAddressAttention {
   private readonly file: string;

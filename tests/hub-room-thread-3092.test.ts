@@ -142,7 +142,9 @@ describe("the thread's mapping (pure)", () => {
       { id: "3", at: 3, text: "Third", author: { kind: "person", id: "p", name: "Alex", via: { name: "Bot" } } },
       { id: "4", at: 4, text: "Fourth", author: { kind: "agent", id: "p", name: "Bot" }, replyTo: "3" },
     ];
-    const rows = thread.toThreadMessages(messages, { meId: "p", ids: new Map(), direct: true });
+    // M-5893: an answer right under its question has no quote, so the agent's answer comes after another message.
+    const rows = thread.toThreadMessages([messages[0], messages[2], messages[1], messages[3]], { meId: "p", ids: new Map(), direct: true });
+    [rows[1], rows[2]] = [rows[2], rows[1]];
     expect(rows[0]).toMatchObject({ mine: true, sender: "You" });
     expect(rows[1]).toMatchObject({ mine: false, person: true, sender: "Alex", replyTo: { sender: "You" } });
     expect(rows[2].sender).toContain("Bot");
@@ -336,9 +338,7 @@ describe("M-4735 consecutive Hub posts", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-rooms-u2.css"), "utf8");
     expect(css).toContain(".hub-room-page .msg + .hub-continuation > .meta > .sender");
     expect(css).toMatch(/\.msg \+ \.hub-continuation\s*\{[^}]*margin-block-start: calc\(-1 \* var\(--s-4\)\)/);
-    expect(css).toMatch(/\.msg-person:has\(\+ \.hub-continuation\)\s*\{[^}]*display: grid/);
-    expect(css).toContain("grid-template-columns: minmax(0, max-content) 1fr;");
-    expect(css).toContain("> .msg-tools { place-self: center start; }");
+    expect(css).not.toContain(".msg-person:has(+ .hub-continuation)");   // M-5893: Copy is on the name row, so a run needs no grid
     expect(css).toContain("li.hub-settings-row, .hub-agent-rooms li");
     expect(css).not.toMatch(/(^|[},])\s*\.hub-settings-row\s*[,\{]/m);
   });
@@ -453,6 +453,27 @@ describe("a room's committed order (Ridge's `sequence`)", () => {
       h["message.updated"]({ roomId: "g1", message: msg("a", 2, { ...base, text, stage: "answered" }) });
     expect(notices).toEqual([{ sender: "Atlas", reply: false }]);
     expect(st.messages().find((x: any) => x.roomMessage === "a")?.text).toBe("Edited");
+    st.stop();
+  });
+  it("folds a direct reaction into the question live, once, and on reload", async () => {
+    const { directMessages } = await import("../src/hub/rooms/direct-view.js");
+    const direct = { id: "g1", exposureName: "Atlas", exposureId: "a", asker: { realm: "local", objectId: "21637209-2b2b-41bb-b58d-e9e58078c333" } };
+    const project = (e: any) => directMessages(direct as any, [{ messageId: "q", question: "Q", ...e }], "Me");
+    const { client, h } = fake(project({ receipt: { stage: "delivered", at: 1 }, startedAt: 1 }));
+    client.room = async () => ({ ok: true, room: { ...room, kind: "direct" }, me: { id: "me", role: "member" }, members: [], settings: {} });
+    const st = thread.createRoomStore("g1", { client });
+    const notices = listen(st);
+    await until(() => st.loaded());
+    expect(st.workers()).toHaveLength(1);
+    const rows = project({ receipt: { stage: "answered", at: 2 }, answer: "👍", reaction: true });
+    for (let n = 0; n < 2; n++) h["message.added"]({ roomId: "g1", message: rows[1] });
+    expect(notices).toEqual([{ sender: "Atlas", reply: true }]);
+    expect(st.workers()).toEqual([]);
+    const reload = thread.toThreadMessages(rows, { direct: true, meId: "me", ids: new Map(), roomId: "g1" });
+    for (const view of [st.messages(), reload]) {
+      expect(view.find((m: any) => m.roomMessage === "q")).toMatchObject({ reactions: ["👍"], instance: "Atlas" });
+      expect(view.some((m: any) => m.roomMessage === "q:answer")).toBe(false);
+    }
     st.stop();
   });
   it("M-4397 replaces the direct working row with a file-only reply and announces it once", async () => {
@@ -670,7 +691,7 @@ describe("a room on the page", () => {
       // A room's own line (created …): no message tools, Copy included (Lumen).
       expect([...pg.root.querySelectorAll(".hub-room-page .thread .status-line")].every((el: any) => !el.querySelector(".msg-tools"))).toBe(true);
       expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "You")).not.toHaveLength(0);
-      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")!.textContent).toContain("seen only by people in the room");
+      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")).toBeNull();   // I have written here (M-5893)
       // The working bar: who is on an answer now (project-helper's answer row arrives, still being worked on), worded by
       // workingLine() (S-148); none before it.
       expect(pg.root.querySelector(".hub-room-page .work-bar.working")).toBeNull();
@@ -698,10 +719,10 @@ describe("a room on the page", () => {
     fire(trigger, "pointerdown"); fire(trigger, "click"); await settle(5);
     return [...pg.root.querySelectorAll(".hub-room-page .hub-room-menu [role=menuitem]")].map((b: any) => b.textContent.trim());
   };
-  it("a room manager's header menu: Room settings, Leave room; the members toggle is the team icon", async () => {
+  it("a room manager's header menu: Room settings, Leave room, and Withdraw all waiting last (when waiting); the members toggle is the team icon", async () => {
     const mgr = await roomPage("room-weekly");
     try {
-      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window"]);   // M-4398: its own window, last
+      expect(await headerMenu(mgr.pg)).toEqual(["Room settings", "Leave room", "Open in a new window", "Withdraw all waiting"]);   // M-5858 (rule 15): destructive bulk withdraw last, with divider above it
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-room-menu > button")!.getAttribute("aria-label")).toBe("Menu");
       expect(mgr.pg.root.querySelector(".hub-room-page .hub-chat-head")!.textContent).not.toContain("\u{1F465}");
     } finally { mgr.restore(); }
@@ -841,8 +862,7 @@ describe("a room on the page", () => {
       expect([...col.children].map((n: any) => n.className.split(" ")[0])).toEqual(["work-bar", "composer-box", "composer-row"]);
       // Four of the agents its @all asked are paused or away (M-5466).
       expect(col.querySelector(".work-bar .lbl")!.textContent).toBe("4 agents can't answer right now. They get the question when they're back.");
-      expect(col.querySelector(".composer-row .hint.hub-room-hint")!.textContent).toBe("Messages with no @agent are seen only by people in the room; agents will not answer.");
-      expect(col.querySelector(".composer-box .hub-room-hint")).toBeNull();
+      expect(col.querySelector(".hub-room-hint")).toBeNull();   // I have written here (M-5893)
       expect(pg.document.activeElement).toBe(col.querySelector("textarea"));
     } finally { restore(); }
   });
@@ -873,7 +893,8 @@ describe("a room on the page", () => {
       fire(msg.querySelector(".body"), "contextmenu"); await settle(3);
       const menu = pg.document.querySelector(".msg-menu") as any;
       // M-3127: a room message also takes a reaction — the menu's React opens the quick picker under it (a phone's way).
-      expect([...menu.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Reply", "Add reaction", "Copy text", "Copy link"]);
+      // M-5858 / M-5380: room-weekly's last message is an open waiting question (ask.working=1), so the manager also sees Withdraw this question.
+      expect([...menu.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Reply", "Withdraw this question", "Add reaction", "Copy text", "Copy link"]);
       // M-3311 (3): Copy link copies the message's address (the room, and the message a search hit opens: `&m=`).
       const copied: string[] = [], nav = (globalThis as any).navigator, was = Object.getOwnPropertyDescriptor(nav, "clipboard");
       Object.defineProperty(nav, "clipboard", { value: { writeText: async (v: string) => { copied.push(v); } }, configurable: true });
@@ -908,11 +929,11 @@ describe("a room on the page", () => {
       expect([page.getAttribute("data-width"), (globalThis as any).localStorage.getItem("agend_hub_chat_wide")]).toEqual([null, null]);
     } finally { restore(); }
   });
-  it.each([["en", "Enter to send · Shift+Enter for a new line"], ["zh-TW", "Enter 送出 · Shift+Enter 換行"]])("M-3311 (3): under the box, the Fleet chat's Enter hint (%s), then the room's @agent hint", async (lang, hint) => {
+  it.each([["en", "Enter to send · Shift+Enter for a new line"], ["zh-TW", "Enter 送出 · Shift+Enter 換行"]])("M-3311 (3): under the box, the Fleet chat's Enter hint (%s), and no @agent hint once I have written in the room (M-5893)", async (lang, hint) => {
     const { pg, restore } = await roomPage("room-weekly", lang);
     try {
       const hints = [...pg.root.querySelectorAll(".hub-room-page .composer-row .hint")].map((h: any) => h.textContent);
-      expect(hints).toEqual([hint, (await import("/ui/js/hub-room-strings.js") as any).hroom("composerHint")]);
+      expect(hints).toEqual([hint]);
     } finally { restore(); }
   });
   it.each(["en", "zh-TW"])("M-3311 (4): a phone's room header is one row — text size and Notify move into ⋯ (%s); no Full width there", async (lang) => {
@@ -1059,7 +1080,7 @@ describe("a room on the page", () => {
     const { pg, restore } = await roomPage("room-weekly", "en", undefined, { before: () => { const f = g.fetch; g.fetch = (u: string, i?: any) => { asked.push(String(u)); return f(u, i); }; } });
     try {
       const msg = msgs(pg).filter((m) => !m.classList.contains("status-line")).at(-1);
-      expect((await menuOf(pg, msg)).map((b) => b.textContent)).toEqual(["Reply", "Add reaction", "Copy text", "Copy link"]);
+      expect((await menuOf(pg, msg)).map((b) => b.textContent)).toEqual(["Reply", "Withdraw this question", "Add reaction", "Copy text", "Copy link"]);
       expect([pg.root.querySelector(".hub-room-pins-btn"), asked.some((u) => u.includes("/pins"))]).toEqual([null, false]);
     } finally { restore(); }
   });

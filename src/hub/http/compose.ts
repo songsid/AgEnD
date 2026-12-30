@@ -141,7 +141,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -152,6 +152,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js", "hub-people-choices.js",
   "hub-directory-check.js",   // M-4143: Administration → Check a person with the directory
   "hub-browsers.js",   // M-5838: registered browsers
+  "hub-external-usage.js",   // M-5856: external-address monitoring panel
   "hub-person-permissions.js"]);   // S-300: … and what that person can do, from where (read only)
 const BODY_LIMIT = 96 * 1024;
 const UPLOADS_PER_SESSION = 2, UPLOADS_TOTAL = 8;
@@ -478,7 +479,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   };
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
   const roomDiscovery = core.atomic(roomDiscoverySupported) ? new HubRoomAgentDiscovery(core) : null;
-  const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); });
+  const roomAdmin = new HubRoomAdmin(core, event => groupRooms.publish(event), id => { groupRooms.assistant.forget(id); groupRooms.agents.sweep(id); }, (roomId, postIds) => groupRooms.emitUpdatedPosts(roomId, postIds));
   const quota = new HubQuotaService(core);
   const fleetVersions = new HubFleetVersions(core);
   const agentCatalogs = new HubAgentCatalogs(core);
@@ -677,7 +678,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const person = signedIn().person;
         return send(res, 200, await email.test(personKeyString(person), permit));
       }
-      return send(res, 200, { ...email.admin(permit, input), ...(gated ? { deviceGates: true } : {}) });
+      return send(res, 200, { ...email.admin(permit, method === "PUT" ? { input, actor: permit.actor.kind === "directory" ? { kind: "person", person: permit.actor.person } : { kind: "local-host" } } : undefined), ...(gated ? { deviceGates: true } : {}) });
     }
     if (email && path === "/hub/v1/me/email") {
       if (method !== "GET" && method !== "PUT" && method !== "PATCH") throw new HttpError(405, "method");
@@ -691,6 +692,26 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         return send(res, 200, { ok: true });
       }
       return send(res, 200, email.preferences(personKeyString(person), fence, input));
+    }
+    // M-5856: external-address usage monitoring & Hub-wide hourly verification-code cap (admin only).
+    if (path === "/hub/v1/admin/external-usage" || path === "/hub/v1/admin/external-usage/cap") {
+      const setCap = path.endsWith("/cap");
+      if (setCap ? method !== "PUT" : method !== "GET") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      if (setCap) csrf(); else signedIn();
+      const input = setCap ? await body() : undefined;
+      const permit = await guard(() => core.management(ctx, "hub.admin"));
+      if (setCap) {
+        if (!email) throw new HttpError(404, "not-found");
+        if (!input || Object.keys(input).length !== 1 || !("capPerHour" in input)) throw new HubProtocolError("invalid");
+        const person = signedIn().person;
+        email.setExternalCodeCap(permit, input.capPerHour, (tx, cap) => {
+          core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "device.cap-updated", result: "completed", reasonCode: String(cap) });
+        });
+      } else {
+        permit.assertCurrent();
+      }
+      return send(res, 200, { ...deviceGate.externalUsageReport(), canEditCap: !!email });
     }
     // M-5838: browsers registered at a gated external address: a person's own, and everyone's for an administrator.
     const browser = /^\/hub\/v1\/(me|admin)\/browsers(?:\/([^/]+))?$/.exec(path);
@@ -744,6 +765,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     offered.push("mcp-apps-v1", "bootstrap-v1", "agent-tests-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
     if (gated) offered.push("registered-browsers-v1");
+    if (deps.config.webAliases?.length) offered.push("external-usage-v1");
     if (deps.content.removeContent) offered.push("message-moderation-v1", "owner-message-preview-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
@@ -790,7 +812,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (method === "POST") {
         const b = await body();
-        const out = await sessions.signIn(b.login, b.password, deviceGate.gatedAddress(req) ?? req.headers.origin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)));
+        const signInOrigin = deviceGate.gatedAddress(req) ?? req.headers.origin;
+        const out = await sessions.signIn(b.login, b.password, signInOrigin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)));
+        deviceGate.recordSignIn(typeof signInOrigin === "string" ? signInOrigin : null, req);
         const { csrf: token, ...view } = out.view;
         const roleCtx = deps.roleAdmin ? sessions.context({headers:{cookie:`${hubCookieName(deps.config.hubId)}=${out.token}`}} as IncomingMessage) : null;
         const roleView = roleCtx ? await guard(() => deps.roleAdmin!.presentation(roleCtx)) : {};
@@ -828,7 +852,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
 
       const initial = sessions.session(ctx.token);
       if (!initial) {
-        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name } } }, BOOTSTRAP_HEADERS);
+        return send(res, 200, { session: { signedIn: false, hub: { name: deps.config.name }, ...device(req) } }, BOOTSTRAP_HEADERS);
       }
       askedBy.set(req, initial.person);
       const initialSessionId = initial.sessionId;
@@ -1586,6 +1610,16 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "PUT") { csrf(); const b = await body(); return send(res, 200, await guard(() => roomAdmin.creators(ctx, b))); }
       throw new HttpError(405, "method");
     }
+    if (path === "/hub/v1/admin/rooms/waiting-cleanup") {
+      if (method === "GET") { signedIn(); return send(res, 200, await guard(() => roomAdmin.waitingCleanup(ctx))); }
+      if (method === "POST") {
+        csrf();
+        const result = await guard(() => roomAdmin.runWaitingCleanup(ctx));
+        if (!result.ok && result.alreadyDone) return send(res, 409, { code: "already-done" });
+        return send(res, 200, result);
+      }
+      throw new HttpError(405, "method");
+    }
     if (path === "/hub/v1/admin/rooms") {
       if (method !== "GET") throw new HttpError(405, "method");
       signedIn(); return send(res, 200, await guard(() => roomAdmin.list(ctx)));
@@ -2012,6 +2046,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
       return send(res, 200, result);
     }
+    // M-5858: room managers withdraw only the confirmed waiting question ids visible to them in a group room.
+    if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/withdraw-waiting$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      signedIn(); csrf();
+      const roomId = uuid(r[1]);
+      if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
+      const b = await body();
+      return send(res, 200, await guard(() => groupRooms.withdrawAllWaiting(ctx, roomId, b)));
+    }
     // M-4399: the asker withdraws their own open question (it stays; its open answers end). Group rooms and 1:1 chats.
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/withdraw$/))) {
       if (method !== "POST") throw new HttpError(405, "method");
@@ -2403,7 +2446,9 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       return true;
     }
     if (path === "/web" || path === "/ui" || path === "/ui/hub" || path === "/ui/hub/exposures" || path === "/ui/hub/personal-agent" || path === "/ui/hub/admin") {
-      serveHubWorkspaceShell(res, { name: deps.config.name, preview: deps.preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
+      const authority = req.headers[":authority"];
+      const preview = deps.previewForHost?.(typeof authority === "string" ? authority : req.headers.host) ?? deps.preview;
+      serveHubWorkspaceShell(res, { name: deps.config.name, preview, loginWithEmail: deps.config.loginWithEmail === true, deviceGate: gated, modules: [...HUB_UI_MODULES, ...HUB_OFFICE_MODULES] });
       return true;
     }
     if (path.startsWith("/ui/js/")) {
@@ -2577,6 +2622,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   }
 
   rooms.buttons.start(); groupRooms.agents.wake(); groupRooms.assistant.start();
+  let sweepSessionsAt = 0;
   // M-3887 §6: the update this host came back from, once, into the Hub audit.
   recordHubUpdateOutcome(deps.selfUpdate, o => { if (closed) return; core.atomic((_db, tx) => core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" },
     action: "hub.update.outcome", result: o.result === "updated" ? "completed" : "denied", reasonCode: `${o.result}:${o.version}`.slice(0, 96) })); });
@@ -2587,6 +2633,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     refreshEligibility: () => {
       if (closed) return Promise.resolve(0);
       if (!previewLinks) try { clearExpiredPreviewShares(core); } catch { /* next tick */ }
+      // M-5863: sessions nobody came back to end, and are recorded, within the hour.
+      if (core.now() >= sweepSessionsAt) { sweepSessionsAt = core.now() + 3_600_000; try { sessions.sweep(); } catch { /* next hour */ } }
       return withHubOperation("hub.eligibility", () => eligibilityRefresh.tick());
     },
     ...(previewLinks ? { previewShares: previewLinks } : {}),
@@ -2609,6 +2657,6 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     memberClosed: fleetId => withHubCallback("hub.link.closed", () => { accessLinks.delete(fleetId); armAccessTimer(); unansweredNotices.disconnected(fleetId); deps.pairingNotices?.dropLink(fleetId); agentPictures.disconnected(fleetId); if (live()) groupRooms.agents.disconnected(fleetId); }),
     agentIntroV1: true, agentPicturesV1: true,agentCharactersV1: true, features: Object.freeze(["person-access-v1", "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "fleet-update-v1", "rooms-v1", "room-purpose-v1", "room-ask-v1", "room-post-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY, HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_CANNOT_ANSWER_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY, "person-prefs-v1", ...(email ? ["email-notifications-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
       ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []), ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])]),
-    async close() { closed = true; previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of [...streams.keys()]) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
+    async close() { closed = true; deviceGate.close(); previewLinks?.close(); replay.gap(); gateway.close(); unansweredNotices.close(); clearAccessTimers(); accessLinks.clear(); accessOwnerExpiry.clear(); await email?.close(); agentCatalogs.close(); agentPictures.close(); fleetUpdates.close(); recommendations.close(); fleetVersions.close(); grantSearch.close(); for (const end of [...streams.keys()]) end(); await mcp.close(); await groupRooms.close(); await rooms.buttons.close(); rooms.forget(); quota.close(); },
   };
 }

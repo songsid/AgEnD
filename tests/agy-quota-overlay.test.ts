@@ -149,7 +149,7 @@ describe("wiring: pty_error → alert → usage row", () => {
 });
 
 describe("the usage row under an active cap", () => {
-  it("goes red with the reset time, and makes no quota API call", async () => {
+  it("shows a live binding 100% Account cap window with the reset time, and makes no quota API call", async () => {
     const { fetchAllUsage } = await import("../src/usage/providers.js");
     reportProviderRateLimit("antigravity", CAP_LINE);
     const fetchSpy = vi.fn();  // any network call would throw — and must not happen
@@ -158,27 +158,47 @@ describe("the usage row under an active cap", () => {
     const all = await fetchAllUsage();
     const agy = all.providers.find(p => p.id === "antigravity")!;
 
-    expect(agy.status).toBe("error");            // statusDot renders error as 🔴
-    expect(agy.error).toContain("Individual cap reached");
-    expect(agy.error).toMatch(/Resets in about (5d|6d)/);
+    expect(agy.status).toBe("ok");
+    expect(agy.stale).toBeFalsy();
+    expect(agy.error).toBeUndefined();
     // The buckets read 0% used while the CLI is blocked — showing them is the
-    // exact misleading 🟢 this overlay corrects, so they are withheld.
-    expect(agy.metrics).toEqual([]);
+    // exact misleading 🟢 this overlay corrects, so the binding 100% cap replaces them.
+    expect(agy.metrics).toHaveLength(1);
+    expect(agy.metrics[0]).toMatchObject({
+      label: "Account cap",
+      labelI18n: { key: "usage.metric.agy_account_cap" },
+      type: "percent",
+      used: 100,
+      note: "binding",
+      noteI18n: { key: "usage.note.binding" },
+    });
+    const hoursLeft = (Date.parse(agy.metrics[0]!.resetsAt!) - Date.now()) / 3_600_000;
+    expect(hoursLeft).toBeGreaterThan(138);
+    expect(hoursLeft).toBeLessThan(140);
     const quotaCalls = fetchSpy.mock.calls.filter(c => String(c[0]).includes("retrieveUserQuotaSummary"));
     expect(quotaCalls).toEqual([]);
   });
 
-  it("renders as a red row in the rich output", async () => {
+  it("renders as a red 100% binding bar in the rich output", async () => {
     const { renderUsageMarkdown } = await import("../src/usage/format-rich.js");
     reportProviderRateLimit("antigravity", CAP_LINE);
     const text = renderUsageMarkdown({
       fetchedAt: new Date().toISOString(),
       providers: [{
-        id: "antigravity", name: "Antigravity", status: "error",
-        error: "Individual cap reached — CLI is rate limited (resets in ~6d).", metrics: [],
+        id: "antigravity", name: "Antigravity", status: "ok",
+        metrics: [{
+          label: "Account cap",
+          labelI18n: { key: "usage.metric.agy_account_cap" },
+          type: "percent",
+          used: 100,
+          resetsAt: new Date(Date.now() + 139 * 3_600_000).toISOString(),
+          note: "binding",
+          noteI18n: { key: "usage.note.binding" },
+        }],
       }],
     });
     expect(text).toContain("🔴 **Antigravity**");
-    expect(text).toContain("> ⚠️ Individual cap reached");
+    expect(text).toContain("`██████████` 100% Account cap (binding)");
+    expect(text).not.toContain("🟡");
   });
 });

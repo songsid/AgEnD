@@ -1,5 +1,6 @@
 import { subTopicOf } from "./sub-topic.js";
 import {requireRequestContextPolicy} from "./request-context-policy.js";
+import { isDirectHubQuestion } from "./hub-report-target.js";
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 /**
@@ -117,6 +118,7 @@ export interface AgentEndpointContext extends OutboundContext {
   nativeMcpSessions?(): { handleRequest(req: IncomingMessage, res: ServerResponse): boolean };
   readonly agentCredentials: AgentCredentials;
   readonly requestContextPendingWork?: import("./request-context-pending-work.js").RequestContextPendingWork;
+  hubReact?(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean }): Promise<import("./hub-report-target.js").HubReportOutcome> | null;
   /** #2305: an instance's reaction to a web chat message (FleetManager.reactToWebMessage). */
   reactToWebMessage?(instance: string, messageId: string, emoji: unknown): Promise<{ ok: true; mirrored: Promise<number> } | { ok: false; error: string }>;
   /** Absolute data directory (e.g. ~/.agend). Used to locate per-instance token files. */
@@ -528,6 +530,14 @@ async function dispatchOwnedAgentOperation(
   if (channelTools.has(tool)) {
     // #2305: a reaction to a web chat message is the web chat's own (as on the MCP path): never an adapter's.
     const reactId = tool === "react" ? (args as Record<string, unknown>).message_id : undefined;
+    if (typeof reactId === "string" && isDirectHubQuestion(reactId)) {
+      const boot = ctx.getDaemonBootId?.(instance);
+      if (!boot) return { error: "Hub answer unavailable" };
+      const outcome = await ctx.hubReact?.({ correlationId: reactId, caller: instance,
+        emoji: typeof args.emoji === "string" ? args.emoji : "",
+        callerCurrent: () => ctx.getDaemonBootId?.(instance) === boot && (callerCurrent?.() ?? true) });
+      return outcome?.ok ? "ok" : { error: outcome?.message ?? "That message_id is not your Hub question." };
+    }
     if (!ctx.classicContactRestricted?.(instance) && typeof reactId === "string" && isWebMessageId(reactId)) {
       return (async (): Promise<unknown> => {
         if (!ctx.reactToWebMessage) return { error: "react: the web chat is not available" };

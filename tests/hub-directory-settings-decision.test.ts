@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { applyHubMigrations, bindHubInstance, HUB_INSTANCE_MIGRATION, openHubDatabase } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
 import { groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import { parseGroupPolicy } from "../src/hub/group-policy/model.js";
 import { convertGroupPolicy } from "../src/hub/roles/convert.js";
@@ -173,6 +174,12 @@ describe("one durable directory decision", () => {
     ]);
     expect(r.floor.read()).toBe(1);
     expect(r.decision.imageCurrent(before)).toBe(false); expect(r.decision.imageCurrent(after)).toBe(true);
+  });
+  it("M-5863: the sign-ins it ends are recorded with the Hub's time: the writer's last sample, or else the decision's own", () => {
+    for (const [proof, at] of [[() => {}, 1000], [() => 1234, 1234]] as [() => void | number, number][]) {
+      const r = rig(); HUB_AUDIT_PENDING_MIGRATION.up(r.db); r.decision.decide(r.request(), proof);
+      expect(r.db.prepare("SELECT reason, at FROM hub_audit_pending").all()).toEqual([{ reason: "directory-changed", at }]);
+    }
   });
   it("survives physical DB close/reopen with exactly the same decision and full old recipient snapshot", () => {
     const r = rig(), input = r.request(), result = r.decision.decide(input, () => {}), notices = r.decision.notices();

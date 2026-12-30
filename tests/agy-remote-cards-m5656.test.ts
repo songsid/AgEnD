@@ -128,6 +128,44 @@ describe("M-5656: agyTrustCard (trustHoldDialog)", () => {
 });
 
 describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
+  const strict = readFixture("agy-1.6.5-strict-command.pane.txt");
+  it("binds the strict 1.6.5 two-choice card to the command and a measured full-width border", () => {
+    const card = agyPermissionCard(strict, 120)!;
+    expect(card).toMatchObject({ cursor: 0, humanOnly: true, webOnly: true, noSkip: true });
+    expect(card.question).toContain("touch /work/approval-marker");
+    expect(card.options.map(o => o.title)).toEqual(["Yes, run command", "No, cancel"]);
+    expect(agyPermissionCard(strict.replace("47%", "48%"), 120)?.identity).toBe(card.identity);
+    expect(agyPermissionCard(strict.replace("   touch", "   echo"), 120)?.identity).not.toBe(card.identity);
+    expect(runtimeMatches(strict)).toMatchObject([{ holdOnly: true, humanOnly: true, keys: [] }]);
+    for (const width of [undefined, 0, 119, 121]) expect(agyPermissionCard(strict, width)).toBeNull();
+    for (const fake of [
+      strict.replace("─".repeat(120), "─".repeat(114)),
+      strict.replace("Command\n", "Other\n"),
+      strict.replace("   touch", "wrapped\n   touch"),
+      strict.replace("No, cancel", "No, deny"),
+      strict.replace("Context 47% used", "Context unknown"),
+      strict.replace("tab Amend", "tab Change"),
+      strict + "> draft",
+    ]) expect(agyPermissionCard(fake, 120)).toBeNull();
+  });
+
+  it("holds a wrapped 1.6.5 command and rejects its longest rule as a permission border", () => {
+    const pane = readFixture("agy-1.6.5-strict-long-command.pane.txt");
+    const width = 120; // Measured by tmux independently of the command text.
+    const body = pane.split("Requesting permission for:\n")[1]!.split("\nRun this command?")[0]!;
+    const rules = body.split("\n").filter(row => /^─+$/.test(row));
+    expect(body.match(/─/g)).toHaveLength(300);
+    expect(rules.map(row => row.length)).toEqual([114, 114, 72]);
+    expect(runtimeMatches(pane)).toMatchObject([{ holdOnly: true, humanOnly: true, keys: [] }]);
+    expect(agyPermissionCard(pane, width)).toBeNull();
+
+    // Isolate the width check from the rejection of multiline commands.
+    const longest = rules.reduce((a, b) => a.length >= b.length ? a : b);
+    expect(longest.length).toBeLessThan(width);
+    expect(agyPermissionCard(strict, width)).not.toBeNull();
+    expect(agyPermissionCard(strict.replace("─".repeat(width), longest), width)).toBeNull();
+  });
+
   const allowOnce = readFixture("agy-1.5.32-audit/permission-allow-once.pane.txt");
   const allowUntilExit = readFixture("agy-1.6.2-audit/allow-until-exit.pane.txt");
   const perm164 = readFixture("agy-1.6.4-m5656/permission-command.pane.txt");
@@ -486,6 +524,7 @@ afterEach(() => { vi.useRealTimers(); for (const d of dirs.splice(0)) rmSync(d, 
 describe("M-5656: Daemon emits remote_card and never auto-answers Antigravity humanOnly holds", () => {
   it.each([
     ["trust hold", readFixture("agy-1.3.1-trust-dialog.pane.txt")],
+    ["strict permission hold (real 1.6.5)", readFixture("agy-1.6.5-strict-command.pane.txt")],
     ["permission hold (real 1.6.4)", readFixture("agy-1.6.4-m5656/permission-command.pane.txt")],
     ["retry hold", readFixture("agy-1.5.20-retry-m3933/synthetic-retry-prompt-below-error.txt")],
   ])("%s: emits remote_card with humanOnly and sends zero keys", async (_label, pane) => {
@@ -501,6 +540,7 @@ describe("M-5656: Daemon emits remote_card and never auto-answers Antigravity hu
     } as any, work, false, backend(), undefined, { child: () => logger } as any) as any;
     d.instanceState = "idle";
     d.tmux = {
+      getWindowGeometry: vi.fn(async () => ({ columns: 120, rows: 36, mode: "manual" })),
       capturePane: vi.fn(async () => pane), capturePaneWithHistory: vi.fn(async () => pane),
       isWindowAlive: vi.fn(async () => true), getWindowId: () => "@owned-stub",
       pasteText: vi.fn(async () => true), pasteBuffer: vi.fn(async () => true),
@@ -517,6 +557,12 @@ describe("M-5656: Daemon emits remote_card and never auto-answers Antigravity hu
       expect(d.tmux.pasteBuffer).not.toHaveBeenCalled();
       expect(cards.length).toBeGreaterThanOrEqual(1);
       expect(cards[0]).toMatchObject({ kind: "question", title: "Antigravity", humanOnly: true, webOnly: true });
+      if (_label.startsWith("strict")) {
+        expect(cards[0]).toMatchObject({ approval: true });
+        d.tmux.getWindowGeometry.mockResolvedValue({ columns: 121 });
+        expect(await d.answerRemoteCard(cards[0]!.identity, { kind: "option", n: 1 })).toMatchObject({ outcome: "stale" });
+        expect(d.tmux.sendSpecialKey).not.toHaveBeenCalled();
+      }
     } finally {
       d.freezeRuntimeMonitors?.();
     }

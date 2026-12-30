@@ -115,7 +115,7 @@
     "grok": [
       { "file": "src/backend/grok-model-switch.ts", "symbols": ["answers"], "surfaces": { "answers": "other" } },
       { "file": "src/backend/grok.ts", "exclude": ["parseGrokModelsOutput", "buildCommand", "writeConfig", "probeCLIEnv", "listModels"],
-        "surfaces": { "grokWeeklyLimitDialog": "error", "grokSignInDialog": "onboarding", "getReadyPattern": "idle-busy", "getBusyPattern": "idle-busy",
+        "surfaces": { "GROK_INTRO": "onboarding", "grokWeeklyLimitDialog": "error", "grokSignInDialog": "onboarding", "getReadyPattern": "idle-busy", "getBusyPattern": "idle-busy",
           "getStartupDialogs": "onboarding", "getRuntimeDialogs": "approval" } },
       { "file": "src/backend/grok-permission.ts", "surfaces": { "FOCUSED": "approval", "UNFOCUSED": "approval", "isOnce": "approval", "REJECT": "approval",
           "START_SUBAGENT": "approval", "SUBAGENT_FOOTER": "approval", "grokPermission": "approval", "CHOICE": "approval", "grokTrust": "trust" } },

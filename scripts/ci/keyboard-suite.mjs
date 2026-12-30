@@ -42,7 +42,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -52,6 +52,7 @@ const SHELL = "src/ui/shared/app-shell.js", COMPOSER = "src/ui/shared/chat-compo
 const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit-3111.test.ts";
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
+const T5877 = "tests/web-ime-resume-m5877.test.ts";
 const T4055 = "tests/composer-scroll-m4055.test.ts";
 const T4870 = "tests/phone-filter-keyboard-m4870.test.ts";
 
@@ -76,11 +77,16 @@ export const CASES = [
     tests: { [T2478]: ["#2517 review: a composition that ends without compositionend (the field left) holds nothing after — focus and the view are heard again",
       "#2517 review: the composing field removed from the page holds nothing after"] },
     smokes: [],
-    revert: { file: SHELL, from: "if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }", to: "if (composing) { fit(); return; }" } },
+    revert: { file: SHELL, from: "if (imeOpen()) { fit(); return; }", to: "if (composing) { fit(); return; }" } },
   { id: "composer-ime-ownership", refs: ["#2517"], what: "Mid-composition the page wrote the box (its value, its height): iOS redrew the candidate bar on every key.",
     tests: { [TCOMP]: ["IME: while composing nothing is written to the box or the composer; compositionend takes the text once"] },
     smokes: [{ file: "smoke-ime-composition.mts" }],
-    revert: { file: COMPOSER, from: "const onInput = (e) => { if (composing.current || e.isComposing) return; onValue(e.target.value); };", to: "const onInput = (e) => { onValue(e.target.value); };" } },
+    revert: { file: COMPOSER, from: "    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "" } },
+  { id: "composition-after-blur", refs: ["M-5877"], what: "Home-screen app, 注音, the agent working: the candidate bar vanished and the text stayed as bopomofo. After a blur mid-composition the IME went on with no new compositionstart, and the next redraw wrote the older draft over its text.",
+    tests: { [T5877]: ["the focus lost for a moment with the composition still open: the IME goes on, and the page still writes nothing in it",
+      "after a lost focus, a commit with no compositionend is sent as it is, with nothing typed after it"] },
+    smokes: [],
+    revert: { file: COMPOSER, from: "    if (cut.current) composing.current = !!e.isComposing && e.inputType === \"insertCompositionText\";\n    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "    if (composing.current || e.isComposing) return;\n" } },
   { id: "band-under-composer", refs: ["M-3111", "#3900"], what: "A black band between the composer and the keyboard; the box snapped on the way down. With the keyboard up the shell is the view.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts" }, { file: "smoke-phone-kb-steady.mts", cases: ["1-typing"] }],
@@ -102,7 +108,7 @@ export const CASES = [
   { id: "box-under-candidate-bar", refs: ["M-3244", "#4057"], what: "Mid-composition the view got shorter (the keyboard, its candidate bar) and the shell kept its height: the box sat under the keyboard.",
     tests: { [T3111]: ["composing: the keyboard coming up mid-composition — the shell is the view at once, not the whole screen"] },
     smokes: [{ file: "smoke-phone-ime-keyboard-m3244.mts" }],
-    revert: { file: SHELL, from: "if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }", to: "if (composing && composing.isConnected !== false && document.activeElement === composing) { return; }" } },
+    revert: { file: SHELL, from: "if (imeOpen()) { fit(); return; }", to: "if (imeOpen()) { return; }" } },
   { id: "zhuyin-per-character", refs: ["M-3265", "#4089"], what: "注音: every character moved the box twice (up for its bar, down 300 ms after it was chosen).",
     tests: { [T3265]: ["注音, a person's pace (each character chosen after a pause): the first bar is followed once, then nothing per character"] },
     smokes: [{ file: "smoke-phone-typing-steady-m3265.mts", cases: ["zhuyin", "zhuyin-fast", "bar-stays"] }],
@@ -132,7 +138,7 @@ export const CASES = [
   { id: "selection-reads-composing", refs: ["M-3356", "#4208"], what: "Typing 注音 flickered iOS's candidate bar: the page's document listeners read the box's selection on every composition key.",
     tests: { [T3356]: ["three 注音 characters: no selection read, no getSelection, no style write on the box between compositionstart and the commit"] },
     smokes: [],
-    revert: { file: "src/ui/shared/text-undo.js", from: "if (h.composing || e.isComposing) return;\n    h.last = snap(el);", to: "h.last = snap(el);" } },
+    revert: { file: "src/ui/shared/text-undo.js", from: "if (h.composing || (e.isComposing && !h.cut)) return;\n    h.last = snap(el);", to: "h.last = snap(el);" } },
   { id: "quote-reads-composing", refs: ["M-3356", "#4208"], what: "The same, from the Quote pill's selectionchange check.",
     tests: { [T3356]: ["three 注音 characters: no selection read, no getSelection, no style write on the box between compositionstart and the commit"] },
     smokes: [],
@@ -152,6 +158,10 @@ export const CASES = [
     ] },
     smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
     revert: { file: SHELL, from: "coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();", to: "return;" } },
+  { id: "gap-after-dropped-composition", refs: ["M-5877"], what: "Home-screen app, 注音: the chat ended mid-screen, blank where the keyboard was. A composition that never sent compositionend, its box still focused, kept the shell at the keyboard's height after the keyboard had gone.",
+    tests: { [T3111]: ["a composition iOS dropped without a compositionend: the keyboard gone for good, the shell takes the whole screen"] },
+    smokes: [],
+    revert: { file: SHELL, from: "      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }\n", to: "" } },
   { id: "composer-drag-pans-page", refs: ["M-4055"], what: "A long draft could not be scrolled: a swipe in the box moved the whole page (iOS's pan with the keyboard up), so earlier lines stayed out of reach.",
     tests: { [T4055]: ["at the draft's start a drag toward it, at its end a drag toward it, and a box that does not overflow: cancelled (the page never pans)"] },
     smokes: [],
@@ -169,6 +179,10 @@ export const CASES = [
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["lifted at the focus, before any reading of the view; the late reading corrects the box; the page never changes its size"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: SHELL, from: "const shellH = still ? tallest : fitH;", to: "const shellH = fitH;" } },
+  { id: "reply-box-behind-keyboard", refs: ["M-5877"], what: "\"The chat moves with the keyboard\": after Reply, the box's lower part stayed behind the keyboard. Its own place was read once, while the phone was scrolling the page to it; now it is read again whenever the box stands still.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["its place read wrong, for whatever reason: read again once the box has stopped, and put right"] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "    else if (!runs.length && !frame) own = place();\n", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

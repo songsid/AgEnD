@@ -109,6 +109,17 @@ export class HubRoomPostAnswers {
       const saved=read(this.options,row);if(this.current(saved,link)){try{await link.ack(row.id);}catch{}}
     }
   }
+  /** M-5890: authenticated originating room for a delivered/in-flight post-reply notification (`hub-room-post-answer-<id>`). */
+  roomOfAnswer(id: string, agent: string): string | null {
+    if (this.closed) return null;
+    try {
+      const row = this.row(id);
+      if (!row || !["input", "delivered"].includes(row.state)) return null;
+      const saved = read(this.options, row);
+      if (saved.source.agent !== agent || !this.options.current(saved.source)) return null;
+      return saved.source.roomId;
+    } catch { return null; }
+  }
   deliveryFailed(id: string, agent: string): void {
     const row=this.row(id);if(this.closed||!row||!["input","delivered"].includes(row.state))return;
     const saved=read(this.options,row);if(saved.source.agent===agent){this.save(id,"held",saved);this.options.held?.(id);}

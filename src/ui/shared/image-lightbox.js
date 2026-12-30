@@ -25,7 +25,8 @@ const FILE_URL = new RegExp(`^(?:/ui/file/[0-9a-f]{32}|/hub/v1/rooms/${UUID_RE}/
 // #3727: the viewer's own word for the annotate button (here, so an older cached chat dictionary is never shown a raw key).
 register("lbAnnotate", { en: { open: "Annotate", failed: "The annotation tools could not be loaded. Reload this page to try again." },
   "zh-TW": { open: "標註", failed: "無法載入標註工具。請重新載入頁面再試。" } });
-/** The annotation editor, loaded on the first 「標註」 (its module and stylesheet stay out of every other page load). */
+/** The annotation editor, a file of its own: a page that opens no picture loads none of it. M-5861: fetched as a viewer that can quote opens, so the first
+ *  「標註」 finds it there, as every later one did. */
 const loadAnnotate = () => import("./image-annotate.js");
 /** M-5830: no editor by then (every connection to the server taken, say): that is said, as a failed load is. */
 const ANNOTATE_WAIT_MS = 10_000;
@@ -119,6 +120,8 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
       .finally(() => { clearTimeout(timer); if (current()) setLoading(false); });
   };
   useLayoutEffect(() => () => { wanted.current++; setLoading(false); setTrouble(null); }, [at]);
+  // M-5861: ahead of the press, and silent: what goes wrong here is said when 「標註」 is pressed (startAnnotate asks for it all again).
+  useEffect(() => { if (annotate) loadAnnotate().then((m) => m?.prepareAnnotate?.()).catch(() => {}); }, []);
   // M-3210: from the first to the last, no wrap — a chat's pictures are a line, not a ring.
   const step = (d) => setAt((n) => Math.min(items.length - 1, Math.max(0, n + d)));
   const atRef = useRef(at); atRef.current = at;

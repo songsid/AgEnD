@@ -20,8 +20,10 @@ export const REMOTE_CARD_TEXT_MAX = 4_000;
 const clip = (text: string, max = LABEL_MAX) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 export interface RemoteCardPrompt {
-  /** The dashboard's text. The chat's is remoteCardChatView's, built from `parts`. */
+  /** The card's whole text, its options listed. The chat's is remoteCardChatView's, built from `parts`. */
   message: string;
+  /** M-5888: the dashboard's, when its buttons say all that `message` lists: the question and who may answer. */
+  webMessage?: string;
   /** The chat's text in parts: `rows` are the options' lines, in order; `hints` what the dashboard shows under their buttons. */
   parts: { head: string[]; rows: string[]; hints: Array<string | undefined>; foot: string[] };
   /** The card's answers: `action` is the id after `<prefix><nonce>:`. */
@@ -78,15 +80,21 @@ export function remoteCardPrompt(instance: string, card: RemoteCard, agent = ins
     const title = `${o.n}. ${o.title}${o.recommended ? ` ${t("card.recommended")}` : ""}`;
     return o.description ? `${title} — ${o.description}` : title;
   });
+  // M-5888: the dashboard's buttons hold a whole title, and what the option means under it; the text needs no list then.
+  const own = !card.policyRecourse && !card.usageCreditsPrompt && card.options.length > 0;
   const buttons = card.options.map(o => {
     const confirmation = o.usageCredits ? usageCreditsConfirmation(agent, o.usageCredits) : o.role === "upgrade" ? upgradeConfirmation(agent) : o.confirmation;
-    return { action: `opt-${o.n}`, label: clip(`${o.n}. ${o.title}${o.recommended ? " ★" : ""}`),
-      ...(card.policyRecourse ? { webLabel: `${o.n}. ${o.title}` } : {}), ...(o.hint ? { hint: o.hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
+    const label = `${o.n}. ${o.title}${o.recommended ? " ★" : ""}`, whole = own && o.recommended ? `${o.n}. ${o.title}${t("card.recommended_web")}` : `${o.n}. ${o.title}`;
+    const hint = [own ? o.description : null, o.hint].filter(Boolean).join(" ");
+    return { action: `opt-${o.n}`, label: clip(label),
+      ...(card.policyRecourse || (own && whole !== clip(label)) ? { webLabel: whole } : {}), ...(hint ? { hint } : {}), ...(o.role ? { role: o.role } : {}), ...(confirmation ? { confirmation } : {}) };
   });
   return {
     ...cardText(card.policyRecourse ? [t("needs.reason.codex_policy_recourse"), t("codex.policy_recourse.next"), t("codex.policy_recourse.agent", agent), ...(handedOff ? [t("codex.policy_recourse.handed")] : []), t("codex.policy_recourse.explain", range) + (policy?.feedback ? " " + t("codex.policy_recourse.feedback") : ""), t("codex.policy_recourse.suggestions")] : [t(card.acpPermission ? "card.permission_intro" : "card.question_intro", instance), card.question], listed,
       [card.acpPermission ? t("card.permission_hint") : card.humanOnly && card.options.length === 0 ? "" : card.noSkip ? t("card.selection_hint") : card.freeText ? t("card.question_hint_text") : t("card.question_hint")], card.options.map(o => o.hint),
       card.freeText && !card.acpPermission ? [t(card.noSkip ? "card.selection_hint" : "card.question_hint"), t("card.words_hint")] : undefined),
+    ...(own ? { webMessage: [t(card.acpPermission ? "card.permission_intro_web" : "card.question_intro", agent), card.question,
+      ...(card.acpPermission ? [t("card.permission_hint_web")] : card.noSkip ? [t("card.selection_hint")] : [])].join("\n") } : {}),
     // #2910 D4: a dialog whose Esc is not a skip offers only its own options.
     choices: [...(card.policyRecourse && !handedOff ? [{ action: "handoff", label: t("codex.policy_recourse.handoff") }] : []), ...buttons, ...(card.noSkip ? [] : [{ action: "skip", label: t("card.skip") }])],
     webInput: card.freeText ? { action: "text", label: t("card.answer_in_words") } : null,

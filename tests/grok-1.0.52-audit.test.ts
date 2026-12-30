@@ -32,14 +32,13 @@ function verdict(screen: string) {
 }
 
 const idle = { ready: true, busy: false, errors: [], startup: [], runtime: [] };
-const LOGO = "Grok intro logo[Enter]";
 const WEEKLY = "Grok Build weekly limit (Grok 週限)[]";
 // #2872: at runtime AgEnD dismisses it with Shift+x (typed); at startup it stays a hold.
 const WEEKLY_RT = "Grok Build weekly limit (Grok 週限)[X]";
 const WEEKLY_SB = "Grok Build weekly limit scrollback (Grok 週限)[\t]";
 /** The verdict each step gets — the same on 1.0.50 and 1.0.52, at both widths. */
 const STEPS: Record<string, ReturnType<typeof verdict>> = {
-  "01-trust": { ...idle, startup: [LOGO, "Grok workspace trust[y]"], runtime: [LOGO] },
+  "01-trust": { ...idle, startup: ["Grok workspace trust[y]"], runtime: ["Grok workspace trust[]"] },
   "02-ready": idle,
   "03-busy-a": { ...idle, busy: true },
   "04-done": idle,

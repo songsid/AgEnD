@@ -7,10 +7,26 @@ import { request } from "node:https";
 import { afterEach, expect, it, vi } from "vitest";
 import { hubRig } from "./helpers/hub-rig.js";
 import * as protocol from "../src/hub/protocol.js";
-import { hubLinkCapabilities } from "../src/hub/compose/server.js";
+import { hubExternalLinks, hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { memberLinkCapabilities } from "../src/hub/compose/member.js";
 import { HubServer } from "../src/hub/server.js";
 import { HubMemberClient } from "../src/hub/client.js";
+
+it("projects only external origins and email checks into the welcome", () => {
+  const addresses = {
+    internal: ["https://internal.example.org"],
+    external: [
+      { origin: "https://one.example.org", verify: "on", preview: "https://preview.example.org" },
+      { origin: "https://two.example.org", verify: "off" },
+      { origin: "https://three.example.org", verify: "unset" },
+    ],
+  } as const;
+  expect(hubExternalLinks(addresses)).toStrictEqual([
+    { origin: "https://one.example.org", emailVerification: true },
+    { origin: "https://two.example.org", emailVerification: false },
+    { origin: "https://three.example.org", emailVerification: false },
+  ]);
+});
 
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const r of rigs.splice(0)) await r.close(); });
@@ -33,7 +49,7 @@ async function link(options: Options, refuse?: (names: number) => boolean) {
   let server: ReadonlySet<string> | undefined;
   const r = await hubRig({ serverCapabilities: hubFull, clientCapabilities: memberFull, serverReady: (context: { features: ReadonlySet<string> }) => { server = context.features; }, ...options } as Options); rigs.push(r);
   const profile = await r.pair(), c = r.client(); await c.value.start();
-  return { r, profile, hello, welcome, member: c.state.link!.features, hub: () => server! };
+  return { r, profile, hello, welcome, addresses: c.state.link!.externalAddresses, member: c.state.link!.features, hub: () => server! };
 }
 
 it("both ends new: the features are on at both ends, and the hello is the same 32-name one", async () => {
@@ -100,4 +116,29 @@ it("a welcome over 16 names goes out when it names a header feature: only a memb
   const welcome = (capabilities: string[]) => () => protocol.encodeServerFrame({ v: 1, type: "welcome", requestId: id, linkEpoch: 1, payload: { selectedVersion: 1, hubId: id, fleetId: id, linkEpoch: 1, revocationVersion: 0, capabilities } });
   for (const feature of protocol.HUB_HEADER_FEATURES) expect(welcome([...many, feature]), feature).not.toThrow();
   expect(welcome(many)).not.toThrow(); expect(welcome([...many, "one-more-v1"])).toThrow();
+});
+
+it.each([
+  ["both", {}, true], ["older Hub", { serverHeaderFeatures: [] }, false], ["older Fleet", { clientHeaderFeatures: [] }, false],
+] as const)("external addresses and direct reactions require both peers to opt in (%s)", async (_, options, present) => {
+  const externalAddresses = [{ origin: "https://outside.example.org", emailVerification: true }];
+  const w = await link({ ...options, externalAddresses });
+  expect(w.member.has("direct-react-v1")).toBe(present);
+  expect(w.hub().has("direct-react-v1")).toBe(present);
+  expect(w.addresses).toEqual(present ? externalAddresses : undefined);
+  expect(w.welcome[0]!.includes("external-addresses-v1")).toBe(present);
+}, 30_000);
+
+it("accepts only bounded, bare HTTPS origins and the verification flag", () => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const valid = { origin: "https://outside.example.org", emailVerification: false };
+  const send = (externalAddresses: typeof valid[]) => () => protocol.encodeServerFrame({ v: 1, type: "welcome", requestId: id, linkEpoch: 1,
+    payload: { selectedVersion: 1, hubId: id, fleetId: id, linkEpoch: 1, revocationVersion: 0, capabilities: ["external-addresses-v1"], externalAddresses } });
+  expect(send([])).not.toThrow();
+  expect(send([valid])).not.toThrow();
+  expect(send(Array(5).fill(valid))).toThrow();
+  for (const origin of ["http://outside.example.org", "https://person@outside.example.org", valid.origin + "/path", valid.origin + "?q=1", valid.origin + "."])
+    expect(send([{ ...valid, origin }])).toThrow();
+  const extra = { ...valid, preview: "https://preview.example.org" };
+  expect(send([extra])).toThrow();
 });

@@ -42,7 +42,7 @@ export const MEMBER_COMPONENTS: HubMemberComponents = {
 
 /** What the fleet gives the member side (FleetManager): its binding, agents and attachment points. */
 export type { HubShareLapsePort } from "./compose/member.js";
-export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "attachClock" | "recommendationChanged" | "pokeAttention" | "linkState" | "accessPending" | "roomUnanswered" | "hubRestarting"> & {
+export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "attachRoomTurnOrigin" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "attachClock" | "recommendationChanged" | "pokeAttention" | "linkState" | "accessPending" | "roomUnanswered" | "hubRestarting"> & {
   views?: HubViewSource;
 };
 
@@ -92,6 +92,8 @@ export interface HubRuntimeOptions {
   selfUpdate?: import("./self-update-api.js").HubSelfUpdateHost;
   /** M-5838: a Hub address without a device gate was reached from a public network address. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5856: an external address crossed a 1h spike threshold or the Hub-wide external email cap hit. */
+  externalAddressSpike?(spike: import("./device-gate/external-usage.js").ExternalSpike): void;
 }
 
 function runtimeRunsAsService(): boolean {
@@ -363,6 +365,7 @@ export class HubRuntime {
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
           ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
           ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
+          ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
           deviceGateReady: gate => { this.mountedDeviceGate = gate; return () => { if (this.mountedDeviceGate === gate) this.mountedDeviceGate = null; }; },
           ...(options.directorySettings ? { directorySettings: options.directorySettings } : {}),
           directoryReady: directory => {
@@ -443,10 +446,14 @@ export class HubRuntime {
     });
   }
 
-  private mountedDeviceGate: { emailReady(): boolean } | null = null;
+  private mountedDeviceGate: { emailReady(): boolean; externalUsageReport?(): import("./device-gate/external-usage.js").ExternalUsageReport } | null = null;
   /** M-5838: whether the running Hub can send device codes; "stopped" when there is none to ask. */
   hubEmailState(): import("./web-addresses.js").HubEmailState {
     try { return this.mountedDeviceGate && !this.stopped ? this.mountedDeviceGate.emailReady() ? "ready" : "no-email" : "stopped"; } catch { return "stopped"; }
+  }
+  /** M-5856: current 1h/24h external-address usage snapshot from the mounted Hub on this computer, or null when not mounted. */
+  externalUsageReport(): import("./device-gate/external-usage.js").ExternalUsageReport | null {
+    try { return this.mountedDeviceGate && !this.stopped ? (this.mountedDeviceGate.externalUsageReport?.() ?? null) : null; } catch { return null; }
   }
 
   currentHolds(): readonly HubHold[] {

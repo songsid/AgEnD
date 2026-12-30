@@ -4,6 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchAgentOperation, readPersistedReplyContext } from "../src/agent-endpoint.js";
 
+it("routes a direct Hub reaction with the current caller and never falls through to a chat adapter", async () => {
+  const id = "hub-0f2c7a1e-3b4d-4c5e-8f9a-0b1c2d3e4f5a";
+  let boot = "one";
+  const hubReact = vi.fn((_input: any) => Promise.resolve({ ok: true }));
+  const ctx = { fleetConfig: { instances: { agy: {} } }, getDaemonBootId: () => boot, hubReact } as any;
+  const args = { message_id: id, emoji: "👍" };
+  expect(await dispatchAgentOperation(ctx, "agy", "react", args)).toBe("ok");
+  const call = hubReact.mock.calls[0]![0];
+  expect(call).toMatchObject({ correlationId: id, caller: "agy", emoji: "👍" });
+  expect(call.callerCurrent()).toBe(true);
+  boot = "two";
+  expect(call.callerCurrent()).toBe(false);
+  ctx.hubReact = () => null;
+  expect(await dispatchAgentOperation(ctx, "agy", "react", args)).toHaveProperty("error");
+});
+
 describe("agent CLI reply context", () => {
   it.each([
     ["send", { instance_name: "worker", message: "hello" }],

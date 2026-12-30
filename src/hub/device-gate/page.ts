@@ -15,6 +15,12 @@ const words = {
     subject: (hub: string) => `[${hub}] Your code for a new browser`, mailCode: (code: string) => `Your code is ${code}`,
     mailWhere: (host: string) => `Enter it at ${host}. It works for 10 minutes.`,
     mailIgnore: "If you didn't ask for this code, ignore this email. The code alone doesn't sign anyone in.", mailAuto: "This is an automatic email. Please don't reply.",
+    newBrowserSubject: (hub: string) => `[${hub}] A new browser was registered for your account`,
+    newBrowserLine1: (hub: string, browser: string, host: string, time: string) => browser
+      ? `A new browser was confirmed for your account on ${hub}: ${browser} at ${host} (${time}).`
+      : `An unrecognized browser was confirmed for your account on ${hub} at ${host} (${time}).`,
+    newBrowserLine2: "This browser can now reach the sign-in page there. It still needs your password to sign in.",
+    newBrowserLine3: (hub: string) => `If this wasn't you, open ${hub} → Settings → Registered browsers and remove it, then contact your Hub administrator.`,
   },
   "zh-TW": {
     title: "確認這個瀏覽器", lead: "這是第一次從這個瀏覽器進入。請輸入你的組織帳號名稱，驗證碼會寄到你的組織信箱。",
@@ -28,6 +34,12 @@ const words = {
     subject: (hub: string) => `[${hub}] 新瀏覽器的驗證碼`, mailCode: (code: string) => `你的驗證碼是 ${code}`,
     mailWhere: (host: string) => `請在 ${host} 輸入。驗證碼在 10 分鐘內有效。`,
     mailIgnore: "如果你沒有索取驗證碼，請忽略這封信。光有驗證碼無法登入。", mailAuto: "這是自動寄出的郵件，請勿回覆。",
+    newBrowserSubject: (hub: string) => `[${hub}] 你的帳號登記了新的瀏覽器`,
+    newBrowserLine1: (hub: string, browser: string, host: string, time: string) => browser
+      ? `你的帳號在 ${hub} 確認了新的瀏覽器：${browser}，位址 ${host}（${time}）。`
+      : `你的帳號在 ${hub} 的 ${host} 確認了一個不明的瀏覽器（${time}）。`,
+    newBrowserLine2: "這個瀏覽器現在可以開啟該位址的登入頁，但登入仍需要你的密碼。",
+    newBrowserLine3: (hub: string) => `如果這不是你本人操作，請開啟 ${hub} → 設定 → 已登記的瀏覽器將它移除，並聯絡你的 Hub 管理員。`,
   },
 } as const;
 
@@ -75,4 +87,15 @@ export function codeMail(lang: GateLang, input: { hub: string; host: string; cod
   const w = words[lang], lines = [w.mailCode(input.code), w.mailWhere(input.host), w.mailIgnore, w.mailAuto];
   return { subject: w.subject(input.hub), text: lines.join("\n\n"),
     html: `<!doctype html><html lang="${lang === "en" ? "en" : "zh-Hant-TW"}"><meta charset="utf-8"><body style="font-family:'Segoe UI','Microsoft JhengHei',Arial,sans-serif;font-size:16px;line-height:1.5">${lines.map((x, i) => `<p${i ? "" : ' style="font-size:20px;font-weight:600"'}>${esc(x)}</p>`).join("")}</body></html>` };
+}
+
+/** M-5856: security notice emailed to the account owner when a new browser is registered (no links, matching codeMail). */
+export function newBrowserMail(lang: GateLang, input: { hub: string; host: string; browser: string; time: string }): { subject: string; text: string; html: string } {
+  const w = words[lang];
+  const lines = [w.newBrowserLine1(input.hub, input.browser, input.host, input.time), w.newBrowserLine2, w.newBrowserLine3(input.hub), w.mailAuto];
+  return {
+    subject: w.newBrowserSubject(input.hub),
+    text: lines.join("\n\n"),
+    html: `<!doctype html><html lang="${lang === "en" ? "en" : "zh-Hant-TW"}"><meta charset="utf-8"><body style="font-family:'Segoe UI','Microsoft JhengHei',Arial,sans-serif;font-size:16px;line-height:1.5">${lines.map(x => `<p>${esc(x)}</p>`).join("")}</body></html>`,
+  };
 }

@@ -4,7 +4,7 @@ import type { UsageMetric, ProviderUsage } from "./providers.js";
 import type { UsageReport } from "../usage-report.js";
 
 const number = (n: number): string => Number.isFinite(n) ? String(Math.round(n * 10) / 10) : "unknown";
-const label = (m: UsageMetric): string => m.pool ? `${m.pool.label} / ${m.label}` : m.label;
+const label = (m: UsageMetric): string => m.pool && m.pool.label !== m.label ? `${m.pool.label} / ${m.label}` : m.label;
 
 function time(iso: string | null | undefined, now: number, kind: "reset" | "expires"): string {
   if (!iso) return "";

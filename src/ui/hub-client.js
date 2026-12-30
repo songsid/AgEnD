@@ -300,8 +300,23 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   };
   const retired = () => ({ ok: false, status: 401, code: "unauthenticated" });
   const unreachable = () => ({ ok: false, status: 0, code: "unreachable" });
+  // M-5900: adopt the <head> early bootstrap fetch (hub-early-reads.js) at most once, and discard it on session retirement.
+  const takeEarlyBootstrap = (path) => {
+    const early = globalThis.AgendHubFirstRead;
+    if (!early || typeof early !== "object" || typeof early.take !== "function") return null;
+    const adopted = early.take(path);
+    try { if (globalThis.AgendHubFirstRead === early) delete globalThis.AgendHubFirstRead; } catch { /* ignored */ }
+    return adopted && typeof adopted.done?.then === "function" ? adopted : null;
+  };
+  const discardEarlyBootstrap = () => {
+    const early = globalThis.AgendHubFirstRead;
+    if (!early || typeof early !== "object") return;
+    try { if (typeof early.abort === "function") early.abort(); } catch { /* ignored */ }
+    try { if (globalThis.AgendHubFirstRead === early) delete globalThis.AgendHubFirstRead; } catch { /* ignored */ }
+  };
   const retireReads = () => {
     generation++; pendingReads.clear();
+    discardEarlyBootstrap();
     for (const controller of readControllers) controller.abort();
     for (const wake of waits) wake();
   };
@@ -313,11 +328,11 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   // M-4849 W2-7: up to `readSlots` (default 4) concurrent private GETs share fresh eligibility admission without
   // serializing independent page/room reads. Only simultaneous signal-less GETs coalesce; a caller-owned signal stays
   // independent. No successful-response cache and no automatic write replay.
-  function call(method, path, body, signal) {
-    if (method !== "GET") { pendingReads.clear(); return request(method, path, body, signal); }
-    if (!signal && pendingReads.has(path)) return pendingReads.get(path);
+  function call(method, path, body, signal, initialEarly = null) {
+    if (method !== "GET") { initialEarly?.abort?.(); pendingReads.clear(); return request(method, path, body, signal); }
+    if (!signal && pendingReads.has(path)) { initialEarly?.abort?.(); return pendingReads.get(path); }
     const mine = generation, controller = new AbortController();
-    let timedOut = false;
+    let timedOut = false, early = initialEarly;
     readControllers.add(controller);
     const aborted = () => mine !== generation ? retired() : { ...unreachable(), ...(timedOut ? { timedOut: true } : {}) };
     let stop;
@@ -327,17 +342,21 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (signal?.aborted) cancel();
     const run = async () => {
       const admitted = await acquireReadSlot(mine, controller);
-      if (!admitted) return aborted();
+      if (!admitted) { early?.abort?.(); early = null; return aborted(); }
       try {
         for (let attempt = 0; ; attempt++) {
-          if (mine !== generation) return retired();
-          if (controller.signal.aborted) return aborted();
+          if (mine !== generation) { early?.abort?.(); early = null; return retired(); }
+          if (controller.signal.aborted) { early?.abort?.(); early = null; return aborted(); }
+          const useEarly = early;
+          early = null;
+          const abortEarly = useEarly ? () => { try { useEarly.abort?.(); } catch { /* ignored */ } } : null;
+          if (abortEarly) controller.signal.addEventListener("abort", abortEarly, { once: true });
           // Budget begins when this attempt is admitted, and covers BOTH headers and JSON body. Abort the actual
           // transport before settling the timeout; the race also fences late/non-cooperative transport completions.
           const timer = setTimeout(() => { timedOut = true; cancel(); }, readBudget);
           let result;
-          try { result = await Promise.race([request(method, path, body, controller.signal), stopped]); }
-          finally { clearTimeout(timer); }
+          try { result = await Promise.race([request(method, path, body, controller.signal, useEarly), stopped]); }
+          finally { clearTimeout(timer); if (abortEarly) controller.signal.removeEventListener("abort", abortEarly); }
           if (mine !== generation) return retired();
           if (controller.signal.aborted) return aborted();
           if (result.ok || result.status !== 429 || result.code !== "backpressure" || attempt === 3) return result;
@@ -357,20 +376,28 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (!signal) pendingReads.set(path, result);
     return result;
   }
-  async function request(method, path, body, signal) {
+  async function request(method, path, body, signal, early = null) {
     const mine = generation;
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET" && csrf) headers["X-AgEnD-Hub-CSRF"] = csrf;
-    let r;
-    try { r = await fetchImpl(path, { method, headers, credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}), body: body === undefined ? undefined : JSON.stringify(body) }); }
-    catch { return { ok: false, status: 0, code: "unreachable" }; }
-    if (method === "GET" && signal?.aborted) return unreachable();
-    let json = null;
-    try { json = await r.json(); } catch { json = null; }
+    let r, json = null;
+    if (early) {
+      let settled;
+      try { settled = await early.done; } catch { settled = null; }
+      if (signal?.aborted) return unreachable();
+      if (!settled || !settled.ok || !settled.response) return { ok: false, status: 0, code: "unreachable" };
+      r = settled.response;
+      json = settled.json ?? null;
+    } else {
+      try { r = await fetchImpl(path, { method, headers, credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}), body: body === undefined ? undefined : JSON.stringify(body) }); }
+      catch { return { ok: false, status: 0, code: "unreachable" }; }
+      if (method === "GET" && signal?.aborted) return unreachable();
+      try { json = await r.json(); } catch { json = null; }
+    }
     if (method === "GET" && signal?.aborted) return unreachable();
     if (r.status === 401 && mine === generation) { retireReads(); stream.lastProvenAt = -Infinity; stream.lastProvenGen = -1; clearSessionState(); for (const fn of ended) { try { fn(json?.code); } catch { /* a listener's own failure */ } } }
-    if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
+    if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers?.get?.("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
@@ -581,7 +608,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
         if (Number.isSafeInteger(limit) && limit >= 1 && limit <= 50) q.set("limit", String(limit));
       }
       const query = q.toString(), mine = generation;
-      const r = await call("GET", `/hub/v1/bootstrap${query ? `?${query}` : ""}`);
+      const path = `/hub/v1/bootstrap${query ? `?${query}` : ""}`;
+      const early = pendingReads.has(path) ? null : takeEarlyBootstrap(path);
+      const r = await call("GET", path, undefined, undefined, early);
       if (mine !== generation) return retired();
       if (!r.ok) return r;
       if (!r.session || typeof r.session !== "object" || typeof r.session.signedIn !== "boolean") {
@@ -599,6 +628,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     myBrowsers(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/me/browsers"); },
     allBrowsers(scope, q = "") { return ownerRequestCall(scope, "POST", "/hub/v1/admin/browsers", { q }); },
     removeBrowser(scope, browser, admin = false) { return ownerRequestCall(scope, "DELETE", `/hub/v1/${admin ? "admin" : "me"}/browsers/${id(browser)}`); },
+    /** M-5856: external-address usage monitoring and Hub-wide hourly external verification-code cap. */
+    externalUsage(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/admin/external-usage"); },
+    saveExternalCodeCap(scope, capPerHour) { return ownerRequestCall(scope, "PUT", "/hub/v1/admin/external-usage/cap", { capPerHour }); },
     previewSharesOffered() { return previewSharesLive; },
     previewShareScope() { return csrf; },
     previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },
@@ -791,6 +823,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     /** M-4399: take back my own open question (it stays; its open answers end as withdrawn). */
     withdrawRoomQuestion(roomId, messageId) { return call("POST", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}/withdraw`, {}); },
+    /** M-5858: room manager withdraws only the confirmed waiting question ids visible in this group room. */
+    withdrawAllRoomQuestions(roomId, questionIds) { return call("POST", `/hub/v1/rooms/${id(roomId)}/withdraw-waiting`, { questionIds }); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
     markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },
@@ -889,6 +923,9 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     joinRoomAsAdmin(roomId) { return call("POST", `/hub/v1/admin/rooms/${id(roomId)}/join`, {}); },
     /** 管理 → 房間: 封存. */
     archiveRoomAsAdmin(roomId, archived = true) { return call("PATCH", `/hub/v1/admin/rooms/${id(roomId)}`, { archived }); },
+    /** M-5858: one-time preview and clean-up of old waiting questions whose agent already answered the same asker later. */
+    roomWaitingCleanup() { return call("GET", "/hub/v1/admin/rooms/waiting-cleanup"); },
+    runRoomWaitingCleanup() { return call("POST", "/hub/v1/admin/rooms/waiting-cleanup", {}); },
     pairings() { return call("GET", "/hub/v1/pairings"); },
     quickPairingV1: true,
     createQuickPairing(label) { return call("POST", "/hub/v1/quick-pairing", { label }); },

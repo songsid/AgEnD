@@ -45,6 +45,10 @@ export interface HubContentStore {
 export interface HubHttpDeps {
   /** M-5838: an address without a gate was reached from a public network address while a gate is on. Once per address and mount. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5856: standalone private file (0600) for rolling 24h external-address usage counts; omitted in memory-only tests. */
+  externalUsageFile?: string;
+  /** M-5856: an external address crossed a 1-hour spike threshold or the Hub-wide hourly external code cap hit. */
+  externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** The preview address is configured: where a shared page opens, and the key its stored copy is sealed with. */
   previewShares?: { origin: string; key: Buffer };
   /** Production supplies this only from the mounted, exclusive SQLite owner. */
@@ -119,6 +123,7 @@ export interface HubHttpDeps {
   hubSettings?: Readonly<Omit<import("../settings-api.js").HubSettingsHttpDeps, "name">>;
   /** M-3887: the host process's own update card ("AgEnD on this Hub"). Absent: 404, and the feature isn't offered. */
   selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
+  previewForHost?: ReturnType<typeof import("../preview.js").hubPreviewSelector>;
   preview?: Readonly<import("../preview.js").HubPreviewView>;
   issuer: HubIssuer;
   /** Re-read on every use: null before HubServer exists and after fence/close — then work is unavailable, never queued. */

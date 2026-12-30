@@ -52,9 +52,12 @@ import { createServer as createHttpsServer, type Server } from "node:https";
 import { createSecureServer as createHttp2SecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
+import { onHubAuditGap } from "../audit/removals.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -105,7 +108,7 @@ import { readCurrent as readUpdateAttempt } from "../../update-journal.js";
 import { HUB_NAME_RULE, type HubSettingsWriter } from "../settings-commit.js";
 import { browserCertificateMigration, createHubBrowserCertificateControl, type HubBrowserCertificateControl } from "../browser-certificate.js";
 import { createHubRetentionControl, retentionMigration, type HubRetentionControl } from "../retention.js";
-import { createHubPreviewHandler, hubPreviewSettings, hubPreviewView, type HubPreviewSettings, type HubPreviewView } from "../preview.js";
+import { createHubPreviewHandler, hubPreviewSettings, hubPreviewView, hubPreviewSelector, type HubPreviewSettings, type HubPreviewView } from "../preview.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../attachments/store.js";
 import { HUB_COMPANY_JOIN_MIGRATION } from "../join/store.js";
 import { signCompanyInvitation } from "../join/invitation.js";
@@ -131,6 +134,9 @@ export { SERVER_SET } from "./storage.js";
 
 /** What S3b's createHubHttp receives (agreed in cid-hub-s3b-deps). */
 export interface HubHttpDeps {
+  internalAddressFromOutside?: import("../http/deps.js").HubHttpDeps["internalAddressFromOutside"];
+  externalUsageFile?: string;
+  externalAddressSpike?: import("../http/deps.js").HubHttpDeps["externalAddressSpike"];
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   previewShares?: import("../http/deps.js").HubHttpDeps["previewShares"];
   emailKey?: Buffer;
@@ -176,6 +182,7 @@ export interface HubHttpDeps {
   /** Private physical response ownership only; the directory route must independently prove the actor and operation. */
   directoryResponse?: { capture(req: IncomingMessage, res: ServerResponse, current: () => boolean): HubDirectoryResponse };
   preview?: Readonly<HubPreviewView>;
+  previewForHost?: ReturnType<typeof hubPreviewSelector>;
   config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; webAliases?: readonly string[]; webInternal?: readonly string[]; deviceGates?: readonly string[]; administrator: PersonKey; loginWithEmail?: boolean }>;
   /** M-2682: Hub Administration → This Hub — what it is (read-only) and, with the host's writer, its rename. */
   hubSettings?: Readonly<{ info: Readonly<{ hubId: string; memberSpkiSha256: string; issuerKeyId: string; version: string | null; coexistence?: string | null }>; writer?: HubSettingsWriter }>;
@@ -187,7 +194,7 @@ export interface HubHttpDeps {
 
 export interface HubHttp {
   /** M-5838: asked first, for every web request and upgrade. A Hub with a device gate on doesn't start without it. */
-  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits" | "emailReady">;
+  readonly deviceGate?: Pick<import("../device-gate/gate.js").HubDeviceGate, "handle" | "admits" | "emailReady" | "externalUsageReport">;
   upgradeAgents?(req: IncomingMessage,socket:import("node:stream").Duplex,head:Buffer):Promise<void>;
   fenceAgents?():void;
   /** Serve a request under /hub/v1/*; false if the path is not S3's. */
@@ -257,9 +264,11 @@ export interface HubServerFactoryOptions {
   webAddressReady?(decision: HubWebAddressDecision): () => void;
   memberAddressReady?(decision: HubMemberAddressDecision): () => void;
   /** M-5838: the running Hub's device gate, for the host's Settings; the disposer withdraws it. */
-  deviceGateReady?(gate: { emailReady(): boolean }): () => void;
+  deviceGateReady?(gate: { emailReady(): boolean; externalUsageReport?(): import("../device-gate/external-usage.js").ExternalUsageReport }): () => void;
   /** M-5838: an address without a gate was reached from a public network address. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5856: an external address crossed a 1h spike threshold or the Hub-wide external email cap hit. */
+  externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** Runtime-owned across server generations; absent on older/custom factories. */
   directoryResponses?: HubDirectoryResponseOwner;
   /** This AgEnD's version, shown on Hub Administration → This Hub. */
@@ -340,7 +349,7 @@ export function hubServerDatabasePlan(cfg: Record<string, unknown>, httpMigratio
   // An injected older HTTP entry has no owner-grant subjects or Team routes to migrate.
   const teamMigrations = httpMigrations.some(m => m.component === "s3-grant-subjects")
     ? [HUB_TEAMS_MIGRATION, HUB_TEAM_MANAGEMENT_MIGRATION, HUB_TEAM_GRANTS_MIGRATION] : [];
-  const migrations = [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_WEB_INIT_AUDIT_MIGRATION, HUB_TRANSPORT_MIGRATION, ...httpMigrations,
+  const migrations = [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION, HUB_WEB_INIT_AUDIT_MIGRATION, HUB_TRANSPORT_MIGRATION, ...httpMigrations,
     ...teamMigrations,
     HUB_ROOM_INVITATIONS_MIGRATION,
     retentionMigration(settings.hubId, settings.retention), browserCertificateMigration(settings.hubId), HUB_ATTACHMENTS_MIGRATION,
@@ -432,6 +441,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       // attachments-v1 files, under the same content key as audit content.
       const attachments = new HubAttachmentStore({ contentKey, now });
       const uow = createHubUnitOfWork(db);
+      onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
       if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);
@@ -707,6 +717,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const deviceGates = Object.freeze(settings.webAddresses.external.filter(x => x.verify === "on").map(x => x.origin));
       const http = httpEntry.createHubHttp({
         ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
+        ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
+        externalUsageFile: join(options.home, "hub", "external-usage.json"),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
@@ -746,6 +758,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           return responseListener.capture(req, res, () => proof() === true && live());
         } }) } : {}),
         preview: hubPreviewView(settings.webOrigin, settings.preview, previewBoot),
+        previewForHost: hubPreviewSelector(hubPreviewView(settings.webOrigin, settings.preview, previewBoot), settings.webAddresses),
         config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, webAliases: Object.freeze(settings.webAddresses.external.map(x => x.origin)), webInternal: Object.freeze([...settings.webAddresses.internal]), deviceGates, administrator: Object.freeze({ ...settings.administrator }),
           // AD sign-in accepts exact UPN/mail aliases as well as its configured account name.
           ...(resolvedDirectory.profile === "ad" ? { loginWithEmail: true } : {}) }),
@@ -816,6 +829,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           if (fleetId) http.memberClosed?.(fleetId);
         },
         // M-2901: a connected Fleet learns where this Hub's pages are now (web-origin.ts), signed for its own link.
+        // Explicit projection: no internal addresses, preview destinations or other settings.
+        externalAddresses: hubExternalLinks(settings.webAddresses),
         webOrigin: (fleetId) => signHubWebOrigin({ hubId: settings.hubId, issuerKeyId: identity.issuerKeyId, fleetId, memberOrigin: settings.memberOrigin },
           settings.webOrigin, settings.webAddressRevision, issuerKey),
       });
@@ -892,7 +907,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             directoryBarrier.assertCurrent();
             if (settings.preview) {
               const server = createHttpsServer({ ...browserCertificate.material(), minVersion: "TLSv1.2" },
-                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, [...settings.webAddresses.external.map(x => x.origin), ...settings.webAddresses.internal], http.previewShares));
+                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAddresses.internal, http.previewShares, settings.webAddresses.external));
               preview = server;
               teardown.add("the Hub preview listener", () => {
                 server.closeAllConnections?.();
@@ -954,6 +969,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 try {
                   const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
                   if (res.stopped || !live()) return;
+                  purgeHubPendingEvents(db, retention.read().eventDays, now());
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
                   // M-5135: what the purge freed goes back to the disk, a few pages at a time (a database created before
@@ -1038,6 +1054,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
 }
 
 export type HubServerFactory = ReturnType<typeof createHubServerFactory>;
+
+export function hubExternalLinks(addresses: HubWebAddresses) {
+  return addresses.external.map(({ origin, verify }) => ({ origin, emailVerification: verify === "on" }));
+}
 
 export type { HubPerson };
 

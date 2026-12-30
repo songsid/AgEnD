@@ -28,6 +28,20 @@ const cases: Array<{ name: string; make: (dir: string) => CliBackend; saved: str
   { name: "mock", make: d => new MockBackend(d), saved: ID, want: "own", names: /./ },
 ];
 describe("the conversation a launch continues (M-5325)", () => {
+  it.each([true, false])("keeps agy manual permissions session-local (skipResume=%s)", skipResume => {
+    const dir = mkdtempSync(join(tmpdir(), "agy-manual-")); roots.push(dir);
+    const b = new AntigravityBackend(dir, dir, dir);
+    const config = { workingDirectory: dir, instanceDir: dir, instanceName: "worker", mcpServers: {}, skipResume };
+    const manual = b.buildCommand({ ...config, skipPermissions: false });
+    expect(manual).toContain(`--settings '{"agentMode":"","toolPermission":"strict"}'`);
+    expect(manual).not.toContain("--dangerously-skip-permissions");
+    expect(manual.includes("--continue")).toBe(!skipResume);
+    for (const auto of [b.buildCommand(config), b.buildCommand({ ...config, skipPermissions: true })]) {
+      expect(auto).toContain("--dangerously-skip-permissions");
+      expect(auto).not.toContain("--settings");
+    }
+  });
+
   it.each(cases)("$name", ({ make, saved, want, names }) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = mkdtempSync(join(tmpdir(), "launched-")); roots.push(root);

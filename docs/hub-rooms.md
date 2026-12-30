@@ -199,6 +199,8 @@ When a Hub administrator enables **Preview page sharing** (**Administration → 
 - Press **Ctrl+K** (Mac: **⌘K**) to find room and chat names or words in rooms you belong to. Choose a result to open that message. Choose **Search older messages** for older history.
 - Use an answer's buttons or poll in place. Once a poll closes, its result remains in the conversation. In an open group room with an enabled assistant, use **Ask the room assistant to summarise** under an **@All agents** question once at least one agent has answered.
 - Screen readers announce who sent each new message in the open chat; your own and earlier messages stay quiet. New messages ease into place, or simply appear if your device is set to reduce motion.
+- One reply can answer several questions. The same person's earlier questions to that agent in the room are marked **Answered together** and link to the reply.
+- After the Hub is updated, a Hub tab in the background, or one nobody has used for 10 minutes, reloads by itself. A tab in use shows **The Hub has been updated. Reload to get the new version.** with **Reload**. Text in a message box is kept, and a tab with files attached or a form half filled in never reloads by itself.
 - Notifications are opt-in on each device. To receive mentions, answers, questions that ended without one, and invitations, turn on **Notify me on this device** and allow notifications in the browser. Keep a Hub tab or the installed Hub app open. Installation requires a certificate the browser trusts. On iPhone use Safari's **Share → Add to Home Screen**.
 
 ## Use your own AI app

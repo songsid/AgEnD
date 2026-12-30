@@ -2,12 +2,15 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } f
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { personFromString, type HubCore } from "../http/core.js";
+import type { HubTx } from "../types.js";
 import { personKeyString } from "../identity.js";
 import { accessNote, accessPerson, expireAccess, type AccessRow } from "../access-requests.js";
 import { grantApplies, exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
+import { appendHubPendingEvent, recordHubEnding, type HubPendingActor } from "../audit/pending.js";
 import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
 import { defaultSenderName, line, renderNotice } from "./notice.js";
+import { clampExternalCodeCap, EXTERNAL_CODE_CAP_DEFAULT, EXTERNAL_CODE_CAP_MAX, EXTERNAL_CODE_CAP_MIN } from "../device-gate/external-usage.js";
 import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
 
 type Kind = typeof kinds[number];
@@ -20,7 +23,7 @@ const cooldown = 30 * minute;
 const testCooldown = 30_000;
 const lifetime = 24 * 60 * minute;
 const maxAttempts = 3;
-const defaults = { language: "follow", host: "", port: 25, security: "starttls", user: "", sender: "", senderName: "" } as const;
+const defaults = { language: "follow", host: "", port: 25, security: "starttls", user: "", sender: "", senderName: "", externalCodeCapPerHour: EXTERNAL_CODE_CAP_DEFAULT } as const;
 const mailbox = (s: string) => s.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
 const prefsInput = z.strictObject({ enabled: z.boolean(), mention: z.boolean(), direct: z.boolean(), answer: z.boolean(), lang: z.enum(["en", "zh-TW"]) });
 const configInput = z.strictObject({
@@ -46,8 +49,9 @@ function prefs(db: Database.Database, person: string): PrefRow {
 function exportPrefs(p: PrefRow) {
   return { enabled: !!p.enabled, mention: !!p.mention, direct: !!p.direct, answer: !!p.answer, lang: p.lang };
 }
-function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "follow" } {
-  return { ...defaults, ...JSON.parse(row.config) };
+function configured(row: SettingsRow): HubSmtpSettings & { language: Lang | "follow"; externalCodeCapPerHour: number } {
+  const parsed = { ...defaults, ...JSON.parse(row.config) };
+  return { ...parsed, externalCodeCapPerHour: clampExternalCodeCap(parsed.externalCodeCapPerHour) };
 }
 function sameSettings(a: SettingsRow, b: SettingsRow) {
   return a.enabled === b.enabled && a.config === b.config && a.credential === b.credential;
@@ -92,14 +96,15 @@ export class HubEmail {
     return this.deliver({ ...cfg, senderName }, this.password(row, cfg), message);
   }
 
-  admin(fence: Fence, input?: unknown) {
-    const valid = input === undefined ? null : configInput.safeParse(input);
+  /** A `change` names its actor, the administrator behind `fence`: it is recorded (M-5863). */
+  admin(fence: Fence, change?: { input: unknown; actor: HubPendingActor }) {
+    const valid = change === undefined ? null : configInput.safeParse(change.input);
     if (valid && !valid.success) throw new HubProtocolError("invalid");
     return this.core.atomic(db => {
       let row = settings(db);
       if (valid?.success) {
         const { enabled, password, ...cfg } = valid.data, old = configured(row);
-        // An older admin tab saves SMTP settings without newer fields.
+        // An older admin tab saves SMTP settings without newer fields; externalCodeCapPerHour is only changed via its audited cap endpoint.
         cfg.language ??= old.language;
         cfg.senderName ??= old.senderName;
         if (enabled && (!cfg.host || !cfg.sender) || cfg.user && cfg.security === "none" || password && !cfg.user) throw new HubProtocolError("invalid");
@@ -107,12 +112,19 @@ export class HubEmail {
         const credential = cfg.user && password ? this.seal(password, cfg) : cfg.user && same ? row.credential : null;
         if (cfg.user && !credential) throw new HubProtocolError("invalid");
         db.prepare("UPDATE hub_email_settings SET enabled=?,config=?,credential=?,failure=NULL,failed_at=NULL WHERE id=1")
-          .run(+enabled, JSON.stringify(cfg), credential);
+          .run(+enabled, JSON.stringify({ ...cfg, externalCodeCapPerHour: old.externalCodeCapPerHour }), credential);
+        // Which part changed, never what it was or is. No record, no change (M-5863), except for turning e-mail off: that
+        // is never refused, whatever else the form changed with it, and what can't be recorded is counted as missing.
+        const record: typeof recordHubEnding = row.enabled && !enabled ? recordHubEnding : appendHubPendingEvent;
+        const parts = [[+enabled !== row.enabled, enabled ? "turned-on" : "turned-off"], [!same, "server"], [cfg.sender !== old.sender || cfg.senderName !== old.senderName, "sender"],
+          [!!password || !!row.credential && !credential, "password"], [cfg.language !== old.language, "language"]] as const;
+        for (const [changed, reason] of parts) if (changed) record(db, { action: "settings.email-changed", reason, channel: "web", actor: change!.actor, at: this.core.now() });
         if (!enabled) db.exec("DELETE FROM hub_email_queue");
         if (!same || !row.enabled) db.exec("UPDATE hub_email_delivery SET failures=0");
         row = settings(db);
       }
-      return { ...configured(row), defaultSenderName: defaultSenderName(this.core.deps.config.name), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
+      const { externalCodeCapPerHour: _cap, ...smtp } = configured(row);
+      return { ...smtp, defaultSenderName: defaultSenderName(this.core.deps.config.name), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
         activity: readEmailActivity(db, this.core.now()),
         ...(row.failure ? { failure: { reason: row.failure, at: row.failed_at } } : {}) };
     }, fence);
@@ -199,6 +211,39 @@ export class HubEmail {
     const row = this.core.atomic(settings);
     try { await this.send(row, configured(row), { to, ...message }); return true; }
     catch { return false; }
+  }
+  /** M-5856: security notice email (e.g. new browser registered). Outside notification prefs and never blocked by the external code cap. */
+  async sendSecurityNotice(to: string, message: { subject: string; text: string; html: string }): Promise<boolean> {
+    return this.sendCode(to, message);
+  }
+  /** M-5856: Hub-wide hourly cap on external verification-code emails (5–1000, default 60). */
+  externalCodeCap(): number {
+    if (this.stopped) return EXTERNAL_CODE_CAP_DEFAULT;
+    try { return configured(this.core.atomic(settings)).externalCodeCapPerHour; }
+    catch { return EXTERNAL_CODE_CAP_DEFAULT; }
+  }
+  /** M-5856: update the Hub-wide hourly external code cap inside hub_email_settings.config (no schema change), atomically with caller's audit hook. */
+  setExternalCodeCap(fence: Fence, value: unknown, onWrite?: (tx: HubTx, cap: number) => void): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < EXTERNAL_CODE_CAP_MIN || value > EXTERNAL_CODE_CAP_MAX) {
+      throw new HubProtocolError("invalid");
+    }
+    return this.core.atomic((db, tx) => {
+      const row = settings(db), cfg = { ...configured(row), externalCodeCapPerHour: value };
+      db.prepare("UPDATE hub_email_settings SET config=? WHERE id=1").run(JSON.stringify(cfg));
+      onWrite?.(tx, value);
+      return value;
+    }, fence);
+  }
+  /** M-5856: resolved language for a person's security email (Hub language setting, else saved preference, else browser fallback). */
+  emailLanguageFor(personKey: string, fallback: Lang): Lang {
+    try {
+      return this.core.atomic(db => {
+        const cfg = configured(settings(db));
+        if (cfg.language !== "follow") return cfg.language;
+        const row = db.prepare("SELECT lang FROM hub_email_prefs WHERE person=?").get(personKey) as { lang?: Lang } | undefined;
+        return row?.lang === "en" || row?.lang === "zh-TW" ? row.lang : fallback;
+      });
+    } catch { return fallback; }
   }
 
   async test(person: string, fence: Fence): Promise<{ ok: true } | { ok: false; reason: HubEmailFailure | "no-address" }> {

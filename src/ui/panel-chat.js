@@ -2,6 +2,7 @@ import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { TopNotice } from "/assets/top-notice.js";
 import { stripText } from "/assets/strip-text.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
+import { liftOf } from "/assets/keyboard-move.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
@@ -201,7 +202,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     if (r && r.error) toast(r.error, false);
     else if (r && r.held) toast(r.message);
-    else toast(t(verb === "start" ? "chat.started" : verb === "stop" ? "chat.stoppedInst" : "chat.restarted", name));
+    else toast(t(verb === "start" ? "chat.started" : verb === "stop" ? "chat.stoppedInst" : "chat.restarted", shownName(inst, name)));
   };
   return [
     // #1523 N2: Details is a page now (the Fleet side of this instance), not a dialog.
@@ -248,7 +249,7 @@ function ChatMoreMenu({ items, name, inst = null, card = null, navKey, lease = n
       seen.current = snap(a);
       if (!before?.loaded || !seen.current.loaded || !narrowScreen()) return;
       const fresh = (a.needs || []).find((it) => !before.keys.has(needKey(it)) && it.instance && it.instance !== name);
-      if (fresh) toast(t("chatPhone.needsToast", fresh.instance));
+      if (fresh) toast(t("chatPhone.needsToast", shownOf(fresh.instance)));
     });
   }, [name]);
   if (!narrowScreen()) return html`<${Menu} items=${items} label=${t("app.more")} />`;
@@ -612,6 +613,7 @@ export function boot({ stream, boot: bootData, firstRead = null, deps = {} }) {
   store = createChatStore({
     chatCopy, fetch: (...a) => fetch(...a), toast, announce, t, setTimeout: (fn, ms) => setTimeout(fn, ms), confirm: confirmDialog, firstRead,
     XMLHttpRequest: typeof XMLHttpRequest === "function" ? XMLHttpRequest : undefined,   // an upload's progress (chat-store.js)
+    nameOf: shownOf,
     ...deps,
   });
   emojiIndex = createEmojiIndex((url) => (deps.fetch || fetch)(url, { credentials: "same-origin" }));
@@ -726,6 +728,8 @@ function useChatTick(name, kinds) {
 // older instance-nav.js, and a page loaded later may take only what that one has (chat-stale-shell-3052).
 const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof it.display_name === "string" && it.display_name.trim()) || name
   : namesOf(it).primary || name;
+/** M-5888: the same name for an agent known by its instance name: a message's sender, the reply bar, a toast. */
+const shownOf = (name) => shownName((appStore.get().instances || []).find((i) => i && i.name === name), name);
 const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${secondary}>${primary}</span>` : primary);
 /** #2478: who the composer writes to — the display name, else the instance's name (a long id made the box two lines). */
 const composerLabel = (inst, name) => subTitleOf(inst) || (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
@@ -861,10 +865,12 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const ids = pane ? Object.fromEntries(["msgIn", "attachBtn", "stopBtn", "sendBtn", "cmdPalette"].map(key => [key, `pane-${pane.id}-${key}`])) : {};
   useLayoutEffect(() => {
     composers.set(name, bindings);
-    const field = bindings.input.current, start = () => { bindings.composing = true; }, end = () => { bindings.composing = false; };
-    field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end);
+    let cut = false;                                 // M-5877: a blur ended the mark mid-composition; from then on each input says whether the IME still composes (as ComposerInput)
+    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; };
+    const again = (e) => { if (cut) bindings.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
+    field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end); field?.addEventListener("input", again);
     return () => {
-      field?.removeEventListener("compositionstart", start); field?.removeEventListener("compositionend", end); field?.removeEventListener("blur", end);
+      field?.removeEventListener("compositionstart", start); field?.removeEventListener("compositionend", end); field?.removeEventListener("blur", end); field?.removeEventListener("input", again);
       if (composers.get(name) === bindings) composers.delete(name);
     };
   }, [name]);
@@ -1013,12 +1019,12 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
         ${inst.general_topic ? html`<${GeneralLocation} name=${name} attentionOnly=${true} />` : null}
         <${NativePaneRecovery} name=${name} inst=${inst} lease=${lease} />
         ${inst.native_blocked ? html`<${TopNotice} cls="windows-agent-blocked" role="alert" summary=${stripText("blocked")} actions=${html`<button type="button" class="btn" disabled=${recovering} onClick=${recoverNative}>${t("chat.nativeRecover")}</button>`}><p>${t("chat.nativeBlocked")}</p></${TopNotice}>` : null}
-        <${Thread} name=${name} bindings=${bindings} label=${inst.runtime === "windows" ? inst.display_name || name : subTitleOf(inst) || name} th=${thread} firstLine=${subTopicFirstLine(inst)} />
+        <${Thread} name=${name} bindings=${bindings} label=${shownName(inst, name)} th=${thread} firstLine=${subTopicFirstLine(inst)} />
         <${SubTopicNotice} name=${name} inst=${inst} />
         ${composerOpen(inst) ? html`<${Dock} name=${name} inst=${inst} bindings=${bindings} ids=${ids} focused=${pane?.focused !== false} lease=${lease} exec=${exec} awaiting=${awaiting} early=${early} workingLabel=${theme ? theme.workingLabel : undefined} />` : null}
         <${ChatAmbient} name=${name} surface=${effectSurface} part="front" />
       </div>
-      <${PreviewPanel} name=${name} split=${split} msgs=${() => store.state.msgs[name] || []} subscribe=${(fn) => store.subscribe(fn)}
+      <${PreviewPanel} name=${name} nameShown=${shownName(inst, name)} split=${split} msgs=${() => store.state.msgs[name] || []} subscribe=${(fn) => store.subscribe(fn)}
         popout=${previewPopout} keyOf=${msgKey} reveal=${(k) => { const owner = thread.current; import("./preview-popout.js").then(m => m.leavePreviewWindow(), () => {}).then(() => { if (lease.current() && thread.current === owner) owner?.reveal(k); }); }} download=${downloadHtml} allow=${(commit) => setPreviewOptIn(true, commit)} />
     </div>
     <${LightboxHost} owner=${view} />
@@ -1340,8 +1346,8 @@ function threadEntry(name, doc) {
   };
   const thread = createThread(list, doc.createElement("div"), {
     t, tf: t, isUser: (x) => store.isUser(x, name), compactionLine, settleSent: true,   // #5501: sending → sent fades
-    // M-4521: a sub-topic's own replies show its title, never its id (an older chat-thread.js ignores this).
-    senderLabel: (x) => { const title = subTitleOf((appStore.get().instances || []).find((i) => i && i.name === name)); return title && x && x.role === "agent" && x.sender === name ? title : ""; }, onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
+    // M-4521, M-5888: the agent's own replies show the name its header shows (a sub-topic's title), never its id.
+    senderLabel: (x) => (x && x.role === "agent" && x.sender === name ? shownOf(name) : ""), onJump: (j) => { e.sink?.setJump(j); store.setReadingUp(name, !!j.show); e.sink?.setHidden?.(e.thread?.hiddenCount ?? 0); askOffer(); },   // M-4381: what the chat holds
     // #2848: which empty — "hidden" (a guest's chat whose every message is hidden from it) differs from a plain empty
     // chat, so the explanation shows when the history answer comes after the first (empty) draw.
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
@@ -1358,7 +1364,7 @@ function threadEntry(name, doc) {
     ...(typeof store.cancelOutgoing === "function" ? { cancelOutgoing: (clientId) => store.cancelOutgoing(name, clientId) } : {}),
     putBackOutgoing: (clientId) => { recordEdit(composerField(name)); store.putBackOutgoing(name, clientId); },   // undoable, as typing
     // #2272: reply to a message (the bar above the composer), and show the one a reply quotes.
-    startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); composerField(name)?.focus(); },
+    startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); focusForReply(composerField(name)); },
     findQuoted: (key, own) => store.findQuoted(name, key, own), quoteSettled: (own, shown) => store.quoteSettled(name, own, shown),
     // M-3272: scroll-back — older at the very top, the unloaded newest end again at the bottom (chat-store.js loadOlder).
     onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
@@ -1399,6 +1405,8 @@ function threadEntry(name, doc) {
   e.thread = thread;
   return e;
 }
+/** Reply puts the cursor in the box. Where the app lifts the box itself, the phone isn't to scroll the page to it (M-5877); else that scroll is what shows the box. */
+const focusForReply = (field) => (field && liftOf(field) ? field.focus({ preventScroll: true }) : field?.focus());
 /** While a thread is shown: what it follows. Returns what lets it all go. */
 function follow(name, thread) {
   // #1630: the server-emoji list is read once a message shows a tag; when it arrives, those messages are drawn again.
@@ -1411,6 +1419,10 @@ function follow(name, thread) {
   if (typeof streamOn === "function" && hasSubTopics("followProposals"))
     offs.push(subTopics.followProposals(streamOn, name, () => store.state.msgs[name]));
   offs.push(proposalsStore.subscribe(() => thread.render(rowsOf(name))));
+  // M-5888: its rows carry the name it shows by: drawn again when that changes (the roster came, a rename, the names choice).
+  let named = shownOf(name);
+  const renamed = () => { const now = shownOf(name); if (now !== named) { named = now; thread.render(rowsOf(name)); } };
+  offs.push(appStore.subscribe(renamed), namesStore.subscribe(renamed));
   if (emojiIndex) offs.push(emojiIndex.subscribe(() => thread.render(rowsOf(name))));
   if (mentionIndex) offs.push(mentionIndex.subscribe(() => thread.render(rowsOf(name))));
   // The cards the messages name — drawn again when their answer arrives, and read again when the board changed.
@@ -1541,7 +1553,7 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
     // #2272: the message menu, swipe left / long-press on a phone, R on a focused message.
     const offActions = installMessageActions(ls, {
       t, messageOf: thread.messageOf, rove: thread.rove, canReply: () => !guestReadOnly(),
-      reply: (x) => { store.startReply(name, x); bindings.input.current?.focus(); },
+      reply: (x) => { store.startReply(name, x); focusForReply(bindings.input.current); },
       copyText, notice: (text, ok = true) => toast(text, ok),
       linkOf: (x) => `${location.origin}/ui/chat/${encodeURIComponent(name)}#m=${msgKey(x)}`,
       // M-3271: Pin / Unpin — an admin's (the host answers who may: pinOffered), on a stored agent or person message.
@@ -1690,7 +1702,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
     ${metaLine ? workLine(false) : null}
     <${CommandCard} name=${name} lease=${lease} />
-    ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", name)}</p>` : null}
+    ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", shownName(inst, name))}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
     ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
@@ -1750,9 +1762,11 @@ function CommandReport({ report, command }) {
 // M-3166 PR 3: the model menu's words (kept beside their caller: a retained chat dictionary has no such words).
 register("modelMenu", {
   en: { title: "Model", effort: "Reasoning effort", loading: "Loading models…", opus: "Most capable, for complex and long work",
-    sonnet: "Fast and capable, for everyday work", haiku: "Fastest, for simple and high-volume work", close: "Close" },
+    sonnet: "Fast and capable, for everyday work", haiku: "Fastest, for simple and high-volume work",
+    defaultName: "Default", defaultDesc: "Account default", opusplanDesc: "Opus plans, Sonnet executes", ctx1m: "1M context (plan-dependent)", close: "Close" },
   "zh-TW": { title: "模型", effort: "推理強度", loading: "正在讀取模型…", opus: "最強，適合複雜、長時間的工作",
-    sonnet: "速度與品質兼顧，適合日常工作", haiku: "最快，適合簡單、大量的工作", close: "關閉" },
+    sonnet: "速度與品質兼顧，適合日常工作", haiku: "最快，適合簡單、大量的工作",
+    defaultName: "預設", defaultDesc: "帳號預設", opusplanDesc: "Opus 規劃，Sonnet 執行", ctx1m: "1M 上下文（視方案而定）", close: "關閉" },
 });
 const mm = (key, ...args) => t(`modelMenu.${key}`, ...args);
 /** Where the model control that opened the menu is (a desk anchors the menu under it); null: under the box's left end. */
@@ -1762,13 +1776,26 @@ export function noteModelMenuAnchor(el) {
   try { modelMenuAnchor = el ? el.getBoundingClientRect() : null; } catch { modelMenuAnchor = null; }
   modelMenuOpener = el || null;
 }
-/** A model's one line: its family's (Opus / Sonnet / Haiku), else its own id when the name doesn't say it. */
-function modelDescription(o, name) {
-  const s = `${o.id} ${o.label}`;
-  const family = /\bopus\b|claude-opus/i.test(s) ? "opus" : /\bsonnet\b|claude-sonnet/i.test(s) ? "sonnet" : /\bhaiku\b|claude-haiku/i.test(s) ? "haiku" : "";
-  if (o.disabled) return String(o.disabled);
-  if (family) return mm(family);
-  return o.id && o.id !== name ? o.id : "";
+/** M-5889: localize known Claude alias rows (default, opusplan, [1m]) and avoid repeating family descriptions or ids. */
+export function modelRowCopy(o) {
+  const raw = String(o.label || o.id).replace(/^✓\s*/, "");
+  const sep = raw.indexOf(" — ");
+  const head = sep > 0 ? raw.slice(0, sep).trim() : raw;
+  const tail = sep > 0 ? raw.slice(sep + 3).trim() : "";
+  const id = String(o.id || "");
+  const lowerId = id.toLowerCase();
+  let title;
+  if (lowerId === "default") title = mm("defaultName");
+  else if (lowerId === "opusplan") title = "Opus Plan";
+  else title = shortModelName(modelLabel(head));
+  if (o.disabled) return { title, desc: String(o.disabled), raw };
+  if (lowerId === "default") return { title, desc: mm("defaultDesc"), raw };
+  if (lowerId === "opusplan") return { title, desc: mm("opusplanDesc"), raw };
+  if (/\[\s*1m\s*\]/i.test(id) || /1M context/i.test(tail)) return { title, desc: mm("ctx1m"), raw };
+  if (lowerId === "opus" || lowerId === "sonnet" || lowerId === "haiku") return { title, desc: mm(lowerId), raw };
+  if (tail && tail.toLowerCase() !== title.toLowerCase()) return { title, desc: tail, raw };
+  if (id && id.toLowerCase() !== title.toLowerCase() && !title.toLowerCase().includes(id.toLowerCase())) return { title, desc: id, raw };
+  return { title, desc: "", raw };
 }
 /**
  * M-3166 PR 3 (the user's OK of round 2): /model as a menu. One row per model — its name and one line, ✓ on the current
@@ -1820,8 +1847,7 @@ function ModelMenu({ name, c, lease }) {
     return () => document.removeEventListener("keydown", esc, true);
   }, [narrow]);
   const rows = options.filter((o) => !o.signIn).map((o) => {
-    const label = String(o.label || o.id).replace(/^✓\s*/, ""), short = shortModelName(modelLabel(label)), on = o.id === current;
-    const desc = modelDescription(o, short);
+    const { title: short, desc, raw: label } = modelRowCopy(o), on = o.id === current;
     return html`<button key=${o.id} type="button" role="menuitemradio" aria-checked=${on ? "true" : "false"} class=${`model-menu-row${on ? " on" : ""}`}
       disabled=${c.busy || !!o.disabled} title=${label} onClick=${() => (on ? close() : run(o.id))}>
       <span class="model-menu-text"><b>${short}</b>${desc ? html`<small>${desc}</small>` : null}</span>${on ? html`<${Icon} name="check" size=${18} />` : null}</button>`;
@@ -2358,7 +2384,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
             : html`<span class="cmd-name"><span class="dot men-nodot" aria-hidden="true"></span><span class="men-label">${row.label}</span><span class="sr-only"> · ${t("mention.person")}</span></span>`}</li>`)}
     </ul>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status">
-      <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender)}</span>
+      <span class="reply-mark" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span class="reply-label">${t("chat.replyingTo", reply.sender === name ? shownName(inst, name) : reply.sender)}</span>
       <span class="reply-text">${replySnippet(reply)}</span>
       <button type="button" class="icon-btn reply-cancel" title=${t("chat.replyCancel")} aria-label=${t("chat.replyCancel")} onClick=${() => { store.clearReply(name); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button>
     </div>` : null}

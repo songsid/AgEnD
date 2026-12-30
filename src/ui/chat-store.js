@@ -58,6 +58,7 @@ const COMPACT_PAGE_LIMIT_MS = 11 * 60_000;
 
 /** Build a store. `deps` (fetch, toast, announce, t, now) are injected so tests can drive every path. */
 export function createChatStore(deps) {
+  const shownAs = (name) => deps.nameOf?.(name) || name;                    // M-5888: a toast names an agent as its chat does
   const s = {
     resendOwner: null, resendBusy: new Set(), msgs: {}, drafts: {}, replies: {}, pendingFiles: {}, sending: {}, outgoing: {}, instanceStatus: {}, waking: {},
     prompts: {}, workingSince: {}, stopping: {}, cancelling: {}, scrollMemo: {}, historyRead: new Set(), historyLoaded: new Set(), historyFailed: new Set(), kept: {}, gapped: new Set(), allHidden: new Set(), rbBusy: new Set(), sendingNow: new Set(), recentUserMessages: {},
@@ -180,7 +181,10 @@ export function createChatStore(deps) {
     // Even while scrolled back, a late echo proves the server accepted a lost POST.
     if (m.role === "user" && m.clientId) {
       const pending = s.outgoing[m.instance]?.find(e => e.clientId === m.clientId);
-      if (pending) rememberSend(pending, m.messageId);
+      if (pending) {
+        rememberSend(pending, m.messageId);
+        pending.finishSend?.({ ok: true });
+      }
       for (const attempt of reviews.values()) {
         if (attempt.target === m.instance && attempt.clientId === m.clientId) attempt.markAccepted();
       }
@@ -411,7 +415,7 @@ export function createChatStore(deps) {
     // #4936 review: its chat redraws whenever the prompt changed — also in the moment a chat is drawn but not yet counted as
     // shown (store.show runs in an effect, after the first render). A chat elsewhere also gets the toast.
     if (fresh || !had.resolved) changed(p.instance);
-    if (fresh && p.kind !== "status" && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", p.instance, p.text), false);
+    if (fresh && p.kind !== "status" && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", shownAs(p.instance), p.text), false);
   }
   /** The open prompts, on every stream (re)connect and with every poll: a prompt answered or expired while this page
    *  was not listening is caught up here, and no timer ever re-reads anything. */
@@ -460,10 +464,14 @@ export function createChatStore(deps) {
       }
     }
     changed(p.instance);
+    const pressed = text === undefined ? (p.actions || []).find((a) => a.id === action) : null;
+    const answered = pressed ? showPromptResult.press?.(p.nonce) : null;     // M-5888: the result says what was chosen, if this press won
     let r;
     try { r = await api("POST", "/ui/prompt", { instance: p.instance, nonce: p.nonce, action, ...(text !== undefined ? { text } : {}) }); }
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
-    if (showPromptResult(r?.completion, deps.toast)) {
+    const chose = r?.answered === true ? pressed?.label : undefined;
+    answered?.(chose);
+    if (showPromptResult(r?.completion, deps.toast, chose)) {
       resolvePrompt({ webPrompt: true, nonce: p.nonce });
       return;
     }
@@ -532,6 +540,7 @@ export function createChatStore(deps) {
     if (kept.length === list.length) return false;
     for (const e of list) if (!kept.includes(e)) {
       e.finishReview?.(true); // The stream may beat the HTTP response.
+      e.finishSend?.({ ok: true });
       for (const f of e.files) freeUrl(f.url);
     }
     s.outgoing[name] = kept;
@@ -681,7 +690,7 @@ export function createChatStore(deps) {
     try {
       for (const f of e.files) {
         if (f.id) continue;                                              // uploaded by an earlier try
-        if (!(s.outgoing[target] || []).includes(e)) return;
+        if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; }
         f.state = "uploading"; f.loaded = 0; changed(target, "progress");
         let last = 0;
         const body = await uploadFile(target, f.file, (loaded, total) => {
@@ -692,7 +701,7 @@ export function createChatStore(deps) {
         f.id = body.id; f.state = "done"; f.loaded = f.total; changed(target, "progress");
       }
       if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
-      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled while uploading
+      if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; } // cancelled while uploading
       if (e.files.length) changed(target, "msgs");                       // hide Cancel once files are uploaded
       const body = { instance: target, message: e.text, clientId: e.clientId };
       const ids = e.files.map((f) => f.id);
@@ -702,7 +711,7 @@ export function createChatStore(deps) {
       r = await api("POST", "/ui/send", body);
     } catch (err) {
       if (ac && uploadAborts.get(e.clientId) === ac) uploadAborts.delete(e.clientId);
-      if (!(s.outgoing[target] || []).includes(e)) return;               // cancelled meanwhile
+      if (!(s.outgoing[target] || []).includes(e)) { e.finishSend?.({ ok: false }); return; } // cancelled meanwhile
       const f = e.files.find((x) => x.state === "uploading");
       if (f) f.state = "failed";
       // The browser's own words for a request that never reached the server (Chrome, Firefox, Safari): the page's.
@@ -781,6 +790,7 @@ export function createChatStore(deps) {
     if (!e || e.outgoing.state !== "failed") return;
     for (const f of e.files) freeUrl(f.url);
     s.outgoing[target] = list.filter((x) => x !== e);
+    e.finishSend?.({ ok: false });
     changed(target, "msgs"); changed(target);
   }
   /** M-4524: cancel an uploading send before it posts (abort its XHR and drop its bubble). */
@@ -793,6 +803,7 @@ export function createChatStore(deps) {
     if (ac) { uploadAborts.delete(clientId); try { ac.abort(); } catch { /* already aborted */ } }
     for (const f of e.files) freeUrl(f.url);
     s.outgoing[target] = list.filter((x) => x !== e);
+    e.finishSend?.({ ok: false });
     changed(target, "msgs"); changed(target);
   }
   /**
@@ -1131,11 +1142,12 @@ export function createChatStore(deps) {
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     delete s.cancelling[target];
     if (r && !r.error) {
-      if (R().isBusy(s.exec[target])) {
+      const wasBusy = R().isBusy(s.exec[target]);
+      if (wasBusy) {
         s.stopping[target] = true;
         deps.setTimeout(() => { if (s.stopping[target]) { delete s.stopping[target]; changed(target); } }, 60000);
       }
-      deps.toast(`${target}: ${t("chat.stopSent")}`);
+      deps.toast(`${shownAs(target)}: ${t(wasBusy ? "chat.stopRequested" : "chat.stopSent")}`);
     } else deps.toast(r && r.error ? r.error : t("chat.disconnected"), false);
     changed(target);
   }

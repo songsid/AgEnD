@@ -28,6 +28,17 @@ Under **Notification email language**, choose **Always Traditional Chinese** or 
 Switch back to **Follow each person's Hub language (default)** to use each person's saved language again.
 The change applies to the next email.
 
+### Addresses reachable from the internet
+
+On the Hub's computer, **Settings → Hub** lists two kinds of extra addresses. **Internal addresses** are names people use inside your organization, such as an office name or an office proxy. The Hub never asks for an email code there, so don't list an address that can be reached from the internet. **External addresses** can be reached from the internet, such as a Cloudflare hostname. List only a hostname that serves this Hub alone, on every path. Each list holds up to 4 addresses.
+
+Turn on **Require email verification** for an external address, and a new browser there must first enter a 6-digit code sent to the person's organization email. Then the normal sign-in page appears. The browser stays registered until it goes 90 days unused. Each account can ask for up to 20 codes a day.
+
+- Email verification needs Hub email (**Administration → This Hub → Email**), and **Run this Hub** has to be on.
+- It works only when visitors come through a tunnel or web proxy that uses that address. Don't change the Host header there (`httpHostHeader` in cloudflared). Forwarding a router port straight to the Hub bypasses it.
+- People see and remove their own browsers under **Registered browsers** in the Hub's **Settings**. Administrators see everyone's under **Administration → This Hub**. A removed browser is signed out at once and needs a new code.
+- Addresses you added before this version become external addresses with the switch off, so nothing changes until you turn it on. After you save these lists, the Hub won't start on 2.5.1-beta.10 or earlier.
+
 ## For everyone: connect your Fleet
 
 You need the **Hub address** from your Hub administrator, for example `hub.example.com`. Your administrator may also give you a **join code**, for example `K7QF-3M9P`.

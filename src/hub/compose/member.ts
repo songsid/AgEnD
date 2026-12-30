@@ -37,6 +37,8 @@ import { createHash, createPublicKey, hkdfSync, randomBytes, randomUUID } from "
 import { closeSync, existsSync, openSync, writeSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore } from "../audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../audit/pending.js";
+import { onHubAuditGap } from "../audit/removals.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -77,6 +79,34 @@ import { createRoomStatePublisher, HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION, HU
 import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../member/room-post.js";
 import { HubProtocolError } from "../validation.js";
 import { HubClock } from "../clock.js";
+
+const ROOM_TURN_CID = /^hub-room-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const FEEDBACK_OPERATION = /^(answer|post):([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+/**
+ * M-5890: resolve the authenticated originating Hub room for a room question turn or Hub room notification turn
+ * (post reply, mention feedback, answer reminder). Never trusts message text or tool arguments; fails closed on any unknown id.
+ */
+export function resolveHubRoomTurnOrigin(
+  sources: {
+    room: Pick<HubRoomAskAdapter, "roomOfTurn" | "roomOfAskMessage">;
+    posts: Pick<HubRoomPostAdapter, "roomOfPostAnswer" | "roomOfPost">;
+    feedback: Pick<HubRoomMentionFeedback, "operationOf">;
+  },
+  cid: string,
+  agent: string,
+): { roomId: string; hubId?: string } | null {
+  if (ROOM_TURN_CID.test(cid)) return sources.room.roomOfTurn(cid, agent);
+  if (cid.startsWith("hub-room-answer-reminder-")) return sources.room.roomOfAskMessage(cid.slice("hub-room-answer-reminder-".length), agent, true);
+  if (cid.startsWith("hub-room-post-answer-")) return sources.posts.roomOfPostAnswer(cid.slice("hub-room-post-answer-".length), agent);
+  if (cid.startsWith("hub-room-mention-feedback-")) {
+    const op = sources.feedback.operationOf(cid.slice("hub-room-mention-feedback-".length), agent);
+    const match = op ? FEEDBACK_OPERATION.exec(op) : null;
+    if (!match) return null;
+    return match[1] === "answer" ? sources.room.roomOfAskMessage(match[2]!, agent, false) : sources.posts.roomOfPost(match[2]!, agent);
+  }
+  return null;
+}
 
 /** The legacy location remains assigned to its first proven binding; later pairings get separate complete sets. */
 export function memberSet(hubId: string, profile?: Pick<HubMemberProfile, "fleetId" | "owner" | "issuerKeyId">): HubStateSet {
@@ -138,6 +168,7 @@ export interface HubMemberFactoryOptions {
   roomConversationGeneration?(agent: string): string | null;
   attachRoomOwed?(port:{replyWarning(agent:string):string|undefined;turnEnded(agent:string,generation:string,turn:string):Promise<void>}|null):void;
   attachRoomAskers?(port: Pick<HubRoomAskAdapter,"verifiedAsker"> | null): void;
+  attachRoomTurnOrigin?(read: ((correlationId: string, agent: string) => { roomId: string; hubId?: string } | null) | null): void;
   attachRoomInputs?(handler: ((correlationId: string, agent: string, generation: string) => void) | null): void;
   roomReceipt?(caller: import("../member/room-post.js").RoomCaller, receiptId: string): import("../member/room-post-receipt.js").RoomReceiptProof | null;
   roomNotify?(input: import("../member/room-post-answers.js").RoomPostNotification): Promise<boolean>;
@@ -157,7 +188,7 @@ export interface HubMemberFactoryOptions {
   attachPairingNotices?(controller: import("../member/pairing-notices.js").HubPairingNoticeController | null): void;
   pokeAttention(): void;
   /** The member link as S3c's pairing view shows it: online after reconciliation; refused/invalid saved links remain visible for their exact profile. */
-  linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null): void;
+  linkState?(state: "online" | "offline" | "revoked" | "rejected", profileDigest?: string | null, externalAddresses?: import("../types.js").HubExternalLinks): void;
   /** M-3887 S3: the Hub said it restarts for an update (hub.restarting); the host shows it while the link is down. */
   accessPending?(item: { id: string; since: number } | null, origin?: string): void;
   /** S-699: the Fleet's agents (as the Hub names them) that leave room questions unanswered; the whole list each time. */
@@ -215,7 +246,7 @@ export interface HubRepresentativeHost {
    * question-withdraw-v1, so the Hub never sends it (a late answer is discarded there).
    */
   stopHubTurn?(agent: string, correlationId: string, current?: () => boolean): Promise<"stopped" | "dropped" | "not-current" | "unavailable">;
-  /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
+  /** The `react` hook for a direct or group question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
 }
 
@@ -458,7 +489,7 @@ function openMemberState(options: {
         for (const floor of [journalFloor!, executionFloor!, exposureFloor!]) floor.initialize();
         for (const key of set.keys) createKeyFile(home, key);
       }
-      applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_MEMBER_JOURNAL_MIGRATION,
+      applyHubMigrations(db, [HUB_INSTANCE_MIGRATION, HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION, HUB_MEMBER_JOURNAL_MIGRATION,
         { component: "s4-execution", version: 1, up: execution.migrateHubExecution }, exposureStore.HUB_EXPOSURE_MIGRATION,
         OWNER_QUESTION_MIGRATION, HUB_REPRESENTATIVE_MIGRATION, HUB_PAIRING_INBOX_MIGRATION, HUB_ROOM_ASK_MIGRATION, HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION, HUB_MEMBER_RECOMMENDATION_MIGRATION, IDLE_UPDATE_MIGRATION, HUB_MEMBER_UPDATES_MIGRATION,HUB_ROOM_MENTION_FEEDBACK_MIGRATION,HUB_MEMBER_SHARING_MIGRATION]);
       bindHubInstance(db, hubId, state, now());
@@ -582,7 +613,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       }
       const profileDigest = new HubMemberProfileStore(options.home, hubId).profileDigest();
       let terminalHold = false;
-      const reportLink = (state: "online" | "offline" | "revoked" | "rejected") => options.linkState?.(state, profileDigest);
+      const reportLink = (state: "online" | "offline" | "revoked" | "rejected") => options.linkState?.(state, profileDigest, state === "online" ? online?.externalAddresses : undefined);
       const [execution, exposureMods] = await Promise.all([options.components.execution(), options.components.exposures()]);
 
       // Bind the whole set BEFORE recovery, snapshot publication, attention or outbox attachment.
@@ -601,6 +632,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         && new HubMemberProfileStore(options.home, hubId).profileDigest() === profileDigest;
       const { db, journal, exposures, audit, roomKey, postKey, feedbackKey, roomBinding } = openMemberState({ home: options.home, hubId, profile, execution,
         exposureStore: exposureMods.store, views, outbox: forwarding, now, hubNow, current: profileCurrent });
+      onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       teardown.add("the member database", () => { clearHubReadStatements(db); db.close(); });
       if ((cfg as { execution?: { provider?: unknown } }).execution?.provider !== undefined) {
         options.log("info", "hub_member.execution.provider is ignored: P1 Hub answers come from the published agent (representative mode)");
@@ -1165,6 +1197,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.attachExposures(api);
           options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
+          options.attachRoomTurnOrigin?.((cid, agent) => resolveHubRoomTurnOrigin({ room, posts, feedback }, cid, agent));
           options.attachAgentRooms?.(posts);
           // One that can take no question isn't asked to be shared again: that would be refused.
           options.attachShareLapse?.({ lapsed: agent => shareLapsed(agent) && !cannotAnswer(agent), agents: () => lapsedAgents().filter(agent => !cannotAnswer(agent)),
@@ -1178,7 +1211,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionDelivered?.((agent,cid)=>service.delivered(agent,cid));
           options.representative.attachPrivateQuestions?.(agent => service.hasOpenQuestion(agent) || room.hasOpenQuestion(agent));
           options.representative.attachQuestionSettled?.((agent, cid) => (service.questionSettled(cid, agent) ?? room.questionSettled(cid, agent)) === true);
-          options.representative.attachReacts?.(input => room.react(input));
+          options.representative.attachReacts?.(input => input.correlationId.startsWith("hub-room-") ? room.react(input) : service.react(input));
           options.attachRoomInputs?.((cid,agent,generation) => room.inputHandoff(cid,agent,generation));
           options.attachRoomOwed?.(room);
           teardown.add("the fleet attachments", () => {
@@ -1188,7 +1221,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachQuestionSettled?.(null);
             options.representative.attachQuestionEnded?.(null);
             options.representative.attachQuestionDelivered?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
             options.attachExposures(null);
             intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
             options.attachAgentRooms?.(null);
@@ -1215,7 +1248,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionDelivered?.(null);
           options.representative.attachPrivateQuestions?.(null);
           options.representative.attachQuestionSettled?.(null);
-            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
+            options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);options.attachRoomTurnOrigin?.(null);
           options.attachExposures(null);
           intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
           options.attachAgentRooms?.(null);

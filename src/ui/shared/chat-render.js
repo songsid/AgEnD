@@ -182,6 +182,7 @@
    * item; a shallower one closes lists back to its level; at the same level a change of kind (- vs 1.) starts a
    * new list. Every tag is the renderer's own; item text goes through inline() like any other text.
    * M-2811: a numbered list keeps its first number ("3." after a paragraph reads 3 — `start`, digits only).
+   * M-5892: an item with no `tag` is more text of an item above it: of the deepest one it is indented under, on a new line.
    */
   function openList(it) { return it.tag === "ol" && it.num > 1 ? '<ol start="' + it.num + '">' : "<" + it.tag + ">"; }
   function renderList(items, store) {
@@ -189,6 +190,12 @@
     var stack = [];   // { indent, tag }
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
+      if (!it.tag) {
+        var closed = false;
+        while (stack.length > 1 && it.indent <= stack[stack.length - 1].indent) { html += "</li></" + stack.pop().tag + ">"; closed = true; }
+        html += (closed ? "" : "<br>") + inline(it.text, store);
+        continue;
+      }
       while (stack.length && it.indent < stack[stack.length - 1].indent) html += "</li></" + stack.pop().tag + ">";
       var top = stack[stack.length - 1];
       if (!top || (it.indent > top.indent && stack.length < MAX_LIST_DEPTH)) {
@@ -257,10 +264,13 @@
     var lines = escapeHtml(text).split("\n");
     var out = [];
     var para = [];
-    var list = [];    // [{ indent, tag, text }]
+    var list = [];    // [{ indent, tag, text }], its smallest indent beside it
+    var listIndent = Infinity;
     var quote = [];
     function flushPara() { if (para.length) { out.push("<p>" + para.map(function (l) { return inline(l, store); }).join("<br>") + "</p>"); para = []; } }
-    function flushList() { if (list.length) { out.push(renderList(list, store)); list = []; } }
+    function flushList() { if (list.length) { out.push(renderList(list, store)); list = []; listIndent = Infinity; } }
+    // M-5892: a line indented under a list item goes on with that item; without the indentation it ends the list.
+    function inItem(l) { return list.length > 0 && /\S/.test(l) && indentOf(/^[ \t]*/.exec(l)[0]) > listIndent; }
     function flushQuote() { if (quote.length) { out.push("<blockquote>" + quote.map(function (l) { return inline(l, store); }).join("<br>") + "</blockquote>"); quote = []; } }
     function flushAll() { flushPara(); flushList(); flushQuote(); }
     for (var i = 0; i < lines.length; i++) {
@@ -272,7 +282,7 @@
         if (list.length) {
           var k = i + 1;
           while (k < lines.length && /^\s*$/.test(lines[k])) k++;
-          if (k < lines.length && LIST_ITEM.test(lines[k])) { i = k - 1; continue; }
+          if (k < lines.length && (LIST_ITEM.test(lines[k]) || inItem(lines[k]))) { i = k - 1; continue; }
         }
         flushAll(); continue;
       }
@@ -295,9 +305,11 @@
       if ((m = /^&gt;\s?(.*)$/.exec(line))) { flushPara(); flushList(); quote.push(m[1]); continue; }
       if ((m = LIST_ITEM.exec(line))) {
         flushPara(); flushQuote();
+        listIndent = Math.min(listIndent, indentOf(m[1]));
         list.push({ indent: indentOf(m[1]), tag: /\d/.test(m[2]) ? "ol" : "ul", num: /\d/.test(m[2]) ? parseInt(m[2], 10) : 0, text: m[3] });
         continue;
       }
+      if (inItem(line)) { list.push({ indent: indentOf(/^[ \t]*/.exec(line)[0]), text: line.trim() }); continue; }
       flushList(); flushQuote();
       para.push(line);
     }

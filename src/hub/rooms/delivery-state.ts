@@ -164,3 +164,135 @@ export function finishExternalAnswer(db:DB, replyId:string, parentId:string, age
     AND room_id=(SELECT room_id FROM hub_room_posts WHERE id=?)`).run(parentId,replyId,agentId,parentId);
   if(result.changes!==1)throw new HubProtocolError("denied");
 }
+
+/** M-5858: metadata-only per-room counts for the one-time pre-#6099 waiting-questions clean-up. */
+export interface WaitingCleanupRoom {
+  id: string; name: string; archived: boolean; closable: number; otherWaiting: number;
+}
+export interface WaitingCleanupPreview {
+  done: boolean; completedAt?: number; closedCount?: number; roomCount?: number;
+  totalClosable: number; totalOtherWaiting: number; rooms: WaitingCleanupRoom[];
+}
+interface CleanupCandidate {
+  id: string; room_id: string; parent_id: string; reply_id: string; created_at: number;
+  target_reply_id: string; target_answered_at: number | null;
+}
+
+/**
+ * M-5858: deliveries left waiting from before #6099 that qualify to close as "answered together":
+ * already handed to the agent (`state='sent' AND sent_epoch>0`, `r.stage='working'`), not policy-held or deleted,
+ * from the SAME asker to the SAME agent in the SAME room, strictly before the original question of that agent's
+ * latest real reply to that asker in that room (ignoring exposure_revision so pre-#6099 restarts/reshares still match).
+ */
+function waitingCleanupCandidates(db: DB): CleanupCandidate[] {
+  const rows = db.prepare(`SELECT d.id, d.room_id, d.parent_id, d.reply_id, d.created_at,
+    (SELECT last_d.id FROM hub_room_deliveries last_d
+      JOIN hub_room_posts last_q ON last_q.id=last_d.parent_id
+      JOIN hub_room_posts last_r ON last_r.id=last_d.reply_id
+      WHERE last_d.room_id=d.room_id AND last_d.agent_member=d.agent_member AND last_d.exposure_id=d.exposure_id
+        AND last_d.asker_member=d.asker_member AND last_d.asker=d.asker
+        AND last_d.state='answered' AND last_d.answer_id IS NOT NULL
+        AND last_q.author_kind='person' AND last_q.deleted_at IS NULL
+        AND (last_d.source_exposure_id IS NULL OR last_d.on_behalf=1)
+        AND last_r.deleted_at IS NULL AND last_r.stage='answered'
+        AND p.sequence<last_q.sequence
+      ORDER BY last_r.sequence DESC, last_q.sequence DESC LIMIT 1) AS target_delivery_id
+    FROM hub_room_deliveries d
+    JOIN hub_group_rooms g ON g.id=d.room_id AND g.assistant_for IS NULL
+    JOIN hub_room_posts p ON p.id=d.parent_id
+    JOIN hub_room_posts r ON r.id=d.reply_id
+    WHERE d.state='sent' AND d.sent_epoch>0 AND d.answer_id IS NULL
+      AND COALESCE(d.reason_code,'') IN ('','sharing-policy-released')
+      AND p.author_kind='person' AND p.deleted_at IS NULL
+      AND (d.source_exposure_id IS NULL OR d.on_behalf=1)
+      AND r.deleted_at IS NULL AND r.stage='working'
+    ORDER BY d.room_id, p.sequence ASC`).all() as Array<{ id: string; room_id: string; parent_id: string; reply_id: string; created_at: number; target_delivery_id: string | null }>;
+  const targetStmt = db.prepare("SELECT reply_id, answered_at FROM hub_room_deliveries WHERE id=?");
+  const out: CleanupCandidate[] = [];
+  for (const row of rows) {
+    if (!row.target_delivery_id) continue;
+    const t = targetStmt.get(row.target_delivery_id) as { reply_id: string; answered_at: number | null } | undefined;
+    if (!t) continue;
+    out.push({ id: row.id, room_id: row.room_id, parent_id: row.parent_id, reply_id: row.reply_id, created_at: row.created_at,
+      target_reply_id: t.reply_id, target_answered_at: t.answered_at });
+  }
+  return out;
+}
+
+/** M-5858: total open waiting items per group room (deliveries + assistant calls + gateway questions). */
+function totalOpenWaitingByRoom(db: DB): Map<string, number> {
+  const counts = new Map<string, number>();
+  const add = (rows: { room_id: string; n: number }[]) => {
+    for (const r of rows) counts.set(r.room_id, (counts.get(r.room_id) ?? 0) + r.n);
+  };
+  add(db.prepare(`SELECT d.room_id, COUNT(*) AS n FROM hub_room_deliveries d
+    JOIN hub_group_rooms g ON g.id=d.room_id AND g.assistant_for IS NULL
+    JOIN hub_room_posts p ON p.id=d.parent_id AND p.deleted_at IS NULL
+    JOIN hub_room_posts r ON r.id=d.reply_id AND r.deleted_at IS NULL
+    WHERE d.state IN ('queued','sent') AND COALESCE(d.reason_code,'')<>'finished-without-answer'
+    GROUP BY d.room_id`).all() as { room_id: string; n: number }[]);
+  add(db.prepare(`SELECT c.room_id, COUNT(*) AS n FROM hub_room_assistant_calls c
+    JOIN hub_group_rooms g ON g.id=c.room_id AND g.assistant_for IS NULL
+    JOIN hub_room_posts p ON p.id=c.parent_id AND p.deleted_at IS NULL
+    WHERE c.state IN ('queued','working') GROUP BY c.room_id`).all() as { room_id: string; n: number }[]);
+  add(db.prepare(`SELECT q.room_id, COUNT(*) AS n FROM hub_gateway_questions q
+    JOIN hub_group_rooms g ON g.id=q.room_id AND g.assistant_for IS NULL
+    JOIN hub_room_posts p ON p.id=q.parent AND p.deleted_at IS NULL
+    WHERE q.state IN ('queued','sent','admitted','delivered','consumed','uncertain') GROUP BY q.room_id`).all() as { room_id: string; n: number }[]);
+  return counts;
+}
+
+export function previewWaitingCleanup(db: DB): WaitingCleanupPreview {
+  const done = db.prepare("SELECT completed_at, closed_count, room_count FROM hub_room_waiting_cleanup WHERE singleton=1")
+    .get() as { completed_at: number; closed_count: number; room_count: number } | undefined;
+  if (done) {
+    return { done: true, completedAt: done.completed_at, closedCount: done.closed_count, roomCount: done.room_count,
+      totalClosable: 0, totalOtherWaiting: 0, rooms: [] };
+  }
+  const candidates = waitingCleanupCandidates(db);
+  const closableByRoom = new Map<string, number>();
+  for (const c of candidates) closableByRoom.set(c.room_id, (closableByRoom.get(c.room_id) ?? 0) + 1);
+  const totalOpenByRoom = totalOpenWaitingByRoom(db);
+  const roomIds = new Set([...closableByRoom.keys(), ...totalOpenByRoom.keys()]);
+  const rooms: WaitingCleanupRoom[] = [];
+  if (roomIds.size) {
+    const info = db.prepare("SELECT id, name, archived FROM hub_group_rooms WHERE assistant_for IS NULL ORDER BY name, id")
+      .all() as { id: string; name: string; archived: number }[];
+    for (const r of info) {
+      if (!roomIds.has(r.id)) continue;
+      const closable = closableByRoom.get(r.id) ?? 0;
+      const otherWaiting = Math.max(0, (totalOpenByRoom.get(r.id) ?? 0) - closable);
+      if (closable > 0 || otherWaiting > 0) rooms.push({ id: r.id, name: r.name, archived: r.archived === 1, closable, otherWaiting });
+    }
+  }
+  rooms.sort((a, b) => b.closable - a.closable || b.otherWaiting - a.otherWaiting || a.name.localeCompare(b.name));
+  const totalClosable = rooms.reduce((s, r) => s + r.closable, 0);
+  const totalOtherWaiting = rooms.reduce((s, r) => s + r.otherWaiting, 0);
+  return { done: false, totalClosable, totalOtherWaiting, rooms };
+}
+
+export function runWaitingCleanup(db: DB, now: number, actor: string):
+  | { alreadyDone: true }
+  | { alreadyDone: false; closedCount: number; roomCount: number; completedAt: number; changedPosts: Array<{ roomId: string; postIds: string[] }> } {
+  if (db.prepare("SELECT 1 FROM hub_room_waiting_cleanup WHERE singleton=1").get()) return { alreadyDone: true };
+  const candidates = waitingCleanupCandidates(db);
+  const settle = db.prepare("UPDATE hub_room_deliveries SET state='answered', reason_code='answered-together', answered_at=? WHERE id=? AND state='sent' AND answer_id IS NULL");
+  const link = db.prepare("UPDATE hub_room_posts SET stage='answered-together', together_reply=? WHERE id=? AND deleted_at IS NULL AND stage='working'");
+  const byRoom = new Map<string, Set<string>>();
+  let closedCount = 0;
+  for (const c of candidates) {
+    const answeredAt = c.target_answered_at != null && c.target_answered_at >= c.created_at ? c.target_answered_at : now;
+    if (settle.run(answeredAt, c.id).changes !== 1) continue;
+    link.run(c.target_reply_id, c.reply_id);
+    closedCount++;
+    let set = byRoom.get(c.room_id);
+    if (!set) { set = new Set(); byRoom.set(c.room_id, set); }
+    set.add(c.parent_id);
+    set.add(c.reply_id);
+  }
+  const roomCount = byRoom.size;
+  db.prepare("INSERT INTO hub_room_waiting_cleanup(singleton, completed_at, actor, closed_count, room_count) VALUES(1,?,?,?,?)")
+    .run(now, actor, closedCount, roomCount);
+  const changedPosts = [...byRoom].map(([roomId, postIds]) => ({ roomId, postIds: [...postIds] }));
+  return { alreadyDone: false, closedCount, roomCount, completedAt: now, changedPosts };
+}

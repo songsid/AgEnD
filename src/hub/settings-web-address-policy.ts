@@ -1,5 +1,5 @@
 /** #3428: one closed candidate for the web listener; no member, directory or identity fields. */
-import { hubOtherOrigins } from "./web-addresses.js";
+import { hubOtherOrigins, previewHostTaken } from "./web-addresses.js";
 import { z } from "zod";
 import { listenProblems, originProblems } from "./init/initializer.js";
 import { hubPreviewSettings } from "./preview.js";
@@ -39,7 +39,7 @@ export function parseHubWebAddressCandidate(raw: unknown, currentHub: unknown): 
     // M-4300: an address already among the Hub's other addresses is taken off that list first (one address, one role).
     // and the new address's preview origin can't be one of them either (the next mount would refuse the list).
     const others = hubOtherOrigins(hub);
-    if (others.includes(p.origin) || others.includes(hubPreviewOriginOf(p.origin, hub.web) ?? ""))
+    if (previewHostTaken(hub, p.origin) || others.includes(p.origin) || others.includes(hubPreviewOriginOf(p.origin, hub.web) ?? ""))
         throw new HubWebAddressError("invalid");
     try {
         hubPreviewSettings({ web: hub.web, webOrigin: p.origin, memberOrigin: hub.memberOrigin,

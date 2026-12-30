@@ -52,6 +52,14 @@ describe("M-3115 PR 3: the context hint as one line with ✕ (phone)", () => {
     expect(calls.some((c) => c.path === "/ui/command" && c.body?.command === "compact")).toBe(true);
   });
 
+  it("M-5869: the line stays while the agent works, beside the line that says so", async () => {
+    const pg = await app(), { applyStatus } = await import("/assets/app-store.js"), words = () => [...$(pg, ".quick-actions").querySelectorAll(".btn")].map((b: any) => [b.getAttribute("aria-label") || b.textContent, !!b.disabled]);
+    const idle = words();
+    applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code", model: "opus", context_pct: 74, execution_state: "working" }] }); await settle(5);
+    expect($(pg, ".chat-meta")?.className).toContain("busy"); expect($(pg, ".chat-meta-left")?.textContent).toContain("74%");
+    expect(words()).toEqual(idle); expect(idle.map(([w]) => w)).toEqual(["Compact", "Clear…", "Hide this for now"]);
+  });
+
   it("✕ puts it away for this tab's session: gone now, and still gone on the next page of this tab", async () => {
     const pg = await app();
     fire($(pg, ".qa-dismiss"), "click"); await settle(4);
@@ -72,16 +80,27 @@ describe("M-3115 PR 3: the context hint as one line with ✕ (phone)", () => {
     expect([$(desk, ".quick-actions")?.className, $(desk, ".qa-dismiss")]).toEqual(["quick-actions", null]);
   });
 
-  it("the CSS: the line takes the idle strip's place (the working line takes it back), 22 px; 最新 a round button at the right, no badge", () => {
+  it("the CSS: the line takes the idle strip's place; 最新 a round button at the right, no badge", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
     const bar = readFileSync(join(process.cwd(), "src/ui/shared/chat-work-bar.css"), "utf8");   // fresh-linked: an older app.css still gets it
-    for (const rule of [".p-chat .dock:has(.qa-line) .work-bar.idle { display: none; }", ".p-chat .dock:has(.work-bar:not(.idle)) .qa-line { display: none; }"]) expect(bar).toContain(rule);
+    expect(bar).toContain(".p-chat .dock:has(.qa-line) .work-bar.idle { display: none; }");
     expect(css).toContain(".jump-count { display: none; }");   // a tab on an older panel-chat.js: its count stays hidden
-    expect(bar).toMatch(/\.p-chat \.quick-actions\.qa-line \{ height: 22px;/);
     expect(bar).toMatch(/\.p-chat \.qa-line \.btn \{ min-height: var\(--tap\); min-width: var\(--tap\); height: var\(--tap\); margin-block: calc\(\(22px - var\(--tap\)\) \/ 2\)/);
     const picker = readFileSync(join(process.cwd(), "src/ui/shared/model-picker.css"), "utf8");
     expect(picker).toMatch(/\.p-chat \.jump-latest \{ left: auto; right: var\(--s-3\); transform: none; width: var\(--tap\); height: var\(--tap\)/);
     expect(picker, "no count badge on a phone (the user, before beta.3)").not.toMatch(/jump-count/);
     expect(picker).not.toMatch(/\.p-chat \.jump-dock \{ position: static/);   // no row of its own across the screen
+  });
+
+  it("the CSS: the line's tap areas touch neither the meta line's Stop above nor the quick replies below (M-5885)", () => {
+    const read = (f: string) => readFileSync(join(process.cwd(), "src/ui/shared", f), "utf8"), bar = read("chat-work-bar.css"), app = read("app.css"), tokens = read("tokens.css");
+    const n = (css: string, re: RegExp) => { const m = re.exec(css); expect(m, String(re)).toBeTruthy(); return Number(m![1]); };
+    const tap = n(tokens, /--tap: (\d+)px/), gap = n(tokens, /--s-2: (\d+)px/);
+    const pxOrTap = (css: string, re: RegExp) => { const m = re.exec(css); expect(m, String(re)).toBeTruthy(); return m![1] === "var(--tap)" ? tap : Number(m![1]); };
+    const meta = pxOrTap(bar, /\n {2}\.chat-meta \{[^}]*height: (var\(--tap\)|\d+)(?:px)?/), stop = pxOrTap(bar, /\.chat-meta-stop \{ min-height: (var\(--tap\)|\d+)(?:px)?/);
+    expect(bar).toMatch(/\.p-chat \.quick-actions\.qa-line \{ height: \d+px; margin: var\(--s-1\) 0;/); const height = n(bar, /\.p-chat \.quick-actions\.qa-line \{ height: (\d+)px/), room = n(tokens, /--s-1: (\d+)px/);
+    expect(app).toMatch(/\.dock-col \{[^}]*gap: var\(--s-2\)/); expect(app).toMatch(/\.composer-hit \{[^}]*gap: var\(--s-2\)/);
+    expect(meta / 2 + gap + room + height / 2, "Stop's half and the line's half").toBeGreaterThanOrEqual(stop / 2 + tap / 2);
+    expect(height / 2 + room + n(app, /\.qr-list \{ overflow-x: auto; padding: (\d+)px/), "the line's half, down to the first reply").toBeGreaterThanOrEqual(tap / 2);
   });
 });

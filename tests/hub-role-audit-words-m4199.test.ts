@@ -60,3 +60,11 @@ it("phone audit cards keep their grid: who, when and result places are unchanged
  const roles=readFileSync("src/ui/shared/hub-roles.css","utf8");
  for(const line of [".hub-role-audit tr { display:grid; grid-template-columns:minmax(0,1fr) auto;",".hub-role-audit-who { grid-column:1; grid-row:2;",".hub-role-audit-result { grid-column:2; grid-row:2/4; }"])expect(roles).toContain(line);
 });
+it.each([["en","An audit record is missing","Failed","Recorded a Hub action"],["zh-TW","缺少稽核紀錄","失敗","記錄 Hub 動作"]])("a missing record has its own words in the list, the filter and the CSV (M-5863, %s)",async(lang,words,result,other)=>{
+ const gap={id:"g",at:100,actor:{id:"local-host",name:""},action:"audit.gap",result:"held"},unknown={...gap,id:"u",action:"some.other",result:"completed"};
+ const {p}=await audit(lang,[gap,unknown]),line=p.root.querySelectorAll(".hub-role-audit tbody tr")[0] as any;
+ expect(text(line)).toContain(words);expect(text(line.querySelector(".tag"))).toBe(result);expect(line.querySelector(".tag").classList.contains("ok")).toBe(false);
+ expect([...p.root.querySelectorAll("option")].map(text)).toContain(words);
+ const {auditExport}=await import("/ui/js/hub-role-audit.js"),lines=auditExport([gap,unknown,row("a",DN,DN3)]).split("\r\n");
+ expect(lines).toHaveLength(4);expect(lines[1]).toContain(`"${words}"`);expect(lines[2]).toContain(`"${other}"`);expect(lines[3]).toContain("CN=Sales,OU=Groups");
+});

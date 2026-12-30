@@ -210,6 +210,31 @@ describe("the browser's own undo with no beforeinput (a script's execCommand(\"u
   });
 });
 
+// M-5877: iOS can drop a composition without its compositionend, as when the field loses the focus mid-character.
+describe("a composition the lost focus ended", () => {
+  const compose = (a: any, v: string) => {
+    fire(a, "beforeinput", { inputType: "insertCompositionText", isComposing: true });
+    write(a, v); fire(a, "input", { inputType: "insertCompositionText", isComposing: true });
+  };
+  it("no compositionend: the keys work again, and the field's earlier steps are kept", () => {
+    const { els: [a] } = setup();
+    type(a, "ab "); now += UNDO.PAUSE_MS;
+    fire(a, "compositionstart", {}); compose(a, "ab n"); fire(a, "focusout", {});
+    const e = undo(a), one = a.value; undo(a);
+    expect([e.defaultPrevented, one, a.value]).toEqual([true, "ab ", ""]);
+  });
+  it("the IME going on after it keeps its keys; its commit, with no compositionend either, ends that: one step", () => {
+    const { els: [a] } = setup();
+    type(a, "ab "); now += UNDO.PAUSE_MS;
+    fire(a, "compositionstart", {}); compose(a, "ab n"); fire(a, "focusout", {}); compose(a, "ab ni");
+    const mid = undo(a);
+    fire(a, "beforeinput", { inputType: "insertFromComposition", isComposing: true });
+    write(a, "ab 你"); fire(a, "input", { inputType: "insertFromComposition", isComposing: true });
+    undo(a);
+    expect([mid.defaultPrevented, a.value]).toEqual([false, "ab "]);
+  });
+});
+
 describe("the keys mid-composition", () => {
   it("a browser that does not flag its composition events: still one step, and the history is not reset", () => {
     const { els: [a] } = setup();

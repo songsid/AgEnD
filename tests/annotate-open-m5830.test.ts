@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-vi.mock("../src/ui/shared/image-annotate.js", () => new Promise(() => {}));                 // asked for, and no answer
+/* No answer to the press. Not a mock that never resolves: the viewer asks for the editor as it opens too (M-5861), and Vitest gives a second import() of a mock still
+ * on its way the real module, whose editor draws on a canvas this page has none of. */
+vi.mock("../src/ui/shared/image-annotate.js", () => ({ annotateV1: true, AnnotateEditor: () => null, prepareAnnotate: () => {}, annotateCssReady: () => new Promise(() => {}) }));
 let p: AppPage | null = null;
 afterEach(async () => { vi.useRealTimers(); await p?.unmount(); p?.restore(); p = null; });
 

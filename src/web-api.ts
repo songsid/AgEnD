@@ -387,7 +387,7 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   base = webPromptNeeds(req, url, ctx, projectRequestContextNeeds(req, url, ctx.requestContextControl, base));
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
-  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address');
+  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address'&&(item as {reason?:string}).reason!=='hub_external_spike');
   // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
   if (admin && ctx.ownerQuestionNeeds) {
     const owner = ctx.hubPolicyAdminActor?.(req, url);
@@ -5324,7 +5324,7 @@ export function handleWebRequest(
       }
       const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
       if (verdict.kind !== "allow") { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-      if (id.startsWith("hub-address:") && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
+      if ((id.startsWith("hub-address:") || id.startsWith("hub-external-spike:")) && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
       const principal = verdict.via === "session" && verdict.session ? `web:${verdict.session.handle}` : "cli";
       const r = acknowledge(id, principal);
       json(res, r.status, r.status === 200 ? { acknowledged: true, message: r.message } : { error: r.message });
@@ -8058,14 +8058,35 @@ export function withFirstPaint(page: string): string {
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
 export const HUB_SHELL_ENTRY_FROM = '<script type="module" src="/assets/app.js"></script>';
 export const HUB_SHELL_ENTRY_TO = '<script type="module" src="/assets/hub-app.js"></script>';
+/** M-5855: the sheets the Hub's pages used to link only once they were drawn, so on a first visit the sign-in card stood unstyled in the corner until they
+ *  came. In the head nothing is drawn before them. Each has the mark its module looks for (linkHubSigninCss and the like), so none is linked twice, and they
+ *  are in the order those modules link them. The font is asked for here too: a late one is swapped in and moves the lines. */
+const HUB_SHELL_SHEETS = ["hub-signin", "hub", "hub-owner", "hub-chat"].map(name => `\n<link rel="stylesheet" href="/assets/${name}.css" data-${name}-css="1">`).join("")
+  + '\n<link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin>';
+/** After the page's own last sheet: its tag alone, whatever line ending the file has. */
+export function withHubSheets(page: string): string {
+  const last = '<link rel="stylesheet" href="/assets/loading.css">';
+  return page.replace(last, () => last + HUB_SHELL_SHEETS);
+}
+let hubEarlyReads: string | null = null;
+/**
+ * M-5900: the Hub page's first read (ui/shared/hub-early-reads.js), inlined before <title> so GET /hub/v1/bootstrap
+ * runs in parallel with stylesheets and modules. sendPanelHtml gives it the response's CSP nonce.
+ */
+export function withHubEarlyReads(page: string): string {
+  try { hubEarlyReads ??= readFileSync(join(__dirname, "ui", "shared", "hub-early-reads.js"), "utf-8").replace(/^\s*\/\/.*\n/gm, "").trim(); }
+  catch { return page; }
+  if (!hubEarlyReads || /<\/script/i.test(hubEarlyReads)) return page;
+  return page.replace("<title>", () => `<script>${hubEarlyReads}</script>\n<title>`);
+}
 export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; deviceGate?: boolean; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
     // M-4849 W2-9: swap app.js for the dedicated Hub-only entry hub-app.js so Fleet-only modules stay off the Hub path.
-    const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8")
+    const html = withHubSheets(readFileSync(join(__dirname, "ui", "app.html"), "utf-8")
       .replace(HUB_SHELL_DROPS, "")
-      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO);
+      .replace(HUB_SHELL_ENTRY_FROM, HUB_SHELL_ENTRY_TO));
     const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const name = hubNameOf(hub.name);
     // The Hub has not checked this browser's session yet. Its pre-module frame
@@ -8083,7 +8104,7 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     const hubGraph = new Map([...graph].filter(([k]) => k !== "/assets/agend-auth.js" && (!allowedUi || !k.startsWith("/ui/js/") || allowedUi.has(k))));
     const preload = staticClosure(hubGraph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"]);
     const shell = assetsUnchanged() ? versionShell(rawShell, assetVersion(), preload, hubGraph) : rawShell;
-    sendPanelHtml(res, shell, 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
+    sendPanelHtml(res, withHubEarlyReads(shell), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {
     json(res, 500, { error: "app.html not found" });
   }

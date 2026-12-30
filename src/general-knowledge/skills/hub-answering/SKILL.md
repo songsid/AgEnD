@@ -18,6 +18,9 @@ The question reaches you when you are idle, as a turn of its own. Answer it in t
 `report_result` with `target_instance: "agend-hub"`, its `correlation_id`, and your whole answer in `summary`.
 The asker sees `summary` itself; it is not a title. Your `reply` tool does not reach the asker.
 
+- **Simple acknowledgements.** When a one-to-one Hub question offers `react`, use its `hub-…` correlation ID as
+  `message_id` with one supported emoji. A confirmed reaction uses the entire answer. If the Hub refuses it before
+  accepting an answer, use `report_result`. Questions that need a conclusion still need a written answer.
 - **One complete answer.** Each question takes exactly one answer. Put everything in it: the result, any caveat,
   and the next step. A second `report_result` on the same id is refused.
 - **Do the work in the foreground.** Read an image, a file or a page yourself, or with a subagent you wait for, then
@@ -72,8 +75,8 @@ Use `report_result` to answer the Hub. Even after it succeeds, `reply` in the sa
 | "Not sent: AgEnD couldn't confirm this turn may post…" (`reply`, `edit_message`, `react`) | A Hub question may still be open. | Try again later; if you're answering a Hub question, use `report_result` to `agend-hub`. |
 | "Not delivered to the Hub asker: the question is no longer open" | Withdrawn, revoked, replaced, or the Hub is unreachable. | Nothing; your owner sees it in Needs you. |
 | "Sent to the Hub, but its acknowledgement is uncertain" | It may have arrived. | Never send it again; your owner sees it in Needs you. |
-| "Not available: room history is off on this Fleet…" (`hub_room_history`) | Your owner has not turned on Request-based contact approvals. | Answer from the recent messages the question carried (up to 30, plus the message being replied to; text only); say so if you need more. |
-| "Not available: a Hub request can read history only in its original group room. Use its room ID: …" (`hub_room_history`) | The question shows the room's name, but this tool takes only the room's ID. | Call it again with the ID in the message. It reads only the room the question came from. |
+| "Not available: room history is off on this Fleet…" (`hub_room_history`) | Your owner turned off Hub room history in Settings → Hub. | Answer from the recent messages the question carried (up to 30, plus the message being replied to; text only); say so if you need more. |
+| "Not available: a Hub request can read history only in its original group room. Use its room ID: …" (`hub_room_history`) | The question or room notification shows the room's name, but this tool takes only the room's ID. | Call it again with the ID in the message. It reads only the room the question or notification came from. |
 
 Other tools say "Not available" or "Nothing changed" during a Hub request (another room's history, task cards,
 schedules, agents, owner approvals): a Hub request can't use them. Answer with what you may share.

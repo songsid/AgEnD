@@ -6,6 +6,7 @@ export type RoomSystemEvent = { kind: "direct-reopened" | "room-created" | "memb
   | { kind: "office-style-changed"; name: string; style: string }
   | { kind: "agent-mention-stopped"; reason: "all" | "ambiguous" | "depth" | "rate" | "capacity"; name: string; sourceId: string; retryAt?: number };
 export interface RoomMessage {
+  directReaction?: true;
   id: string; roomId: string; at: number;
   /** Committed group-room order; an answer receives its final position when it arrives. Older/direct rows may omit it. */
   sequence?: number;

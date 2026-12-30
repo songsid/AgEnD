@@ -101,6 +101,13 @@ addresses in each list, and links the Hub makes keep using the Hub address.
   this Hub. Each has a switch, **Require email verification** (需要電子郵件驗證). While it's on, a new
   browser first enters the account name and a 6-digit code sent to that account's organization email. The normal sign-in
   comes after that. The browser is then remembered until it goes 90 days unused.
+- **Preview address (optional)** (預覽位址（選填）): for HTML previews through a tunnel, enable the Hub preview port
+  and route a dedicated HTTPS hostname to that port, keeping Host unchanged. Save that address on the corresponding
+  external row. Use only a hostname you control. It receives the preview files.
+  The operator of the preview hostname or tunnel can read previews opened there.
+  Each needs a different hostname from all web, Fleet and other preview addresses. Blank turns previews
+  off there. Reload open tabs after changing it. Shared page links still use the original preview address.
+  Clear these addresses before returning to an older version that does not understand them.
 - **The switch needs Hub email:** Administration → This Hub → Email. Without it, an address can only be added with
   **Add without email verification** (新增，暫不要求電子郵件驗證), and Needs you keeps a reminder until someone chooses.
 - Extra addresses from before this feature are external with the switch off. Nothing changes until you turn it on.
@@ -120,7 +127,16 @@ addresses in each list, and links the Hub makes keep using the Hub address.
 
 **Registered browsers** (已登記的瀏覽器): each person sees and removes their own under the Hub's **Settings → Registered
 browsers**. An administrator sees everyone's under **Administration → This Hub**, with search, and also the codes that
-couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back.
+couldn't be sent and why. Removing a browser signs it out, and it needs a new code to come back. Each time a new
+browser is registered, the Hub also emails that account's organization email so the owner knows right away.
+
+**External address activity & limits** (外部位址使用狀況與上限): under **Administration → This Hub → External address activity**, an
+administrator sees rolling 1-hour and 24-hour counts for each external address (codes sent, verified, failed, unknown
+names, rate-limited, new browsers, sign-ins) and the top source networks masked to `/24` or `/64` (kept for 24 hours;
+full IPv4 addresses are never stored). A Hub-wide hourly cap (default **60/hour**, configurable from 5 to 1000) pauses
+only external verification-code emails while leaving normal Hub emails and registered browsers running. Spikes and cap
+pauses raise an alert in the Hub host's **Needs you** and on the card; agents on the Hub's own computer can read the
+same aggregate counts through `get_fleet_status` (the counts are on the Hub's computer, not on member Fleets).
 
 - "No code arrives" → check junk mail, then **Administration → This Hub → Registered browsers → Codes that weren't sent**:
   no organization email on the account, 20 codes in a day reached, the directory didn't answer, or the email couldn't be sent.
@@ -431,6 +447,7 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
 |---|---|
 | `hub.enabled` | This installation runs a Hub. Set by `agend hub init` or **Set up a Hub**. The Hub's own settings are written by setup and changed on the pages, not by hand: its address in **Settings → Hub → Hub address** on the Hub's computer, its directory and name on the Hub's Administration page. |
 | `hub_member.enabled` | This Fleet may connect to a Hub. Connecting with the Hub address box turns it on by itself; the switch is **Allow this fleet to connect to a Hub**. |
+| `hub_member.room_history` | Agents on this Fleet may read earlier messages in Hub group rooms they belong to (default `true`; switch **Let agents read Hub room history** in **Settings → Hub**). |
 
 ## Limits
 
