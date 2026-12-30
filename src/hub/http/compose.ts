@@ -2215,7 +2215,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (path.endsWith("/search")) {
         if (method !== "POST") throw new HttpError(405, "method");
         csrf(); const input = await body();
-        if (!auditSearch) throw new HubProtocolError("unavailable");
+        // Whether the recorder is on is only for whoever may read the record.
+        if (!auditSearch) { await guard(() => core.management(ctx, "audit.view")); throw new HubProtocolError("unavailable"); }
         return send(res, 200, await guard(() => auditSearch.search(ctx, input)));
       }
       if (method !== "GET") throw new HttpError(405, "method");
@@ -2229,7 +2230,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const id = r[1] ? uuid(r[1]) : null, act = r[2];
       if (method !== (act === "cancel" ? "POST" : act === "file" ? "GET" : method === "POST" ? "POST" : "GET")) throw new HttpError(405, "method");
       const input = method === "POST" ? (csrf(), await body()) : (signedIn(), null);
-      if (!auditExport) throw new HubProtocolError("unavailable");
+      if (!auditExport) { if (!deps.management) throw new HubProtocolError("denied"); await guard(() => core.management(ctx, "audit.view")); await guard(() => core.management(ctx, "audit.export")); throw new HubProtocolError("unavailable"); }
       if (!id) return send(res, 200, await guard(() => method === "POST" ? auditExport.start(ctx, input) : auditExport.status(ctx)));
       if (act === "cancel") return send(res, 200, await guard(() => auditExport.cancel(ctx, id)));
       const file = await guard(() => auditExport.file(ctx, id));
