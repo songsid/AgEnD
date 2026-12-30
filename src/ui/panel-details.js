@@ -52,7 +52,7 @@ register("agentPage", {
     skipped: "OpenCode skips this entire file. Make it smaller to load it.",
     advice: "Kiro still loads the full text at this threshold.",
     sizes: "Sizes include the instructions AgEnD adds. Files without a known limit show only their size.",
-    onDemand: "Read on request",
+    soulFile: "soul.md", onDemand: "Read on request",
     loadedTruncatesAgy: "Antigravity reads only the first {0} of each rules file; the rest is cut off. Shorten it, or move details into skills. " },
   "zh-TW": {
     near: "接近上限", full: "達到上限", over: "超過上限",
@@ -61,7 +61,7 @@ register("agentPage", {
     skipped: "OpenCode 會略過整份檔案。請把檔案縮小，它才會被載入。",
     advice: "達到這個建議值時，Kiro 仍會載入全文。",
     sizes: "大小包含 AgEnD 加上的指示。上限不明的檔案只顯示大小。",
-    onDemand: "需要時才讀取",
+    soulFile: "soul.md", onDemand: "需要時才讀取",
     loadedTruncatesAgy: "Antigravity 每個規則檔只讀前 {0}，後面的內容會被截掉。請縮短，或把細節移到 skill。" },
 });
 
@@ -199,7 +199,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
       ${over && html`<p class="note warn" role="status" data-instruction-warning>${over.effect === "guide" ? pt("advice")
         : over.effect === "skip" ? pt("skipped") : d.backend === "antigravity" ? pt("loadedTruncatesAgy", bytes(over.max)) : pt("missing")}</p>`}
       <p class="note">${pt("sizes")}</p>
-      ${f.soulBytes != null && row(pt("onDemand"), html`<span class="mono">soul.md</span> · ${bytes(f.soulBytes)}`)}
+      ${f.soulBytes != null && row(pt("onDemand"), html`<span class="mono">${pt("soulFile")}</span> · ${bytes(f.soulBytes)}`)}
     </section>`;
   };
   let content;
