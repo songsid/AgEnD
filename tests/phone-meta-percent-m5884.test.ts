@@ -49,5 +49,8 @@ it("the style sheet: the percentage is placed first and never shrinks; words tha
   expect(rule(".chat-meta-doing")).toContain("grid-template-columns: auto minmax(5ch, max-content);"); expect(rule(".chat-meta-text")).toContain("grid-template-columns: minmax(0, max-content) auto;");
   expect(rule(".chat-meta-fit")).toMatch(/flex-flow: row-reverse wrap; justify-content: flex-end;[^}]*height: var\(--lh-xs\)[^}]*overflow: hidden/);
   expect(rule(".work-line > .chat-meta")).toContain("min-width: min-content;");
+  // "Not verified ·" may go only where Authorize stays, in its amber (the leader's condition): no rule cuts it anywhere else, and the button never shrinks away.
+  const lets = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap(([, sel]) => sel!.split(",")).filter((sel) => /webauth-row/.test(sel) && /> \.note/.test(sel) && !/pending/.test(sel)); expect(lets.length).toBeGreaterThan(0);
+  for (const sel of lets) expect(sel, sel.trim()).toContain(":has(> .webauth-ask)"); expect(rule(".chat-meta-right .webauth-row :is(button, a)")).toMatch(/min-width: var\(--tap\);[^}]*color: var\(--warn\)/);
   for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (/chat-meta-(more|fit|cut|text)/.test(sel!)) expect(body, sel!.trim()).not.toMatch(/display:\s*none|visibility:\s*hidden/);
 });

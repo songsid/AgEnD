@@ -136,6 +136,7 @@
   .chat-meta-left { justify-self: start; display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, max-content); align-items: center; gap: 6px; min-width: 0; min-height: var(--tap); padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; white-space: nowrap; overflow: hidden; }
   .chat-meta-doing { grid-auto-flow: row; grid-template-columns: auto minmax(5ch, max-content); }   /* "100%" */
   .chat-meta-text { display: grid; grid-template-columns: minmax(0, max-content) auto; min-width: 0; white-space: pre; }
+  .chat-meta-model .chat-meta-text { grid-template-columns: minmax(4ch, max-content) auto; }   /* idle there is room to say which model, at least its start */
   .chat-meta-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* One line high and wrapping from its end: the percentage is placed first, then the time, then the word; what has no room goes to a line nobody sees. */
   .chat-meta-fit { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; min-width: 0; height: var(--lh-xs); line-height: var(--lh-xs); overflow: hidden; white-space: pre; }
