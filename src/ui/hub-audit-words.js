@@ -19,7 +19,7 @@ export const AUDIT_ACTIONS=Object.freeze({
  "audit.export-cancelled":["Audit log export stopped or its file deleted","停止匯出稽核紀錄，或刪除匯出檔"],
  "audit.export-completed":["Audit log export finished","稽核紀錄匯出完成"],
  "audit.export-downloaded":["Exported audit log downloaded","下載匯出的稽核紀錄"],
- "audit.export-requested":["Audit log export asked for","要求匯出稽核紀錄"],
+ "audit.export-requested":["Audit log export requested","要求匯出稽核紀錄"],
  "audit.gap":["An audit record is missing","缺少稽核紀錄"],
  "audit.purge":["Old audit records deleted on schedule","依期限刪除舊的稽核紀錄"],
  "audit.read":["Audit log read","查看稽核紀錄"],

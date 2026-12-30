@@ -16,7 +16,7 @@ register("hubAudit",{
   completed:"Done",allowed:"Allowed",denied:"Refused",held:"Waiting",
   when:"When",what:"What",who:"Who",
   aboutWho:"About: %s",host:"The Hub host",member:"A Fleet",system:"The Hub",stranger:"Not signed in",forgotten:"No longer known",nameless:"Name not known",
-  times:"%s times, last at %s",same:"Show everything from this action",sameOn:"Showing everything from one action.",clear:"Show all events",
+  times:"%s times, last at %s",bulk:"%s at once",same:"Show everything from this action",sameOn:"Showing everything from one action.",clear:"Show all events",
   covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversBut:"The record goes back to %s and has been written up to %s, except for the parts below.",coversNowBut:"The record goes back to %s and is up to date, except for the parts below.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
   stopped:"The audit log isn't being updated right now. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
   gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",flood:"The space for refused attempts was used up. Only how many there were is known",restarted:"Refused attempts may be missing because the Hub restarted",
@@ -35,7 +35,7 @@ register("hubAudit",{
   completed:"完成",allowed:"允許",denied:"拒絕",held:"等待中",
   when:"時間",what:"事件",who:"誰",
   aboutWho:"對象：%s",host:"Hub 主機",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",
-  times:"%s 次，最後一次在 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
+  times:"%s 次，最後一次在 %s",bulk:"一次 %s 個",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
   covers:"紀錄從 %s 開始，%s 以前的事件都已收齊。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversBut:"紀錄從 %s 開始，已寫到 %s，但缺少下列部分。",coversNowBut:"紀錄從 %s 開始，目前是最新的，但缺少下列部分。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
   stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
   gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",flood:"遭拒嘗試的空間已用完，只知道次數",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
@@ -69,6 +69,8 @@ export function auditFromLines(from){
 }
 const gapWhy=gap=>gap.reason==="shed"&&gap.class==="refused"?w("flood"):gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason);
 const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("between",dateTimeText(gap.from),dateTimeText(gap.until));
+/** Whether the record has all of the period asked about. Only then does "nothing found" mean that nothing happened. */
+export const auditCovered=(asked,{running,since,completeUntil,waiting,gaps})=>since!==null&&completeUntil!==null&&!gaps.length&&asked.from>=since&&(asked.to<=completeUntil||running&&!waiting);
 function Coverage({coverage}){
  // With parts missing it must not call itself complete: people take that word at its word here.
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
@@ -101,7 +103,7 @@ export function AuditRecord({client,onRoles,exports=false}){
  const submit=e=>{e.preventDefault();if(still)return;const question=auditQuestion(choice,Date.now());if(!question){setError(BAD_DATES);return;}search(question);};
  const set=key=>e=>setChoice({...choice,[key]:e.target.value});
  const pick=(key,options)=>html`<label class=${`field hub-audit-${key}`}><span>${w(key)}</span><select value=${choice[key]} disabled=${still} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
- const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&(page.coverage.gaps.length>0||!page.coverage.running||page.coverage.waiting>0);
+ const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&!auditCovered(asked,page.coverage);
  return html`<section class="hub-role-audit-page"><div class="hub-card-head"><h2>${w("title")}</h2><button type="button" class="btn" onClick=${onRoles}>${w("roleList")}</button></div>
   <p class="note">${w("lead")}</p><${Notices} client=${client}/>
   <form class=${`hub-role-audit-filters hub-audit-filters${asked?.operation?" hub-audit-filters-off":""}`} onSubmit=${submit}>
@@ -119,7 +121,7 @@ export function AuditRecord({client,onRoles,exports=false}){
   ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}${auditFromLines(row.from).map(line=>html`<small class="hub-audit-about hub-audit-from" key=${line}>${line}</small>`)}</td>
-    <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
+    <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${row.last===null?w("bulk",count(row.affected)):w("times",count(row.affected),dateTimeText(row.last))}</small>`:null}
      ${row.operation&&!asked?.operation?html`<button type="button" class="btn btn-ghost btn-sm hub-audit-same" disabled=${busy} onClick=${()=>search({from:Math.max(0,row.at-DAY),to:row.at+DAY,operation:row.operation})}>${w("same")}</button>`:null}</td>
     <td class="hub-role-audit-result"><span class=${`tag ${row.result==="denied"?"warn":row.result==="held"?"":"ok"}`}>${w(row.result)}</span></td></tr>`)}</tbody></table></div>`:null}
   ${page&&!page.rows.length&&!page.cursor?html`<${Empty} title=${w(missing?"emptyGap":"empty")} hint=${missing?null:w("emptyHint")}/>`:null}
