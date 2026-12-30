@@ -119,7 +119,7 @@ describe("words",()=>{
  const NAME=/["`]([a-z][a-z-]*\.(?:[a-z][a-z.-]*|\$\{))/g,HELPER=/\b(?:audit|audited|auditRequired|auditHubRemoval|change|endOwned|note|noteHubAuditGap|record|recordHubEnding|recordRead|refusedPress)\(/g,named=new Set<string>();
  for(const name of readdirSync(join(import.meta.dirname,"..","src","hub"),{recursive:true,encoding:"utf8"}).filter(n=>n.endsWith(".ts")&&!n.includes("recorder"))){
   const text=readFileSync(join(import.meta.dirname,"..","src","hub",name),"utf8");
-  for(const line of text.split("\n"))if(/\baction:/.test(line))for(const m of line.slice(line.indexOf("action:")).matchAll(NAME))named.add(m[1]!);
+  for(const line of text.split("\n")){const at=line.search(/\baction\s*(?::|=(?!=)|of\b)/);if(at>=0)for(const m of line.slice(at).matchAll(NAME))named.add(m[1]!);}
   if(name.startsWith("execution"))continue;
   for(const call of text.matchAll(HELPER)){let depth=0,end=call.index+call[0].length-1;do{if(text[end]==="(")depth++;else if(text[end]===")")depth--;end++;}while(depth&&end<text.length);for(const m of text.slice(call.index,end).matchAll(NAME))named.add(m[1]!);}
  }
