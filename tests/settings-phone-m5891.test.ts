@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import { Toasts } from "/assets/ui-toast.js";
 import { setLang, t } from "/assets/app-i18n.js";
 // @ts-expect-error product UI
 import { HostClockSettings } from "../src/ui/settings-host-clock.js";
@@ -54,6 +55,27 @@ describe("M-5891: what only works at the computer is folded on a phone", () => {
     fire(p.root.querySelector("[data-clock-sync]"), "click"); await settle(12);
     expect(p.root.querySelector("[data-clock-failed]").textContent).toContain("Run the command below on the AgEnD computer.");
     expect(isOpen(p.root.querySelector("details.s-at-computer"))).toBe(true);
+  });
+  // Prism on #6173: these refusals carry no stepMs, and the page still points at the command.
+  it.each(["not_permitted", "changed"])("a sync refused as %s: the command to run now is there and open, on a phone and on a computer", async error => {
+    for (const phone of [true, false]) {
+      const status: Record<string, unknown> = clock({ canSet: true })["/api/settings/host-clock"], now = "sudo chronyc makestep";
+      serve({ "/api/settings/host-clock": status }, { status: 409, body: { ok: false, error, command: now } });
+      const p = await mount(Clock(), phone); Object.assign(status, { command: now, canSet: error === "changed" });   // what the next read answers
+      fire(p.root.querySelector("[data-clock-sync]"), "click"); await settle(12);
+      expect(p.root.querySelector("[data-clock-failed]").textContent).toBe(t("hostClock.failed"));
+      expect(p.root.querySelector("[data-clock-manual] code").textContent).toBe(now);
+      const fold = p.root.querySelector("details.s-at-computer"); expect(fold && isOpen(fold)).toBe(phone ? true : null);
+    }
+  });
+  it("a sync while another one runs says to try again, and points at no command", async () => {
+    serve(clock({ canSet: true }), { status: 409, body: { ok: false, error: "busy" } });
+    for (const [lang, words] of [["en", "The time is already being set. Try again in a moment."], ["zh-TW", "正在校正時間，請稍後再試。"]] as const) {
+      setLang(lang); const p = await mount(h("div", null, Clock(), h(Toasts)), true);
+      fire(p.root.querySelector("[data-clock-sync]"), "click"); await settle(12);
+      expect(p.root.querySelector(".toasts").textContent).toContain(words);
+      expect([p.root.querySelector("[data-clock-failed]"), p.root.querySelector("details.s-at-computer")]).toEqual([null, null]);
+    }
   });
   it("Connect your app: what it is for stays; the setup is folded on a phone and open on a computer", async () => {
     serve({ "/api/settings/connector": { supported: true, wsl: false, wslDistro: null, local: { command: "agend", args: ["connect"] }, windows: null } });

@@ -16,6 +16,7 @@ register('hostClock', {
     sync: 'Sync time now', syncing: 'Syncing…', manual: 'To set the time, run this on the AgEnD computer:', atComputer: 'Set the time at the AgEnD computer', copy: 'Copy', copied: 'Copied.',
     movedForward: 'Synced: the clock moved forward {0} s.', movedBack: 'Synced: the clock moved back {0} s.', movedNone: 'Synced: the clock was already right.',
     before: 'Before: {0}', after: 'After: {0}', failed: 'The time could not be set. Run the command below on the AgEnD computer.',
+    busy: 'The time is already being set. Try again in a moment.',
   },
   'zh-TW': {
     title: 'AgEnD 電腦的時鐘', autoOn: '自動校時：開啟', autoOff: '自動校時：關閉', autoUnknown: '自動校時：無法得知',
@@ -24,6 +25,7 @@ register('hostClock', {
     sync: '立即校時', syncing: '校時中…', manual: '要校正時間，請在 AgEnD 電腦上執行：', atComputer: '在 AgEnD 電腦上校正時間', copy: '複製', copied: '已複製。',
     movedForward: '已校時：時鐘調快了 {0} 秒。', movedBack: '已校時：時鐘調慢了 {0} 秒。', movedNone: '已校時：時鐘原本就是準的。',
     before: '校時前：{0}', after: '校時後：{0}', failed: '無法校正時間。請在 AgEnD 電腦上執行下面的指令。',
+    busy: '正在校正時間，請稍後再試。',
   },
 });
 const copy = (k, ...a) => t(`hostClock.${k}`, ...a);
@@ -59,7 +61,11 @@ function HostClockCard() {
       const r = await confirmedWrite('/api/settings/host-clock/sync', { body: { method: view.method }, key: newKey('clock'), label: copy('sync') });
       if (!live.current) return;
       if (r.body && typeof r.body.stepMs === 'number') setResult(r.body);
-      else if (!r.ok && r.body?.error) toast(['not_permitted', 'changed', 'busy'].includes(r.body.error) ? copy('failed') : r.body.message || r.body.error, false);
+      else if (!r.ok && ['not_permitted', 'changed'].includes(r.body?.error)) {   // nothing ran, and the answer names the command to run now
+        if (r.body.command) setView(v => v && { ...v, command: r.body.command });
+        setResult({ ok: false });
+      }
+      else if (!r.ok && r.body?.error) toast(r.body.error === 'busy' ? copy('busy') : r.body.message || r.body.error, false);
       await read();
       // The Hub link measures the Hub's clock again after the clock moved: read once more when it has.
       setTimeout(() => { if (live.current) void read(); }, 5_000);
