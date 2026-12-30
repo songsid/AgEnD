@@ -125,18 +125,18 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
       expect(scalar).toHaveBeenCalledTimes(1); expect(full).not.toHaveBeenCalled();
     } finally { full.mockRestore(); scalar.mockRestore(); }
   });
-  it("M-5955: the clock steps back an hour: sign-ins are refused and the log says why once; back at the time it had, they work without a restart", async () => {
+  it("M-5955: the clock was an hour ahead and is set right: sign-ins are refused and the log says why once; once it reaches that time again, they work without a restart", async () => {
     let offset = 0; const lines: Array<{ level: string; message: string; meta?: Record<string, unknown> }> = [];
     const r = await rig(true, true, { now: () => Date.now() + offset, log: (level, message, meta) => { lines.push({ level, message, meta }); } });
     const signIn = () => r.call(null, "POST", "/hub/v1/session", { login: r.colleague.login, password: `test-${r.colleague.login}` });
-    expect((await signIn()).status).toBe(200);
-    offset = -3_600_000; const refused = [await signIn(), await signIn(), await signIn()].map(answer => answer.status);
+    expect((await signIn()).status).toBe(200); offset = 3_600_000; expect((await signIn()).status).toBe(200);
+    offset = 0; const refused = [await signIn(), await signIn(), await signIn()].map(answer => answer.status);
     expect(refused.every(status => status >= 500), String(refused)).toBe(true);
     const told = lines.filter(line => line.message.includes("clock moved back")); expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ level: "warn", meta: { clock: expect.any(String), until: expect.any(String) } });
     expect(told[0]!.message).toContain(`refused until it reaches ${String(told[0]!.meta!.until)} again`);
     expect(Date.parse(String(told[0]!.meta!.until)) - Date.parse(String(told[0]!.meta!.clock))).toBeGreaterThan(3_590_000);
-    offset = 0; expect((await signIn()).status).toBe(200);
+    offset = 3_600_000; expect((await signIn()).status).toBe(200);
   });
   it("holds both group fixture sockets until real TLS startup and releases them on service close", async () => {
     const factory = factoryModule.createHubServerFactory;
