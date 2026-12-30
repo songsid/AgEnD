@@ -137,6 +137,7 @@ export { SERVER_SET } from "./storage.js";
 export interface HubHttpDeps {
   internalAddressFromOutside?: import("../http/deps.js").HubHttpDeps["internalAddressFromOutside"];
   externalUsageFile?: string;
+  denied?: import("../http/deps.js").HubHttpDeps["denied"];
   externalAddressSpike?: import("../http/deps.js").HubHttpDeps["externalAddressSpike"];
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   previewShares?: import("../http/deps.js").HubHttpDeps["previewShares"];
@@ -724,6 +725,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
         ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
         externalUsageFile: join(options.home, "hub", "external-usage.json"),
+        ...(recorder ? { denied: recorder.denied } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
@@ -805,6 +807,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         return { fleetId, ...(fleet?.label ? { fleet: fleet.label } : {}), ...(login ? { owner: login } : {}) };
       };
       memberServer = new HubServer({
+        ...(recorder ? { denied: recorder.denied } : {}),
         home: options.home, now,
         displayName: settings.name,
         hubId: settings.hubId,

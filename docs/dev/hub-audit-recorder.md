@@ -19,6 +19,46 @@ the record yet.
 
 The recorder never opens the Hub's database, and the Hub never opens the recorder's.
 
+## Refused attempts by strangers
+
+Anybody who can reach the Hub can be refused as often as they like, so these are counted, not written one by one, and never
+touch the Hub's database. `audit/denials.ts` turns ten seconds of attempts into one row for each channel, reason, kind of
+network and known account, with the first and last time and how many. At most 1,024 rows come out of ten seconds: each channel
+has its own part, and what finds no room is counted in one `overflow` row of its channel.
+
+- The typed name, the address, headers and the path are never kept. An account is named, by its code, only when the directory
+  itself chose it for the attempt.
+- The kind of network is `this-computer`, `office`, `cloudflare`, `public` or `unknown`. Someone in the office can claim
+  `cloudflare`.
+- A page left open in a browser that is signed out, or without a device pass, isn't an attempt and isn't counted.
+- The rows wait in the Hub's memory, at most 4,096 of them. With the recorder stopped for longer, the newest are left out and
+  show as a `shed` gap.
+- What the Hub had counted when it stopped is lost. The next one records a `restarted` gap until its own start.
+  It begins where something may be missing: with every message (at least one a minute) the Hub says up to when none of the
+  attempts it still holds in memory is missing from the record. An attempt that was being counted when the Hub stopped is
+  therefore always inside the gap.
+
+## Room
+
+Each class of event has its own room, so that what strangers and members cause never takes what administrators' events need
+(`RECORDER_ROOM` in `store.ts`):
+
+| Class | At most | Left out below this much free disk |
+|---|---|---|
+| `refused` | 500,000 rows | 2 GiB |
+| `activity` | 8,000,000 rows | 1 GiB |
+| `access` | 2,000,000 rows | 512 MiB |
+| `admin` | no limit | never |
+
+A row takes about 530 bytes. What is left out is one `shed` gap per class for as long as it lasts, with how many and from when
+to when. Below 256 MiB free nothing is written at all, because the Hub's own database is usually on the same disk: the Hub gets
+no answer, and its events wait. These numbers are first guesses until the recorder has been measured.
+
+## How far the record is
+
+`status()` says whether the recorder runs, what holds it up, when it last stored something, how many rows wait and since when,
+and which classes are left out. The Hub's log has one line when any of that changes. No page shows it yet.
+
 | File | Whose | What |
 |---|---|---|
 | `hub/hub.sqlite` | the Hub | `hub_audit`, `hub_audit_pending` |

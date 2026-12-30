@@ -43,7 +43,7 @@ function hub() { const db = new Database(":memory:"); undo.push(() => db.close()
 function record(home = folder()) {
   const path = join(home, "record.sqlite");
   new Database(path).close(); chmodSync(path, 0o600);
-  const store = new HubAuditRecord(path, () => 5_000);
+  const store = new HubAuditRecord(path, () => 5_000, { free: () => Number.MAX_SAFE_INTEGER });
   undo.push(() => store.close());
   const look = new Database(path); undo.push(() => look.close());
   return { store, look, path, events: (source = "chain") => look.prepare(`SELECT e.* FROM audit_events e JOIN audit_sources s ON s.id=e.source_id WHERE s.source=? ORDER BY e.id`).all(source) as Record<string, unknown>[],
@@ -56,24 +56,24 @@ const frame = ({ full: _full, ...batch }: HandoverBatch): RecorderBatch => ({ ..
 function drain(handover: HubAuditHandover, store: HubAuditRecord): number {
   let batches = 0;
   for (const source of ["pending", "chain"] as const) for (let batch = handover.next(source); batch; batch = handover.next(source)) {
-    expect(store.accept(frame(batch))).toEqual({ t: "ack", n });
+    expect(store.accept(frame(batch))).toEqual({ t: "ack", n, out: [] });
     handover.delivered(batch); batches++;
   }
   return batches;
 }
 const event = (sequence: number, over: Partial<AuditEvent> = {}): AuditEvent => ({ sequence, at: 1, class: "admin", action: "grant.created", result: "completed", reason: null, actorKind: "local-host", actor: null,
-  targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, ...over });
+  targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null, ...over });
 const GEN = "00000000-0000-4000-8000-0000000000aa";
 const batchOf = (from: number, to: number, over: Partial<RecorderBatch> = {}): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null,
-  events: Array.from({ length: to - from }, (_, i) => event(from + i + 1)), gaps: [], ...over });
+  events: Array.from({ length: to - from }, (_, i) => event(from + i + 1)), gaps: [], whole: null, ...over });
 
 describe("the conversation", () => {
   it("puts messages together again however the pipe cut them, and gives up on anything else", () => {
-    const bytes = Buffer.concat([encodeFrame({ t: "ack", n: 1 }), encodeFrame({ t: "no", n: 2, reason: "busy" })]);
+    const bytes = Buffer.concat([encodeFrame({ t: "ack", n: 1, out: [] }), encodeFrame({ t: "no", n: 2, reason: "busy" })]);
     for (const size of [1, 3, 7, bytes.length]) {
       const reader = new FrameReader(), out: unknown[] = [];
       for (let i = 0; i < bytes.length; i += size) out.push(...reader.push(bytes.subarray(i, i + size)));
-      expect(out).toEqual([{ t: "ack", n: 1 }, { t: "no", n: 2, reason: "busy" }]);
+      expect(out).toEqual([{ t: "ack", n: 1, out: [] }, { t: "no", n: 2, reason: "busy" }]);
     }
     const huge = Buffer.alloc(4); huge.writeUInt32BE(RECORDER_LIMITS.bytes * 2, 0);
     expect(() => new FrameReader().push(huge)).toThrow("bad frame");
@@ -96,7 +96,7 @@ describe("the conversation", () => {
   });
   it("believes only the answers it knows", () => {
     expect(readRecorderAnswer({ t: "ready", v: 1, cursors: [] })).toBeTruthy();
-    for (const bad of [{ t: "ready", v: 2, cursors: [] }, { t: "ack", n: 0 }, { t: "ack", n: 1, note: "x" }, { t: "no", n: 1, reason: "why not" }, null, [], "ack"]) expect(readRecorderAnswer(bad)).toBeNull();
+    for (const bad of [{ t: "ready", v: 2, cursors: [] }, { t: "ack", n: 0, out: [] }, { t: "ack", n: 1 }, { t: "ack", n: 1, out: ["admin"] }, { t: "ack", n: 1, out: ["text"] }, { t: "no", n: 1, reason: "why not" }, null, [], "ack"]) expect(readRecorderAnswer(bad)).toBeNull();
     const cursor = { source: "chain", generation: GEN, sequence: 1, mark: null };
     expect(readRecorderAnswer({ t: "ready", v: 1, cursors: [cursor, cursor] })).toBeNull();
   });
@@ -146,7 +146,7 @@ describe("the record", () => {
     const r = record();
     r.look.exec("BEGIN IMMEDIATE");
     expect(r.store.accept(batchOf(0, 1))).toMatchObject({ reason: "busy" });
-    expect(r.store.beat(9)).toEqual({ t: "no", n: 9, reason: "busy" });
+    expect(r.store.beat(9, 1)).toEqual({ t: "no", n: 9, reason: "busy" });
     r.look.exec("ROLLBACK");
     const own = (r.store as unknown as { db: Database.Database }).db;
     own.pragma(`max_page_count = ${own.pragma("page_count", { simple: true })}`);
@@ -335,7 +335,7 @@ function supervised(answers: (child: FakeChild, message: HubToRecorder) => void,
   undo.push(() => supervisor.close());
   return { h, handover, supervisor, children, log, sent: () => children.flatMap(c => c.got) };
 }
-const good = (child: FakeChild, m: HubToRecorder): void => child.say(m.t === "open" ? { t: "ready", v: 1, cursors: [] } : { t: "ack", n: (m as { n: number }).n });
+const good = (child: FakeChild, m: HubToRecorder): void => child.say(m.t === "open" ? { t: "ready", v: 1, cursors: [] } : { t: "ack", n: (m as { n: number }).n, out: [] });
 const batches = (list: HubToRecorder[]) => list.filter((m): m is RecorderBatch => m.t === "batch");
 
 describe("the recorder's process, supervised", () => {
@@ -346,7 +346,7 @@ describe("the recorder's process, supervised", () => {
     s.supervisor.start(); await vi.advanceTimersByTimeAsync(10_000);
     expect(batches(s.sent())).toHaveLength(1);
     s.children[0]!.onMessage = m => good(s.children[0]!, m);
-    s.children[0]!.say({ t: "ack", n: batches(s.sent())[0]!.n });
+    s.children[0]!.say({ t: "ack", n: batches(s.sent())[0]!.n, out: [] });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(batches(s.sent()).map(b => b.events.length)).toEqual([128, 128, 128, 16]);
   });
@@ -411,7 +411,7 @@ describe("the recorder's process, supervised", () => {
   });
   it("believes nothing more from a recorder it has given up, and waits longer for one that keeps stopping", async () => {
     vi.useFakeTimers();
-    const s = supervised((c, m) => { if (m.t !== "open") return; c.stdout.write(Buffer.concat([encodeFrame({ t: "ack", n: 7 }), encodeFrame({ t: "ready", v: 1, cursors: [] })])); });
+    const s = supervised((c, m) => { if (m.t !== "open") return; c.stdout.write(Buffer.concat([encodeFrame({ t: "ack", n: 7, out: [] }), encodeFrame({ t: "ready", v: 1, cursors: [] })])); });
     s.supervisor.start(); s.children[0]!.kill.mockImplementation(() => true);
     await vi.advanceTimersByTimeAsync(100);
     expect(s.supervisor.status()).toMatchObject({ running: false, problem: "protocol" });

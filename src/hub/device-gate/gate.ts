@@ -16,6 +16,8 @@ import { browserName, hubClearDeviceCookie, hubClearTicketCookie, hubDeviceCooki
 import { EXTERNAL_CODE_CAP_DEFAULT, HubExternalUsage, type ExternalUsageReport } from "./external-usage.js";
 import { askPage, codeMail, codePage, gateLang, newBrowserMail, refusedPage, type GateLang, type GateNote } from "./page.js";
 import { personKeyString } from "../identity.js";
+import { auditNetworkOf, type DenialReason } from "../audit/denials.js";
+import type { PersonKey } from "../types.js";
 
 const LOOKUPS = 2, WAITING = 50, FAILURES = 50, BODY_MAX = 8 * 1024;
 const REFUSED = { names: "it names no address, or more than one", unlisted: "its address is in neither list under Settings, Hub, Hub address",
@@ -88,6 +90,8 @@ export class HubDeviceGate {
   admits(req: IncomingMessage): boolean {
     const at = this.where(req);
     this.note(at);
+    if (at.kind === "refused") this.denied(req, "address", at.reason);
+    else if (at.kind === "gate" && this.foreign(req, at.origin)) this.denied(req, "address", "cross-site");
     return at.kind === "open" || at.kind === "gate" && !this.foreign(req, at.origin) && this.device(req, at.origin) !== null;
   }
 
@@ -98,11 +102,11 @@ export class HubDeviceGate {
     if (at.kind === "open") return false;
     const lang = gateLang(req.headers["accept-language"]), visit = this.isVisit(req, url);
     if (at.kind === "refused") {
-      this.logRefused(at.reason);
+      this.logRefused(at.reason); this.denied(req, "address", at.reason);
       if (visit) this.page(res, 403, refusedPage(lang)); else this.json(res, 403, "address");
       return true;
     }
-    if (this.foreign(req, at.origin)) { this.json(res, 403, "cross-site"); return true; }
+    if (this.foreign(req, at.origin)) { this.denied(req, "address", "cross-site"); this.json(res, 403, "cross-site"); return true; }
     const device = this.device(req, at.origin), post = req.method === "POST" && /^\/hub\/device(?:\/(?:code|again|forget))?$/.test(url.pathname);
     if (!post) {
       if (device) return false;
@@ -128,6 +132,10 @@ export class HubDeviceGate {
     this.publicSeen.add(at.publicAt);   // at most the listed addresses and the Hub's own, so it can't grow
     try { this.core.deps.internalAddressFromOutside?.(at.publicAt); } catch { /* a notice never changes the answer */ }
   }
+  /** M-5864: for the audit's summaries. Never the typed name; an account only when the directory chose it. */
+  private denied<C extends "address" | "device-code">(req: IncomingMessage, channel: C, reason: DenialReason<C>, person?: PersonKey) {
+    try { this.core.deps.denied?.({ channel, reason, network: auditNetworkOf(req), ...(person ? { person } : {}) }); } catch { /* noting it never changes the answer */ }
+  }
   private isVisit(req: IncomingMessage, url: URL) {
     return (req.method === "GET" || req.method === "HEAD") && !/^\/(?:hub\/v1|assets|ui\/js|mcp)(?:\/|$)/.test(url.pathname) && String(req.headers.accept ?? "").includes("text/html");
   }
@@ -135,7 +143,7 @@ export class HubDeviceGate {
 
   private async post(req: IncomingMessage, res: ServerResponse, path: string, origin: string, device: HubDevice | null, lang: GateLang): Promise<void> {
     const site = req.headers["sec-fetch-site"], hubId = this.core.deps.config.hubId;
-    if (req.headers.origin !== origin || site !== undefined && site !== "same-origin") return this.json(res, 403, "cross-site");
+    if (req.headers.origin !== origin || site !== undefined && site !== "same-origin") { this.denied(req, "address", "cross-site"); return this.json(res, 403, "cross-site"); }
     if (path === "/hub/device/forget") {
       req.resume();
       if (device) this.end(device);
@@ -154,6 +162,7 @@ export class HubDeviceGate {
     // Decided from what was typed and where it came from. The directory is asked only after the answer has gone out.
     const { limitKey, coarse } = requestNetwork(req.socket?.remoteAddress, req.headers["cf-connecting-ip"]);
     if (!this.usage.canSendExternalCode()) {
+      this.denied(req, "device-code", "limited");
       this.usage.record(origin, "rateLimited", coarse);
       return this.page(res, 429, askPage(lang, to, "later"));
     }
@@ -162,11 +171,12 @@ export class HubDeviceGate {
     const asked = this.waiting.length >= WAITING ? { ok: false as const } : this.codes.request({ origin, login, network: limitKey, previous: this.ticket(req) });
     if (this.codes.fullAt !== null && this.codes.fullAt !== prevFull) this.usage.noteLimitsFull(origin);
     if (!asked.ok) {
+      this.denied(req, "device-code", "limited");
       this.usage.record(origin, "rateLimited", coarse);
       return this.page(res, 429, askPage(lang, to, "later"));
     }
     this.go(res, to, [hubTicketCookie(hubId, asked.ticket, DEVICE_CODE.lifeMs)]);
-    this.waiting.push(() => this.deliver(login, origin, asked.ticket, asked.code, lang, coarse));
+    this.waiting.push(() => this.deliver(req, login, origin, asked.ticket, asked.code, lang, coarse));
     setImmediate(() => this.pump());
   }
 
@@ -181,7 +191,7 @@ export class HubDeviceGate {
     this.failed.unshift({ at: this.core.now(), login: login.slice(0, 256), origin, reason });
     this.failed.length = Math.min(this.failed.length, FAILURES);
   }
-  private async deliver(typed: string, origin: string, ticket: string, code: string, lang: GateLang, coarse: string): Promise<void> {
+  private async deliver(req: IncomingMessage, typed: string, origin: string, ticket: string, code: string, lang: GateLang, coarse: string): Promise<void> {
     if (!this.core.live()) return;
     const directory = this.core.deps.directory, lookup = directory.lookupForSignInName ?? directory.lookupForGrant;
     let found;
@@ -191,17 +201,17 @@ export class HubDeviceGate {
     if (!found.ok) {
       // A typed name that is nobody's account is counted, never kept: people type passwords into the wrong box.
       if (found.reason === "unavailable") { this.fail("", origin, "directory"); this.usage.record(origin, "codesFailed", coarse); }
-      else { this.unknown++; this.usage.record(origin, "unknownNames", coarse); }
+      else { this.unknown++; this.denied(req, "device-code", "unknown-name"); this.usage.record(origin, "unknownNames", coarse); }
       return;
     }
     const { person } = found, to = person.email?.trim();
     if (person.key.realm !== directory.realm) return;
-    if (!to) { this.fail(person.login, origin, "no-address"); this.usage.record(origin, "codesFailed", coarse); return; }
-    if (!this.usage.reserveExternalCode()) { this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
+    if (!to) { this.denied(req, "device-code", "no-address", person.key); this.fail(person.login, origin, "no-address"); this.usage.record(origin, "codesFailed", coarse); return; }
+    if (!this.usage.reserveExternalCode()) { this.denied(req, "device-code", "limited", person.key); this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
     let sent = false;
     try {
       const mine = this.codes.belongsTo(ticket, person.key, person.login, to);
-      if (!mine.ok) { this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
+      if (!mine.ok) { this.denied(req, "device-code", "limited", person.key); this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
       if (mine.last) this.fail(person.login, origin, "limit");
       sent = await this.email!.sendCode(to, codeMail(lang, { hub: line(this.core.deps.config.name), host: new URL(origin).host, code }));
     } finally {
@@ -214,8 +224,8 @@ export class HubDeviceGate {
   private finish(req: IncomingMessage, res: ServerResponse, code: string | null, origin: string, to: string, lang: GateLang): void {
     const hubId = this.core.deps.config.hubId, result = this.codes.check(this.ticket(req), origin, code);
     const { coarse } = requestNetwork(req.socket?.remoteAddress, req.headers["cf-connecting-ip"]);
-    if (result.state === "wrong") { this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, codePage(lang, to, "wrong")); }
-    if (result.state === "ended") { this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, askPage(lang, to, "ended"), [hubClearTicketCookie(hubId)]); }
+    if (result.state === "wrong") { this.denied(req, "device-code", "wrong"); this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, codePage(lang, to, "wrong")); }
+    if (result.state === "ended") { this.denied(req, "device-code", "ended"); this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, askPage(lang, to, "ended"), [hubClearTicketCookie(hubId)]); }
     const now = this.core.now(), old = readNamedCookie(req.headers.cookie, hubDeviceCookieName(hubId));
     const browser = browserName(req.headers["user-agent"]);
     const pass = this.core.atomic((db, tx) => {

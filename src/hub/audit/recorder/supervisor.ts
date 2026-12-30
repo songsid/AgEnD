@@ -4,7 +4,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "../../../child-process.js";
 import { fileURLToPath } from "node:url";
-import { AUDIT_SOURCES, FrameReader, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, readRecorderAnswer, type AuditSource, type HubToRecorder, type RecorderToHub } from "./protocol.js";
+import { AUDIT_SOURCES, FrameReader, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type RecorderToHub } from "./protocol.js";
 import type { HandoverBatch, HubAuditHandover } from "./handover.js";
 
 export const HUB_AUDIT_RECORD_FILE = "hub/audit/record.sqlite";
@@ -29,6 +29,10 @@ export interface HubAuditRecorderStatus {
   readonly problem: string | null;
   /** When it last had a batch on its disk. */
   readonly recordedAt: number | null;
+  /** What waits in the Hub, and since when: how far the record lags. */
+  readonly waiting: ReturnType<HubAuditHandover["waiting"]>;
+  /** The classes the recorder leaves out for want of room. Never the administrators' events. */
+  readonly leftOut: readonly AuditClass[];
   readonly dropped: Readonly<Record<string, number>>;
 }
 
@@ -42,7 +46,7 @@ export function spawnRecorder(): ChildProcessWithoutNullStreams {
 export interface HubAuditSupervisorOptions {
   home: string;
   file?: string;
-  handover: Pick<HubAuditHandover, "attach" | "next" | "delivered" | "droppedFields">;
+  handover: Pick<HubAuditHandover, "attach" | "next" | "delivered" | "droppedFields" | "waiting" | "whole">;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   now?: () => number;
   start?: () => ChildProcessWithoutNullStreams;
@@ -63,8 +67,11 @@ export class HubAuditSupervisor {
   /** What the recorder has not answered yet: never more than one. */
   private sent: Sent | null = null;
   private readonly due = new Set<AuditSource>();
+  /** The recorder has just started: the first thing it hears is which Hub this is. */
+  private opening = false;
+  private leftOut: readonly AuditClass[] = [];
   /** What the last batch was from: with both due, the other one is next, so neither can keep the other waiting. */
-  private last: AuditSource = "chain";
+  private last: "chain" | "pending" = "chain";
   private failures = 0;
   /** What reading the last batch took. */
   private took = 0;
@@ -85,7 +92,7 @@ export class HubAuditSupervisor {
     this.after("flush", this.timing.flushMs, () => { this.fill(); if (!this.sent && !this.timers.has("step")) this.step(); });
   }
   status(): HubAuditRecorderStatus {
-    return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, dropped: this.options.handover.droppedFields() };
+    return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, waiting: this.options.handover.waiting(), leftOut: this.leftOut, dropped: this.options.handover.droppedFields() };
   }
   /** What is on its way is either recorded or sent again after the next start. */
   async close(): Promise<void> {
@@ -166,7 +173,7 @@ export class HubAuditSupervisor {
     this.sent = { n, batch };
     this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
     this.stop("beat");
-    if (!batch) { this.write({ t: "beat", n }); return; }
+    if (!batch) { this.write({ t: "beat", n, whole: this.options.handover.whole() }); return; }
     const { full: _full, ...rest } = batch;
     this.write({ ...rest, n });
   }
@@ -176,7 +183,7 @@ export class HubAuditSupervisor {
       if (this.ready) return this.abandon("protocol");
       this.stop("answer");
       try { this.options.handover.attach(answer.cursors); } catch { return this.abandon("hub-storage"); }
-      this.ready = true;
+      this.ready = true; this.opening = true;
       this.fill(); this.step();
       return;
     }
@@ -196,6 +203,7 @@ export class HubAuditSupervisor {
     if (performance.now() - this.launchedAt >= STEADY_MS) this.failures = 0;
     if (sent.batch) this.recordedAt = this.now();
     this.recovered();
+    this.room(answer.out);
     if (sent.batch) try { this.options.handover.delivered(sent.batch); } catch { return this.abandon("hub-storage"); }
     this.after("step", Math.max(this.timing.pauseMs, Math.min(1_000, this.took * 10)), () => this.step());
   }
@@ -203,11 +211,16 @@ export class HubAuditSupervisor {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
     try {
-      for (const source of this.last === "pending" ? ["chain", "pending"] as const : ["pending", "chain"] as const) {
+      // Last what strangers cause.
+      const events = this.last === "pending" ? ["chain", "pending"] as const : ["pending", "chain"] as const;
+      const order: readonly AuditSource[] = this.opening ? ["denials", ...events] : [...events, "denials"];
+      this.opening = false;
+      for (const source of order) {
         if (!this.due.has(source)) continue;
         const batch = this.options.handover.next(source);
         if (batch) {
-          this.took = performance.now() - began; this.last = source;
+          this.took = performance.now() - began;
+          if (source !== "denials") this.last = source;
           if (!batch.full) this.due.delete(source);   // now, not with the answer: what comes in between is due again
           this.send(batch);
           return;
@@ -228,6 +241,13 @@ export class HubAuditSupervisor {
     if (this.told === problem || this.closed) return;
     this.told = problem;
     this.tell("warn", "The Hub's audit recorder is held up; its events wait in the Hub's database", { reason: problem });
+  }
+  private room(out: readonly AuditClass[]): void {
+    const before = this.leftOut.join(), after = out.join();
+    this.leftOut = out;
+    if (before === after) return;
+    if (after) this.tell("warn", "The Hub's audit record is short of room and leaves some events out", { kinds: after });
+    else this.tell("info", "The Hub's audit record has room again");
   }
   private recovered(): void {
     this.problem = null;

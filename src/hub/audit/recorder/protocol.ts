@@ -10,23 +10,31 @@ export const RECORDER_PROTOCOL = 1;
 /** Fable, M-5857: a batch is at most 128 rows or 128 KiB, and waits at most a second. */
 export const RECORDER_LIMITS = Object.freeze({ rows: 128, bytes: 128 * 1024, flushMs: 1_000, gaps: 8 });
 
-export const AUDIT_SOURCES = Object.freeze(["chain", "pending"] as const);
-/** `chain`: the Hub's own hash-chained audit. `pending`: events that wait for the recorder (audit/pending.ts). */
+export const AUDIT_SOURCES = Object.freeze(["chain", "pending", "denials"] as const);
+/** `chain`: the Hub's own hash-chained audit. `pending`: events that wait for the recorder (audit/pending.ts).
+ * `denials`: summaries of refused attempts by strangers, never in the Hub's database (audit/denials.ts). */
 export type AuditSource = (typeof AUDIT_SOURCES)[number];
-/** Who may be left out first when room is short: never `admin`. */
-export const AUDIT_CLASSES = Object.freeze(["admin", "access", "activity"] as const);
+/**
+ * What is left out when room is short, the last of these first: `refused` (what strangers can cause), then `activity`,
+ * then `access`. Never `admin`: that waits in the Hub until there is room.
+ */
+export const AUDIT_CLASSES = Object.freeze(["admin", "access", "activity", "refused"] as const);
 export type AuditClass = (typeof AUDIT_CLASSES)[number];
 export const AUDIT_ACTOR_KINDS = Object.freeze(["person", "member", "local-host", "system", "unknown"] as const);
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number];
 export const AUDIT_TARGET_KINDS = Object.freeze(["person", "agent", "grant", "device", "team", "share", "session", "settings"] as const);
 export type AuditTargetKind = (typeof AUDIT_TARGET_KINDS)[number];
+/** From what kind of network a refused attempt came. Never which one. */
+export const AUDIT_NETWORKS = Object.freeze(["this-computer", "office", "cloudflare", "public", "unknown"] as const);
+export type AuditNetwork = (typeof AUDIT_NETWORKS)[number];
 const RESULTS = Object.freeze(["allowed", "denied", "held", "completed"] as const);
 /**
  * Why a stretch of the record isn't there. `purged`: the Hub's own retention removed it first. `restored`: the Hub's
  * database is another one than before (a backup put back), and what it says may repeat or contradict what is recorded.
- * `unstorable`: a row that doesn't fit the closed shape.
+ * `unstorable`: a row that doesn't fit the closed shape. `shed`: left out for want of room. `restarted`: the Hub started
+ * again, and what it had noted about refused attempts since the last sign of life is unknown.
  */
-export const AUDIT_GAP_REASONS = Object.freeze(["purged", "restored", "unstorable"] as const);
+export const AUDIT_GAP_REASONS = Object.freeze(["purged", "restored", "unstorable", "shed", "restarted"] as const);
 export type AuditGapReason = (typeof AUDIT_GAP_REASONS)[number];
 
 export interface AuditEvent {
@@ -47,14 +55,22 @@ export interface AuditEvent {
   readonly operation: string | null;
   readonly flow: string | null;
   readonly affected: number;
+  /** For a summary: the time of its last one, and the kind of network they came from. */
+  readonly last: number | null;
+  readonly network: AuditNetwork | null;
 }
 /** `first` to `last` of a source aren't in the record: `missing` rows, 0 when nobody can tell. */
 export interface AuditGap { readonly reason: AuditGapReason; readonly first: number; readonly last: number; readonly missing: number }
 
+/**
+ * `whole`: once this message is stored, no refused attempt from before this time is missing any more, although the Hub
+ * keeps them in memory first. What a Hub that stops may take with it starts there. Null: nobody can say yet.
+ */
 export interface RecorderBatch {
   readonly t: "batch";
   readonly n: number;
   readonly source: AuditSource;
+  readonly whole: number | null;
   /** One life of a source's numbering. A restored or replaced Hub database starts a new one. */
   readonly generation: string;
   /** The first batch of a generation makes it known. */
@@ -70,14 +86,15 @@ export interface RecorderBatch {
 export type HubToRecorder =
   | { readonly t: "open"; readonly v: number; readonly home: string; readonly file: string }
   | RecorderBatch
-  | { readonly t: "beat"; readonly n: number };
+  | { readonly t: "beat"; readonly n: number; readonly whole: number | null };
 export interface RecorderCursor { readonly source: AuditSource; readonly generation: string; readonly sequence: number; readonly mark: string | null }
 /** `mismatch`: not the batch that comes next. `busy`, `full`, `storage`: not stored, try again. `invalid`: this batch can never be stored. */
 export type RecorderRefusal = "mismatch" | "busy" | "full" | "storage" | "invalid";
 export type RecorderToHub =
   | { readonly t: "ready"; readonly v: number; readonly cursors: readonly RecorderCursor[] }
   | { readonly t: "failed"; readonly reason: "path" | "newer" | "storage" }
-  | { readonly t: "ack"; readonly n: number }
+  /** `out`: the classes that are left out at the moment. */
+  | { readonly t: "ack"; readonly n: number; readonly out: readonly AuditClass[] }
   | { readonly t: "no"; readonly n: number; readonly reason: RecorderRefusal };
 
 const HEADER = 4;
@@ -126,22 +143,24 @@ const shape = (value: unknown, fields: readonly string[]): value is Record<strin
   const keys = Object.keys(value);
   return keys.length === fields.length && fields.every(field => Object.hasOwn(value, field));
 };
-const EVENT = ["sequence", "at", "class", "action", "result", "reason", "actorKind", "actor", "targetKind", "target", "room", "fleet", "operation", "flow", "affected"];
+const EVENT = ["sequence", "at", "class", "action", "result", "reason", "actorKind", "actor", "targetKind", "target", "room", "fleet", "operation", "flow", "affected", "last", "network"];
 export function isAuditEvent(value: unknown): value is AuditEvent {
   return shape(value, EVENT) && isCount(value.sequence, 1) && isCount(value.at, 0) && among(AUDIT_CLASSES, value.class) && isAction(value.action)
     && among(RESULTS, value.result) && nullOr(value.reason, isReason) && among(AUDIT_ACTOR_KINDS, value.actorKind)
     && (value.actorKind === "person" ? isCode(value.actor) : value.actorKind === "member" ? nullOr(value.actor, isId) : value.actor === null)
     && (value.target === null || value.targetKind !== null) && nullOr(value.targetKind, kind => among(AUDIT_TARGET_KINDS, kind))
     && nullOr(value.target, value.targetKind === "person" ? isCode : isId)
-    && nullOr(value.room, isId) && nullOr(value.fleet, isId) && nullOr(value.operation, isCode) && nullOr(value.flow, isCode) && isCount(value.affected, 1);
+    && nullOr(value.room, isId) && nullOr(value.fleet, isId) && nullOr(value.operation, isCode) && nullOr(value.flow, isCode) && isCount(value.affected, 1)
+    && nullOr(value.last, last => isCount(last, value.at as number)) && nullOr(value.network, network => among(AUDIT_NETWORKS, network));
 }
 const isGap = (value: unknown): value is AuditGap => shape(value, ["reason", "first", "last", "missing"]) && among(AUDIT_GAP_REASONS, value.reason)
   && isCount(value.first, 1) && isCount(value.last, value.first as number) && isCount(value.missing, 0);
+export const isWhole = (value: unknown): value is number | null => value === null || isCount(value, 0);
 export function isRecorderBatch(value: unknown): value is RecorderBatch {
-  if (!shape(value, ["t", "n", "source", "generation", "fresh", "from", "to", "mark", "events", "gaps"])) return false;
+  if (!shape(value, ["t", "n", "source", "generation", "fresh", "from", "to", "mark", "events", "gaps", "whole"])) return false;
   const { from, to, events, gaps } = value;
   if (value.t !== "batch" || !isCount(value.n, 1) || !among(AUDIT_SOURCES, value.source) || !isId(value.generation) || typeof value.fresh !== "boolean"
-    || !isCount(from, 0) || !isCount(to, value.fresh ? from : from + 1) || !nullOr(value.mark, isCode)
+    || !isCount(from, 0) || !isCount(to, value.fresh ? from : from + 1) || !nullOr(value.mark, isCode) || !isWhole(value.whole)
     || !Array.isArray(events) || events.length > RECORDER_LIMITS.rows || !events.every(isAuditEvent) || !Array.isArray(gaps) || gaps.length > RECORDER_LIMITS.gaps || !gaps.every(isGap)) return false;
   let last = from;
   for (const event of events) { if (event.sequence <= last || event.sequence > to) return false; last = event.sequence; }
@@ -154,7 +173,8 @@ export function readRecorderAnswer(value: unknown): RecorderToHub | null {
   if (shape(value, ["t", "v", "cursors"]) && value.t === "ready" && value.v === RECORDER_PROTOCOL && Array.isArray(value.cursors)
     && value.cursors.length <= AUDIT_SOURCES.length && value.cursors.every(isCursor) && new Set(value.cursors.map(cursor => (cursor as RecorderCursor).source)).size === value.cursors.length) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "reason"]) && value.t === "failed" && among(["path", "newer", "storage"], value.reason)) return value as unknown as RecorderToHub;
-  if (shape(value, ["t", "n"]) && value.t === "ack" && isCount(value.n, 1)) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && Array.isArray(value.out) && value.out.length < AUDIT_CLASSES.length
+    && value.out.every(kind => kind !== "admin" && among(AUDIT_CLASSES, kind))) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "n", "reason"]) && value.t === "no" && isCount(value.n, 1) && among(["mismatch", "busy", "full", "storage", "invalid"], value.reason)) return value as unknown as RecorderToHub;
   return null;
 }
