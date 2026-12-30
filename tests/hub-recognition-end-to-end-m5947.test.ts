@@ -61,7 +61,7 @@ it("the same person: a question from the Hub's page matches, one through their A
     return input.text;
   };
   const page = (text: string) => asked(text, () => hub.olivia("POST", `/hub/v1/rooms/${room}/messages`, { text, idempotencyKey: randomUUID() }));
-  const viaApp = (text: string) => asked(text, async () => expect(await app("hub_ask", { agent: exposureId, text })).toMatchObject({ ok: true }));
+  const viaApp = (text: string) => asked(text, async () => { const sent = await app("hub_ask", { agent: exposureId, text }); expect(sent.ok, JSON.stringify(sent)).toBe(true); });
   const olivia = personKeyString(hub.people.get("olivia")!), c = () => consent!;
 
   expect(await page("Before it is on")).toMatch(/^A question from the Hub\./);

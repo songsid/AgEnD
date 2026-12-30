@@ -26,7 +26,9 @@ import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import type { HubQuestion } from "../src/hub/types.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
+import { WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
+import { tokenEpoch } from "../src/web-session.js";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); vi.restoreAllMocks(); });
@@ -159,16 +161,16 @@ function fleet() {
   const gate = fm.settingsGate(), who = { admin: true, source: "web_session" };
   gate.options.principal = () => ({ id: "local-owner", label: "owner", source: who.source, current: () => true, localAdmin: () => who.admin }); gate.options.selfConfirm = () => null;
   cleanup.push(() => { fm.shuttingDown = true; gate.store.close(); rmSync(root, { recursive: true, force: true }); });
-  const call = (method: string, body?: unknown, gateway = false) => new Promise<{ status: number; body: any }>(resolve => {
-    const req: any = Object.assign(new EventEmitter(), { method, url: PATH, headers: {} }), res: any = new EventEmitter(), url = new URL(PATH, "http://localhost"); let status = 0;
-    if (gateway) bindGatewayRequest(req, { surface: "gateway", exposureId: "scratch", expectedOrigin: "https://scratch.invalid", isCurrent: () => true });
+  const call = (method: string, body?: unknown, gateway = false, headers: Record<string, string> = {}) => new Promise<{ status: number; body: any }>(resolve => {
+    const req: any = Object.assign(new EventEmitter(), { method, url: PATH, headers }), res: any = new EventEmitter(), url = new URL(PATH, "http://localhost"); let status = 0;
+    if (gateway) bindGatewayRequest(req, { surface: "gateway", exposureId: "e".repeat(32), expectedOrigin: "https://scratch.invalid", isCurrent: () => true });
     Object.assign(res, { writeHead(code: number) { status = code; }, setHeader() {}, end(text: string) { resolve({ status, body: JSON.parse(text) }); res.emit("finish"); } });
     const next = (r: any, x: any, u: URL) => handleSettingsRequest(r, x, u, fm);
     expect(gate.handle(req, res, url, next) || next(req, res, url)).toBe(true);
     if (body !== undefined) req.emit("data", Buffer.from(JSON.stringify(body))); req.emit("end");
   });
   const decide = (r: { body: any }) => gate.store.decide(r.body.pending_change.id, "confirm", { label: "host", current: () => true });
-  return { fm, s, c, who, call, decide, binding: () => c.view().binding };
+  return { root, fm, s, c, who, call, decide, binding: () => c.view().binding };
 }
 
 describe("who may turn it on, and how", () => {
@@ -200,6 +202,16 @@ describe("who may turn it on, and how", () => {
     f.fm.hubRecognition = null; expect((await f.call("PUT", on)).status).toBe(503);
     expect(f.s.rows()).toBe(0); expect(f.fm.settingsConfirmation.store.list("local-owner")).toHaveLength(0);
     for (const method of ["GET", "PUT"]) expect(isPublicWebRoute(method, PATH)).toBe(false);
+  });
+  it("read: only by an administrator signed in on this Fleet's own dashboard, also when the route is asked directly", async () => {
+    const f = fleet(), fm = f.fm, token = "f".repeat(48); writeFileSync(join(f.root, "web.token"), token, { mode: 0o600 });
+    fm.initializeWebAuthTokens(); cleanup.push(() => { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); });
+    const signedIn = (tier: "admin" | "read" | "guest", surface: "local" | "gateway" = "local") => { const id = fm.webSessions.create({ tier, surface, label: tier, tokenEpoch: tokenEpoch(token), ...(surface === "gateway" ? { exposureId: "e".repeat(32) } : {}) }).sessionId as string;
+      return surface === "local" ? { host: "localhost", cookie: `${WEB_SESSION_COOKIE}=${id}` } : { host: "scratch.invalid", origin: "https://scratch.invalid", cookie: `${WEB_SESSION_COOKIE_SECURE}=${id}` }; };
+    expect(await f.call("GET", undefined, false, signedIn("admin"))).toMatchObject({ status: 200, body: { ok: true, on: false, account: f.c.view().account } });
+    for (const tier of ["read", "guest"] as const) expect(await f.call("GET", undefined, false, signedIn(tier)), tier).toMatchObject({ status: 403, body: { error: "admin_required" } });
+    expect(await f.call("GET", undefined, false, { host: "localhost", "x-agend-token": token })).toMatchObject({ status: 403, body: { error: "admin_required" } });
+    expect(await f.call("GET", undefined, true, signedIn("admin", "gateway"))).toMatchObject({ status: 403, body: { error: "local_only" } });
   });
   it("is not a fleet.yaml setting: one written there turns nothing on", () => {
     const f = fleet(); f.fm.saveFleetConfig([{ path: ["hub_member", "account_recognition"], value: true }]); expect(f.c.view().on).toBe(false); expect(f.c.recognition()).toBeNull();

@@ -46,6 +46,7 @@ export async function pairedHub(opts: { ports: { next(): Promise<number>; close(
   const reads: string[] = [];
   const audit = { append(_tx: HubTx, r: { action: string; reasonCode?: string }) { if (r.action === "file.transfer") reads.push(r.reasonCode ?? ""); }, async read() { return []; }, async readContent(): Promise<never> { throw new Error("n/a"); } };
   const content = { put(tx: HubTx, p: { question?: string; answer?: string }) { sql(tx); const ref = randomBytes(16).toString("hex"); contents.set(ref, p); return ref; }, get: (ref: string) => contents.get(ref),
+    bindMessage(tx: HubTx) { sql(tx); },
     removeMessage(tx: HubTx, _messageId: string, refs: readonly string[]) { sql(tx); for (const ref of refs) contents.delete(ref); },
     redactRoomContext(tx: HubTx, ref: string, question: string) { sql(tx); contents.set(ref, { ...contents.get(ref), question }); } };
   let floor = 0, enabled = true, server!: HubServer; cleanup.push(() => { enabled = false; });
