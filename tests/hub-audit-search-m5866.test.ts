@@ -178,7 +178,8 @@ describe("over the web", () => {
   async function web(on = true) {
     const s = service(), notices = new HubAuditNotices(new Database(":memory:"), () => T0), recorder = { people: s.people, notices, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: T0, cleaningHeld: false, daysLeft: null, tight: [] }),
       find: async (f: AuditFilter, high: number | null, after: AuditPlace | null) => s.store.find({ t: "find", n: 1, filter: f, high, after }) };
-    const r = await s3bRig(on ? { auditRecord: { recorder } } as never : {}); undo.push(() => r.close());
+    const r = await s3bRig({}); undo.push(() => r.close());
+    if (on) { r.httpDeps.auditRecord = { recorder } as never; await r.restartHttp(); }
     r.addPerson("member", "Member");
     return { ...s, r, notices, admin: await r.signIn("admin"), member: await r.signIn("member") };
   }

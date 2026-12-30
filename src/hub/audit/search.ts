@@ -18,7 +18,8 @@ const time = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), code = z.stri
 const question = z.union([
   z.strictObject({ cursor: code }),
   z.strictObject({ from: time, to: time, class: z.enum(AUDIT_CLASSES).optional(), action: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/).optional(), result: z.enum(["allowed", "denied", "held", "completed"]).optional(),
-    person: z.string().min(3).max(513).regex(/^[^\s/\u0000-\u001f\u007f]+\/[^\s\u0000-\u001f\u007f]+$/).optional(), target: id.optional(), fleet: id.optional(), operation: code.optional() }),
+    person: z.string().min(3).max(513).regex(/^[^\s/\u0000-\u001f\u007f]+\/[^\s\u0000-\u001f\u007f]+$/).optional(), target: id.optional(), fleet: id.optional(), operation: code.optional() })
+    .refine(ask => ask.to >= ask.from && ask.to - ask.from <= RECORDER_PAGE.days * 86_400_000),
 ]);
 
 /** Somebody in an event: their name when the Hub still knows it; `person` null when nobody can tell any more who it was. */
@@ -97,7 +98,6 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
         if (!cursor || cursor.person !== who.key || cursor.session !== who.session) throw new HubProtocolError("expired");
         ({ filter, high, after } = cursor);
       } else {
-        if (ask.to < ask.from || ask.to - ask.from > RECORDER_PAGE.days * 86_400_000) throw new HubProtocolError("invalid");
         filter = { from: ask.from, to: ask.to, class: ask.class ?? null, action: ask.action ?? null, result: ask.result ?? null, target: ask.target ?? null, fleet: ask.fleet ?? null, operation: ask.operation ?? null,
           // Nobody the record has ever heard of: the same work, and nothing found.
           person: ask.person === undefined ? null : options.recorder.people.codeOf(ask.person) ?? randomBytes(16).toString("hex") };
