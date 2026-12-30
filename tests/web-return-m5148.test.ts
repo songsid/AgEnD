@@ -246,6 +246,16 @@ describe("M-5953: the stream blocked while the fleet answers (a proxy that holds
     expect(w.sources.length, "the stream is tried in the same turn").toBe(tried + 1); expect(w.fetched).toHaveLength(m);
     await vi.advanceTimersByTimeAsync(S.RETURN.settleMs); expect(asked(m, back)).toEqual([S.RETURN.settleMs]);
   });
+  it("the stream back before the page asked: polling is over, and later returns read and check the stream as ever (Prism's review)", async () => {
+    const { w } = await polling(); w.show(true); await blocked(w, 40_000);           // turns left out
+    w.show(false); const es = w.open().at(-1); es.frame("status", status); await flush();   // it speaks in the turn it is opened
+    await vi.advanceTimersByTimeAsync(1000); es.frame("clock", { now: Date.now() });
+    w.show(true); await vi.advanceTimersByTimeAsync(5_000); const n = w.fetched.length, back = Date.now(); w.show(false);
+    await vi.advanceTimersByTimeAsync(S.RETURN.settleMs);
+    expect(w.fetched.slice(n).map((f) => f.t - back), "the return read").toEqual([S.RETURN.settleMs]);
+    await vi.advanceTimersByTimeAsync(S.RETURN.streamMs);                              // and nothing heard since: the stream is let go
+    expect(es.closed, "the heartbeat check").toBe(true);
+  });
   it("the stream up: a hidden page asks nothing, and hears of a new item at once", async () => {
     const { w, s } = await live(), needs: unknown[] = []; s.on("needs", (d: any) => needs.push(d.items)); w.show(true);
     for (let t = 0; t < 60_000; t += 10_000) { w.sources[0].frame("clock", { now: Date.now() }); await vi.advanceTimersByTimeAsync(10_000); }

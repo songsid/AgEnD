@@ -272,7 +272,7 @@ export function createStream(opts) {
     setConnection("reconnecting");
     scheduleStep();
   }
-  function stopPolling() { if (pollTimer) { env.clearInterval(pollTimer); pollTimer = null; } }
+  function stopPolling() { rested = false; if (pollTimer) { env.clearInterval(pollTimer); pollTimer = null; } }   // no loop, no turn left out
   function alive() {
     if (state.connection !== "live") epoch++;      // back live: earlier fallback/probe failures decide nothing now
     stopPolling();
