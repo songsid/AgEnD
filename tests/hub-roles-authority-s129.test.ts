@@ -68,7 +68,8 @@ describe("S129 operation-owned management authority", () => {
   it("proves an actual auxiliary-admin session independently from the old root-only presentation gate", async () => {
     const w = await fixture(), admission = vi.spyOn(w.pool, "withDirectoryRead");
     await expect(w.ctx.ctx.requireAdmin()).rejects.toMatchObject({ code: "denied" });
-    for (const permission of MANAGEMENT_PERMISSIONS) {
+    await expect(w.authority.require(w.ctx.ctx, "audit.export")).rejects.toMatchObject({ code: "denied" });   // never part of administration (M-5866)
+    for (const permission of MANAGEMENT_PERMISSIONS.filter(p => p !== "audit.export")) {
       const permit = await w.authority.require(w.ctx.ctx, permission);
       expect(permit.actor.person).toEqual(w.admin); expect(permit.permission).toBe(permission); expect(permit.source).toBe("roles");
       expect(permit.actor.sessionId).toBe((await w.ctx.ctx.current()).sessionId); expect(() => permit.assertCurrent()).not.toThrow();

@@ -3,7 +3,7 @@ import {html,useEffect,useRef,useState} from "/assets/app-html.js";
 import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
-import {RoleWizard,AssignPanel,PermissionSections,EXPORT,offersExport,Review,groupName,groupPath,pathText,endText,sameNamed} from "./hub-role-forms.js";
+import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,groupPath,pathText,endText,sameNamed} from "./hub-role-forms.js";
 import {AuditTab} from "./hub-audit-record.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -42,6 +42,8 @@ const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
  *  Display only: every policy proposal keeps the stored permissions. */
 export const grantedPermissions=role=>role.permissions.includes("hub.admin")&&!role.permissions.includes("rooms.create")?[...role.permissions,"rooms.create"]:role.permissions;
+/** Listed only where the Hub offers it. Here and in hub-role-forms.js: a tab from before the update has no such export there. */
+const EXPORT="audit.export",offersExport=view=>!!view?.permissions?.includes(EXPORT);
 /** Every permission the pages show, in their three groups (the Administrator's own "Edit roles and Hub settings" under Running the Hub). */
 export const shownGroups=view=>permissionGroups.map(g=>g.key==="runningHub"?{...g,permissions:[...g.permissions,...(offersExport(view)?[EXPORT]:[]),"hub.admin"]}:g);
 /** One permission count everywhere: of the permissions the pages show (reserved ones are never shown, so never counted). */

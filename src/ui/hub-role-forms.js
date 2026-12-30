@@ -80,7 +80,7 @@ const colon=()=>lang()==="zh-TW"?"：":": ";
  *  marks says each answer in words to a screen reader). */
 /** M-5866: taking the audit record out as a file. A permission of its own: never part of "Select all" or of Hub administration, and
  *  listed only where the Hub offers it. */
-export const EXPORT="audit.export",offersExport=view=>!!view?.permissions?.includes(EXPORT);
+const EXPORT="audit.export",offersExport=view=>!!view?.permissions?.includes(EXPORT);
 const managing=p=>p===EXPORT||management.includes(p);
 export function PermissionSections({permissions,onChange,disabled=false,readOnly=false,administrator=false,exporting=false,marks=null}){
  const groups=permissionGroups.map(group=>group.key==="runningHub"?{...group,permissions:[...group.permissions,...(exporting?[EXPORT]:[]),...(administrator?["hub.admin"]:[])]}:group);
