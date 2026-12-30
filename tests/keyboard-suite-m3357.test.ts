@@ -4,9 +4,10 @@
  * their files, each smoke exists, each revert's text is in its file exactly once (a fix that moved must have its revert
  * moved with it) — and every past keyboard card is in it. CI: the keyboard-suite job runs the cases, the reverts and the
  * WebKit smokes for a change to the keyboard's code, and build counts its result.
- * The reverts themselves (each fix undone turns its own tests red) run in that job, not here: ~4 min of vitest runs.
+ * The reverts themselves (each fix undone turns its own tests red) run in that job, not here: ~27 min of vitest runs, split over
+ * three parallel parts (M-5935).
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +15,7 @@ import { mkdirSync } from "node:fs";
 import yaml from "js-yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { CASES, SMOKES, check, touches } from "../scripts/ci/keyboard-suite.mjs";
+import { shardOf } from "../scripts/ci/shard.mjs";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -76,11 +78,33 @@ describe("M-3357 (#4210 review): --reverts never leaves a fix undone", () => {
   });
 });
 
+describe("M-5935: --reverts --shard k/n, for CI's parallel parts", () => {
+  const suite = (...args: string[]) => spawnSync(process.execPath, ["scripts/ci/keyboard-suite.mjs", "--reverts", ...args], { encoding: "utf8", env: { PATH: process.env.PATH ?? "" } });
+  it.each(["0/3", "4/3", "1/17", "1", "", "x/3"])("a bad shard is refused before anything runs: %j", (spec) => {
+    const r = suite("--shard", spec);
+    expect([r.status, r.stdout]).toEqual([2, ""]);
+    expect(r.stderr).toContain("is not k/n");
+  });
+  it("no shard named, or a shard and ids together: refused as well", () => {
+    for (const args of [["--shard"], ["--shard", "1/3", "zhuyin-per-key-nudge"]]) expect(suite(...args).status, args.join(" ")).toBe(2);
+  });
+  it("an id that is no case fails instead of passing with nothing run", () => {
+    const r = suite("no-such-case");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("no case to run (no-such-case)");
+  });
+  it("the script runs without node_modules: CI asks --touches before npm ci", () => {
+    const root = mkdtempSync(join(tmpdir(), "kb-bare-")); dirs.push(root);
+    for (const f of ["keyboard-suite.mjs", "shard.mjs"]) cpSync(join("scripts/ci", f), join(root, f));
+    expect(execFileSync(process.execPath, [join(root, "keyboard-suite.mjs"), "--touches", "docs/x.md"], { cwd: root, encoding: "utf8" }).trim()).toBe("false");
+  });
+});
+
 describe("M-3357: which changes run it", () => {
   it("the keyboard's code and the suite itself: yes; elsewhere: no", () => {
     for (const f of ["src/ui/shared/app.js", "src/ui/panel-hub.js", "src/ui/chat-workspace.js", "tests/helpers/mini-dom.ts", "tests/helpers/app-harness.ts",
       "package.json", "package-lock.json", "src/ui/shared/app-shell.js", "src/ui/shared/hub-shell.js", "src/ui/shared/shell-core.js", "src/ui/shared/keyboard-move.js", "src/ui/shared/app.css", "src/ui/shared/chat-composer.js", "src/ui/panel-chat.js", "src/ui/hub-room-composer.js",
-      "src/ui/shared/text-undo.js", "src/ui/shared/chat-quote.js", "src/ui/app.html", "scripts/ci/keyboard-suite.mjs", "tests/web-keyboard-fit-3111.test.ts", "tests/phone-drawer-keyboard-m5645.test.ts",
+      "src/ui/shared/text-undo.js", "src/ui/shared/chat-quote.js", "src/ui/app.html", "scripts/ci/keyboard-suite.mjs", "scripts/ci/shard.mjs", "tests/web-keyboard-fit-3111.test.ts", "tests/phone-drawer-keyboard-m5645.test.ts",
       "scripts/manual/smoke/smoke-phone-drawer-keyboard-m5645.mts",
       "scripts/manual/smoke/smoke-phone-keyboard-motion-m3327.mts", "scripts/manual/smoke-fixture/index.mts", ".github/workflows/ci.yml"]) expect(touches([f]), f).toBe(true);
     for (const f of ["src/hub/rooms/schema.ts", "src/ui/panel-settings.js", "docs/dev/iphone-keyboard-suite.md", "changes/1-x.md"]) expect(touches([f]), f).toBe(false);
@@ -101,18 +125,35 @@ describe("M-3357: which changes run it", () => {
 
 describe("M-3357: CI", () => {
   type Step = { name?: string; run?: string; if?: string; uses?: string; env?: Record<string, string> };
-  const ci = yaml.load(readFileSync(".github/workflows/ci.yml", "utf8")) as { jobs: Record<string, { needs?: string[]; steps: Step[] }> };
+  const ci = yaml.load(readFileSync(".github/workflows/ci.yml", "utf8")) as { jobs: Record<string, { needs?: string[]; steps: Step[]; "timeout-minutes"?: number; strategy?: { "fail-fast"?: boolean; matrix: { part: string[] } } }> };
   it("the keyboard-suite job: judged by the diff, then the cases, the reverts and the WebKit smokes from a digest-pinned image", () => {
     const job = ci.jobs["keyboard-suite"]!;
     expect(job.needs).toContain("detect-changes");
     const runs = job.steps.map((s) => s.run ?? "").join("\n");
     for (const m of ["--touches", "--unit", "--reverts", "--smokes"]) expect(runs).toContain(`keyboard-suite.mjs ${m}`);
-    for (const s of job.steps.filter((s) => /--unit|--reverts|--smokes|npm ci/.test(s.run ?? ""))) expect(s.if, s.name).toBe("steps.touches.outputs.run == 'true'");
+    const when = (re: RegExp) => job.steps.filter((s) => re.test(s.run ?? "")).map((s) => s.if), on = "steps.touches.outputs.run == 'true'";
+    expect(when(/^npm ci$/)).toEqual([on]);
+    expect(when(/--unit|--smokes/)).toEqual([`${on} && matrix.part == 'tests and smokes'`, `${on} && matrix.part == 'tests and smokes'`]);
+    expect(when(/--reverts/)).toEqual([`${on} && startsWith(matrix.part, 'reverts ')`]);
     const smokes = job.steps.find((s) => /--smokes/.test(s.run ?? ""))!;
     expect(smokes.env?.IMAGE).toMatch(/^mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}$/);
     expect(smokes.env?.IMAGE).toContain(`:v${JSON.parse(readFileSync("package.json", "utf8")).devDependencies["playwright-core"]}-`);
     expect(smokes.run).toContain("PW_ENGINE=webkit");
     expect(smokes.run).not.toMatch(/--privileged|--network[ =]host/);
+  });
+  it("M-5935: its parallel parts together run every case's revert once, and the tests and smokes once", () => {
+    const job = ci.jobs["keyboard-suite"]!, parts = job.strategy!.matrix.part;
+    expect(job.strategy!["fail-fast"], "a red part doesn't hide another").toBe(false);
+    expect(parts.filter((p) => p === "tests and smokes")).toHaveLength(1);
+    // Each part's own shard, as the step's shell reads it from the part's name.
+    const step = job.steps.find((s) => /--reverts/.test(s.run ?? ""))!;
+    expect(step.env).toEqual({ PART: "${{ matrix.part }}" });
+    const shards = parts.filter((p) => p.startsWith("reverts ")).map((PART) =>
+      execFileSync("/bin/bash", ["-c", step.run!.replace(/^node /, "echo ")], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", PART } }).trim().split(" --reverts --shard ")[1]!);
+    expect(shards.length).toBeGreaterThan(1);
+    expect(shards.length + 1, "no part that does nothing").toBe(parts.length);
+    expect(shards.flatMap((s) => shardOf(CASES, s).map((c) => c.id)).sort()).toEqual(CASES.map((c) => c.id).sort());
+    expect(job["timeout-minutes"]).toBeLessThanOrEqual(20);
   });
   it("build waits for it and counts its result", () => {
     expect(ci.jobs.build!.needs).toContain("keyboard-suite");
