@@ -91,7 +91,7 @@ export async function pairedHub(opts: { ports: { next(): Promise<number>; close(
   await olivia("POST", `/hub/v1/pairings/${pending.pairingId}/confirm`, { fingerprint: pending.fingerprint });
   await admin("POST", `/hub/v1/admin/pairings/${pending.pairingId}/approve`, { fingerprint: pending.fingerprint });
   await claimHubPairing({ home: memberHome, hubId: identity.hubId, approvedFingerprint: pending.fingerprint, expectedProfileDigest: null, current: () => enabled });
-  return { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, people, http, down, up, current: () => enabled, admin, olivia, alex, bea, carol };
+  return { db, cleanup, close, contents, reads, identity, memberHome, memberOrigin, webOrigin, base, people, http, down, up, current: () => enabled, admin, olivia, alex, bea, carol };
 }
 export async function roomLinkWorld(opts: { ports: { next(): Promise<number>; close(): Promise<void> }; root: string; stateDir: string; inboxDir: string; agent: string; without?: { hub?: string; fleet?: string }; receipt?: ConstructorParameters<typeof HubRoomPostAdapter>[0]["receipt"]; deliver(input: HubRepresentativeDelivery): Promise<boolean> }) {
   const { root } = opts, hub = await pairedHub(opts);
