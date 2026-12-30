@@ -86,8 +86,10 @@ The page says what happened and what to do. The most common messages:
 
 ### Reconnect or remove the connection
 
-- If the connection stops (the Hub revoked it, it expired, or it was refused), the card shows **Reconnect**. One press ends the old connection and opens the Hub's sign-in again. If the Hub's identity has changed, it stops and tells you, as above.
-- **Remove this connection** ends it from your side. The agents you share stop answering on the Hub.
+- If the connection stops (the Hub revoked it, it expired, or it was refused), the card shows **Reconnect**. One press ends the old connection and opens the Hub's sign-in again. Then share your agents again. If the Hub's identity has changed, it stops and tells you, as above.
+- **Pause connection** stops new Hub questions and answers until you choose **Resume connection**. The connection and what you share are kept.
+- **Remove this connection** ends it from your side and clears the Hub from the page. The agents you share stop answering on the Hub. It can't be undone: to come back, connect and share your agents again.
+- **Revoke connection** (under **Connection settings**) also ends it and stops sharing, but keeps the Hub on the page so you can reconnect. Share your agents again after that.
 - To stop a pairing that is waiting for you, open **My agents** on the Hub and choose **Stop** beside it.
 
 ### When the address or certificate changes

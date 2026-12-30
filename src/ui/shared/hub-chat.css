@@ -108,7 +108,7 @@
 .hub-launch-row:hover .hub-launch-go, .hub-launch-row:focus-visible .hub-launch-go { opacity: 1; }
 .hub-launch-empty { max-width: 520px; box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg);
   display: flex; flex-direction: column; gap: 8px; }
-.hub-launch-empty strong { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-lg); }
+.hub-launch-empty strong { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-lg); text-wrap: balance; }
 .hub-launch-empty p { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
 :is(.hub-launch-empty p, .hub-launch-banner > span) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }   /* Chinese breaks at its punctuation */
 .hub-launch:has([data-launch="first-step"], [data-launch="none-shared"]):not(:has(.hub-launch-row)) .hub-launch-title { display: none; }   /* M-5075: nobody to talk to yet: the card is the page */

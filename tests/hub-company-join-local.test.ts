@@ -20,6 +20,12 @@ import { companyIdentityDigest } from "../src/hub/join/protocol.js";
 import { createJoinPrivate, writeJoinPrivate } from "../src/hub/join/private.js";
 import { HubMemberProfileStore } from "../src/hub/profile.js";
 import { readHubOwnerName } from "../src/hub/display-name.js";
+import Database from "better-sqlite3";
+import { createHubMemberFactory, memberSet, withdrawMemberExposuresOffline } from "../src/hub/compose/member.js";
+import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
+import { createHubAudit } from "../src/hub/audit/index.js";
+import { HubExposureStore, publishExposure } from "../src/hub/member/exposures.js";
+import { HubFileVersionFloor } from "../src/hub/version-floor.js";
 const homes: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const p of homes.splice(0)) rmSync(p, { force: true, recursive: true }); });
 const home = () => { const p = mkdtempSync(join(tmpdir(), "agend-local-join-")); chmodSync(p, 0o700); homes.push(p); return p; };
@@ -389,6 +395,42 @@ describe("M-2921 (spec 1.3, O1): the connected card's reconnect and 「移除這
     expect(w.pairing.view()).toEqual({ state: "unpaired" });
     expect(w.pairing.disconnected(w.shown.hubId)).toBe(true);
     expect(w.calls.length).toBe(calls);
+    w.controller.close();
+  });
+  // S-1496: what the held card promises ("Then share your agents again."), through the real Reconnect, sign-in and member state.
+  it.skipIf(process.platform === "win32")("a connection the Hub ended, then reconnected: a new Fleet identity that shares nothing until its owner shares again", async () => {
+    const w = await world(); w.metadata.features.push("join-supersedes-v1");
+    const first = await w.start(); w.ready();
+    expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "saved" });
+    const hubId = w.metadata.hub.hubId, profiles = new HubMemberProfileStore(w.directory, hubId), old = profiles.readProfile();
+    const compose = async () => (await createHubMemberFactory({ home: w.directory, components: MEMBER_COMPONENTS, boundHub: () => hubId,
+      agents: () => [], representative: { deliver: async () => { throw Error("no input in fixture"); }, agentToken: () => null, attachReports: () => {} },
+      attachExposures: () => {}, attachAttention: () => {}, pokeAttention: () => {}, linkState: () => {}, report: () => {}, log: () => {} })({}, () => true)).close();
+    const states = (set: ReturnType<typeof memberSet>) => {
+      const db = new Database(join(w.directory, set.database), { readonly: true });
+      try { return (db.prepare("SELECT json_extract(committed,'$.exposure.state') AS state FROM hub_exposures").all() as { state: string }[]).map(r => r.state); } finally { db.close(); }
+    };
+    await compose();
+    const scoped = memberSet(hubId, old), set = existsSync(join(w.directory, scoped.database)) ? scoped : memberSet(hubId);
+    const db = new Database(join(w.directory, set.database));
+    publishExposure(new HubExposureStore(db, { floor: new HubFileVersionFloor(w.directory, set.floors[2]!), views: new Map(),
+      audit: createHubAudit({ db, contentKey: Buffer.from(readFileSync(join(w.directory, set.keys[1]!), "utf8").trim(), "base64") }),
+      binding: () => ({ owner: old.owner, fleetId: old.fleetId }) }),
+      { agent: "fixture", providerId: "agent", displayName: "Fixture", dataViewId: "agent", allowedTools: [], expectedRevision: 0 },
+      c => ({ ok: true, policyDigest: c.exposure.policyDigest, exposureRevision: c.exposure.revision }));
+    db.close();
+    expect(states(set)).toEqual(["published"]);
+    const pairing = createHubMemberPairingApi({ home: w.directory, hold: () => "revoked", link: () => "offline", withdrawAll: async () => { await withdrawMemberExposuresOffline(w.directory, hubId); } });
+    expect(pairing.view()).toMatchObject({ state: "held", hold: "revoked" });
+    const shown = pairing.boundHub() as { hubId: string; binding: string };
+    const again = await w.controller.reconnect({ hubId: shown.hubId, binding: shown.binding, address: w.metadata.hub.webOrigin, fleetOrigin: "http://127.0.0.1:4444" }, w.authority, pairing);
+    expect(states(set)).toEqual(["withdrawn"]);
+    w.ready();
+    expect(await w.controller.status(again.operationId, w.session)).toMatchObject({ state: "saved" });
+    const next = profiles.readProfile();
+    expect(next.fleetId).not.toBe(old.fleetId);
+    await compose();
+    expect(states(memberSet(hubId, next))).toEqual([]);
     w.controller.close();
   });
   /** M-2901: the Hub's pages moved (#3428): same Hub, keys and member address, a new web address. */

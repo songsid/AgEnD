@@ -525,13 +525,14 @@ describe("discovery and gating", () => {
     await until(() => open.root.querySelector("[data-welcome]"), 300);
     expect(open.root.querySelector(".marker-action")).not.toBe(null);
   });
-  it("M-4200: switched on with no access, the home page keeps its no-actions line and the agent list (only a switch-off is paused)", async () => {
+  it("M-4200: switched on with no access, the home page keeps its no-actions line, in the card that replaces the greeting (only a switch-off is paused)", async () => {
     const deny = { state: "deny", reason: "no-group" };
     const f = fake({ welcome: async () => W({ chat: { state: "deny", reason: "person-denied" }, publish: deny, connect: { ...deny, maxFleets: 0, fleets: [] } }) });
     const pg = await mountWith(f.c, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }));
     await until(() => pg.root.querySelector('[data-welcome="no-actions"]'), 300);
     expect(pg.root.querySelector('[data-welcome="paused"]')).toBe(null);
-    expect(text(pg.root)).toContain("Who do you want to talk to today?");
+    expect(text(pg.root.querySelector('[data-launch="no-chat"]'))).toContain("You can't chat with agents on this Hub right now");
+    expect(text(pg.root)).not.toContain("Who do you want to talk to today?");
   });
   it("M-4200: the frame on its own (no words passed in) keeps its old lines", async () => {
     const f = fake({ welcome: async () => SUSPENDED() });

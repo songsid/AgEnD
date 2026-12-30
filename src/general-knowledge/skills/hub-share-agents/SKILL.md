@@ -74,8 +74,13 @@ uses a trusted certificate. With it off, Hub discovery requires ordinary certifi
 no prompt; expired certificates, incorrect host names and an untrusted issuing chain keep the certificate error.
 
 Connecting shares nothing. **Reconnect** appears when the connection stopped (revoked, expired or refused): one press
-ends the old connection and opens the Hub sign-in again. **Remove this connection** ends it from your side ("Agents
-you share will stop answering.").
+ends the old connection and opens the Hub sign-in again; then share the agents again. Three controls, each with one line
+on the card saying what it does:
+- **Pause connection** (暫停連接): no new Hub questions and no answers until **Resume connection**. The connection and the shares are kept.
+- **Remove this connection** (移除這個連接): ends it, stops sharing, and clears the Hub from the page. It can't be undone:
+  connect and share again to come back.
+- **Revoke connection** (撤銷連接, under **Connection settings**): ends it and stops sharing too, but keeps the Hub on the page so it
+  can be reconnected. Sharing doesn't come back by itself.
 
 The connected Hub card, Hub update requests and recommended-update line use the Hub's name once this Fleet has
 learned it from the paired Hub. An older Hub that supplies no name keeps the address fallback. The name is a display

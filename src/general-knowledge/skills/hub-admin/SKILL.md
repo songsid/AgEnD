@@ -264,8 +264,9 @@ Adding the first entry turns the list on when you save ("Turns on when you save.
 - **Turn off** pauses what depends on groups (chatting, sharing, self-service connecting), for the administrator too.
   Turning it on again restores what each person had. **Paused** lists items paused for a reason of their own (a lost
   group, a person exclusion): **Resume** each one you still want.
-- What a member sees on the Hub welcome page: the agents they can chat with, or one line that says why chatting is off
-  (for example "Your account can sign in, but no actions are allowed yet."). There are no separate cards for chatting
+- What a member sees on the Hub welcome page: the agents they can chat with, or a card, "You can't chat with agents on this
+  Hub right now", that says why (for example "Your account can sign in, but no actions are allowed yet."), with the chats
+  and rooms they still have under it. There are no separate cards for chatting
   or connecting a Fleet.
 
 ## Roles and permissions
