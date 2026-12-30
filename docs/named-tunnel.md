@@ -117,7 +117,7 @@ configure any such policy with that limitation in mind.
 Without more setup, each time the fixed link opens, AgEnD opens a temporary
 Cloudflare address (a quick tunnel) for HTML previews. Cloudflare sometimes
 limits how many of those one machine may create, and a preview then says
-"Cloudflare is limiting new temporary links from this machine". That notice
+"Cloudflare is limiting new temporary links from the AgEnD computer". That notice
 links here: **Set up a fixed preview address**.
 
 A fixed preview address is a second route on the **same** tunnel. It must be a
@@ -207,7 +207,7 @@ shown. Check the matching setting, then reopen:
 | Different page answered | Point the published application at `http://127.0.0.1:19282`; check redirects or Cloudflare Access challenges. |
 | Local origin unreachable | Check the route's Service URL and that its port matches AgEnD's origin port. |
 | Cannot connect to Cloudflare (the tunnel is down) | Ask the network administrator to allow outbound connections to Cloudflare (port 7844), or set the protocol to `http2`. |
-| Connected, but this machine can't open its own address | The tunnel is up; this machine's network blocks the domain or its DNS (some networks filter new domains). It may still work from another network, such as a phone on mobile data. Ask the network administrator to allow the domain. |
+| Connected, but the AgEnD computer can't open its own address | The tunnel is up; the AgEnD computer's network blocks the domain or its DNS (some networks filter new domains). It may still work from another network, such as a phone on mobile data. Ask the network administrator to allow the domain. |
 | Local origin port already in use | Close the conflicting program, or choose another port in both AgEnD and the Cloudflare route. |
 
 A failed readiness check never opens the link. Unknown failures keep a generic
@@ -222,7 +222,7 @@ values as they are in the form, saved or not. It uses the token typed in the tok
 Each step shows ✓ or ✗, and every ✗ says what to do next:
 
 1. **The domain, port and token** are well-formed.
-2. **This machine answers on the port.** For the test, AgEnD answers on `127.0.0.1:<port>`, the address the Cloudflare route's service must point to. The step fails on the dashboard's own port, or on a port another program holds.
+2. **The AgEnD computer answers on the port.** For the test, AgEnD answers on `127.0.0.1:<port>`, the address the Cloudflare route's service must point to. The step fails on the dashboard's own port, or on a port another program holds.
 3. **The tunnel connects to Cloudflare.** A test connector starts with the token, for up to 20 seconds. The token is passed in its environment and never shown.
 4. **The domain can be looked up** through a public resolver.
 5. **The domain reaches this AgEnD.** An HTTPS request to the domain must come back with this test's own random value. Any other page does not count.

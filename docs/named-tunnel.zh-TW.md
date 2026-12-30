@@ -27,7 +27,7 @@ token。重新開啟連結時仍使用同一個網域，手機「加到主畫面
    `service install` 後面，沒有 `--token`。其他指令範例則可能把 token 放在
    `--token` 後面。無論哪一種，都只把該長字串貼入 AgEnD，不含指令、旗標、
    空白或引號。不要執行這行安裝指令，也不要另外安裝此 tunnel 的 cloudflared
-   系統服務。連接器程序由 AgEnD 管理。請為這台主機使用獨立 tunnel。
+   系統服務。連接器程序由 AgEnD 管理。請為 AgEnD 電腦使用獨立 tunnel。
 3. 回到 **Networking → Tunnels**，點開剛建立的 tunnel（本例為
    `agend-home`），再進入**這個 tunnel 自己的 Routes 分頁**，選
    **Add route → Published application**。不要進入帳號層級的
@@ -97,7 +97,7 @@ Port 被佔用、token 錯誤、路由錯誤或取得其他頁面的 marker 時�
 
 ## 固定網址上的 HTML 預覽
 
-沒有額外設定時，每次開啟固定連結，AgEnD 都會另外開一個臨時的 Cloudflare 位址（quick tunnel）給 HTML 預覽使用。Cloudflare 有時會限制同一台機器能建立的數量，預覽就會顯示「Cloudflare is limiting new temporary links from this machine」。這則提示會連到這裡的**設定固定的預覽網址**。
+沒有額外設定時，每次開啟固定連結，AgEnD 都會另外開一個臨時的 Cloudflare 位址（quick tunnel）給 HTML 預覽使用。Cloudflare 有時會限制同一台機器能建立的數量，預覽就會顯示「Cloudflare is limiting new temporary links from the AgEnD computer」。這則提示會連到這裡的**設定固定的預覽網址**。
 
 固定預覽網址是同一條 tunnel 上的第二條路由。它的名稱必須和儀表板的名稱不同：預覽若使用儀表板自己的名稱，兩者會共用同一個來源，也會共用登入狀態。
 
@@ -170,7 +170,7 @@ web:
 | 傳回了其他頁面 | 將公開應用程式指向 `http://127.0.0.1:19282`，並檢查重新導向或 Cloudflare Access 驗證頁。 |
 | 本機來源無法連線 | 檢查 Service URL，確認路由與 AgEnD 使用相同的本機連接埠。 |
 | 無法連上 Cloudflare（tunnel 沒有連線） | 請網路管理員允許對 Cloudflare 的對外連線（port 7844），或把通訊協定改成 `http2`。 |
-| 已連線，但這台主機打不開自己的網址 | tunnel 已連上。這台主機所在的網路擋了這個網域或它的 DNS（有些網路會擋新的網域）。從其他網路（例如手機行動網路）可能可以正常使用。請網路管理員允許這個網域。 |
+| 已連線，但 AgEnD 電腦打不開自己的網址 | tunnel 已連上。AgEnD 電腦所在的網路擋了這個網域或它的 DNS（有些網路會擋新的網域）。從其他網路（例如手機行動網路）可能可以正常使用。請網路管理員允許這個網域。 |
 | 本機來源連接埠已佔用 | 關閉衝突的程式，或同時修改 AgEnD 與 Cloudflare 路由的連接埠。 |
 
 Readiness 驗證失敗時不會開放連結。無法分類的錯誤只顯示通用的檢查步驟，
@@ -183,7 +183,7 @@ Readiness 驗證失敗時不會開放連結。無法分類的錯誤只顯示通�
 token 用下方 token 卡片裡輸入的，沒有就用已儲存的。每一步顯示 ✓ 或 ✗，每個 ✗ 都會說明下一步可以怎麼做：
 
 1. **網域、port 與 token** 格式正確。
-2. **這台主機在這個 port 回應**：測試期間 AgEnD 在 `127.0.0.1:<port>` 回應，這就是 Cloudflare 路由的 service 要指向的位址。如果用的是儀表板自己的 port，或被其他程式佔用，這一步會失敗。
+2. **AgEnD 電腦在這個 port 回應**：測試期間 AgEnD 在 `127.0.0.1:<port>` 回應，這就是 Cloudflare 路由的 service 要指向的位址。如果用的是儀表板自己的 port，或被其他程式佔用，這一步會失敗。
 3. **tunnel 連上 Cloudflare**：用這個 token 啟動一個測試用的連接器，最多 20 秒。token 只放在它的環境變數裡，不會顯示。
 4. **查得到這個網域**：透過公開的 DNS 查詢。
 5. **網域連得到這台 AgEnD**：對網域發出的 HTTPS 請求必須帶回這次測試自己的隨機值，其他頁面都不算。

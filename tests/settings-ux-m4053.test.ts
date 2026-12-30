@@ -119,12 +119,12 @@ describe("#8 each filter names its list", () => {
 describe("#7 one sentence for where accounts and keys live", () => {
   const t = (lang: string, key: string) => { i18n.setLang(lang, { store: false }); const v = i18n.t(`settingsLayout.${key}`); i18n.setLang("en", { store: false }); return v; };
   it("accounts per computer, provider API keys on the host, in both locales; nothing says keys are on paired computers", () => {
-    expect(t("en", "lead_accounts")).toBe("Manage AI accounts per computer. Provider API keys are stored on the AgEnD host.");
-    expect(t("zh-TW", "lead_accounts")).toBe("AI 帳號依電腦管理。供應商 API 金鑰儲存在 AgEnD 主機上。");
+    expect(t("en", "lead_accounts")).toBe("Manage AI accounts per computer. Provider API keys are stored on the AgEnD computer.");
+    expect(t("zh-TW", "lead_accounts")).toBe("AI 帳號依電腦管理。供應商 API 金鑰儲存在 AgEnD 電腦上。");
     for (const key of ["lead_accounts", "aiHostScope", "aiAccountsHint", "apiKeysHint"]) {
-      expect(t("en", key), key).not.toMatch(/keys?\b[^.]*paired computers|Credentials on the AgEnD host and paired/);
+      expect(t("en", key), key).not.toMatch(/keys?\b[^.]*paired computers|Credentials on the AgEnD computer and paired/);
       expect(t("zh-TW", key), key).not.toMatch(/金鑰[^。]*已配對|已配對電腦上的憑證/);
     }
-    expect([t("en", "apiKeysHint"), t("zh-TW", "apiKeysHint")]).toEqual(["Stored on the AgEnD host, for supported provider integrations.", "儲存在 AgEnD 主機上，供支援的供應商整合功能使用。"]);
+    expect([t("en", "apiKeysHint"), t("zh-TW", "apiKeysHint")]).toEqual(["Stored on the AgEnD computer, for supported provider integrations.", "儲存在 AgEnD 電腦上，供支援的供應商整合功能使用。"]);
   });
 });

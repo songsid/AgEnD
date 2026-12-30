@@ -39,8 +39,8 @@ try{
  const cap=new SettingsExecution({current:()=>true,snapshot:current});await switchIt({name:'general',revision:generalBindingRevision(null,cfg),target},cap);cap.close();upgraded=true;
  const response=page.waitForResponse(r=>r.url().endsWith('/api/settings/general-location')&&r.request().method()==='POST');await page.getByRole('button',{name:'Save',exact:true}).click();assert.equal((await response).status(),409);assert.equal(stops,1);assert.equal(starts,1);
  // Refresh is a human action; only the newly rendered revision may request switch-back.
- await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'This AgEnD host',exact:true}).waitFor();
- await page.getByRole('button',{name:'This AgEnD host',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'The AgEnD computer',exact:true}).waitFor();
+ await page.getByRole('button',{name:'The AgEnD computer',exact:true}).click();
  const until=async fn=>{const end=Date.now()+10000;while(!fn()){assert(Date.now()<end,'pending confirmation');await new Promise(r=>setTimeout(r,30));}};
  await until(()=>confirmation.list('scratch-admin').some(row=>row.state==='pending'));const pending=confirmation.list('scratch-admin').find(row=>row.state==='pending');
  assert.equal(stops,1,'No stop before confirmation');await confirmation.decide(pending.id,'confirm',{label:'scratch host operator',current:()=>true});await until(()=>starts===2);
