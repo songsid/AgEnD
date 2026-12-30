@@ -87,6 +87,20 @@ describe("M-5907: built-in skills are removed and written only where AgEnD owns 
     expect(listed()).toEqual(["alpha", "beta"]);
   });
 
+  it.each([
+    ["AgEnD no longer ships", () => { mkdirSync(join(skills, "old-skill")); list(["alpha", "beta", "old-skill"]); return "old-skill"; }],
+    ["is no longer for this kind of agent", () => { writeFileSync(join(source, "alpha", "SKILL.md"), "---\nroles: [general]\n---\nalpha\n"); rmSync(join(skills, "alpha", "SKILL.md")); return "alpha"; }],
+  ])("a skill that %s is left with everything in it when its SKILL.md became a link", (_what, prepare) => {
+    const name = prepare();
+    symlinkSync(join(outside, "keep.txt"), join(skills, name, "SKILL.md"));
+    writeFileSync(join(skills, name, "notes.txt"), "a person's notes\n");
+    sync();
+    expect(readFileSync(join(skills, name, "notes.txt"), "utf8")).toBe("a person's notes\n");
+    expect(lstatSync(join(skills, name, "SKILL.md")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(listed()).toEqual(name === "alpha" ? ["beta"] : ["alpha", "beta"]);
+  });
+
   it("a built-in skill's folder that became a link: nothing is written where it leads, and it is no longer AgEnD's", () => {
     rmSync(join(skills, "alpha"), { recursive: true });
     symlinkSync(outside, join(skills, "alpha"));
@@ -147,10 +161,12 @@ describe("M-5907: built-in skills are removed and written only where AgEnD owns 
     expect(listed()).toEqual([]);
   });
 
-  it("the note about a person's own skill of a built-in name reads a plain SKILL.md only", () => {
+  it.each([
+    ["SKILL.md is a link", (own: string) => { mkdirSync(join(own, "alpha"), { recursive: true }); symlinkSync(join(outside, "keep.txt"), join(own, "alpha", "SKILL.md")); }],
+    ["folder is a link", (own: string) => { mkdirSync(own, { recursive: true }); writeFileSync(join(outside, "SKILL.md"), "theirs\n"); symlinkSync(outside, join(own, "alpha")); }],
+  ])("the note about a person's own skill of a built-in name reads a plain SKILL.md in a real folder only: the %s", (_what, prepare) => {
     const own = join(root, "work2", ".claude", "skills");
-    mkdirSync(join(own, "alpha"), { recursive: true });
-    symlinkSync(join(outside, "keep.txt"), join(own, "alpha", "SKILL.md"));
+    prepare(own);
     (fm as unknown as { syncManagedSkills(dest: string, src: string, role: string): void }).syncManagedSkills(own, source, "worker");
     const said = JSON.parse(readFileSync(join(data, "skipped-skills.json"), "utf8")) as Record<string, string>;
     expect(said[own]).toBe(`alpha:${createHash("sha256").update("").digest("hex").slice(0, 16)}`);
