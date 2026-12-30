@@ -9,7 +9,7 @@ import { HubAuditNotices } from "./notices.js";
 import { HubAuditPeople } from "./people.js";
 import { auditCodeOf } from "./projection.js";
 import type { HubAuditRecord } from "../../types.js";
-import { RECORDER_KEEP_DAYS, type AuditSource } from "./protocol.js";
+import { RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS, type AuditSource } from "./protocol.js";
 import { HubAuditSupervisor, type HubAuditRecorderStatus, type HubAuditSupervisorOptions } from "./supervisor.js";
 
 export interface HubAuditRecorder {
@@ -30,7 +30,7 @@ export interface HubAuditRecorder {
   readonly people: Pick<HubAuditPeople, "personOf" | "codeOf">;
   close(): Promise<void>;
 }
-const DAY_MS = 86_400_000, ROUND_MS = 600_000;
+const DAY_MS = 86_400_000, ROUND_MS = 600_000, TIDY_MS = 1_000;
 /** Starts beside the Hub. Null when it can't: the Hub runs without a recorder, and says so in its log. */
 export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "home" | "log" | "start" | "timing" | "days"> & { db: Database.Database; contentKey: Buffer; now?: () => number;
   /** Writes to the Hub's audit that full addresses were turned on or off, or throws. Without it they can't be. */
@@ -45,7 +45,15 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const handover = new HubAuditHandover(options.db, opened, auditCodeOf(options.contentKey), options.now, denials, addresses);
     const notices = new HubAuditNotices(opened.db, options.now), days = options.days;
     let keep: number = RECORDER_KEEP_DAYS.least;
-    const supervisor = new HubAuditSupervisor({ ...options, handover, addresses: () => addresses.epoch, ...(days ? { days: () => keep = notices.setting(days()) } : {}), unused: day => { opened.forget(day); notices.prune(); } });
+    // A step at a time, with a pause for the Hub's own work. The next round starts over with a newer day.
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const tidy = (day: number): void => {
+      clearTimeout(later);
+      if (opened.forget(day) < RECORDER_CLEANING_ROWS && !notices.prune()) return;
+      later = setTimeout(() => { try { tidy(day); } catch { /* the next round tries again */ } }, TIDY_MS);
+      later.unref?.();
+    };
+    const supervisor = new HubAuditSupervisor({ ...options, handover, addresses: () => addresses.epoch, ...(days ? { days: () => keep = notices.setting(days()) } : {}), unused: day => tidy(day) });
     const quiet = onHubAuditSignal(options.db, () => supervisor.wake());
     const note = (): void => {
       const late = addresses.unnoted();
@@ -102,7 +110,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
         return epoch !== null && addresses.epoch === epoch ? found : { ...found, addresses: null };
       },
       people: opened,
-      close: async () => { closed = true; clearInterval(round); quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
+      close: async () => { closed = true; clearInterval(round); clearTimeout(later); quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
     };
   } catch (error) {
     people?.close();

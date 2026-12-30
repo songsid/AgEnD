@@ -210,7 +210,7 @@ agent 可以提供讓人點選、而不必打字的選項（2.2）。同一組�
 | `standard` | 語意標籤（例如 `npm test` 顯示為 `🧪 執行測試`），絕不顯示 shell 參數 |
 | `verbose` | 同樣的標籤，再加上截短的指令預覽 |
 
-這個功能要自己開啟，因為進度泡泡會把活動廣播到頻道裡；張貼之前會先遮蔽憑證（API key、token、bearer header、`password=` 這類指派等）。進度泡泡失效後，清單會留下來，成為唯讀的工具歷程。可以依 instance、在 `defaults` 裡，或依 ClassicBot 頻道設定。
+這個功能要自己開啟，因為進度泡泡會把活動廣播到頻道裡；張貼之前會先遮蔽憑證（API key、token、bearer header、`password=` 這類指派等）。進度泡泡失效後，清單會留下來，成為唯讀的工具歷程。可以依 instance、在 `defaults` 裡，或依 ClassicBot 房間設定。
 
 ## 回覆完成守衛（`reply_completion_guard`）
 
@@ -220,7 +220,7 @@ agent 可以提供讓人點選、而不必打字的選項（2.2）。同一組�
 - 接著它會提醒 agent 一次，請它用 `reply` 或 `react` 送出結論，不必重做一遍。
 - 如果 agent 嘗試過回覆但結果不明（可能已經送出、只是逾時），守衛不會重試，所以你不會收到兩次答案。補送中、送達未確認，以及補送仍失敗，都只記在 daemon.log 與該 instance 的紀錄分頁（#2566、#2802）。排程、靜默排程、跨 instance 更新與系統通知本來就不用回人，所以不會觸發它（#2544）。
 
-預設開啟（`reply_completion_guard: true`）；要關掉，就依 instance、在 `defaults` 裡，或依 ClassicBot 頻道設為 `false`。
+預設開啟（`reply_completion_guard: true`）；要關掉，就依 instance、在 `defaults` 裡，或依 ClassicBot 房間設為 `false`。
 
 支援的後端：
 - **Claude Code**，以及成功建立的 **Kiro** legacy/TUI 啟動。
@@ -554,7 +554,7 @@ Agent 用 `list_instances` 和 `describe_instance` 也看得到，每一列都�
 
 除了 `/status`，下面這些指令也能在聊天裡使用（Discord 上是斜線指令；Telegram 上，全 fleet 層級的指令在 General topic 回應）。每個指令誰能用，請見英文版 [commands](../commands.md)。
 
-- **`/usage`**（所有人）— 這台機器上已登入之 CLI 的 AI 訂閱用量：Claude、Codex、Muse、Grok、Kiro 和 Antigravity。設定了[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription) 的後端，每份訂閱各佔一列。agent 可以用 `get_usage` 讀取同樣的資料。
+- **`/usage`**（所有人）— AgEnD 電腦上已登入之 CLI 的 AI 訂閱用量：Claude、Codex、Muse、Grok、Kiro 和 Antigravity。設定了[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription) 的後端，每份訂閱各佔一列。agent 可以用 `get_usage` 讀取同樣的資料。
 
   **完整或精簡（2.3）。** 用量面板的標題有 **完整／精簡** 切換。精簡檢視依供應商分組，每個帳號幾行：帳號名稱、方案和重置時間，再加上較短和較長的時間窗（有的話）各一條長條和百分比（不到兩天的，例如 5 小時；兩天以上的，例如一週或一個月）。Antigravity 帳號則是每個額度池一行。選擇會同步到你所有的裝置（`usage.compact`）。每個 Claude 登入（預設帳號和每個 credential profile）各有一列：額度用完時顯示 100% 和重置時間，被限流時顯示「Rate limited」。Antigravity 會顯示方案名稱、付費方案的 Gemini 額度，以及 Gemini 4 Argon 的一列。
 
@@ -562,7 +562,7 @@ Agent 用 `list_instances` 和 `describe_instance` 也看得到，每一列都�
 - **`/doctor`**（fleet 管理員）— 健康診斷，分成六個區塊：Prerequisites、Service、Fleet、Channel gateways、MCP IPC 和 Resources，每項檢查的結果是 `ok`、`warn` 或 `error`。
 - **`/sysinfo`**（所有人）— fleet 的運行時間和記憶體、instance 數量、系統記憶體，以及每個後端 CLI 的版本。
 - **`/model`**（頻道管理員）— 從選單切換 instance 的模型（Telegram 上也可以用 `/model <name>`）。2.2.5 起，選單列的是 instance 所用帳號的模型清單（Claude Code 的[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription) 各有自己的一份），而 instance 正在用的模型一定在選項裡：CLI 清單裡沒有的會排在最前面，標示「目前使用中 — 不在這個 CLI 的清單裡」。詳見[後端可用性與模型清單](#後端可用性與模型清單-backend-availability-and-model-lists-225)。
-- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上這台主機對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。ClassicBot 房間也能用，限該房間的管理員。
+- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上 AgEnD 電腦對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。ClassicBot 房間也能用，限該房間的管理員。
 - **`/effort`**（頻道管理員）— 設定推理強度（`low` / `medium` / `high` / `xhigh` / `max`，會限制在後端接受的範圍內）。Claude Code、Grok、Antigravity 和 Muse 可以在執行中直接更改；Kiro CLI 和 Codex 要重啟 instance 才會生效；OpenCode 沒有推理強度設定。agent 可以用 `get_effort` 讀取。
 
 ## 每日摘要 (Daily summary)
@@ -801,7 +801,7 @@ kiro-cli 的 V3 引擎在 TUI 啟動前會問 **Trust this workspace?**：在尚
 
 `kiro_ui` 決定 kiro instance 的啟動方式：`legacy` 以 kiro 的 legacy UI 搭配 v1 agent 引擎執行（`--legacy-ui --agent-engine=v1`），`tui` 則以它的終端機 UI 搭配 v2 引擎執行（`--tui --agent-engine=v2`）。新的 kiro instance 會由建立它的流程寫入 `tui`（#2598）。沒有設定 `kiro_ui` 的既有項目維持 `legacy`，直到用 `migrate_kiro_instance` 搬移；AgEnD 不會自行猜測。每次啟動都會明確帶上這兩個旗標，所以 kiro-cli 的預設值或儲存的設定都無法把 instance 換到另一個引擎上，否則它的對話不會跟過去。如果安裝的 kiro-cli 已經跑不了 instance 固定使用的組合，AgEnD 會拒絕啟動並說明原因，而不是讓 kiro 自己挑（#1109）。`kiro_ui: v3` 在 kiro 的 v3 介面能無人值守執行之前，都會被驗證擋下（#849）。
 
-`kiro_engine_status`（除了 `minimal` 以外每種權限組合都有的唯讀工具）會針對每個 kiro instance 和 ClassicBot 頻道，顯示它的 `kiro_ui`、下次啟動會用的引擎旗標（或 kiro-cli 會拒絕的原因）、歷次啟動紀錄（每次變動時的 kiro-cli 和 AgEnD 版本）、它的 V3 session，以及它的憑證 profile。它讀的是 AgEnD 在上次啟動時記錄的內容，自己從不執行 kiro-cli。它也會顯示 `engine_floor`（見下）。
+`kiro_engine_status`（除了 `minimal` 以外每種權限組合都有的唯讀工具）會針對每個 kiro instance 和 ClassicBot 房間，顯示它的 `kiro_ui`、下次啟動會用的引擎旗標（或 kiro-cli 會拒絕的原因）、歷次啟動紀錄（每次變動時的 kiro-cli 和 AgEnD 版本）、它的 V3 session，以及它的憑證 profile。它讀的是 AgEnD 在上次啟動時記錄的內容，自己從不執行 kiro-cli。它也會顯示 `engine_floor`（見下）。
 
 **從經典引擎搬到 TUI（`migrate_kiro_instance`，#2598）。** kiro-cli 3.0 拿掉了經典引擎。手動設 `kiro_ui: tui` 會讓 instance 在空的 TUI 對話上啟動。`migrate_kiro_instance`（general、coordinator 與 full 權限組合才有）一次搬一個 fleet instance，並帶著它的對話：
 - 它會在 General 貼出「搬過去／取消」提示，fleet admin 在那裡確認之前什麼都不會變。
@@ -811,7 +811,7 @@ kiro-cli 的 V3 引擎在 TUI 啟動前會問 **Trust this workspace?**：在尚
 - classic kiro 做過 `/compact` 後，會用新的對話 id 繼續。搬移會沿著 classic 重啟時走的同一條、經過證明的壓縮鏈（見下方），帶走最新的對話。若壓縮鏈無法證明（讀不到儲存區、有兩個延續的對話，或延續的對話屬於其他 instance），搬移會被拒絕，什麼都不改。
 - 已帶入的對話重新啟動前，凍結的經典副本會先封存，之後才從 kiro 的經典儲存區移除；可用 `agend kiro restore-classic` 還原（[CLI](cli.zh-TW.md#還原凍結的-kiro-classic-備份)）。
 - 沒有經典對話紀錄的 instance 會被拒絕，除非加上 `start_fresh: true`。
-- 目前還不搬 ClassicBot 頻道。
+- 目前還不搬 ClassicBot 房間。
 
 搬移是單向的。instance 在 TUI 上執行過之後，AgEnD 就不會再用經典引擎啟動它（`engine_floor: "tui"`），因為那會接回凍結的經典副本，失去之後做的一切。TUI 啟動也不再使用 kiro 的單純 `--resume`：它會從任一引擎挑出資料夾裡最新的對話。沒有自己的對話紀錄時（較舊的 kiro-cli），TUI 啟動會開新對話並說明。
 
@@ -855,7 +855,7 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 用一次性登入碼登入：傳 `/web`（fleet 管理員），或在主機上執行 `agend web`。開啟[訪客登入](#訪客網頁登入-guest-web-sign-in-225)後（2.2.5，預設關閉），其他人傳 `/web` 會以訪客身分登入，只看得到他們在聊天中本來就能用的 agent。要從手機或其他電腦使用，請看[從別的裝置連線](../web-dashboard.zh-TW.md#從別的裝置連線)。完整說明在 [web-dashboard.zh-TW.md](../web-dashboard.zh-TW.md)。
 
-**ClassicBot 聊天室也會同步網頁聊天（2.2.5，#2054）。** 從網頁傳給 ClassicBot agent 的訊息會貼到它的聊天室（`🌐 web · <名字>: …`），群組頻道也一樣；除非聊天室在 `classicBot.yaml` 設了 `web_echo`（或在聊天室的設定裡切換**網頁同步**），否則依照 `web.echo_to_channel`。升級後，只要 fleet 的 `web.echo_to_channel` 沒有關閉，從沒設定過的聊天室就會開始同步；要讓那個聊天室保持安靜，就設 `web_echo: false`。
+**ClassicBot 房間也會同步網頁聊天（2.2.5，#2054）。** 從網頁傳給 ClassicBot agent 的訊息會貼到它的房間（`🌐 web · <名字>: …`），群組頻道也一樣；除非房間在 `classicBot.yaml` 設了 `web_echo`（或在房間的設定裡切換**網頁同步**），否則依照 `web.echo_to_channel`。升級後，只要 fleet 的 `web.echo_to_channel` 沒有關閉，從沒設定過的房間就會開始同步；要讓那個房間保持安靜，就設 `web_echo: false`。
 
 ### 公開連結的 Cloudflare named tunnel（#2307）
 
@@ -866,12 +866,12 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 `/login [backend]`（fleet 管理員；Telegram 的 General topic 或 Discord）不必 SSH 就能讓後端 CLI 登入；如果 CLI 還沒安裝，會先幫你裝好。不帶參數時，會顯示所有已安裝或可安裝之後端的選單。每次登入都在專屬的暫時 tmux 視窗裡進行（不會動到 instance 的 pane），10 分鐘後逾時，也可以用 `/login cancel` 中止。
 
 - **裝置碼** — `codex` 和 `grok`：網址和代碼會貼在聊天室。
-- **瀏覽器終端機** — `claude-code` 和 `kiro-cli`：AgEnD 會開一個一次性的網頁終端機，執行登入指令，你在那裡完成登入（必要時把代碼貼回去）。這個連結預設只在這台機器上有效（可透過 SSH 轉發、tailscale 或你自己的 proxy 連過去）。
+- **瀏覽器終端機** — `claude-code` 和 `kiro-cli`：AgEnD 會開一個一次性的網頁終端機，執行登入指令，你在那裡完成登入（必要時把代碼貼回去）。這個連結預設只在 AgEnD 電腦上有效（可透過 SSH 轉發、tailscale 或你自己的 proxy 連過去）。
 - **只安裝** — `opencode`、`opencode2` 和 `muse` 在這裡沒有登入流程（`opencode2` 會另外安裝到 `~/.opencode/agend-v2`，不更動 `PATH` 或 OpenCode 1.x）。`antigravity` 不支援遠端登入，因為 `agy` 沒有獨立的登入指令。
 
 **先安裝（#2980）。** 安裝程式在沒有終端機可提問的環境下執行（stdin 來自 `/dev/null`，有 `setsid` 時也會用），以較低的 CPU 與磁碟優先權執行，並以你帳號的登入 shell 作為 `$SHELL`，讓 PATH 設定寫進你終端機會讀的 rc 檔。它要問的問題（sudo 密碼、「要取代嗎？」）會立刻失敗，並回報最後幾行。發起安裝的聊天會收到一則訊息，每隔幾秒更新為安裝程式的最後 15 行（去除 ANSI、遮蔽機密），結束時顯示最終狀態：完成、失敗或 10 分鐘後停止。取消、逾時和 fleet 停止都會結束整個安裝。安裝成功後立刻就在 fleet 的 PATH 上，不必重啟。
 
-**公開連結。** 如果手機連不到這台機器，`claude-code` 或 `kiro-cli` 的登入可以透過 Cloudflare Quick Tunnel 提供一個暫時的公開 https 連結：確認訊息上有 **I understand (temporary public link)**、**I understand (local network)** 和 **Cancel** 三個按鈕，按下第一個就代表同意，每次登入問一次。`PATH` 上有 `cloudflared` 就用它；沒有的話，AgEnD 會把 Cloudflare 的版本下載到 `~/.agend/bin/`，只下載一次，版本固定，並以隨附的 SHA256 驗證。連結和存取權杖會分成兩則私訊傳給你，絕不貼在頻道裡；登入不論以何種方式結束，tunnel 都會關閉。TLS 在 Cloudflare 端解開，所以 Cloudflare 看得到那個終端機。設定 `web_terminal.tunnel.allow_public: false` 可以在這台主機上關閉這個選項。詳見 [configuration](configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
+**公開連結。** 如果手機連不到 AgEnD 電腦，`claude-code` 或 `kiro-cli` 的登入可以透過 Cloudflare Quick Tunnel 提供一個暫時的公開 https 連結：確認訊息上有 **I understand (temporary public link)**、**I understand (local network)** 和 **Cancel** 三個按鈕，按下第一個就代表同意，每次登入問一次。`PATH` 上有 `cloudflared` 就用它；沒有的話，AgEnD 會把 Cloudflare 的版本下載到 `~/.agend/bin/`，只下載一次，版本固定，並以隨附的 SHA256 驗證。連結和存取權杖會分成兩則私訊傳給你，絕不貼在頻道裡；登入不論以何種方式結束，tunnel 都會關閉。TLS 在 Cloudflare 端解開，所以 Cloudflare 看得到那個終端機。設定 `web_terminal.tunnel.allow_public: false` 可以在 AgEnD 電腦上關閉這個選項。詳見 [configuration](configuration.zh-TW.md#人不在機器旁完成-login公開連結)。
 
 **從網頁 dashboard 登入（2.3，#2233）。** 登入 dashboard 的 fleet 管理員（直接連線或透過公開連結都可以，M-3278，訪客不行）不需要任何聊天連線也能做同樣的事：**設定 → AI 帳號與金鑰** 列出每個 backend 的登入，以及代理使用的每個憑證設定檔，附 **登入** 按鈕；網頁的 `/backend` 選單在未登入的 backend 旁提供 **登入 <backend>**；**需要你** 在因登入而暫停的代理上提供 **登入**。對話框跑的是同一個流程：裝置碼直接顯示在對話框；瀏覽器終端機登入會顯示 **開啟登入終端機** 和一次性存取碼，只給這個瀏覽器工作階段（不經過私訊，所以只用網頁的 fleet 不需要 bot）。檢查、次數限制和 10 分鐘的時限都相同，公開連結仍是每次登入自行選擇；進行中時每個管理員頁面都會顯示，附 **開啟**（啟動它的瀏覽器看得到連結和代碼，其他人只看得到是誰、在哪裡，並可取消）。啟動它的瀏覽器工作階段結束時，登入會被取消。這裡不會安裝尚未安裝的 CLI：對話框會給出安裝指令。預設的 Kiro、Claude Code 與 Codex 帳號則改用具名的瀏覽器登入控制項（#2599；[詳細說明](configuration.zh-TW.md#首次設定時從瀏覽器登入後端)），**設定 → AI 帳號與金鑰** 裡的 Claude Code 具名帳號也是（#3212）。首次設定時略過的後端，即使還沒有 agent 使用，也會列在 **Needs you**。
 
@@ -900,7 +900,7 @@ instances:
 
 profile 存放在 fleet 底下的 `~/.agend/credential-profiles/<backend>/<profile>`，所以好幾個 agent 可以指向同一份訂閱。沒有指定 profile 的 instance 不受影響。只有登入資訊會分開：kiro 龐大的執行期快取會連回共用的那一份，Codex 則只有 `auth.json` 不同。切換 profile 就是改設定再重啟（`update_instance_config` 會兩件事一起做）；切換到從未登入過的 profile 會被拒絕，並附上登入它的指令。fleet 管理員可以在聊天用 `/login <backend> <profile>`，或從網頁設定的 **AI 帳號** 選 **連接帳號**，連接 Claude Code、Codex（授權碼，`CODEX_HOME` 指向該 profile）或 Kiro（`XDG_DATA_HOME` 指向該 profile）帳號（#3212）。在 kiro 上切換會開始新的對話，因為 kiro 把對話和登入資訊存在同一個地方（AgEnD 會把最近的 context 交接過去）。在 Codex 上，對話會保留。在 Claude Code 上，AgEnD 會把對話複製到新 profile 並在那裡接續（#1753），舊 profile 保留自己的那一份。
 
-**ClassicBot 頻道（#1220）。** `classicBot.yaml` 裡的頻道也接受同樣的 `backend_options.<backend>.credential_profile`，而且優先於從 fleet defaults 繼承來的 profile（值為空或 `null` 代表用共用的登入）。頻道的 agent 會以這個 profile 啟動，`/usage` 會把它算在那份訂閱的那一列（例如 `Codex (personal)`），`kiro_engine_status` 也會回報它。profile 名稱無法使用時，這個頻道的 agent 會直接不啟動，而不是改用別的登入執行。更改 profile 會重啟該頻道的 agent。也可以在網頁上選：房間的設定 →「Runtime 與模型」→「帳號」（#3690）。在那裡儲存只會改 `classicBot.yaml` 裡這個房間的那幾行，你的註解都會保留。General 等 Agent 也可以用 `update_instance_config` 做同樣的事（#3715）：對房間只接受 `backend_options.<backend>.credential_profile`，用同樣的方式寫入、重啟房間，並回報房間實際重啟後用的帳號（`launched_profile`）。
+**ClassicBot 房間（#1220）。** `classicBot.yaml` 裡的頻道也接受同樣的 `backend_options.<backend>.credential_profile`，而且優先於從 fleet defaults 繼承來的 profile（值為空或 `null` 代表用共用的登入）。頻道的 agent 會以這個 profile 啟動，`/usage` 會把它算在那份訂閱的那一列（例如 `Codex (personal)`），`kiro_engine_status` 也會回報它。profile 名稱無法使用時，這個頻道的 agent 會直接不啟動，而不是改用別的登入執行。更改 profile 會重啟該頻道的 agent。也可以在網頁上選：房間的設定 →「Runtime 與模型」→「帳號」（#3690）。在那裡儲存只會改 `classicBot.yaml` 裡這個房間的那幾行，你的註解都會保留。General 等 Agent 也可以用 `update_instance_config` 做同樣的事（#3715）：對房間只接受 `backend_options.<backend>.credential_profile`，用同樣的方式寫入、重啟房間，並回報房間實際重啟後用的帳號（`launched_profile`）。
 
 `/usage`、`get_usage` 和儀表板都是每份訂閱各一列，絕不加總。完整說明見英文版 [configuration](configuration.md#credential-profiles-multiple-subscriptions-of-one-backend)。
 
@@ -916,7 +916,7 @@ profile 存放在 fleet 底下的 `~/.agend/credential-profiles/<backend>/<profi
 
 ## 後端可用性與模型清單 (Backend availability and model lists, 2.2.5)
 
-AgEnD 會保存一份「這台主機能跑什麼」的快照（#2072），每個 backend 的狀態是**可用**、**未安裝**、**未登入**、**版本太舊**（只有 kiro-cli 有最低版本 2.21.0），或**未知**（還沒檢查，或無法判斷）。讀取時不會啟動任何可能自我更新或連網的 CLI：版本從磁碟讀取（muse 的 `.muse-version`、npm 安裝的套件自己的 `package.json`、claude 的 `…/versions/<v>`、codex 的 `…/releases/<v>-<target>/`），讀不到時只在 Linux 上以無網路的方式（`unshare -rn`）執行 `<cli> --version`，期限 5 秒；讀不到版本就是未知，絕不會判為「太舊」。登入狀態從憑證檔與 API key 環境變數判斷，絕不向帳號查詢；macOS 上的 Claude 把登入存在鑰匙圈裡，因此在那裡是未知。有憑證 profile 的 instance，看的是那個 profile 的登入。快照在啟動時、每 10 分鐘、以及每次 `/login` 之後更新，請求只讀取它。探測失敗會保留上一次的明確結果，而且只有明確的結果才會停用：未知的仍可選，套用時會再檢查一次。
+AgEnD 會保存一份「AgEnD 電腦能跑什麼」的快照（#2072），每個 backend 的狀態是**可用**、**未安裝**、**未登入**、**版本太舊**（只有 kiro-cli 有最低版本 2.21.0），或**未知**（還沒檢查，或無法判斷）。讀取時不會啟動任何可能自我更新或連網的 CLI：版本從磁碟讀取（muse 的 `.muse-version`、npm 安裝的套件自己的 `package.json`、claude 的 `…/versions/<v>`、codex 的 `…/releases/<v>-<target>/`），讀不到時只在 Linux 上以無網路的方式（`unshare -rn`）執行 `<cli> --version`，期限 5 秒；讀不到版本就是未知，絕不會判為「太舊」。登入狀態從憑證檔與 API key 環境變數判斷，絕不向帳號查詢；macOS 上的 Claude 把登入存在鑰匙圈裡，因此在那裡是未知。有憑證 profile 的 instance，看的是那個 profile 的登入。快照在啟動時、每 10 分鐘、以及每次 `/login` 之後更新，請求只讀取它。探測失敗會保留上一次的明確結果，而且只有明確的結果才會停用：未知的仍可選，套用時會再檢查一次。
 
 會用到它的地方：
 - 聊天裡的 **`/backend`**（見[上方](#診斷與各-agent-的聊天指令-diagnostics-and-per-agent-chat-commands)）：不能用的 backend 會停用並寫出原因，直接打出來也會被拒絕。
@@ -925,7 +925,7 @@ AgEnD 會保存一份「這台主機能跑什麼」的快照（#2072），每個
 
 模型清單：
 - **`/model`** 與網頁聊天的模型選項，列的是 instance 所用帳號能跑的模型。Claude Code 的憑證 profile 各有自己的清單，用那個 profile 的登入讀取；Codex 與 Kiro 的 profile 則每個 backend 共用一份。instance 正在用的模型一定在選項裡；CLI 清單裡沒有的會排在最前面，標示「目前使用中 — 不在這個 CLI 的清單裡」。
-- **設定頁的每個模型欄位**（agent 的模型與備援模型、fleet 預設、ClassicBot 聊天室、新增 agent 對話框）都是下拉選單，列出那個 backend 對那個帳號的快取清單，打開時絕不探測。目前的模型一定列出；**其他…** 會打開一個文字框，裡面預先填好目前的名稱，可以改成 CLI 接受的其他名稱，清空則改為沿用。新增 agent 對話框選 **Fleet 預設**時，列的是 fleet 預設 backend 的模型。
+- **設定頁的每個模型欄位**（agent 的模型與備援模型、fleet 預設、ClassicBot 房間、新增 agent 對話框）都是下拉選單，列出那個 backend 對那個帳號的快取清單，打開時絕不探測。目前的模型一定列出；**其他…** 會打開一個文字框，裡面預先填好目前的名稱，可以改成 CLI 接受的其他名稱，清空則改為沿用。新增 agent 對話框選 **Fleet 預設**時，列的是 fleet 預設 backend 的模型。
 
 ## 內建工作流程模板 (Built-in workflow template)
 
@@ -1008,7 +1008,7 @@ agent 建立 instance 時，可以透過 `systemPrompt` 參數傳入自訂的系
 | 那次接回沒有成功（Codex 拒絕了這個 id） | 下一次啟動開一次新對話並發通知；之後不會再自動挑這段對話 |
 | 這個目錄沒有 session（例如共用 repo 裡新建的 instance） | 新對話 |
 | 讀不到 session 資料庫，且同一個 git repo 裡有其他 Codex instance | 新對話，並在該 instance 的 topic 發通知 |
-| 還沒有 session 資料庫（這台機器從未執行過 Codex），且這個目錄沒有 Codex 歷史 | 開新對話，不發通知（#2743） |
+| 還沒有 session 資料庫（AgEnD 電腦從未執行過 Codex），且這個目錄沒有 Codex 歷史 | 開新對話，不發通知（#2743） |
 | 讀不到 session 資料庫，且 repo 裡沒有其他 Codex instance | `codex resume --last`，並發通知 |
 
 **接回指定的對話（#2963）。** `restart_instance { name, resume_session_id }`（編排工具：General、coordinator）會讓 Codex instance 在這次重啟時接回那段對話，只限這一次。這個 id 必須是該 instance 的 sessions 裡、工作目錄完全相同、由 CLI 開始的 rollout；不符合就不會重啟，並回覆原因。之後的重啟照常。
@@ -1462,7 +1462,7 @@ fleet 在單一事件迴圈上運作，迴圈上任何慢的事都會拖住其�
 
 ## 連到訊息要你去的地方 (Links to where a message sends you, 2.2.5)
 
-在 Discord 與 Telegram 上，要你去另一個 topic 的訊息會附上連結（#1990）：要你改到 General 的回覆，結尾會有連到 General 的「→ General」；instance 指向 General 的通知也有同樣的連結；General 提到某個 instance 的通知，會把名稱連到那個 instance 的 topic；跨 instance 的狀態行會連到另一端。Telegram 的連結放在文字本身上，Discord 則是頻道提及。ClassicBot 聊天室、別的 bot 的 instance，以及來自 agent 或 pane 的文字，都不會有連結。等你處理的私訊只會對群組成員附上連到群組的連結（用 fleet 自己的 bot 確認，快取 10 分鐘）；公開 Telegram 群組的連結使用它的 @username。
+在 Discord 與 Telegram 上，要你去另一個 topic 的訊息會附上連結（#1990）：要你改到 General 的回覆，結尾會有連到 General 的「→ General」；instance 指向 General 的通知也有同樣的連結；General 提到某個 instance 的通知，會把名稱連到那個 instance 的 topic；跨 instance 的狀態行會連到另一端。Telegram 的連結放在文字本身上，Discord 則是頻道提及。ClassicBot 房間、別的 bot 的 instance，以及來自 agent 或 pane 的文字，都不會有連結。等你處理的私訊只會對群組成員附上連到群組的連結（用 fleet 自己的 bot 確認，快取 10 分鐘）；公開 Telegram 群組的連結使用它的 @username。
 
 ## 網頁應用程式外殼（#1408）
 
@@ -1508,10 +1508,10 @@ web:
       "<連線 id>:123456789": { name: Ada, instances: [helper], level: trusted }   # level：chat（預設）| trusted（#2855）
 ```
 
-**取得登入碼。** 訪客傳 `/web`：可以在 General 或任何 fleet topic 打字、用斜線指令，或在 ClassicBot 聊天室裡（Telegram 群組要用 `/web@你的Bot`）。登入碼一律私下送出，透過私訊或斜線指令的私人回覆，絕不會貼在他們發問的地方。在 Telegram 上，如果 bot 還不能私訊對方，回覆會附上 bot 的連結，在那裡按 **Start** 就會收到登入碼。每個帳號一次只有一組碼，有效 5 分鐘，每分鐘最多要一次。管理員開著[公開連結](../web-dashboard.zh-TW.md#從別的裝置連線)時，私訊會附上它，登入碼在那裡也能用；開連結的管理員會先在自己的 General 收到通知，登入才會完成，通知送不出去時登入會被拒絕。每次訪客登入都會在 General 貼出通知。訪客自己傳 `/web revoke` 只會結束自己的 session、登入碼與記住的裝置。
+**取得登入碼。** 訪客傳 `/web`：可以在 General 或任何 fleet topic 打字、用斜線指令，或在 ClassicBot 房間裡（Telegram 群組要用 `/web@你的Bot`）。登入碼一律私下送出，透過私訊或斜線指令的私人回覆，絕不會貼在他們發問的地方。在 Telegram 上，如果 bot 還不能私訊對方，回覆會附上 bot 的連結，在那裡按 **Start** 就會收到登入碼。每個帳號一次只有一組碼，有效 5 分鐘，每分鐘最多要一次。管理員開著[公開連結](../web-dashboard.zh-TW.md#從別的裝置連線)時，私訊會附上它，登入碼在那裡也能用；開連結的管理員會先在自己的 General 收到通知，登入才會完成，通知送不出去時登入會被拒絕。每次訪客登入都會在 General 貼出通知。訪客自己傳 `/web revoke` 只會結束自己的 session、登入碼與記住的裝置。
 
 **明確授權（2.3.2，#2348）。** **設定 → 存取與安全 → 訪客** 讓管理員逐一選擇訪客和對方可以看的 agent：
-- **有存取權的人：** 每個人一列，顯示對方的 agent、是否已登入，以及 **編輯 agent**、**傳送裝置登入碼**、**移除存取權**、**登出**。**編輯 agent** 先列出 fleet 的 agent，再把 ClassicBot 聊天室列在自己的標題下，以顯示名稱呈現（#2667）。授權某個聊天室給訪客，對方就能看到那個聊天室的網頁聊天。
+- **有存取權的人：** 每個人一列，顯示對方的 agent、是否已登入，以及 **編輯 agent**、**傳送裝置登入碼**、**移除存取權**、**登出**。**編輯 agent** 先列出 fleet 的 agent，再把 ClassicBot 房間列在自己的標題下，以顯示名稱呈現（#2667）。授權某個房間給訪客，對方就能看到那個房間的網頁聊天。
 - **新增人員：** 搜尋曾傳訊息給 agent 的人（不含 bot，也不含 fleet 管理員）。選擇後會預先勾選對方傳過訊息的 agent。還沒傳過訊息的人也能新增：「透過 Discord ID 新增」會用使用者 ID 或 @使用者名稱查詢這個 fleet 的 Discord 伺服器成員，「透過 Telegram 邀請連結新增」會建立一個 24 小時內有效的一次性連結，在和你的 bot 的私人對話中開啟。
 - **外觀：** 每個人一列平面的列，有字母頭像、以標籤顯示的 agent，狀態在右側（已登入、已寄出登入碼，或私訊失敗的原因；手機上在名字下方）。修改中的列有直線標示。
 - **儲存：** 每項修改在按 **儲存** 前都不會生效。新增人員或替某人加上 agent，需 fleet 管理員在 General 同意；收回立即生效，移除某人會立刻結束對方的 session、登入碼和記住的瀏覽器。
@@ -1522,8 +1522,8 @@ web:
 
 **訪客能接觸什麼**（每次請求時重新計算，絕不儲存）。有 `grants` 時，只有授權給該帳號且仍存在的 agent。沒有時（#1920 的推導權限）：
 - 它所在連線的 fleet topic 與 General，前提是那個連線的存取設定讓這個帳號進來（允許名單或已配對）；`open` 連線則只有 `open_instances` 裡列出的 agent。
-- 它自己的 Telegram 私人 ClassicBot 聊天室。
-- 同一連線上的 ClassicBot 群組聊天室，前提是成員身分已經確認：Telegram 用 `getChatMember`；Discord 要求這個人在伺服器裡，並在那裡擁有「檢視頻道」與「讀取訊息歷史」，私人討論串還要是討論串成員（或擁有「管理討論串」）。答案在背景讀取（登入時、訪客頁面連線時，以及之後每 10 分鐘），只有在 15 分鐘內確認是成員，聊天室才會顯示；聊天室還在檢查時，頁面會等待，而不是把訪客登出。
+- 它自己的 Telegram 私人 ClassicBot 房間。
+- 同一連線上的 ClassicBot 群組房間，前提是成員身分已經確認：Telegram 用 `getChatMember`；Discord 要求這個人在伺服器裡，並在那裡擁有「檢視頻道」與「讀取訊息歷史」，私人討論串還要是討論串成員（或擁有「管理討論串」）。答案在背景讀取（登入時、訪客頁面連線時，以及之後每 10 分鐘），只有在 15 分鐘內確認是成員，房間才會顯示；房間還在檢查時，頁面會等待，而不是把訪客登出。
 - 最後套用 `narrow`，它只會縮小範圍。
 
 不論哪一種，伺服器都會在訪客的每一個讀取上強制執行：聊天、歷史、檔案和事件串流都只限於這些 agent；任務板、組織圖和用量報表（每個 agent 的費用）永遠不屬於訪客，「檢視」和搜尋只給「信任」的訪客。fleet 管理員永遠不會是訪客。
@@ -1569,7 +1569,7 @@ bot 頭像與 fleet 所在 Discord 伺服器的自訂表情，會在主機上用
 agent 的聊天、檢視、紀錄或設定分頁開著時，它的主題可以為整個頁面上色，而不只是它的聊天：側欄、頁首和用量欄（手機上是抽屜、頁首和下方分頁）。打開另一個 agent，頁面就換成它的樣子；打開沒有頁面配色的 agent 或其他頁面，頁面就回到你自己的樣子。切換是瞬間的，不會閃爍，也不會有東西移動。
 
 - **由 agent 開啟：** `set_web_theme {"set": {"page": {"on": true}}}`，也可以為淺色與深色各指定自己的側欄顏色（`page.sidebar.light` / `page.sidebar.dark`）。
-- **由你逐個 agent 決定：** 聊天或 Agent 設定頁的 **⋯ → 頁面配色**：*依 agent 的設定*（預設）、*整個頁面*或*只在它的聊天*，存在這台主機上。General 也能用 `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }` 替你設定。關閉 agent 的主題，或用 `?safe=1`，頁面配色也會一起關掉。
+- **由你逐個 agent 決定：** 聊天或 Agent 設定頁的 **⋯ → 頁面配色**：*依 agent 的設定*（預設）、*整個頁面*或*只在它的聊天*，存在這個 Fleet 裡。General 也能用 `set_web_settings { what: "page_colours", instance, choice: "agent" | "page" | "chat" }` 替你設定。關閉 agent 的主題，或用 `?safe=1`，頁面配色也會一起關掉。
 - **給你自己的自訂 CSS（#2199）：** agent 的聊天、檢視、紀錄或設定分頁開著時，`<body>` 會帶有 `data-agent="<它的 instance 名稱>"`，其他頁面則沒有。它跟頁面同一刻切換，不論是否顯示 agent 的主題，所以你的樣式表可以跟著你正在看的 agent 變化：`body[data-agent="atlas"] { --bg-sidebar: #e2f0ed; }`。
 - **永遠不會被改：** 字型、圖片、CSS 和版面（頁面配色只有顏色）；AgEnD 的狀態顏色（等你處理的數字、狀態圓點、錯誤、焦點框）；設定頁；以及其他 agent 的聊天。文字、強調色和這些狀態顏色在它的側欄與背景上讀不清楚的頁面配色會被拒絕。
 - **頁首跟著頁面走：** 沒有頁面配色時，即使下面的聊天有主題，頁首也是你自己的樣子。

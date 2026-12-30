@@ -88,13 +88,13 @@ health_port: 19280
 
 ### 人不在機器旁完成 /login（公開連結）
 
-預設 `/login` 的終端連結只能在這台機器上用（SSH 轉發、tailscale、你自己的反向代理）。手機連不到時，`kiro-cli` 或 `claude-code` 登入可以透過
+預設 `/login` 的終端連結只能在 AgEnD 電腦上用（SSH 轉發、tailscale、你自己的反向代理）。手機連不到時，`kiro-cli` 或 `claude-code` 登入可以透過
 Cloudflare Quick Tunnel 開一個臨時的**公開 https 連結**。不需要任何設定：`/login kiro`（或 `/login claude`）的確認會有三個按鈕——
 **我了解（外網臨時連結）**、**我了解（內網）**、**取消**；按第一個就是同意，每次登入一次，連結不會保留或重用。Discord 與 Telegram 都一樣。
 
 **cloudflared。** fleet 的 `PATH` 上若已有 `cloudflared` 就直接使用。否則第一次選擇公開連結時，AgEnD 會把 Cloudflare 的官方版本下載到它自己的資料夾（`~/.agend/bin/cloudflared`，不需要 sudo，不安裝到系統），並在聊天室說明。版本在 AgEnD 裡固定，下載後會比對一同固定的 SHA256；不符的檔案會被刪除，什麼都不會執行。已安裝的版本每次使用前都會再檢查一次。**下載來源：** Linux 先從 Cloudflare 自己的套件庫（`pkg.cloudflare.com` 的 `.deb`，由 AgEnD 自行解出執行檔）下載；套件不存在、停滯、太慢或不符時，再改用 GitHub release。macOS 沒有套件，只用 GitHub。兩種來源都比對同一個固定的 SHA256。只有連續 60 秒沒有收到資料才算失敗，整體上限 30 分鐘，所以慢但持續在動的連線會下載完成。AgEnD 只會安裝到、也只信任完全屬於你的資料夾：若 `~/.agend`（或其中的 `bin`）可被其他使用者寫入，或 `bin` 是 symlink，它會拒絕並說明原因。支援 Linux（x86-64、arm64、arm、x86）與 macOS（Intel、Apple silicon）；其他系統請自行安裝 cloudflared。如果取得不到（離線、被阻擋；會使用 `HTTPS_PROXY`），這次登入會說明原因且不開啟任何東西——請改選**我了解（內網）**。
 
-要在這台主機關閉公開連結（不顯示按鈕，也絕不下載）：
+要在 AgEnD 電腦關閉公開連結（不顯示按鈕，也絕不下載）：
 
 ```yaml
 web_terminal:
@@ -120,7 +120,7 @@ web_terminal:
 `protocol`：cloudflared 預設走 QUIC（UDP 7844），很多公司網路與 VM 會擋，之後要花很久才 failover 或根本連不上。所以 AgEnD 預設傳
 `--protocol http2`（連到 Cloudflare 邊緣的 TCP 7844 —— 與 QUIC 的 UDP 同一個埠號，擋 UDP 的網路通常仍放行 TCP，但嚴格的防火牆也可能關掉它），除非你設 `quic` 或 `auto`（交給 cloudflared 決定）。`agend setup --tunnel` 同樣使用這個預設。就緒檢查也會先用
 Cloudflare 的公共解析器（1.1.1.1 / 1.0.0.1）解析 tunnel 名稱，再以真正的主機名稱當 SNI 連到該位址，失敗才退回系統解析器：全新的
-`trycloudflare.com` 名稱透過公司 DNS 轉發器可能要一分鐘才解析得到。為此離開這台機器的只有一筆對 tunnel 隨機主機名稱的 DNS 查詢。啟動最多給一分鐘。
+`trycloudflare.com` 名稱透過公司 DNS 轉發器可能要一分鐘才解析得到。為此離開 AgEnD 電腦的只有一筆對 tunnel 隨機主機名稱的 DNS 查詢。啟動最多給一分鐘。
 
 ## channel
 
@@ -169,7 +169,7 @@ Cloudflare 的公共解析器（1.1.1.1 / 1.0.0.1）解析 tunnel 名稱，再�
 | `daily_summary` | object | 關閉，21:00 | 每日花費摘要（#2804 起預設關閉） |
 | `scheduler` | object | — | 排程設定 |
 | `webhooks` | object[] | `[]` | Webhook 通知 |
-| `startup.concurrency` | number | 自動推算，`2`–`10` | 依空閒 RAM 與 fleet 可用的 CPU（CPU affinity 與 cgroup v1/v2 配額，而不是主機的核心數）推算共用 spawn gate 的併發上限；明確設定時範圍為 `1`–`20`。ClassicBot 聊天室在 General 之後就進入同一個佇列啟動（#2642） |
+| `startup.concurrency` | number | 自動推算，`2`–`10` | 依空閒 RAM 與 fleet 可用的 CPU（CPU affinity 與 cgroup v1/v2 配額，而不是主機的核心數）推算共用 spawn gate 的併發上限；明確設定時範圍為 `1`–`20`。ClassicBot 房間在 General 之後就進入同一個佇列啟動（#2642） |
 | `resume_interrupted_work` | boolean | `true` | 重啟或更新後，對每個工作到一半被中斷的 Agent 送出一次接續提示。以 ACP 執行的 Agent 不會收到。提示會在 Fleet 啟動滿兩分鐘、記憶體正常時送出，並請 Agent 先檢查哪些已經做完。以下情況不會送出：Agent 已經重新開始工作、已暫停或已停止，你自己停止或暫停它之後再啟動，它的 CLI 開了新的對話，已知的背景工作還在執行，或它當時在處理 Hub 的提問、訪客的訊息或受限房間的請求。如果重新啟動或更新讓閒置的 Claude Code Agent 正在等待的背景工作結束，也會通知它一次。個別 instance 可設為 `false`，AgEnD 仍會記錄被中斷的工作。 |
 | `startup.stagger_delay_ms` | number | `500` | 啟動、喚醒、恢復、重啟共用的外層生命週期入場與獨立 spawn 最小間隔（毫秒）。壓力正常時，巢狀 CLI spawn 沿用外層名額，可能同時開始；壓力升高時，實體 spawn 仍一次一個且至少相隔五秒，壓力嚴重時暫停新增 spawn；範圍 `0`–`30000` |
 | `warm_cap` | number | `0`（無上限） | 執行中 instance 的暖機上限；超過時暫停最近最少活動的 idle instance，General 與持有 work lease 的 instance 不被淘汰。與按時間計算的 `auto_pause_after` 互補 |
@@ -333,7 +333,7 @@ templates:
 | `terminal.rows` | number | `36` | 啟用時的高度；整數 `24`–`120` |
 | `mcp_auto_restart` | boolean | `true` | MCP 死亡或 CLI 啟動後 90 秒仍未連線時重啟並 resume；通常等 idle，但有 30 分鐘強制重啟上限；未解決的 auth 問題會抑制自動重啟。`false` 只通知 |
 | `mcp_proxy_reply` | boolean | `false` | 自願啟用：人類回合結束時若 MCP 已死且未送回覆，daemon 將 pane 最後文字轉貼到頻道並標 ⚠️。原始 pane 文字可能洩漏無法完整遮蔽的內容，預設關閉 |
-| `reply_triggers` | boolean | `false` | ClassicBot collab 聊天室的 fleet 預設；開啟後也接受直接回覆該 bot。不改變 fleet-topic 的訊息接收規則 |
+| `reply_triggers` | boolean | `false` | ClassicBot collab 房間的 fleet 預設；開啟後也接受直接回覆該 bot。不改變 fleet-topic 的訊息接收規則 |
 | `reply_completion_guard` | boolean | `true` | 人類回合結束卻未送出回覆時，一次有界的補結論機制；必須有 backend 支援：Claude Code、成功建立的 Kiro legacy/TUI 啟動，以及 Codex 與 Muse（僅限 CLI 自己的紀錄顯示該輪已結束時）；Kiro v3 與其他 backend 不啟用。Classic defaults／個別 channel 也可設定 |
 | `systemPrompt` | string | — | Agent 自己的指示（儀表板上 Agent「設定 › 基本資料」裡的「Agent 指示」，以前叫「System prompt」，是同一個欄位），寫成 Markdown：內嵌字串或 `file:path`，透過下方列出的 backend 原生指令路徑載入。相對檔案路徑以 instance 的 `working_directory` 解析；多個部分以逗號連接，見 [features](features.zh-TW.md#systemprompt-檔案路徑-systemprompt-file-paths) |
 | `workflow` | string \| false | `"builtin"` | 工作流程：`"builtin"`、`"file:path"`、內嵌內容或 `false`。可放在 instance 或 `defaults`，不可放在 fleet.yaml 頂層 |
@@ -492,7 +492,7 @@ channels:
 - **重新載入**：每 30 秒偵測變更；backend、model、自動暫停或 profile 等啟動設定改變時，會重啟執行中的 agent；支援的執行期設定則直接套用。
 - **Instance 命名**：`classic-<sanitized-channel-name>-<channelId末4碼>`；非主要連線加上經清理的 adapter 後綴。已保存的 `instanceName` 優先，否則由 `name`（未填時為 channel ID）推導，不直接取自任意 YAML key
 - **Discord auto-collab**：`/start` 自動開啟 collab；預設只有發送者自己文字中的精確 `<@bot>` 提及才觸發回合。開啟 `reply_triggers` 後，也接受直接回覆該 bot（一跳）；若被回覆的訊息本身是在回覆 bot，仍不觸發。無論此設定開關為何，轉發的 reference 與轉發內容裡的提及都不算對 bot 發話；轉發圖片仍保留作為脈絡。
-- **回覆觸發設定**：**設定 → Agent 共用設定** 顯示 fleet 預設（關閉）；**聊天與連線 → ClassicBot 預設值** 與各 ClassicBot 聊天室編輯視窗顯示繼承的有效值及覆寫。變更立即生效，不重啟 agent。例如 `fleet.yaml` 設 `defaults.reply_triggers: true`，仍可在 `classicBot.yaml` 設 `channels.<key>.reply_triggers: false`，讓該聊天室只接受提及。
+- **回覆觸發設定**：**設定 → Agent 共用設定** 顯示 fleet 預設（關閉）；**聊天與連線 → ClassicBot 預設值** 與各 ClassicBot 房間編輯視窗顯示繼承的有效值及覆寫。變更立即生效，不重啟 agent。例如 `fleet.yaml` 設 `defaults.reply_triggers: true`，仍可在 `classicBot.yaml` 設 `channels.<key>.reply_triggers: false`，讓該房間只接受提及。
 - **Fleet `/collab`**：逐 instance 的記憶體開關，fleet 重啟後重置；讓 bot／webhook 訊息通過 fleet topic 的 bot 篩選，不取代存取控制
 - **`agend ls`**：classic instance 會顯示 `(classic)` 標籤
 
@@ -508,7 +508,7 @@ channels:
 | `defaults.allowed_groups` | string[] | 獲准存取的 Telegram 群組 ID（空白／省略會申請核准） |
 | `defaults.allowed_users` | string[] | 獲准新啟動的 Telegram 私訊使用者 ID（空白／省略會申請核准） |
 | `defaults.admin_users` | string[] | Classic 管理員 ID；平台間的指令 gate 不同，見[指令介面矩陣](../command-surface.zh-TW.md)。Classic Telegram `/raw` 目前被擋住；Fleet 隱藏 `/raw` 須有 owning bot 的 F |
-| `defaults.reply_triggers` | boolean | channel → Classic defaults → `fleet.yaml` defaults → `false`；控制原生回覆是否觸發 collab 聊天室 |
+| `defaults.reply_triggers` | boolean | channel → Classic defaults → `fleet.yaml` defaults → `false`；控制原生回覆是否觸發 collab 房間 |
 | `defaults.reply_completion_guard` | boolean | 個別 channel → Classic defaults → fleet defaults → `true`；仍需上述 backend capability |
 | `channels.<key>.channelId` | string | 真實 channel／chat ID；未填時使用 YAML key |
 | `channels.<key>.name` | string | 顯示名稱；未填時使用 channel ID |
@@ -520,9 +520,9 @@ channels:
 | `channels.<key>.tool_progress` | `off` \| `standard` \| `verbose` | 處理中氣泡的詳細程度，未設時繼承 |
 | `channels.<key>.backend_options` | object | 與預設合併的 backend 選項，包括 credential profile |
 | `channels.<key>.display_name` / `description` | string | Agent 顯示名稱與說明 |
-| `channels.<key>.web_echo` | boolean | 此 ClassicBot 聊天室的 web chat 同步；未設定時依 `web.echo_to_channel`（預設開啟），`false` 讓這個聊天室保持關閉 |
+| `channels.<key>.web_echo` | boolean | 此 ClassicBot 房間的 web chat 同步；未設定時依 `web.echo_to_channel`（預設開啟），`false` 讓這個房間保持關閉 |
 | `channels.<key>.reply_completion_guard` | boolean | 個別 channel 的人類回覆 guard 覆寫 |
-| `channels.<key>.reply_triggers` | boolean | 個別 collab 聊天室的回覆觸發覆寫；明確的 `false` 可覆蓋已開啟的預設 |
+| `channels.<key>.reply_triggers` | boolean | 個別 collab 房間的回覆觸發覆寫；明確的 `false` 可覆蓋已開啟的預設 |
 | `channels.<key>.collab` | boolean | @mention 觸發的協作模式（預設 `false`） |
 | `channels.<key>.pre_task_command` | string | 每次訊息前貼入的原始命令 |
 
@@ -728,7 +728,7 @@ instance 的 statusline 寫下的額度。尚未登入的 profile 會顯示「�
 `/login claude-code <profile>` 與在主機上登入用的那行指令，不會顯示其他帳號的數字。沒有 Claude profile 的 fleet 仍只有一列 `Claude`，
 與以前完全相同。
 
-這台主機上的每個 Claude 登入都有一列，不論有沒有 instance 在用（#2236）：預設登入（有 profile 時顯示為
+AgEnD 電腦上的每個 Claude 登入都有一列，不論有沒有 instance 在用（#2236）：預設登入（有 profile 時顯示為
 `Claude (default)`），以及 `credential-profiles/claude-code/` 下的每個 profile。額度用完的訂閱通常正是已經沒有
 instance 在用的那個，所以它會留在畫面上，顯示 100% 與重置時間，或顯示用量端點限流。沒有 instance 使用且尚未登入的
 profile 不顯示。兩個登入若是同一個帳號，會顯示成兩列（AgEnD 無法從檔案判斷一個登入實際用的是哪個帳號）。Discord bot
@@ -753,7 +753,7 @@ AgEnD 會以 `0700` 建立主目錄（預設 `~/.agend`，也可由 `AGEND_HOME`
 | 路徑 | 用途 |
 |------|------|
 | `fleet.yaml` | Fleet 設定檔 |
-| `classicBot.yaml` | ClassicBot channel 設定（per-channel backend） |
+| `classicBot.yaml` | ClassicBot room 設定（per-channel backend） |
 | `.env` | Bot token + API keys |
 | `daemon.log` | Fleet daemon 日誌 |
 | `fleet.pid` | Fleet manager PID |
@@ -775,7 +775,7 @@ AgEnD 會以 `0700` 建立主目錄（預設 `~/.agend`，也可由 `AGEND_HOME`
 
 ### Web chat 主題同步（2.2 web 線）
 
-fleet-topic instance 預設會將 web chat 訊息同步至自己綁定的 Telegram 或 Discord 主題。可設定 `web.echo_to_channel: false` 關閉，或在 **Settings → 聊天與連線 → 網頁聊天** 切換。同步文字使用 `🌐 web · <名字>: …`（網頁使用者的名字，沒有時是 `web-user`，#1827），附件只顯示檔名，長文字會附上請看 web chat 的提示。這只是顯示副本：bot 自己的訊息不會觸發 Agent 新回合。純 web fleet 不做同步。ClassicBot 聊天室（包括群組頻道）也會同步：`classicBot.yaml` 裡沒有設定 `channels.<key>.web_echo` 的聊天室，依照 `web.echo_to_channel`（因此預設開啟，全 fleet 關閉時也跟著關閉）；設為 `false` 讓該聊天室保持關閉，設為 `true` 則不論全 fleet 的開關都保持開啟（#2054）。同步失敗只記錄日誌，不會使 web 投遞失敗或延遲。每筆副本的排序等待總共最多五秒，包含排隊與 admission；平台請求結束或期限到達後，Agent 回覆就繼續。逾時會丟棄尚未開始的副本並記 warn；已在飛的副本可能晚於回覆出現，其晚到結果另記日誌。不自動重送副本。
+fleet-topic instance 預設會將 web chat 訊息同步至自己綁定的 Telegram 或 Discord 主題。可設定 `web.echo_to_channel: false` 關閉，或在 **Settings → 聊天與連線 → 網頁聊天** 切換。同步文字使用 `🌐 web · <名字>: …`（網頁使用者的名字，沒有時是 `web-user`，#1827），附件只顯示檔名，長文字會附上請看 web chat 的提示。這只是顯示副本：bot 自己的訊息不會觸發 Agent 新回合。純 web fleet 不做同步。ClassicBot 房間（包括群組頻道）也會同步：`classicBot.yaml` 裡沒有設定 `channels.<key>.web_echo` 的房間，依照 `web.echo_to_channel`（因此預設開啟，全 fleet 關閉時也跟著關閉）；設為 `false` 讓該房間保持關閉，設為 `true` 則不論全 fleet 的開關都保持開啟（#2054）。同步失敗只記錄日誌，不會使 web 投遞失敗或延遲。每筆副本的排序等待總共最多五秒，包含排隊與 admission；平台請求結束或期限到達後，Agent 回覆就繼續。逾時會丟棄尚未開始的副本並記 warn；已在飛的副本可能晚於回覆出現，其晚到結果另記日誌。不自動重送副本。
 
 同步本文與附件名稱的 mention／command token 改成可見 ASCII 標籤，例如 `[mention: 200]`、`[at: botname]`、`[command: cmd at bot]`。先做相容正規化與 format-character 移除；URL、email local part 與一般路徑斜線保留。Discord 另設定 `allowedMentions: { parse: [] }`；Telegram 傳送不含 mention entities 的純文字。共用 ingress 在作者是該平台已設定的 fleet bot 帳號、且本文以固定 `🌐 web · ` 開頭時丟棄副本，不依賴 echo 開關或 send ACK。同平台只要還有任一已設定 world 的 bot 身分未知，也會在 trigger 判斷前丟棄帶平台 bot 作者旗標的前綴候選並記 debug。這段暫時隔離不影響人類貼上的前綴；身分全部就緒後，非 fleet bot 維持原 admission／collab 規則。不將未知作者當成 fleet bot，也不使用近期 message-ID cache。
 
@@ -797,7 +797,7 @@ Canvas Worker 特效（上傳後在隔離 Worker 中執行的特效，#2275）�
 
 `agend setup --backend-signin-capabilities` 只輸出安裝程式用的能力 JSON，不開啟 setup，也不清除完成標記。Windows 安裝程式只有在版本 1 的 setup、dashboard、installer 能力旗標都成立時才使用新流程：先安裝 AgEnD，再於 setup 頁面登入後端。舊版套件保留主控台備援。已有設定的安裝會用 `agend web --code --backend-signins kiro-cli,claude-code,codex` 開啟儀表板清單，單純導覽不會啟動登入。安裝進度 ID 維持相容；最後狀態會重新檢查登入，略過的後端不會被說成已登入。Antigravity 仍為明確的主控台備援，尚未啟用被動裝置驗證橋接。
 
-只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，這台主機上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → AI 帳號與金鑰 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
+只有目前有效的管理員工作階段可操作登入，直接連線或透過公開連結都可以（M-3278）。agent 的 header token、唯讀工作階段與訪客，都不能讀取提示或送出答案。Kiro、Claude、Codex 的預設帳號使用具名控制，AgEnD 電腦上的 Claude Code 具名帳號（憑證設定檔）也是：在 設定 → AI 帳號與金鑰 按 **登入** 會開啟同一個對話框，標題帶帳號名稱，登入寫進該設定檔自己的資料夾（`CLAUDE_CONFIG_DIR`），不會動到預設帳號。對話框自己開始的登入，在對話框關閉時結束（不會結束其他 session 或分頁開始的登入）；而且只會登入「拼法完全一致、已存在」的帳號，或設定檔指名（agent、聊天室或 fleet 預設）但資料夾還不存在的帳號——伺服器會用「新增」同一套檢查（`exists`、`case_clash`、`unsafe_root`）建立資料夾，並在同一步開始登入。其他名稱會被拒絕（`signin_profile_unknown`），也不會建立任何資料夾。其他後端的憑證設定檔保留原有流程；控制項下方的小字連結 **改用主控台備援** 會為同一個帳號開啟原有流程。遇到不支援的畫面，可明確選擇 **改用主控台備援**。頂端狀態列可重新開啟進行中的嘗試。成功登入後會沿用原有的預設帳號 agent 恢復流程（具名帳號則只恢復該帳號上的 agent）；若只是確認原有憑證仍有效，不會重新啟動正在執行的 agent。登入、安裝、舊版與 profile 流程共用同一個寫入保留名額。
 
 ### 用量提醒
 

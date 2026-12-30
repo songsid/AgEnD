@@ -126,11 +126,11 @@ describe("Settings → Web, as rendered", () => {
     expect(w.webWrites().map(s => s.body)).toEqual([{ usage_report_on_public_link: false }]);
   });
 
-  it("#2911 (7): CDN libraries in previews — off by default; says plainly the requests leave this machine; ticking it stages exactly that key", async () => {
+  it("#2911 (7): CDN libraries in previews — off by default; says plainly the requests leave the AgEnD computer; ticking it stages exactly that key", async () => {
     const w = await open({}, "web-dashboard");
     expect(w.$("webPreviewCdn").checked).toBe(false);
     expect(w.text()).toContain("HTML previews may load libraries from cdnjs / jsDelivr");
-    expect(w.text()).toContain("The page's scripts may load libraries from cdnjs (/ajax/libs/) and jsDelivr (/npm/); those requests leave this machine");
+    expect(w.text()).toContain("The page's scripts may load libraries from cdnjs (/ajax/libs/) and jsDelivr (/npm/); those requests leave the AgEnD computer");
     expect(w.text()).not.toMatch(/\bsafe/i);
     await w.check(w.$("webPreviewCdn"), true);
     await w.review(); await w.apply();

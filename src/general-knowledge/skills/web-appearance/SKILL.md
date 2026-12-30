@@ -61,7 +61,7 @@ set (**Quick replies per list**, 1–10, default 3; in the Quick replies block o
 lowered) keeps its replies; edit or remove one, but adding is refused (`quick_replies_limit`) until it is under.
 
 1. **Read first:** `get_web_settings` returns a `summary` in plain words (tell the user from it), the values, and
-   `people`: the host operator and everyone who has signed in. Host settings are everyone's on this host. Custom CSS is one person's own: pass `person` as the entry whose id is the user's (`person:<adapter>:<their id>`),
+   `people`: the host operator and everyone who has signed in. Host settings are everyone's in this fleet. Custom CSS is one person's own: pass `person` as the entry whose id is the user's (`person:<adapter>:<their id>`),
    else the host operator's are changed.
 2. **One change per call:** `set_web_settings({ person?, change })`, where `change.what` is one of:
 

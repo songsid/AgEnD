@@ -68,13 +68,13 @@ describe("#2233 the Sign in dialog", () => {
     expect([open.getAttribute("href"), open.getAttribute("target"), open.getAttribute("rel")]).toEqual([TERMINAL.terminal.url, "_blank", "noopener noreferrer"]);
     expect(text()).toContain(CODE);
     expect(text()).toContain("It works once, for 10 minutes");
-    expect(text(), "on the machine itself: no loopback note").not.toContain("listens on the machine's own address only");
+    expect(text(), "on the machine itself: no loopback note").not.toContain("listens on the AgEnD computer's own address only");
     await p.unmount();
     const away = page({ url: "http://192.168.1.20:19281/settings/agents" });
     try {
       S.signInStore.set({ login: TERMINAL });
       await away.mount(h(S.SignInDialog, { backend: "claude-code", resume: true })); await settle(6);
-      expect(away.root.textContent, "from another machine: the terminal listens on loopback only").toContain("listens on the machine's own address only");
+      expect(away.root.textContent, "from another machine: the terminal listens on loopback only").toContain("listens on the AgEnD computer's own address only");
       await away.unmount();
     } finally { away.restore(); }
   });
@@ -295,9 +295,9 @@ describe("#2233 where Sign in is offered", () => {
     expect(rows).toEqual([
       ["claude-code", "Claude Code", "connected", "Reconnect", ""],
       ["codex", "Codex", "not connected", "Connect account", ""],
-      ["antigravity", "Antigravity", "not connected", "", "Connect on the machine: agy"],
-      ["grok", "Grok", "not installed", "", "Install on the machine: curl -fsSL https://x.ai/cli/install.sh | bash"],
-      ["kiro-cli", "Kiro", "too old", "", "Update on the machine: curl -fsSL https://cli.kiro.dev/install | bash"],
+      ["antigravity", "Antigravity", "not connected", "", "Connect on the AgEnD computer: agy"],
+      ["grok", "Grok", "not installed", "", "Install on the AgEnD computer: curl -fsSL https://x.ai/cli/install.sh | bash"],
+      ["kiro-cli", "Kiro", "too old", "", "Update on the AgEnD computer: curl -fsSL https://cli.kiro.dev/install | bash"],
       ["claude-code", "Claude Code", "not connected", "Connect account", ""],
     ]);
     expect(renderedRows[5].querySelector(".s-host-cli-identity small").textContent).toBe("Credential profile: work");

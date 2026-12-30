@@ -311,7 +311,7 @@ describe("files on the card", () => {
 
   it("M-3814: Cloudflare's limit on temporary links (429) — the note links to the fixed preview address, the download stays", async () => {
     withFiles();
-    const reason = "Previews are unavailable on this public link: Cloudflare is limiting new temporary links from this machine — try again in a while, or download the file to open it. The link itself keeps working.";
+    const reason = "Previews are unavailable on this public link: Cloudflare is limiting new temporary links from the AgEnD computer — try again in a while, or download the file to open it. The link itself keeps working.";
     (globalThis as any).AgendPreview = { availability: () => ({ ok: false, why: "server", reason, fix: { href: "/settings/access#publicFixedAddress", label: "Set up a fixed preview address" } }),
       start: vi.fn(), stop: vi.fn(), bannerAcked: () => true, banner: () => "b", bannerAckLabel: () => "ok", bannerAckTitle: () => "t", ackBanner() {} };
     await mount(); await open();

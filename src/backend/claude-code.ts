@@ -1008,6 +1008,36 @@ function claudeChoiceDialogState(
   return { active: true, cursor, declineLabel: decline[2] };
 }
 
+// Session access is never workspace trust. Hold even the first paint without a cursor.
+// Only a complete, live frame for this launch and this literal path gets buttons.
+export function additionalFolderDialog(path: string, launch: string): RuntimeDialog {
+  const pattern = /^\s*Adding a new directory:|^\s*(?:[❯›]\s*)?(?:No, start without it|Yes, add it)\s*$/m;
+  const identity = "claude-reference:" + createHash("sha256").update(JSON.stringify([launch, path])).digest("hex");
+  const remoteCard = (pane: string): RemoteQuestionCard | null => {
+    if (readClaudeInputBox(pane)) return null;
+    const rows = pane.split("\n").map(r => r.trim()).filter(Boolean);
+    if (!/^─+$/.test(rows[0] ?? "") || rows[1] !== "Adding a new directory:" || rows[2] !== path
+        || rows.at(-1) !== "enter to confirm · esc to exit") return null;
+    const cursor = rows.at(-3) === "❯ No, start without it" && rows.at(-2) === "Yes, add it" ? 0
+      : rows.at(-3) === "No, start without it" && rows.at(-2) === "❯ Yes, add it" ? 1 : null;
+    if (cursor === null || !["Learn more", "Security guide: https://code.claude.com/docs/en/security"].includes(rows.at(-4) ?? "")) return null;
+    if (rows.slice(3, -4).join(" ") !== "This session hasn't worked here before. Is this a directory you created or one you trust? "
+      + "Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its repository. "
+      + "Your answer holds for this session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or everything below it.") return null;
+    return {
+      kind: "question", identity, title: t("card.reference_title"),
+      question: [t("card.reference_title"), path, t("card.reference_warning")].join("\n"),
+      options: ["No, start without it", "Yes, add it"].map((title, i) => ({ n: i + 1, title, recommended: false, description: null })),
+      page: "options", cursor, freeText: false, typed: null, rowWidth: 0, noSkip: true, webOnly: true, humanOnly: true,
+    };
+  };
+  return {
+    pattern, isActive: pane => !readClaudeInputBox(pane) && pattern.test(pane), remoteCard,
+    description: "Claude Code additional folder session access",
+    keys: [], humanOnly: true, holdOnly: true, inputBlocked: true, blocksDelivery: true, interactionKind: "permission",
+  };
+}
+
 // M-4821: 2.1.353 rewrote the dialog. Its titles are rows of their own: "Trust this folder?" (a plain folder or a repository
 // root), "Trust this repository?" (a subfolder of a repository: the path shown is the repository's root), "Trust this
 // repository and your home folder?" and "Trust every worktree listed in this folder, now or later?" (the binary's strings).
@@ -1701,7 +1731,16 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
 const CLAUDE_BASH_PERMISSION_FOOTER = /^[ \t]*(?:[Ee]sc to cancel · [Tt]ab to amend|[Tt]ab to amend · [Ee]sc to cancel)(?: · \S.*)?$/;
 /** Native 2.1.287 four-choice Bash permission, observed but never approved. */
 export function claudeBashPermissionActive(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
+  const frame = claudeRows(pane);
+  // Claude 2.1.358 with --name can leave just the titled composer rule below the hints.
+  // Require physical adjacency before dropping blanks, and match the live Bash card's opening width.
+  const tail = frame.at(-1) ?? "";
+  const named = /^─{4,} \S(?:.*\S)? ─$/.test(tail);
+  if (named) {
+    if (!CLAUDE_BASH_PERMISSION_FOOTER.test(frame.at(-2) ?? "")) return false;
+    frame.pop();
+  }
+  const rows = frame.filter(row => row.trim() !== "");
   let question = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
@@ -1726,7 +1765,7 @@ export function claudeBashPermissionActive(pane: string): boolean {
   if (!auto && options.length !== 3) return false;
   // Three options carry no auto-mode row to mark them as Bash's: the shell title must be the current card's own, below its
   // opening rule, never one borrowed from above it, and the card no MCP/Tool use one (#5031 review).
-  if (!auto && !claudeShellCommandCardProven(pane)) return false;
+  if ((!auto || named) && !claudeShellCommandCardProven(pane, named ? displayWidth(tail) : undefined)) return false;
   return /^[ \t]*[❯›]?[ \t]*1\.[ \t]+Yes$/.test(options[0])
     // M-4285: or a command-prefix rule ("Yes, and don’t ask again for: mv *"), which 2.1.340 shows for every `mv` under
     // acceptEdits (a mode AgEnD keeps from the person's own settings, M-4112).
@@ -2154,7 +2193,7 @@ export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
  * and no MCP tool row in it. The two-row Yes/No footer alone is shared with other cards (an MCP tool's, whose header a
  * long argument list or a clipped capture can push out of sight): without that proof the menu is held for a person.
  */
-export function claudeShellCommandCardProven(pane: string): boolean {
+export function claudeShellCommandCardProven(pane: string, expectedWidth?: number): boolean {
   const rows = claudeRows(pane);
   let question = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -2165,7 +2204,7 @@ export function claudeShellCommandCardProven(pane: string): boolean {
   for (let i = question - 1; i >= 0; i--) {
     if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
   }
-  if (top < 0) return false;
+  if (top < 0 || (expectedWidth !== undefined && rows[top].trim().length !== expectedWidth)) return false;
   const card = rows.slice(top + 1, question).filter(row => row.trim() !== "");
   // M-4130: the title as Claude builds it, a subagent's "· from the <name> agent" included (selection-card's SHELL_TITLE).
   return card.length > 0 && SHELL_TITLE.test(card[0])
@@ -2407,6 +2446,7 @@ export const CLAUDE_RESUME_STARTUP_BUDGET_MS = 60_000;
 /** Pane-only detectors: construction performs no provider, config or session discovery. */
 export class ClaudePaneDetectors {
   protected manualPermissions = false;
+  protected additionalFolder?: RuntimeDialog;
   readonly binaryName = "claude";
   readonly replyCompletionGuard = true;
   /**
@@ -2665,6 +2705,7 @@ export class ClaudePaneDetectors {
   // parity reader): the launch scope is then unknown, read as false (`this?.`), never a throw.
   getStartupDialogs(): StartupDialog[] {
     return [
+      ...(this?.additionalFolder ? [this.additionalFolder] : []),
       // A corrupt claude.json shows a modal whose only options are "1. Exit and
       // fix manually" / "2. Reset with default configuration" (captured live on
       // 2.1.250). Neither is dismissable in a useful direction: Enter exits
@@ -2731,6 +2772,7 @@ export class ClaudePaneDetectors {
     // The table is also read on no instance (M-4094): that copy then keeps its own state.
     const survey: { at: number | null; left: boolean } = (this as ClaudePaneDetectors | null)?.surveyDigit ?? { at: null, left: false };
     return [
+      ...(this?.additionalFolder ? [this.additionalFolder] : []),
       ...(this?.manualPermissions === true ? [claudeFilePermission] : []),
       {
         // M-5340 (dialog rule 3). Not blocksDelivery: a message goes in past this question, and always has.
@@ -3110,6 +3152,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
           .some(path => path && existsSync(path))) throw Error("read_only_unavailable");
     }
     this.manualPermissions = !guard && config.skipPermissions === false;
+    this.additionalFolder = this.manualPermissions && config.conversionReference ? additionalFolderDialog(config.conversionReference, randomUUID()) : undefined;
     if (guard && (!this.classicPreparedBinaryStamp || this.classicPreparedBinaryStamp !== this.classicBinaryStamp()))
       throw Error("Restricted room CLI binary changed while preparing its guard");
     if (config.classicRestriction && (this.classicGuardPending.state === "failed"
@@ -3166,7 +3209,12 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // mode is given (no nudge, no setting), where its classifier decides instead of a person. `default` is the CLI's own
     // name for manual mode (2.1.333+ also accept `manual`, an alias for it), so older versions take the same flag.
     // M-4112: a manual-family defaultMode in the person's own Claude settings (acceptEdits, plan) is kept.
-    else { const mode = claudeLaunchPermissionMode(claudeConfigDirFor(profileDir), config.workingDirectory); cmd += ` --permission-mode ${mode}`; args.push("--permission-mode", mode); }
+    else { const mode = this.additionalFolder ? "default" : claudeLaunchPermissionMode(claudeConfigDirFor(profileDir), config.workingDirectory); cmd += ` --permission-mode ${mode}`; args.push("--permission-mode", mode); }
+
+    if (this.additionalFolder && config.conversionReference) {
+      cmd += " --add-dir " + shellQuote(config.conversionReference);
+      args.push("--add-dir", config.conversionReference);
+    }
 
     const sessionIdFile = join(this.instanceDir, "session-id");
     // `session-id` belongs to the instance, not the backend. A ClassicBot can
@@ -3178,7 +3226,8 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // fresh rather than entering a resume crash loop.
     this.launchConversation = "fresh";
     const retainedGeneral = selectedGeneralHostSession(this.instanceDir, config.instanceName, "claude-code", config.workingDirectory);
-    const repairSession = !config.skipResume && config.resumeSessionId
+    if (retainedGeneral && this.additionalFolder) throw Error("conversionFolder");
+    const repairSession = !this.additionalFolder && !config.skipResume && config.resumeSessionId
       && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(config.resumeSessionId) ? config.resumeSessionId : null;
     if (repairSession && retainedGeneral && repairSession !== retainedGeneral) {
       throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
@@ -3198,7 +3247,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       this.launchConversation = "own";
       cmd += ` --resume ${shellQuote(repairSession)}`; args.push("--resume", repairSession);
       sessionName = named(join(projects, `${repairSession}.jsonl`));
-    } else if (!config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
+    } else if (!this.additionalFolder && !config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
       // `--continue` picks the newest conversation when claude starts, not when its title was read here: another one
       // made newest in between would get the name over a title a person gave it (Prism #5277). A name is therefore
       // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
@@ -3342,6 +3391,15 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (config.instructions) {
       try { writeFileSync(join(this.instanceDir, "fleet-instructions.md"), config.instructions); } catch { /* best effort */ }
     }
+  }
+
+  referenceGranted(folder: string): boolean | null {
+    try {
+      const status = JSON.parse(readFileSync(join(this.instanceDir, "statusline.json"), "utf8"));
+      const dirs = status?.workspace?.added_dirs;
+      if (status?._agendLaunchId !== this.observationLaunchId || !Array.isArray(dirs)) return null;
+      return dirs.length === 1 && dirs[0] === folder;
+    } catch { return null; }
   }
 
   getContextUsage(): number | null {

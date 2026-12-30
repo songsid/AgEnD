@@ -14,7 +14,7 @@ let cfg={...structuredClone(DEFAULT_INSTANCE_CONFIG),working_directory:root,gene
 const windows={id,agentId,machineId,cli:'claude-code',config:{...cfg,runtime:'windows',native_adapter:'pane',native_general_binding:id,native_agent_id:agentId,machine_id:machineId,backend:'claude-code',model:'haiku',working_directory:'C:\\scratch\\general'}};
 const target={location:'windows',machineId,cli:'claude-code',model:'haiku'};
 const current=()=>({instances:{general:cfg}});
-const preview=input=>{assert.equal(input.revision,generalBindingRevision(store.read('general'),cfg),'stale location revision');return{summary:['Host and Windows conversations stay separate. Switching does not copy or merge their history.'],connections:[]};};
+const preview=input=>{assert.equal(input.revision,generalBindingRevision(store.read('general'),cfg),'stale location revision');return{summary:['Conversations on the AgEnD computer and on Windows stay separate. Switching does not copy or merge their history.'],connections:[]};};
 const switchIt=async(input,execution)=>switchGeneralLocation({store,current:()=>cfg,assert(){},prepare:async()=>windows,idle:async()=>true,
  stop:async()=>{stops++;},save:next=>{cfg=next;},start:async()=>{starts++;},notify(){}},input,execution);
 const confirmation=new SettingsConfirmationStore({audit(){},notify(){}});
@@ -39,8 +39,8 @@ try{
  const cap=new SettingsExecution({current:()=>true,snapshot:current});await switchIt({name:'general',revision:generalBindingRevision(null,cfg),target},cap);cap.close();upgraded=true;
  const response=page.waitForResponse(r=>r.url().endsWith('/api/settings/general-location')&&r.request().method()==='POST');await page.getByRole('button',{name:'Save',exact:true}).click();assert.equal((await response).status(),409);assert.equal(stops,1);assert.equal(starts,1);
  // Refresh is a human action; only the newly rendered revision may request switch-back.
- await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'This AgEnD host',exact:true}).waitFor();
- await page.getByRole('button',{name:'This AgEnD host',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.getByRole('button',{name:'The AgEnD computer',exact:true}).waitFor();
+ await page.getByRole('button',{name:'The AgEnD computer',exact:true}).click();
  const until=async fn=>{const end=Date.now()+10000;while(!fn()){assert(Date.now()<end,'pending confirmation');await new Promise(r=>setTimeout(r,30));}};
  await until(()=>confirmation.list('scratch-admin').some(row=>row.state==='pending'));const pending=confirmation.list('scratch-admin').find(row=>row.state==='pending');
  assert.equal(stops,1,'No stop before confirmation');await confirmation.decide(pending.id,'confirm',{label:'scratch host operator',current:()=>true});await until(()=>starts===2);

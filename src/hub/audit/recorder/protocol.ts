@@ -13,6 +13,9 @@ export const RECORDER_LIMITS = Object.freeze({ rows: 128, bytes: 128 * 1024, flu
 /** M-5865: no event leaves the record before this many full days (UTC), whatever the Hub's own setting says. */
 export const RECORDER_KEEP_DAYS = Object.freeze({ least: 90, most: 3_650 });
 
+/** At most this many rows go in one commit, of whatever kind. */
+export const RECORDER_CLEANING_ROWS = 500;
+
 export const AUDIT_SOURCES = Object.freeze(["chain", "pending", "denials"] as const);
 /** `chain`: the Hub's own hash-chained audit. `pending`: events that wait for the recorder (audit/pending.ts).
  * `denials`: summaries of refused attempts by strangers, never in the Hub's database (audit/denials.ts). */

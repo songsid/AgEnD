@@ -52,6 +52,9 @@ describe("a phone's one-to-one header", () => {
       expect(title().tagName).toBe("BUTTON");
       expect(title().getAttribute("aria-haspopup")).toBe("dialog");
       expect(title().querySelectorAll(".s")).toHaveLength(1);                        // one line under the name, not two blocks
+      // Beside the name, a chevron says the title opens something; it is drawn only, so the button's name stays the words.
+      const chevron = title().querySelector(".hub-about-name .hub-about-chev");
+      expect(chevron).toBeTruthy(); expect(chevron.getAttribute("aria-hidden")).toBe("true");
       const line = title().querySelector(".s");
       expect(line.textContent).toContain(INTRO); expect(line.getAttribute("title")).toBe(line.textContent);
       expect(pg.root.querySelector("dialog[open]")).toBeNull();
@@ -74,7 +77,7 @@ describe("a phone's one-to-one header", () => {
   it("no introduction, or a desktop: the title is text, as before", async () => {
     for (const [narrow, agent] of [[true, {}], [false, { intro: INTRO }]] as const) {
       const { title, restore } = await direct(narrow, agent);
-      try { await settle(10); expect(title().tagName).toBe("SPAN"); expect(!!title().querySelector(".hub-agent-intro-line")).toBe(!narrow); }
+      try { await settle(10); expect(title().tagName).toBe("SPAN"); expect(title().querySelector(".hub-about-chev")).toBeNull(); expect(!!title().querySelector(".hub-agent-intro-line")).toBe(!narrow); }
       finally { await restore(); }
     }
   });

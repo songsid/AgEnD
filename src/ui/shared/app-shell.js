@@ -607,7 +607,7 @@ register("pendingHub", {
 // Optional presentation only. Own namespace works with a retained app-i18n.js; no new import is required.
 register("pendingSummary", {
   en: {
-    "host_cli.install_confirm": "Install {0} on the AgEnD host",
+    "host_cli.install_confirm": "Install {0} on the AgEnD computer",
     "host_clock.sync": "Set this computer's clock now: {0}",
     "host_cli.update": "Update {0} on the AgEnD computer to {1}, the release AgEnD has audited (the registry's update command, run unattended). Only this CLI changes, using AgEnD's own command.",
     "host_cli.update_latest": "Update {0} on the AgEnD computer to the LATEST release (not audited by AgEnD): the registry's update command for this CLI, run unattended; the CLI's own updater picks the release. Only this CLI changes, using AgEnD's own command.",
@@ -634,9 +634,9 @@ register("pendingSummary", {
     "hub.membership.disable": "Disable this fleet's Hub membership. New Hub work and answer disclosure stop; existing agent conversations remain.",
     "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate.",
     "hub.companyJoin.repair": "Replace the saved identity of Hub {0} using the new organization link. This does not connect a Fleet.",
-    "general_location.confirm_host": "Run General on this host again? The Windows process must stop first. Its conversation is kept. General resumes this host’s saved conversation, or starts one if this host has none.",
-    "general_location.confirm_windows": "Run General on {0}? Its current process must stop first. The chat stays here. The host conversation is kept; Windows uses its own conversation. Waiting input stops at the switch: resend failed input if it still matters, and check uncertain input before resending it.",
-    "general_location.history": "Host and Windows conversations stay separate. Switching does not copy or merge their history.",
+    "general_location.confirm_host": "Run General on the AgEnD computer again? The Windows process must stop first. Its conversation is kept. General resumes the conversation saved on the AgEnD computer, or starts one if there is none.",
+    "general_location.confirm_windows": "Run General on {0}? Its current process must stop first. The chat stays here. The conversation on the AgEnD computer is kept; Windows uses its own conversation. Waiting input stops at the switch: resend failed input if it still matters, and check uncertain input before resending it.",
+    "general_location.history": "Conversations on the AgEnD computer and on Windows stay separate. Switching does not copy or merge their history.",
     "hub.exposure.summary.share": "Share \"{0}\" with the Hub",
     "hub.exposure.summary.contactLimited": "While answering a Hub question, this agent may not contact other agents",
     "hub.exposure.summary.contactAllowed": "While answering a Hub question, this agent may contact other agents",
@@ -687,7 +687,7 @@ register("pendingSummary", {
     "settings_confirm.summary.role.user": "user", "settings_confirm.summary.role.group": "group", "settings_confirm.summary.role.guild": "guild",
   },
   "zh-TW": {
-    "host_cli.install_confirm": "在 AgEnD 主機上安裝 {0}",
+    "host_cli.install_confirm": "在 AgEnD 電腦上安裝 {0}",
     "host_clock.sync": "立即校正這台電腦的時鐘：{0}",
     "host_cli.update": "在 AgEnD 這台電腦上把 {0} 更新到 {1}（AgEnD 稽核過的版本），使用登錄表裡的更新指令（無人值守執行）。只會更新這個 CLI，使用 AgEnD 自己的指令。",
     "host_cli.update_latest": "在 AgEnD 這台電腦上把 {0} 更新到「最新版」（未經 AgEnD 稽核）：使用登錄表裡這個 CLI 的更新指令（無人值守執行），版本由 CLI 自己的更新器決定。只會更新這個 CLI，使用 AgEnD 自己的指令。",
@@ -714,9 +714,9 @@ register("pendingSummary", {
     "hub.membership.disable": "停用這個 Fleet 的 Hub 成員功能。停止新的 Hub 工作與回答傳送；既有 Agent 對話會保留。",
     "hub.companyJoin.confirm": "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
     "hub.companyJoin.repair": "使用新的組織連結，更換 Hub {0} 已儲存的身分。這項操作不會連接 Fleet。",
-    "general_location.confirm_host": "要讓 General 回到這台主機執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續這台主機儲存的對話；若主機沒有既有對話，才開啟新對話。",
-    "general_location.confirm_windows": "要讓 General 在 {0} 執行嗎？必須先停止目前的程序。聊天位置不變。主機上的對話會保留，Windows 使用自己的對話。切換時等待中的輸入會停止：失敗且仍需要的請再送一次；結果不明的請先確認，再決定是否重送。",
-    "general_location.history": "主機與 Windows 各自保留對話，切換時不會複製或合併對話紀錄。",
+    "general_location.confirm_host": "要讓 General 回到 AgEnD 電腦執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續 AgEnD 電腦上儲存的對話。若沒有既有對話，才開啟新對話。",
+    "general_location.confirm_windows": "要讓 General 在 {0} 執行嗎？必須先停止目前的程序。聊天位置不變。AgEnD 電腦上的對話會保留，Windows 使用自己的對話。切換時等待中的輸入會停止：失敗且仍需要的請再送一次。結果不明的請先確認，再決定是否重送。",
+    "general_location.history": "AgEnD 電腦與 Windows 各自保留對話，切換時不會複製或合併對話紀錄。",
     "hub.exposure.summary.share": "將「{0}」分享給 Hub",
     "hub.exposure.summary.contactLimited": "回答 Hub 提問時，這個 Agent 不能聯絡其他 Agent",
     "hub.exposure.summary.contactAllowed": "回答 Hub 提問時，這個 Agent 可以聯絡其他 Agent",

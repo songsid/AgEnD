@@ -66,7 +66,7 @@ try {
     if (BASE) { r[cn] = got; await ctx.close(); continue; }
     check(cn, failed.heading === (zh ? "帳號" : "Accounts") && failed.retry.length === 1 && listed
       && scope.banner.includes(zh ? "已配對電腦" : "paired computers") && scope.hint.includes(zh ? "已配對電腦" : "paired computers")
-      && scope.heads[0] === (zh ? "在這台 AgEnD 主機上" : "On this AgEnD host") && scope.heads.some((h: string) => h.includes("Desk PC"))
+      && scope.heads[0] === (zh ? "在 AgEnD 電腦上" : "On the AgEnD computer") && scope.heads.some((h: string) => h.includes("Desk PC"))
       && scope.keepAliveSwitch && scope.keepAliveText.includes(zh ? "明天會再試" : "will try again tomorrow")
       && !dialog.text.includes(zh ? "登入你的 AI 後端" : "Sign in your AI backends") && dialog.title.includes("Claude Code")
       && errs.length === 0 && (got.csp as string[]).length === 0 && got.pageX <= 0, got);

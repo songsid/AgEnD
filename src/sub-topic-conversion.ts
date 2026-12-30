@@ -1,3 +1,6 @@
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLASSIC_RESTRICTED_TOOLS } from "./contact-auth-types.js";
 import { redactDiagnostics } from "./diagnostic-redaction.js";
 import { escapeInboundBody } from "./inbound-presentation.js";
@@ -43,6 +46,66 @@ export function conversionContext(input: unknown): string | null {
     "<record>", quoted, "</record>"].join("\n");
 }
 
+/** Server-side preview snapshot. Never accept an identity supplied by the browser. */
+export interface ConversionFolder {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+function containsDirectory(root: string, target: string): boolean {
+  const delta = relative(root, target);
+  return !isAbsolute(delta) && delta !== ".." && !delta.startsWith(".." + sep);
+}
+
+/** For an existing folder only. Call again with current roots and exclusions
+ * before creation. The managed-folder path is allocated separately. */
+export function conversionFolder(
+  selected: string, roots: readonly string[], excluded: readonly string[], preview?: ConversionFolder,
+): ConversionFolder | null {
+  if (!isAbsolute(selected) || selected !== selected.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(selected)) return null;
+  try {
+    const path = realpathSync(selected);
+    if (path !== selected) return null; // Reject symlinks, traversal and ambiguous display paths.
+    const stat = statSync(path, { bigint: true });
+    if (!stat.isDirectory() || !stat.ino || /[\r\n\0]/.test(path)) return null;
+    // A linked Git worktree has a .git file pointing out of the curated tree.
+    for (let dir = path; ; dir = dirname(dir)) {
+      try {
+        if (!lstatSync(join(dir, ".git")).isDirectory()) return null;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+      }
+      if (dir === dirname(dir)) break;
+    }
+    const { dev, ino } = stat;
+    if (preview && (preview.path !== path || preview.dev !== dev || preview.ino !== ino)) return null;
+    if (roots.length && !roots.some(root => containsDirectory(realpathSync(root), path))) return null;
+    for (const folder of excluded) {
+      const other = realpathSync(folder);
+      if (containsDirectory(other, path) || containsDirectory(path, other)) return null;
+      const identity = statSync(other, { bigint: true });
+      if (identity.dev === dev && identity.ino === ino) return null;
+    }
+    return { path, dev, ino };
+  } catch { return null; }
+}
+
+
+/** The new agent owns its reference, but its managed cwd is always excluded. */
+export function fleetConversionFolder(selected: string, fleet: { project_roots?: string[]; instances: Record<string, InstanceConfig> },
+  homes: string[], previous?: ConversionFolder, ownNonce?: string): ConversionFolder | null {
+  const expand = (path: string) => resolve(path.replace(/^~(?=\/|$)/, homedir()));
+  const occupied = [...homes];
+  for (const agent of Object.values(fleet.instances)) {
+    if (agent.working_directory) occupied.push(expand(agent.working_directory));
+    const ref = agent.conversion_reference;
+    if (ref && (!ownNonce || agent.agent_nonce !== ownNonce || ref.nonce !== ownNonce)) occupied.push(ref.path);
+  }
+  return conversionFolder(selected, (fleet.project_roots ?? []).map(expand), occupied, previous);
+}
+
 /** The first sweep runs AFTER Fleet starts its agents. An interrupted launch
  * cannot start again or be offered for sharing while it awaits rollback.
  * The nonce keeps an old marker from suppressing a replacement by name. */
@@ -61,6 +124,7 @@ export interface ConversionHost {
   rows(child: string): WebChatMessage[];
   restricted(child: string): boolean;
   idle(child: string): boolean;
+  folder(path: string, previous?: ConversionFolder, ownNonce?: string): ConversionFolder | null;
   launch(plan: ConversionLaunch): Promise<boolean>;
   rollback(name: string, nonce: string): Promise<boolean>;
 }
@@ -71,10 +135,27 @@ export interface ConversionLaunch {
   current(): boolean;
 }
 
+/** Only launchers verified to read an additional folder may offer it. */
+export function supportsConversionReference(config: InstanceConfig): boolean {
+  return (config.backend ?? "claude-code") === "claude-code" && (config.cli_adapter === undefined || config.cli_adapter === "tmux")
+    && process.platform === "linux" && process.arch === "x64" && !config.workspace_read_only
+    && !config.runtime && !config.machine_id;
+}
+
+/** Recheck on every spawn so replacing the folder cannot redirect an old grant. */
+export function launchReference(config: InstanceConfig): string | undefined {
+  const ref = config.conversion_reference;
+  if (!ref || !supportsConversionReference(config) || !ref.nonce || ref.nonce !== config.agent_nonce
+    || config.skipPermissions !== false || config.pre_task_command || config.agent_mode === "cli" || subTopicOf(config)) return undefined;
+  const folder = conversionFolder(ref.path, [], [config.working_directory]);
+  if (!folder || ref.path !== folder.path || ref.dev !== String(folder.dev) || ref.ino !== String(folder.ino)) return undefined;
+  return folder.path;
+}
+
 export function conversionSource(child: string, config: InstanceConfig, parent: InstanceConfig, host: ConversionHost) {
   const record = subTopicOf(config)!;
   return {
-    key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
+    canReference: supportsConversionReference(config), key: subTopicKeyOf(record), reopened: record.reopened_at, parent: config.parent,
     title: record.title, backend: config.backend ?? "claude-code", model: config.model, effort: config.effort,
     canReadOnly: process.platform === "linux" && process.arch === "x64"
       && (config.backend ?? "claude-code") === "claude-code" && !config.runtime && (!config.cli_adapter || config.cli_adapter === "tmux"),
@@ -89,16 +170,18 @@ export interface ConversionPreview {
   child: string;
   expires: number;
   source: ReturnType<typeof conversionSource>;
+  folder?: ConversionFolder;
+  selected?: string;
 }
 
 export function conversionPlan(preview: ConversionPreview, body: Record<string, unknown>) {
-  const { source } = preview;
+  const { source, folder } = preview;
   const { profile, connectors, instructions } = body;
   const title = cleanTitle(body.title);
   const context = conversionContext(body.summary);
   if (body.readOnly !== undefined && typeof body.readOnly !== "boolean") return null;
-  if (body.readOnly && (!source.canReadOnly || !Array.isArray(connectors) || connectors.length)) return null;
-  if (!context || !title
+  if (body.readOnly && (folder || !source.canReadOnly || !Array.isArray(connectors) || connectors.length)) return null;
+  if (!context || !title || (folder && !source.canReference)
     || typeof instructions !== "string" || (instructions !== "" && instructions !== source.instructions)
     || !isWritableToolSetName(profile) || !source.profiles.includes(profile)
     || !Array.isArray(connectors) || connectors.length > source.connectors.length
@@ -107,12 +190,14 @@ export function conversionPlan(preview: ConversionPreview, body: Record<string, 
   const name = sanitizeInstanceName(title.replace(/[^A-Za-z0-9-]/g, "-")).slice(0, 40).replace(/-$/, "") + "-" + nonce.slice(0, 12);
   // Only these overrides cross from the child. The backend account comes from fleet defaults.
   const settings: Partial<InstanceConfig> = {
+    ...(folder ? { conversion_reference: { path: folder.path, dev: String(folder.dev), ino: String(folder.ino), nonce } } : {}),
     agent_nonce: nonce, backend: source.backend, model: source.model,
     ...(source.effort !== undefined ? { effort: source.effort } : {}),
     ...(source.adapter !== undefined ? { cli_adapter: source.adapter } : {}),
     display_name: title.trim(), tool_set: profile, general_topic: false,
     only_agend_connectors: true, mcp_servers_in_hub_answers: false, mcp_servers: [...new Set<string>(connectors)],
     systemPrompt: instructions, skipPermissions: false,
+    ...(folder ? { cli_adapter: "tmux" as const, agent_mode: "mcp" as const, pre_task_command: "" } : {}),
     ...(body.readOnly ? { workspace_read_only: true, cli_adapter: "tmux" as const, agent_mode: "mcp" as const, pre_task_command: "" } : {}),
   };
   return { name, nonce, settings, context };

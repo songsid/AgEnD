@@ -6,7 +6,7 @@
 ## 已上線 (v1.x)
 
 v1.12 之前的一切：多家 coding CLI 後端、Telegram + Discord 頻道、fleet
-編排（含排程與成本防護）、ClassicBot 頻道、即時監控的 web 儀表板、
+編排（含排程與成本防護）、ClassicBot 房間、即時監控的 web 儀表板、
 quickstart、Mirror Topic、完整繁體中文文件。細節見 CHANGELOG 各版本段落。
 
 ## 已上線 (2.0.x–2.1.x)
