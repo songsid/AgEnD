@@ -30,12 +30,12 @@ describe("the page",()=>{
   const m=await mount(async()=>answer([row(2,{about:{person:"corp/b",name:null}}),row(1,{actorKind:"local-host",actor:null,by:null,action:"hub.settings.rename"})])),[question]=m.client.auditRecordSearch.mock.calls[0]! as any;
   expect(question.to-question.from).toBe(DAY);expect(Object.keys(question)).toEqual(["from","to"]);
   expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub's computer");expect(m.text()).toContain("Hub renamed");
-  expect(m.text()).toContain("and is up to date");expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
+  expect(m.text()).toContain("and is up to date.");expect(m.text()).toContain(`time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"}`);expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
  });
  it("of a flood of refused attempts it says that only their number is known, of other events that there was no space",async()=>{
   const gap=(kind:string)=>({reason:"shed",class:kind,from:T0-DAY,until:T0,missing:5213}),m=await mount(async()=>answer([],{},{gaps:[gap("refused"),gap("activity")]}));
   expect(m.text()).toMatch(/The space for refused attempts was used up\. Only how many there were is known: [^·]* · 5,213 events/);
-  expect(m.text()).toMatch(/Not recorded because there was no space \(Agents, rooms\): [^·]* · 5,213 events/);
+  expect(m.text()).toMatch(/Not recorded because there was no space \(Agents and rooms\): [^·]* · 5,213 events/);
  });
  it("says nothing matches only when nothing is missing",async()=>{
   expect((await mount(async()=>answer([]))).text()).toContain("Nothing is missing from this period");
@@ -43,6 +43,11 @@ describe("the page",()=>{
   expect(m.text()).toContain("not all of this period is in the record");expect(m.text()).toContain("A backup was put back: some time before");expect(m.text()).toContain("4 events");
   const late=await mount(async()=>answer([row(1,{class:"refused",actorKind:"unknown",by:null,affected:1240,last:T0})],{},{running:false}));
   expect(late.text()).toContain("is complete until");expect(late.text()).not.toContain("up to date");expect(late.text()).toContain("1,240 times, last at");
+  // With parts missing it never calls itself complete, in either language.
+  for(const [lang,now,until,never] of [["en","up to date, except for the parts below","written up to","complete"],["zh-TW","目前是最新的，但缺少下列部分","但缺少下列部分","都已收齊"]] as const){
+   const live=(await mount(async()=>answer([row(1)],{},{gaps:[gap]}),{},lang)).text();expect(live).toContain(now);expect(live).not.toContain(never);
+   for(const over of [{running:false},{waiting:3}]){const text=(await mount(async()=>answer([row(1)],{},{gaps:[gap],...over}),{},lang)).text();expect(text).toContain(until);expect(text).not.toContain(now);expect(text).not.toContain(never);}
+  }
   expect((await mount(async()=>answer([row(1)],{},{completeUntil:null}))).text()).toContain("isn't known");
   for(const coverage of [{running:false,completeUntil:null},{waiting:3}])expect((await mount(async()=>answer([],{},coverage))).text()).toContain("not all of this period");
  });
@@ -59,7 +64,9 @@ describe("the page",()=>{
  it("shows everything of one action, and goes back",async()=>{
   const m=await mount(async()=>answer([row(1,{operation:CODE})]));await m.click("Show everything from this action");
   expect(m.client.auditRecordSearch.mock.calls[1]).toEqual([{from:T0+1-DAY,to:T0+1+DAY,operation:CODE}]);expect(m.text()).toContain("Showing everything from one action");
-  await m.click("Show all events");expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
+  // The choices don't count here, so they can't be made.
+  const choices=()=>[...m.p.root.querySelectorAll("form select"),m.button("Search")].map((x:any)=>x.disabled);expect(choices()).toEqual([true,true,true,true,true]);
+  await m.click("Show all events");expect(choices()).toEqual([false,false,false,false,false]);expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
  });
  it("a failed read offers another try",async()=>{
   let n=0;const m=await mount(async()=>n++?answer([row(1)]):{ok:false});expect(m.text()).toContain("could not be read");fire(m.p.root.querySelector(".error-state button")!,"click");await settle(15);expect(m.text()).toContain("Anna");

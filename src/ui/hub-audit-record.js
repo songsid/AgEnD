@@ -10,12 +10,13 @@ register("hubAudit",{
   title:"Audit log",lead:"Who did what in this Hub: permissions, settings, sign-ins, and what members do with agents and rooms. It never holds what anyone wrote.",
   roleList:"Role changes in detail",back:"Back to the whole audit log",
   period:"Period",day:"24 hours",week:"7 days",month:"31 days",own:"Own dates",from:"From",to:"To",kind:"Kind",result:"Result",person:"Person",all:"All",apply:"Search",
-  admin:"Administration",access:"Sign-ins",activity:"Agents, rooms",refused:"Refusals",
+  about:"Times are in your browser's time zone, %s. Person lists the people in the events found so far.",
+  admin:"Permissions and settings",access:"Sign-ins and computers",activity:"Agents and rooms",refused:"Refused visits and sign-ins",
   completed:"Done",allowed:"Allowed",denied:"Refused",held:"Waiting",
   when:"When",what:"What",who:"Who",
   aboutWho:"About: %s",host:"The Hub's computer",member:"A Fleet",system:"The Hub",stranger:"Not signed in",forgotten:"No longer known",nameless:"Name not known",
   times:"%s times, last at %s",same:"Show everything from this action",sameOn:"Showing everything from one action.",clear:"Show all events",
-  covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
+  covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversBut:"The record goes back to %s and has been written up to %s, except for the parts below.",coversNowBut:"The record goes back to %s and is up to date, except for the parts below.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
   stopped:"The audit log isn't being updated right now. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
   gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",flood:"The space for refused attempts was used up. Only how many there were is known",restarted:"Refused attempts may be missing because the Hub restarted",
   between:"%s to %s",before:"some time before %s",events:"%s events",moreGaps:"There are more. Choose a shorter period to see them.",
@@ -27,12 +28,13 @@ register("hubAudit",{
   title:"稽核紀錄",lead:"誰在這個 Hub 做了什麼：權限、設定、登入，以及成員使用 Agent 和房間的情形。不包含任何人寫的內容。",
   roleList:"角色變更明細",back:"回到完整稽核紀錄",
   period:"期間",day:"最近 24 小時",week:"最近 7 天",month:"最近 31 天",own:"自訂日期",from:"開始",to:"結束",kind:"類別",result:"結果",person:"人員",all:"全部",apply:"搜尋",
-  admin:"權限與設定",access:"登入與電腦",activity:"Agent 與房間",refused:"遭拒的嘗試",
+  about:"時間以瀏覽器的時區顯示：%s。「人員」只列出目前找到的事件裡的人。",
+  admin:"權限與設定",access:"登入與電腦",activity:"Agent 與房間",refused:"遭拒的連線與登入",
   completed:"完成",allowed:"允許",denied:"拒絕",held:"等待中",
   when:"時間",what:"事件",who:"誰",
   aboutWho:"對象：%s",host:"Hub 所在的電腦",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",
   times:"%s 次，最後一次在 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
-  covers:"紀錄從 %s 開始，%s 以前的事件都已收齊。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
+  covers:"紀錄從 %s 開始，%s 以前的事件都已收齊。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversBut:"紀錄從 %s 開始，已寫到 %s，但缺少下列部分。",coversNowBut:"紀錄從 %s 開始，目前是最新的，但缺少下列部分。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
   stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
   gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",flood:"遭拒嘗試的空間已用完，只知道次數",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
   between:"%s 到 %s",before:"%s 之前",events:"%s 筆",moreGaps:"還有更多。請選擇較短的期間查看。",
@@ -43,6 +45,7 @@ register("hubAudit",{
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
 const count=n=>n.toLocaleString("en-US");
+const zone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";}catch{return "UTC";}};
 const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
 export function auditQuestion(choice,now){
@@ -58,9 +61,10 @@ export const auditWho=row=>row.by?somebody(row.by):row.actorKind==="local-host"?
 const gapWhy=gap=>gap.reason==="shed"&&gap.class==="refused"?w("flood"):gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason);
 const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("between",dateTimeText(gap.from),dateTimeText(gap.until));
 function Coverage({coverage}){
+ // With parts missing it must not call itself complete: people take that word at its word here.
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
  return html`<div class="hub-audit-coverage">
-  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w("coversNow",dateTimeText(since)):w("covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
+  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w(gaps.length?"coversNowBut":"coversNow",dateTimeText(since)):w(gaps.length?"coversBut":"covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
   ${running?null:html`<p class="hub-audit-warn lbar" role="status">${w("stopped")}</p>`}
   ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gapWhy(gap),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
  </div>`;
@@ -69,11 +73,12 @@ function Notices({client}){
  const [rows,setRows]=useState([]),live=useRef(true);
  useEffect(()=>{live.current=true;Promise.resolve().then(()=>client.auditRecordNotices()).then(out=>{if(live.current&&out.ok)setRows(out.notices||[]);},()=>{});return()=>{live.current=false;};},[client]);
  const seen=async id=>{let out;try{out=await client.auditRecordNoticeSeen(id);}catch{out={ok:false};}if(live.current&&out.ok)setRows(now=>now.filter(row=>row.id!==id));};
- return rows.map(row=>html`<div class="hub-audit-warn hub-audit-notice lbar" role="status" key=${row.id}><p>${w(row.kind,row.days,row.before)}</p><button type="button" class="btn btn-sm" onClick=${()=>seen(row.id)}>${w("gotIt")}</button></div>`);
+ return rows.map(row=>html`<div class="hub-audit-notice" role="status" key=${row.id}><p>${w(row.kind,row.days,row.before)}</p><button type="button" class="btn btn-sm" onClick=${()=>seen(row.id)}>${w("gotIt")}</button></div>`);
 }
 export function AuditRecord({client,onRoles}){
  const [choice,setChoice]=useState(CHOICE),[asked,setAsked]=useState(null),[page,setPage]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),[people,setPeople]=useState([]);
- const epoch=useRef(0);
+ // The choices don't count while one action is shown; "Show all events" leads back to them.
+ const epoch=useRef(0),still=busy||!!asked?.operation;
  const read=async(body,more)=>{
   const mine=++epoch.current;setBusy(true);setError(null);let out;
   try{out=await client.auditRecordSearch(body);}catch{out={ok:false};}
@@ -84,18 +89,19 @@ export function AuditRecord({client,onRoles}){
  };
  const search=question=>{setAsked(question);setPage(null);void read(question,false);};
  useEffect(()=>{search(auditQuestion(CHOICE,Date.now()));return()=>{epoch.current++;};},[client]);
- const submit=e=>{e.preventDefault();if(busy)return;const question=auditQuestion(choice,Date.now());if(!question){setError(BAD_DATES);return;}search(question);};
+ const submit=e=>{e.preventDefault();if(still)return;const question=auditQuestion(choice,Date.now());if(!question){setError(BAD_DATES);return;}search(question);};
  const set=key=>e=>setChoice({...choice,[key]:e.target.value});
- const pick=(key,options)=>html`<label class="field"><span>${w(key)}</span><select value=${choice[key]} disabled=${busy} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
+ const pick=(key,options)=>html`<label class="field"><span>${w(key)}</span><select value=${choice[key]} disabled=${still} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
  const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&(page.coverage.gaps.length>0||!page.coverage.running||page.coverage.waiting>0);
  return html`<section class="hub-role-audit-page"><div class="hub-card-head"><h2>${w("title")}</h2><button type="button" class="btn" onClick=${onRoles}>${w("roleList")}</button></div>
   <p class="note">${w("lead")}</p><${Notices} client=${client}/>
   <form class=${`hub-role-audit-filters hub-audit-filters${choice.period==="own"?" is-own":""}`} onSubmit=${submit}>
    ${pick("period",[...PERIODS.map(([key])=>[key,w(key)]),["own",w("own")]])}
-   ${choice.period==="own"?["from","to"].map(key=>html`<label class="field" key=${key}><span>${w(key)}</span><input type="date" value=${choice[key]} disabled=${busy} onInput=${set(key)}/></label>`):null}
+   ${choice.period==="own"?["from","to"].map(key=>html`<label class="field" key=${key}><span>${w(key)}</span><input type="date" value=${choice[key]} disabled=${still} onInput=${set(key)}/></label>`):null}
    ${pick("kind",listed(KINDS))}${pick("result",listed(RESULTS))}${pick("person",[["",w("all")],...people])}
-   <button type="submit" class="btn" disabled=${busy}>${w("apply")}</button>
+   <button type="submit" class="btn" disabled=${still}>${w("apply")}</button>
   </form>
+  <p class="note">${w("about",zone())}</p>
   ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${error==="failed"&&!page?html`<${ErrorState} message=${w("failed")} onRetry=${()=>search(asked)}/>`:error?html`<p class="err" role="alert">${w(error)}</p>`:null}
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
@@ -103,7 +109,7 @@ export function AuditRecord({client,onRoles}){
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}</td>
     <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
-     ${row.operation&&!asked?.operation?html`<button type="button" class="btn btn-ghost btn-sm" disabled=${busy} onClick=${()=>search({from:Math.max(0,row.at-DAY),to:row.at+DAY,operation:row.operation})}>${w("same")}</button>`:null}</td>
+     ${row.operation&&!asked?.operation?html`<button type="button" class="btn btn-ghost btn-sm hub-audit-same" disabled=${busy} onClick=${()=>search({from:Math.max(0,row.at-DAY),to:row.at+DAY,operation:row.operation})}>${w("same")}</button>`:null}</td>
     <td class="hub-role-audit-result"><span class=${`tag ${row.result==="denied"?"warn":row.result==="held"?"":"ok"}`}>${w(row.result)}</span></td></tr>`)}</tbody></table></div>`:null}
   ${page&&!page.rows.length&&!page.cursor?html`<${Empty} title=${w(missing?"emptyGap":"empty")} hint=${missing?null:w("emptyHint")}/>`:null}
   ${page?.cursor?html`${page.rows.length?null:html`<p role="status">${w("looking")}</p>`}<div class="hub-role-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>read({cursor:page.cursor},true)}>${w(page.rows.length?"older":"further")}</button></div>`:null}
