@@ -47,7 +47,7 @@ import { HUB_WEB_INIT_AUDIT_MIGRATION, importHubWebInitAudit } from "../init/web
  * key (first creation only), audit + unit of work, S1's transport store and pairing, S2's directory, S3's HTTP entry,
  * S1's member listener and the Hub web listener. Either the whole service comes back or nothing stays open.
  */
-import { createHmac, createPrivateKey, randomBytes } from "node:crypto";
+import { createHmac, createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import { createServer as createHttpsServer, type Server } from "node:https";
 import { createSecureServer as createHttp2SecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -58,6 +58,7 @@ import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
 import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
 import { onHubAuditGap } from "../audit/removals.js";
+import { sweepAuditAddresses, type HubAuditAddressesControl } from "../audit/addresses.js";
 import { startHubAuditRecorder } from "../audit/recorder/index.js";
 import { sweepAuditExports } from "../audit/export.js";
 import {
@@ -254,6 +255,8 @@ export interface HubServerFactoryOptions {
   retentionFirstMs?: number;
   /** Host Settings only; the disposer removes this exact generation's control. */
   retentionReady?(control: HubRetentionControl): () => void;
+  /** M-5866: the switch for full addresses, only of a Hub with a recorder. Host Settings only, like retention. */
+  auditAddressesReady?(control: HubAuditAddressesControl): () => void;
   /** #3298 S-89: this Hub offers group permissions (its HTTP has "group-policy-v1"); the returned function withdraws it. */
   groupPermissionsReady?(): () => void;
   browserCertificateReady?(control: HubBrowserCertificateControl): () => void;
@@ -449,7 +452,9 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       let eventDays = (): number => { throw new Error("not known yet"); };
       if (sweepAuditExports(options.home) > 0) options.log("warn", "an audit export from an earlier run could not be deleted; delete the files in hub/audit/export", {});
-      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays() }) : null;
+      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays(),
+        noteAddresses: (on, actor, at) => { db.transaction(() => audit.appendInTransaction({ id: randomUUID(), sequence: 0, at, requestId: randomUUID(), actor, action: on ? "audit.addresses-on" : "audit.addresses-off", result: "completed", policyVersion: 0 }, db)).immediate(); } }) : null;
+      if (!recorder) sweepAuditAddresses(options.home, null);   // nothing would delete them when their time is up
       if (recorder) teardown.add("the audit recorder", () => recorder.close());
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
@@ -729,7 +734,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),
         ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
         externalUsageFile: join(options.home, "hub", "external-usage.json"),
-        ...(recorder ? { denied: recorder.denied } : {}),
+        ...(recorder ? { denied: recorder.denied, signedIn: recorder.signedIn } : {}),
         ...(options.auditRecorder ? { auditRecord: { recorder, home: options.home } } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
@@ -1011,6 +1016,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             });
             const detach = options.retentionReady?.(retention);
             if (detach) teardown.add("the host retention Settings", detach);
+            const withdrawAddresses = recorder ? options.auditAddressesReady?.(recorder.addresses) : undefined;
+            if (withdrawAddresses) teardown.add("the host's switch for full addresses", withdrawAddresses);
             if (http.features?.includes("group-policy-v1")) {
               const withdraw = options.groupPermissionsReady?.();
               if (withdraw) teardown.add("the host's group permissions mark", withdraw);

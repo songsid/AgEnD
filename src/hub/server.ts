@@ -41,7 +41,8 @@ import { HubPairingService } from "./pairing.js";
 import { readHubMemberTls } from "./tls.js";
 import { personKeyString } from "./identity.js";
 import { handleCompanyJoin, logCompanyJoinRefusal } from "./join/http.js";
-import { auditNetworkOf, type DenialReason, type HubDenied } from "./audit/denials.js";
+import { auditSourceOf } from "./audit/addresses.js";
+import { type DenialReason, type HubDenied } from "./audit/denials.js";
 import type { HubCompanyJoin } from "./join/service.js";
 import { HubPublicationRefusal } from "./catalog.js";
 import { HUB_WEB_ORIGIN_CAPABILITY, type HubWebOriginStatement } from "./web-origin.js";
@@ -180,7 +181,7 @@ export class HubServer {
       && req.headers.origin === undefined && req.headers.cookie === undefined && req.headers["sec-websocket-protocol"] === undefined;
   }
   private denied<C extends "join" | "pairing" | "member-link">(req: IncomingMessage, channel: C, reason: DenialReason<C>): void {
-    try { this.options.denied?.({ channel, reason, network: auditNetworkOf(req) }); } catch { /* noting it never changes the answer */ }
+    try { this.options.denied?.({ channel, reason, ...auditSourceOf(req) }); } catch { /* noting it never changes the answer */ }
   }
   private response(res: ServerResponse, code: number, body: unknown): void {
     if (res.writableEnded || res.destroyed) return;

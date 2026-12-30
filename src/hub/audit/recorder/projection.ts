@@ -70,7 +70,7 @@ const STAY_BEHIND = /^(?:role|hub\.update|hub\.web-address|hub\.member-address)\
 /** Every word a reason may be. The part before a colon counts; what follows it never leaves. */
 export const REASON_WORDS: ReadonlySet<string> = new Set([
   // Answers the Hub gives everywhere.
-  "backpressure", "conflict", "denied", "expired", "incompatible", "invalid", "not-found", "revoked", "stale", "unavailable", "uncertain", "unsupported", "unverified",
+  "addresses-changed", "with-addresses", "backpressure", "conflict", "denied", "expired", "incompatible", "invalid", "not-found", "revoked", "stale", "unavailable", "uncertain", "unsupported", "unverified",
   // What an owner asked for from their Fleet (owner-manage-model.ts).
   "extend", "grant", "intro", "previous-use", "quota", "revoke", "room-discovery", "room-remove", "sharing", "test",
   "absolute-limit", "active-to-disabled", "address-removed", "answer", "answered-together", "asker-withdrawn", "author", "authority", "automatic", "cannot-answer", "client-disconnected", "closed", "answered", "code", "device-pass-ended",

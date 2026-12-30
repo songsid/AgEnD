@@ -12,7 +12,7 @@ import { clearExpiredPreviewShares, HubPreviewShares } from "../preview-shares.j
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubDeviceGate } from "../device-gate/gate.js";
-import { auditNetworkOf } from "../audit/denials.js";
+import { auditAddressOf, auditSourceOf } from "../audit/addresses.js";
 import { createHubAuditSearch } from "../audit/search.js";
 import { createHubAuditExport } from "../audit/export.js";
 import { rolePersonLabel } from "../roles/audit-details.js";
@@ -304,11 +304,13 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const grantSearch = new HubGrantSearch(core);
   const auditSearch = deps.auditRecord?.recorder ? createHubAuditSearch({
     recorder: deps.auditRecord.recorder, now: () => core.now(), require: ctx => core.management(ctx, "audit.view"),
+    administrator: ctx => core.management(ctx, "hub.admin"),
     name: person => core.readAtomic(db => rolePersonLabel(db, person)),
     note: (ctx, person, result, filters) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: "audit.search", result, policyVersion: 0, reasonCode: filters })),
   }) : null;
   const auditExport = deps.auditRecord?.recorder && deps.auditRecord.home ? createHubAuditExport({
     recorder: deps.auditRecord.recorder, home: deps.auditRecord.home, now: () => core.now(),
+    administrator: ctx => core.management(ctx, "hub.admin"),
     stuck: code => deps.log?.("warn", "an audit export could not be deleted; trying again", { code }),
     // Both rights: to read the record, and to take it out. Without roles nobody has the second one.
     require: async ctx => { if (!deps.management) throw new HubProtocolError("denied"); return [await core.management(ctx, "audit.view"), await core.management(ctx, "audit.export")]; },
@@ -830,7 +832,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const b = await body();
         const signInOrigin = deviceGate.gatedAddress(req) ?? req.headers.origin;
         const out = await sessions.signIn(b.login, b.password, signInOrigin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)),
-          deps.denied && ((reason, person) => deps.denied!({ channel: "sign-in", reason, network: auditNetworkOf(req), ...(person ? { person } : {}) })));
+          deps.denied && ((reason, person) => deps.denied!({ channel: "sign-in", reason, ...auditSourceOf(req), ...(person ? { person } : {}) })), () => auditAddressOf(req));
         deviceGate.recordSignIn(typeof signInOrigin === "string" ? signInOrigin : null, req);
         const { csrf: token, ...view } = out.view;
         const roleCtx = deps.roleAdmin ? sessions.context({headers:{cookie:`${hubCookieName(deps.config.hubId)}=${out.token}`}} as IncomingMessage) : null;
@@ -2443,7 +2445,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (deps.denied && req && !askedBy.get(req)) {
         // Nobody proved who they are. The sign-in itself notes its own refusals; a signed-out page asking again is none.
         const crossSite = e instanceof HttpError && e.code === "cross-site", reason = crossSite ? "cross-site" as const : status === 403 ? "denied" as const : status === 429 ? "limited" as const : null;
-        if (reason && (crossSite || path !== "/hub/v1/session")) deps.denied({ channel: "web", reason, network: auditNetworkOf(req) });
+        if (reason && (crossSite || path !== "/hub/v1/session")) deps.denied({ channel: "web", reason, ...auditSourceOf(req) });
       }
       if (status < 400 || (status === 503 && e instanceof HubProtocolError)) return;
       const route = routePattern(path), person = personTag(req ? askedBy.get(req) : undefined), cause = causeOf(e);

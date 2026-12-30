@@ -35,12 +35,13 @@ describe("M-3770 §5.1: the scope", () => {
       ["instances/a/muse-xdg", "user-state"], ["instances/a/muse-xdg/opencode", "user-state"], ["instances/a/muse-xdg/auth.json", "user-state"],
       ["instances/a/safeguard-backups", "user-state"], ["instances/a/safeguard-backups/last-trim.json", "user-state"],
       ["instances/a/safeguard-backups/11111111-1111-4111-8111-111111111111-22222222-2222-4222-8222-222222222222.jsonl", "user-state"],
+      ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "user-state"], ["hub/audit/address-switch.json", "user-state"], ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite-journal", "user-state"],
     ];
     for (const [rel, kind] of cases) expect(classify(rel), rel).toMatchObject({ included: false, kind });
   });
 
   it("is precise at the edges: a name that merely starts like an excluded one is included", () => {
-    for (const rel of ["workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/safeguard-backupsx", "instances/a/codex-home", "muse-xdg"]) {
+    for (const rel of ["hub/audit", "hub/audit/record.sqlite", "hub/audit/people.sqlite", "hub/audit/addresses-x.sqlite", "hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite.bak", "addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/safeguard-backupsx", "instances/a/codex-home", "muse-xdg"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });

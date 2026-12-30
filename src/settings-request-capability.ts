@@ -3,7 +3,8 @@ import { Readable } from "node:stream";
 import type { JoinLocalAuthority, JoinLocalSession } from "./hub/join/local-journal.js";
 import type { SettingsExecution } from "./settings-transaction.js";
 
-export interface SettingsRequester { readonly handle: string; readonly label: string }
+/** `overLink`: signed in over the public link. */
+export interface SettingsRequester { readonly handle: string; readonly label: string; readonly overLink?: true }
 interface Continuation { body: Buffer; execution: SettingsExecution; binding: string; localAdmin?: () => boolean; requester?: SettingsRequester; localSession?: JoinLocalSession; confirmedCurrent?: () => boolean }
 const continuations = new WeakMap<object, Continuation>();
 const bodies = new WeakMap<object, Buffer>();

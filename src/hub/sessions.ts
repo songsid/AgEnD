@@ -14,6 +14,7 @@
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
+import type { AuditAddressLookup } from "./audit/addresses.js";
 import type Database from "better-sqlite3";
 import { readHubSqlRow, readHubSqlRows, runHubSql } from "./read-statement.js";
 import { recordHubEnding, type HubPendingReason } from "./audit/pending.js";
@@ -129,7 +130,7 @@ export class HubSessions {
   /** `origin`: the address the sign-in came from (at a gated address the gate's own reading, elsewhere the same-origin Origin header); one of the Hub's other addresses is kept on the session (M-4300). */
   /** `pass`: the browser's device pass, needed at an address with the device gate (M-5838); only its own account signs in there. */
   /** `refused`: told once when the sign-in is refused, with the account when the directory chose one (M-5864). */
-  async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown, refused?: (reason: DenialReason<"sign-in">, person?: PersonKey) => void): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
+  async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown, refused?: (reason: DenialReason<"sign-in">, person?: PersonKey) => void, from?: AuditAddressLookup): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
     this.core.atomic(() => undefined); // refuse an old mount before sending credentials to its directory
     if (typeof login !== "string" || typeof password !== "string" || !login.trim() || !password
       || login.length > LOGIN_MAX || password.length > PASSWORD_MAX) throw new HubProtocolError("invalid");
@@ -185,7 +186,7 @@ export class HubSessions {
     if (device && id !== personKeyString(device.person)) throw new HubDeviceRefusal(403, "device-account");
     const token = randomBytes(32).toString("hex"), sessionId = randomUUID();
     const displayName = (result.person.displayName || result.person.login || label).slice(0, 256);
-    const maxAgeMs = this.core.atomic((db, tx) => {
+    const request = randomUUID(), maxAgeMs = this.core.atomic((db, tx) => {
       const { absoluteMs } = hubSessionLimits(db);                // M-3592: the administrator's limit at sign-in
       // A person row is created only by successful directory sign-in. Its first insertion is the durable claim
       // witness; checking it in this same transaction keeps concurrent sign-ins from claiming/auditing twice.
@@ -205,10 +206,11 @@ export class HubSessions {
         if (!hubDevices.find(db, pass, device.origin, device.person.realm, now)) throw new HubDeviceRefusal(401, "device-required");
         hubDevices.bindSession(db, sessionId, device.id);
       }
-      this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "session.signed-in", result: "completed" });
+      this.core.audit(tx, { requestId: request, actor: { kind: "person", person }, action: "session.signed-in", result: "completed" });
       if (firstAdmin) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "administrator.claimed", result: "completed" });
       return absoluteMs;
     });
+    if (from) this.core.deps.signedIn?.(request, from);
     return { token, maxAgeMs,
       view: { sessionId, person, displayName, login: result.person.login, admin: this.isAdmin(person), csrf: hubCsrfOf(token) } };
   }

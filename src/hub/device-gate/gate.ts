@@ -16,7 +16,8 @@ import { browserName, hubClearDeviceCookie, hubClearTicketCookie, hubDeviceCooki
 import { EXTERNAL_CODE_CAP_DEFAULT, HubExternalUsage, type ExternalUsageReport } from "./external-usage.js";
 import { askPage, codeMail, codePage, gateLang, newBrowserMail, refusedPage, type GateLang, type GateNote } from "./page.js";
 import { personKeyString } from "../identity.js";
-import { auditNetworkOf, type DenialReason } from "../audit/denials.js";
+import { auditSourceOf } from "../audit/addresses.js";
+import { type DenialReason } from "../audit/denials.js";
 import type { PersonKey } from "../types.js";
 
 const LOOKUPS = 2, WAITING = 50, FAILURES = 50, BODY_MAX = 8 * 1024;
@@ -134,7 +135,7 @@ export class HubDeviceGate {
   }
   /** M-5864: for the audit's summaries. Never the typed name; an account only when the directory chose it. */
   private denied<C extends "address" | "device-code">(req: IncomingMessage, channel: C, reason: DenialReason<C>, person?: PersonKey) {
-    try { this.core.deps.denied?.({ channel, reason, network: auditNetworkOf(req), ...(person ? { person } : {}) }); } catch { /* noting it never changes the answer */ }
+    try { this.core.deps.denied?.({ channel, reason, ...auditSourceOf(req), ...(person ? { person } : {}) }); } catch { /* noting it never changes the answer */ }
   }
   private isVisit(req: IncomingMessage, url: URL) {
     return (req.method === "GET" || req.method === "HEAD") && !/^\/(?:hub\/v1|assets|ui\/js|mcp)(?:\/|$)/.test(url.pathname) && String(req.headers.accept ?? "").includes("text/html");

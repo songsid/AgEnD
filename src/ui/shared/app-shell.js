@@ -623,6 +623,8 @@ register("pendingSummary", {
     "hub.browserCertificate.selfSigned": "This certificate is self-signed. Browsers will warn unless you trust it separately.",
     "hub.retention.content": "Hub question and answer content: keep {0} days",
     "hub.retention.events": "Hub event records: keep {0} days",
+    "hub.auditAddresses.on": "Store full IP addresses in the Hub's audit log. Every Hub administrator can see them.",
+    "hub.auditAddresses.off": "Stop storing full IP addresses in the Hub's audit log and delete the stored ones. The events stay.",
     "hub.retention.purge": "Shorter periods can permanently remove older records at the next daily cleanup.",
     "hub.run.start": "Start this fleet's Hub. People can sign in to it again and chats with shared agents resume.",
     "hub.run.stop": "Stop this fleet's Hub and pause chats with shared agents. Valid sign-ins can resume when it runs again. Nothing is deleted.",
@@ -701,6 +703,8 @@ register("pendingSummary", {
     "hub.browserCertificate.selfSigned": "這是自簽憑證。除非另外設定信任，否則瀏覽器會顯示警告。",
     "hub.retention.content": "Hub 提問與回答內容：保留 {0} 天",
     "hub.retention.events": "Hub 事件紀錄：保留 {0} 天",
+    "hub.auditAddresses.on": "在 Hub 的稽核紀錄中保存完整 IP 位址。所有 Hub 管理員都看得到。",
+    "hub.auditAddresses.off": "停止在 Hub 的稽核紀錄中保存完整 IP 位址，並刪除已保存的位址。事件會留著。",
     "hub.retention.purge": "縮短保留天數後，下次每日清理可能永久刪除較早的紀錄。",
     "hub.run.start": "啟動這個 Fleet 的 Hub。大家可以再次登入，與分享的 Agent 的對話會恢復。",
     "hub.run.stop": "停止這個 Fleet 的 Hub，暫停與分享的 Agent 的對話。再次執行後，仍有效的登入狀態可以恢復。不會刪除任何資料。",
@@ -781,6 +785,8 @@ const pendingSummaryArguments = Object.fromEntries([
   ["hub.retention.content", "n"],
   ["hub.retention.events", "n"],
   ["hub.retention.purge", ""],
+  ["hub.auditAddresses.on", ""],
+  ["hub.auditAddresses.off", ""],
   ["hub.run.start", ""],
   ["hub.run.stop", ""],
   ["hub.preview.on", "s"],
@@ -895,6 +901,8 @@ function pendingRequestContextEnable(p) {
     ? line.parts.filter(part => part && typeof part === "object" && Array.isArray(part.args) && part.args.length === 0).map(part => part.key) : []);
   return keys.includes("requestContextControl.enableTitle") && keys.includes("requestContextControl.floorBefore");
 }
+// What these changes disclose is read before anybody confirms, not behind "Change details".
+const SHOWN_AT_ONCE = new Set(["hub.exposure.summary.classicRoom", "hub.auditAddresses.on", "hub.auditAddresses.off"]);
 export function PendingChanges({ inline = false } = {}) {
   const { pendingChanges } = useStore(appStore);
   const list = pendingChanges || [];
@@ -921,7 +929,7 @@ export function PendingChanges({ inline = false } = {}) {
     ${p.label ? html`<div class="pending-label">${p.label}</div>` : null}
     ${p.outcomeNote ? html`<p class="note">${p.outcomeNote()}</p>` : null}
     ${pendingRequestContextEnable(p) ? html`<p class="notice warn">${t("pendingHost.requestContextFloor")}</p>` : null}
-    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${pendingSummaryNodes(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)}</li>`)}</ul></details>` : null}
+    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&SHOWN_AT_ONCE.has(part.key)))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${pendingSummaryNodes(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)}</li>`)}</ul></details>` : null}
     ${p.state === "pending" ? html`<${PendingHow} p=${p} />` : null}
     ${(p.state === "applying" || p.state === "applied") && p.confirmation && p.confirmation.kind === "web" ? html`<p class="note">${t("app.pendingWeb")}</p>` : null}
     ${p.state !== "pending" && p.state !== "applying" && p.state !== "applied" ? html`<${PendingEnded} p=${p} />` : null}
@@ -1492,7 +1500,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // the readings, not the pan on screen, so the header dropped to mid-screen over a black band, the box was pushed under
     // the keyboard (which panned again: a runaway), then everything snapped back. The shell stays at the top, the view's
     // height, and a pan is undone (scrollTo 0) — the box is in view without one.
-    const unpan = (top) => { if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } } };
+    let deferredFit = false;
+    const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
+    const unpan = (top) => {
+      if (isComposingNow()) { if (top > 0) deferredFit = true; return; }
+      if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } }
+    };
     // M-3327: the keyboard going away (the field left for something that is not a text field): iOS reports the taller view
     // only once the keyboard has gone (~350 ms), so following the view held the box mid-air over the page's background, then
     // dropped it in one frame. Now the shell takes its full height (the tallest view at this width) at the focusout, easing
@@ -1509,7 +1522,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // the fit works out below is then only where the keyboard is, for the lifted box.
     // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
     // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
-    let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
+    let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift({ isComposing: isComposingNow });
     let appliedEl = null, appliedH = -1, appliedLeft = null, appliedClosing = false, appliedStill = false;
     const resetApplied = () => { appliedEl = null; appliedH = -1; appliedLeft = null; appliedClosing = false; appliedStill = false; };
     // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
@@ -1528,12 +1541,14 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // drops the header to mid-screen over a black void. Wait until the pan stops changing and the keyboard reading has landed.
     const settlePan = (top, ready) => {
       const pan = Math.max(top, Math.round(Number(window.scrollY) || 0));
+      if (isComposingNow()) { clearPan(); if (pan > 0) deferredFit = true; return; }
       if (pan <= 0) { clearPan(); return; }
       if (!ready || pan !== panLast) {
         panLast = pan;
         if (panTimer && typeof clearTimeout === "function") clearTimeout(panTimer);
         if (typeof setTimeout === "function") panTimer = setTimeout(() => {
           panTimer = 0;
+          if (isComposingNow()) { panLast = 0; deferredFit = true; return; }
           const cur = Math.max(Math.round(Number(vv.offsetTop) || 0), Math.round(Number(window.scrollY) || 0));
           const nowReady = !isTextEntry(document.activeElement) || tallest - Math.round(viewHeight(true)) > KEYBOARD_MIN_PX;
           if (cur > 0 && cur === panLast && nowReady) { panLast = 0; unpan(cur); check(); }
@@ -1544,7 +1559,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; lift.drop(); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; deferredFit = false; lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1591,7 +1606,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
-      if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }   // a nudge
+      if (settled && !(deferredFit && !composingNow) && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }   // a nudge
       // M-3327: a pan of a keyboard's height is the keyboard coming up (a tap on a box that already had the focus: no focus
       // event, so no follow window), never a key's nudge — undone at once, like the keyboard's own height.
       if (settled && (h !== fitH || top !== fitTop) && !(fitH - h > KEYBOARD_MIN_PX) && !(top - fitTop > KEYBOARD_MIN_PX)) {
@@ -1607,6 +1622,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         }
       }
       moveSince = 0;
+      if (!composingNow) deferredFit = false;
       // A reading that says "down" while the field keeps focus is on hold (below): until it holds, the shell keeps the height
       // it had, so the box does not drop under a keyboard that is still there.
       const pending = downSince && now() - downSince < DOWN_HOLD_MS && fitH;
@@ -1646,13 +1662,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         appliedStill = wantStill;
       }
       appliedEl = el;
-      if (up && covered) { dropped = false; clearDropWait(); lift.raise(up, fitH, tallest - fitH, now() < coming); }
+      if (up && covered) { if (composingNow) deferredFit = true; dropped = false; clearDropWait(); lift.raise(up, fitH, tallest - fitH, now() < coming); }
       else if (dropWait) {
         const vh = Math.round(viewHeight(false));
         if (!left || tallest - vh <= KEYBOARD_MIN_PX || vh > dropBaseH + NUDGE_PX || top !== dropBaseTop) releaseDrop();
       } else if (still && left && !dropped && tapAt && now() - tapAt < TAP_MS && tallest - Math.round(viewHeight(false)) > KEYBOARD_MIN_PX) {
         armDrop(Math.round(viewHeight(false)), top);
-      } else {
+      } else if (!composingNow) {
         dropped = true; lift.drop();
       }
       if (!still) unpan(top);
@@ -1669,14 +1685,23 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     // M-5877 (iPhone, 注音): iOS can drop a composition with no compositionend, the field still focused; the shell then waited
     // for ever, blank where the keyboard was. A keyboard's worth of room back, held DOWN_HOLD_MS, is the keyboard gone.
-    let roomSince = 0, roomTimer = 0, roomBack = false;
+    let roomSince = 0, roomTimer = 0, roomBack = false, composingAt = -Infinity, implicitComposing = false;
+    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
     const imeOpen = () => {
       roomBack = false;
-      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; implicitComposing = false; return false; }
       // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
       // reading at all the stand-in is what the shell shows, and that is no room back.
       if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
       if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      // M-5944: active composition updates/inputs keep imeOpen alive across transient viewport glitches,
+      // while still scheduling a recheck for the grace deadline so a dismissed keyboard with no further events never sticks.
+      const grace = composingAt + DOWN_HOLD_MS - now();
+      if (grace > 0) {
+        roomSince = 0;
+        if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, grace + 20);
+        return true;
+      }
       if (!roomSince) roomSince = now();
       if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
       if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
@@ -1776,7 +1801,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     const pressed = (e) => {
       const field = pressField(e?.target);
-      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || isComposingNow() || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
@@ -1791,9 +1816,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const holdsTap = (field) => {
       const lifted = liftOf(field);
       if (!lifted) return true;
-      const hit = tapOn?.closest?.(CLICK_CONTROL);
+      // M-5944: composer padding ([data-composer-focus]) inside the dock stays in tapQueue so a grazed padding tap never drops lift before click refocuses.
+      const hit = tapOn?.closest?.(CLICK_CONTROL) || (tapOn?.matches?.("[data-composer-focus]") ? tapOn : null);
       if (!hit) return false;
-      return [lifted.host, lifted.thread, lifted.latest].some((el) => el && (el === hit || el.contains?.(hit) === true));
+      return [lifted.host, lifted.hold, lifted.thread, lifted.latest].some((el) => el && (el === hit || el.contains?.(hit) === true));
     };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
@@ -1844,7 +1870,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
       clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
-      composing = null; composedAt = -Infinity; moveSince = 0;
+      composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
       check();
@@ -1852,8 +1878,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
     const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
-    const end = () => { composing = null; composedAt = now(); check(); };
+    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
+    const beat = (e) => {
+      if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
+        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; }
+        if (composing) { composingAt = now(); roomSince = 0; }
+      } else if (e.type === "input" && implicitComposing && e.target === composing) {
+        implicitComposing = false; composing = null; composingAt = -Infinity; composedAt = now(); lift.flush(); check();
+      }
+    };
+    const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); lift.flush(); check(); };
     check();
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
@@ -1870,6 +1904,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("mousedown", pressed, true);
     document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true);
+    document.addEventListener("compositionupdate", beat, true);
+    document.addEventListener("input", beat, true);
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
@@ -1888,7 +1924,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       clearPan();
       unfit(root.current); lift.drop(true);
-      document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
+      document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true); document.removeEventListener("compositionend", end, true);
     };
   }, []);
   const guest = guestPage();             // #1920: a guest's page — no operations, pending changes or owner CSS (#2855: usage, yes)

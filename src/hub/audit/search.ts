@@ -39,9 +39,27 @@ export function auditCoverage(recorder: Pick<HubAuditRecorder, "status">, arrive
   return { running: s.running, since: found ? found.since : s.since, ...arrived, gaps: found?.gaps ?? [], moreGaps: found?.moreGaps ?? false, leftOut: s.leftOut };
 }
 
+/**
+ * From where, when the record has it: `hidden` for whoever isn't a Hub administrator (the user, M-5866). `more`: attempts
+ * from further addresses; `dropped`: attempts whose address wasn't stored, because too many came at once.
+ */
+export type AuditFrom = "hidden" | { readonly list: readonly { readonly seen: string; readonly told: string | null; readonly count: number }[]; readonly more: number; readonly dropped: number };
+/** `off`: none are kept. `unreadable`: they are, but can't be read now. */
+export type AuditAddressesShown = "off" | "hidden" | "shown" | "unreadable";
+export function auditFromOf(found: Pick<RecorderFound, "addresses">, id: number, administrator: boolean): AuditFrom | null {
+  const some = (found.addresses ?? []).filter(a => a.id === id);
+  if (!some.length) return null;
+  // Only what is stored: a number of attempts whose address was left out is nothing they could ask an administrator for.
+  if (!administrator) return some.some(a => a.seen !== null) ? "hidden" : null;
+  const sum = (why: "more" | "limit") => some.reduce((n, a) => a.why === why ? n + a.count : n, 0);
+  return { list: some.flatMap(({ seen, told, count }) => seen === null ? [] : [{ seen, told, count }]), more: sum("more"), dropped: sum("limit") };
+}
+export const auditAddressesShown = (found: Pick<RecorderFound, "addresses">, on: boolean, administrator: boolean): AuditAddressesShown =>
+  !on ? "off" : found.addresses === null ? "unreadable" : administrator ? "shown" : "hidden";
+
 /** Somebody in an event: their name when the Hub still knows it; `person` null when nobody can tell any more who it was. */
 export interface AuditSomebody { readonly person: string | null; readonly name: string | null }
-export interface AuditSearchRow extends Omit<FoundEvent, "actor" | "target"> { readonly actor: string | null; readonly target: string | null; readonly by: AuditSomebody | null; readonly about: AuditSomebody | null }
+export interface AuditSearchRow extends Omit<FoundEvent, "actor" | "target"> { readonly actor: string | null; readonly target: string | null; readonly by: AuditSomebody | null; readonly about: AuditSomebody | null; readonly from: AuditFrom | null }
 export interface AuditCoverage {
   readonly running: boolean;
   /** The record has nothing from before this. */
@@ -52,13 +70,15 @@ export interface AuditCoverage {
   /** How many had not arrived, at the same moment. */
   readonly waiting: number; readonly leftOut: readonly string[];
 }
-export interface AuditSearchAnswer { readonly rows: readonly AuditSearchRow[]; readonly cursor: string | null; readonly coverage: AuditCoverage }
+export interface AuditSearchAnswer { readonly rows: readonly AuditSearchRow[]; readonly cursor: string | null; readonly coverage: AuditCoverage; readonly addresses: AuditAddressesShown }
 /** Of the one who may read: `assertCurrent` throws when that has changed. */
 export interface AuditReadPermit { readonly actor: HubActor; assertCurrent(): void }
 export interface HubAuditSearchOptions {
-  recorder: Pick<HubAuditRecorder, "find" | "status" | "people">;
+  recorder: Pick<HubAuditRecorder, "find" | "status" | "people" | "addresses">;
   /** The right to read, checked now. */
   require(ctx: HubRequestContext): Promise<AuditReadPermit>;
+  /** The right to see full addresses: a Hub administrator's, checked now. Rejects for everybody else. */
+  administrator(ctx: HubRequestContext): Promise<AuditReadPermit>;
   /** Note it in the Hub's audit; throws when that can't be done. */
   note(ctx: HubRequestContext, person: PersonKey, result: "allowed" | "denied", filters: string): void;
   name(person: string): string | null;
@@ -124,19 +144,22 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
       else filter = auditFilterOf(ask, options.recorder.people);
 
       let found!: RecorderFound;
-      const rows: FoundEvent[] = [];
+      const rows: (FoundEvent & { readonly from: AuditFrom | null })[] = [], on = options.recorder.addresses.read().on;
+      const administrator = on ? await options.administrator(ctx).catch(() => null) : null;
+      const sees = (): boolean => { if (administrator?.actor.kind !== "directory" || personKeyString(administrator.actor.person) !== who.key || administrator.actor.sessionId !== who.session) return false; try { administrator.assertCurrent(); return true; } catch { return false; } };
       try {
         for (let look = 0; look < AUDIT_SEARCH_LIMITS.looks; look++) {
-          found = await options.recorder.find(filter, high, after);
+          found = await options.recorder.find(filter, high, after, on);
           who.permit.assertCurrent();
-          high = found.high; after = found.after; rows.push(...found.rows);
+          high = found.high; after = found.after; rows.push(...found.rows.map(row => ({ ...row, from: auditFromOf(found, row.id, sees()) })));
           if (rows.length || !after) break;
         }
       } catch (error) { if (error instanceof HubAuditRecorderBusy) throw new HubProtocolError("unavailable"); throw error; }
       const coverage = auditCoverage(options.recorder, arrived, found);
       const answer = rows.map((row): AuditSearchRow => ({ ...row, by: somebody(row.actorKind, row.actor), about: somebody(row.targetKind, row.target) }));
       who.permit.assertCurrent();
-      return { rows: answer, cursor: after ? keep({ person: who.key, session: who.session, filter, high: high!, after, arrived, until: now() + AUDIT_SEARCH_LIMITS.cursorMs }) : null, coverage };
+      const still = options.recorder.addresses.read().on, addresses = auditAddressesShown(found, still, sees());
+      return { addresses, rows: addresses === "shown" ? answer : answer.map(row => ({ ...row, from: still && row.from !== null ? "hidden" as const : null })), cursor: after ? keep({ person: who.key, session: who.session, filter, high: high!, after, arrived, until: now() + AUDIT_SEARCH_LIMITS.cursorMs }) : null, coverage };
     },
     coverage(): AuditCoverage { return auditCoverage(options.recorder, auditArrived(options.recorder, now())); },
   };

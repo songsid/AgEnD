@@ -39,6 +39,12 @@ function plainIp(value: string | undefined): { ip: string; family: "ipv4" | "ipv
   const bare = value.replace(/%.*$/, "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, ""), kind = isIP(bare);
   return kind ? { ip: bare, family: kind === 4 ? "ipv4" : "ipv6" } : null;
 }
+/** One address in the one way it is written, or null: no list, no zone, no name. The same reading as for the limits below. */
+export function canonicalIp(value: string | undefined): string | null {
+  const at = plainIp(value);
+  if (!at || at.family === "ipv4") return at?.ip ?? null;
+  try { return new URL(`http://[${at.ip}]/`).hostname.slice(1, -1); } catch { return null; }
+}
 export function isPrivateAddress(value: string | undefined): boolean {
   const at = plainIp(value);
   return !!at && PRIVATE.check(at.ip, at.family);

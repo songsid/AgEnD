@@ -65,12 +65,14 @@ export interface HubAuditSupervisorOptions {
   days?: () => number;
   /** Person codes last used before this day are in no event any more. */
   unused?(day: number): void;
+  /** M-5866: the file full addresses go to, null while they aren't kept. */
+  addresses?(): string | null;
   start?: () => ChildProcessWithoutNullStreams;
   timing?: Partial<RecorderTiming>;
 }
 
-type Sent = { readonly n: number; readonly batch: HandoverBatch | null; readonly keep: boolean; readonly find?: Finding };
-type Finding = { readonly filter: AuditFilter; readonly high: number | null; readonly after: AuditPlace | null; done(found: RecorderFound): void; fail(error: Error): void; late?: ReturnType<typeof setTimeout> };
+type Sent = { readonly n: number; readonly batch: HandoverBatch | null; readonly keep: boolean; readonly find?: Finding; readonly epoch?: string | null };
+type Finding = { readonly filter: AuditFilter; readonly high: number | null; readonly after: AuditPlace | null; readonly addresses: boolean; done(found: RecorderFound): void; fail(error: Error): void; late?: ReturnType<typeof setTimeout> };
 /** Questions that wait for the recorder: more are refused at once. */
 const FINDS = 8;
 export class HubAuditRecorderBusy extends Error { constructor() { super("the audit recorder can't answer now"); } }
@@ -95,6 +97,12 @@ export class HubAuditSupervisor {
   private asked = false;
   /** When to clean up next, on the clock that only goes forward. */
   private keepAt = 0;
+  /** The address file this process knows of, and who waits until that is the one there should be. */
+  private epoch: string | null = null;
+  private waiters: (() => void)[] = [];
+  /** When a round of cleaning up last came to its end, on the clock that only goes forward. */
+  private keptAt = performance.now();
+  private stuck = false;
   private since: number | null = null;
   private held = false;
   private daysLeft: number | null = null;
@@ -126,10 +134,10 @@ export class HubAuditSupervisor {
       since: this.since, cleaningHeld: this.held, daysLeft: this.daysLeft, tight: this.tight };
   }
   /** Ask the record for a page. Refused at once when the recorder isn't there or has too many questions already. */
-  find(filter: AuditFilter, high: number | null, after: AuditPlace | null): Promise<RecorderFound> {
+  find(filter: AuditFilter, high: number | null, after: AuditPlace | null, addresses = false): Promise<RecorderFound> {
     if (this.closed || !this.ready || this.finds.length >= FINDS) return Promise.reject(new HubAuditRecorderBusy());
     return new Promise((done, fail) => {
-      const find: Finding = { filter, high, after, done, fail };
+      const find: Finding = { filter, high, after, addresses, done, fail };
       find.late = setTimeout(() => { const at = this.finds.indexOf(find); if (at >= 0) { this.finds.splice(at, 1); fail(new HubAuditRecorderBusy()); } }, this.timing.answerMs);
       find.late.unref?.();
       this.finds.push(find);
@@ -140,6 +148,24 @@ export class HubAuditSupervisor {
     const all = [...this.finds.splice(0), ...(this.sent?.find ? [this.sent.find] : [])];
     for (const find of all) { clearTimeout(find.late); find.fail(new HubAuditRecorderBusy()); }
   }
+  private wanted(): string | null { return this.options.addresses?.() ?? null; }
+  /** Since how long addresses haven't been cleaned up: no round finished, or none could delete them. */
+  uncleanedMs(): number { return performance.now() - this.keptAt; }
+  /** No process holds another address file than the one there should be. One that doesn't answer is ended. */
+  async settled(): Promise<void> {
+    const there = (): boolean => !this.child || this.ready && this.epoch === this.wanted() && this.sent?.epoch === undefined;
+    if (there()) return;
+    if (this.ready && !this.sent) this.step();
+    const changed = (ms: number) => new Promise<void>(resolve => { const late = setTimeout(resolve, ms); this.waiters.push(() => { clearTimeout(late); resolve(); }); });
+    const until = performance.now() + this.timing.answerMs;
+    while (!there() && performance.now() < until) await changed(until - performance.now());
+    if (there()) return;
+    this.abandon("no-answer");
+    const gone = performance.now() + this.timing.closeMs * 2, child = this.child;
+    while (this.child && this.child === child && performance.now() < gone) await changed(gone - performance.now());
+    if (this.child && this.child === child) throw new Error("the audit recorder doesn't end");
+  }
+  private changed(): void { for (const waiter of this.waiters.splice(0)) waiter(); }
   /** What is on its way is either recorded or sent again after the next start. */
   async close(): Promise<void> {
     this.closed = true; this.ready = false; this.refuse();
@@ -179,6 +205,7 @@ export class HubAuditSupervisor {
       if (this.child !== child) return;
       this.refuse();
       this.child = null; this.ready = false; this.sent = null;
+      this.changed();
       for (const name of ["answer", "step", "beat", "flush"] as const) this.stop(name);
       if (this.closed) return;
       this.hold(this.problem ?? why);
@@ -201,7 +228,9 @@ export class HubAuditSupervisor {
       }
     });
     this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
-    this.write({ t: "open", v: RECORDER_PROTOCOL, home: this.options.home, file: this.options.file ?? HUB_AUDIT_RECORD_FILE });
+    // Not known: none is wanted then, and the first step asks again.
+    try { this.epoch = this.wanted(); } catch { this.epoch = null; }
+    this.write({ t: "open", v: RECORDER_PROTOCOL, home: this.options.home, file: this.options.file ?? HUB_AUDIT_RECORD_FILE, addresses: this.epoch });
   }
   /** Start again later. Longer each time, until one keeps going. */
   private relaunch(): void { this.after("restart", this.wait(), () => this.launch()); }
@@ -246,7 +275,13 @@ export class HubAuditSupervisor {
       // A record that has just begun has nothing to clean up either; that is no news.
       if (answer.held && answer.since !== null && this.now() - answer.since > 86_400_000) this.tell("warn", "The Hub was off for more than a day, or this computer's clock jumped; its audit record deletes nothing for the next day");
     }
+    if (answer.lost) this.tell("warn", "Some full addresses could not be stored in the Hub's audit record; their events are there", { count: answer.lost });
+    if (answer.stuck !== this.stuck) {
+      this.stuck = answer.stuck;
+      if (answer.stuck) this.tell("warn", "Full addresses that are due could not be deleted from the Hub's audit record; trying again");
+    }
     if (answer.more) return;
+    if (!answer.stuck) this.keptAt = performance.now();
     this.daysLeft = answer.daysLeft; this.tight = answer.tight;
     const soon = answer.daysLeft !== null && answer.daysLeft <= WARN_DAYS, short = [soon ? "disk" : "", ...answer.tight].join();
     if (short !== this.short) {
@@ -263,7 +298,7 @@ export class HubAuditSupervisor {
       this.stop("answer");
       try { this.options.handover.attach(answer.cursors); } catch { return this.abandon("hub-storage"); }
       this.ready = true; this.opening = true;
-      this.fill(); this.step();
+      this.fill(); this.step(); this.changed();
       return;
     }
     const sent = this.sent;
@@ -291,18 +326,29 @@ export class HubAuditSupervisor {
     this.recovered();
     this.room(answer.out);
     if (answer.t === "kept") this.kept(answer);
+    if (sent.epoch !== undefined) { this.epoch = sent.epoch; this.changed(); }
     if (sent.batch) try { this.options.handover.delivered(sent.batch); } catch { return this.abandon("hub-storage"); }
     this.after("step", Math.max(this.timing.pauseMs, Math.min(1_000, this.took * 10)), () => this.step());
   }
   private step(): void {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
+    let epoch = this.epoch;
+    try { epoch = this.wanted(); } catch { /* the next step asks again */ }
+    if (epoch !== this.epoch) {
+      const n = ++this.n;
+      this.sent = { n, batch: null, keep: false, epoch };
+      this.stop("step"); this.stop("beat");
+      this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
+      this.write({ t: "addresses", n, epoch });
+      return;
+    }
     if (!this.asked && this.finds.length) {
       const find = this.finds.shift()!, n = ++this.n;
       this.asked = true; this.sent = { n, batch: null, keep: false, find };
       this.stop("step"); this.stop("beat");
       this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
-      this.write({ t: "find", n, filter: find.filter, high: find.high, after: find.after });
+      this.write({ t: "find", n, filter: find.filter, high: find.high, after: find.after, addresses: find.addresses });
       return;
     }
     this.asked = false;
