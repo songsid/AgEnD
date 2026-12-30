@@ -1,3 +1,4 @@
+import { directReplyLine, type HubDirectReply } from "./direct-reply-model.js";
 import { webReactionEmoji } from "../web-reactions.js";
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
 import { isTestIdentity, TEST_AGENT_STOPPED, TEST_APPROVAL_EXPIRED, TEST_DECLINED, TEST_END_REASONS, TEST_NO_POLICY } from "./test-question-model.js";
@@ -147,21 +148,30 @@ export interface HubRepresentativeOptions {
   beginRetryMs?: readonly number[];
   /** M-3594: the asker's display name the Hub sent with this question (asker-name-v1), if it is still in memory. */
   askerName?(messageId: string): string | undefined;
+  /** M-5925: the message this question replies to (direct-reply-v1), if it is still in memory. */
+  repliedTo?(messageId: string): HubDirectReply | undefined;
   directRooms?:import("./member/direct-rooms.js").HubDirectRooms;
+  /** M-5925: which questions each agent really had. */
+  received?: import("./member/direct-rooms.js").HubReceivedQuestions;
 }
 
+/** What the Hub says about 1:1 questions beside the journal, by message id. */
+class HubQuestionMemory<T> {
+  private readonly kept = new Map<string, T>();
+  constructor(private readonly max: number) {}
+  remember(messageId: string, value: T): void {
+    this.kept.delete(messageId);
+    while (this.kept.size >= this.max) this.kept.delete(this.kept.keys().next().value!);
+    this.kept.set(messageId, value);
+  }
+  get(messageId: string): T | undefined { return this.kept.get(messageId); }
+}
 /** M-3594: the Hub's display names for 1:1 askers, by message id, in memory only (bounded; a restart forgets them and the
  * header falls back to the id alone). Never persisted: the journal keeps the question as older builds parse it. */
-export class HubAskerNames {
-  private readonly names = new Map<string, string>();
-  constructor(private readonly max = 1024) {}
-  remember(messageId: string, name: string): void {
-    this.names.delete(messageId);
-    while (this.names.size >= this.max) this.names.delete(this.names.keys().next().value!);
-    this.names.set(messageId, name);
-  }
-  get(messageId: string): string | undefined { return this.names.get(messageId); }
-}
+export class HubAskerNames extends HubQuestionMemory<string> { constructor(max = 1024) { super(max); } }
+/** M-5925: the messages 1:1 questions reply to, kept the same way and for the same reason; a restart forgets them and the
+ * agent gets the question alone. */
+export class HubRepliedMessages extends HubQuestionMemory<HubDirectReply> { constructor(max = 256) { super(max); } }
 
 
 export class HubRepresentativeExecution {
@@ -420,7 +430,8 @@ export class HubRepresentativeExecution {
     // A test has no chat: there is no room to post to later.
     if (!test) this.options.directRooms?.remember(row.message_id,e.roomId,row.exposure_id,row.token);
     if (gate && gate.outcome !== "allow") {
-      if (await this.beforeInput(row)) await this.report({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
+      // The Fleet's own words, not the agent's: claimAnswer, so the question isn't recorded as one it had.
+      if (await this.beforeInput(row)) await this.claimAnswer({ caller: row.agent, correlationId: cid, text: ownerQuestionFinalText(gate.outcome), callerCurrent: () => this.currentFor(row) });
       else if (this.refresh(row) === "dispatching" && this.options.updateHeld?.()) this.setState(row, "queued", ["dispatching"], { cid: null });
       return;
     }
@@ -446,6 +457,7 @@ export class HubRepresentativeExecution {
       return;
     }
     const directPosts = !test && this.options.link()?.features?.has("direct-posts-v1") === true;
+    const repliedTo = test ? undefined : this.options.repliedTo?.(row.message_id);
     const text = [
       test ? "Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer."
         : askerName
@@ -457,6 +469,7 @@ export class HubRepresentativeExecution {
         ? [`For a simple acknowledgement you can instead use react with message_id="${cid}" and one emoji. It counts as your one answer.`] : []),
       ...(directPosts?[`You may write to this person again later with hub_room_post(room=${e.roomId}); each report_result still takes exactly one complete answer.`]:[]),
       "",
+      ...(repliedTo ? [directReplyLine(repliedTo, id => this.options.directRooms?.room(id) === e.roomId && this.options.received?.has(id, row.agent, row.token) === true), ""] : []),
       question.text,
       ...(fileLines.length ? ["", ...fileLines] : []),
     ].join("\n");
@@ -548,16 +561,23 @@ export class HubRepresentativeExecution {
    * callerCurrent: the reporting daemon generation is still the agent's current one (asked again before every release step).
    */
   report(input: RepresentativeReport): Promise<HubReportOutcome> | null {
-    return this.claimAnswer(input);
+    return this.claimAnswer(input, undefined, true);
   }
 
   react(input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?: import("../request-hub-output.js").RequestHubOutputScope }): Promise<HubReportOutcome> | null {
     const text = webReactionEmoji(input.emoji);
     if (!text) return Promise.resolve({ ok: false, message: "Choose a supported reaction emoji." });
-    return this.claimAnswer({ ...input, text }, true);
+    return this.claimAnswer({ ...input, text }, true, true);
   }
 
-  private claimAnswer(input: RepresentativeReport, reaction?: true): Promise<HubReportOutcome> | null {
+  /** M-5925: kept for good; a write that fails only means a later reply to it isn't quoted. */
+  private recordReceived(row: Row): void {
+    try { this.options.received?.record(row.message_id, row.agent, row.token); }
+    catch (err) { this.options.log("warn", "A Hub question's arrival could not be recorded", { messageId: row.message_id, err: String(err) }); }
+  }
+
+  /** `byAgent`: the agent itself answers, which proves it had the question. */
+  private claimAnswer(input: RepresentativeReport, reaction?: true, byAgent = false): Promise<HubReportOutcome> | null {
     if (this.closed || !input.correlationId.startsWith("hub-")) return null;
     const row = this.row("cid", input.correlationId);
     if (!row || row.agent !== input.caller) return null;
@@ -577,6 +597,7 @@ export class HubRepresentativeExecution {
       const held=state==="held"?(this.row("cid",input.correlationId)?.reason==="finished-without-answer"?HUB_ANSWER_TURN_ENDED:HUB_ANSWER_HELD):null;
       return Promise.resolve({ok:false,message:state==="answering"?HUB_ANSWER_SENDING:held??(hint?`Not sent: this Hub question already has its one answer. ${hint}`:HUB_ANSWER_USED)});
     }
+    if (byAgent) this.recordReceived(row);
     return this.release(row, was, input.text, current, input.extras ?? {}, reaction);
   }
 
@@ -744,6 +765,7 @@ export class HubRepresentativeExecution {
   delivered(agent:string,correlationId:string):void {
     if(this.closed)return;const row=this.row("cid",correlationId);
     if(!row||row.agent!==agent||!["input","delivered"].includes(row.state)||!this.currentFor(row))return;
+    this.recordReceived(row);
     if(this.options.journal.confirmDelivery(row.message_id))this.pushReceipts();
   }
 
