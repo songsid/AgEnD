@@ -991,11 +991,11 @@ register("pendingHost", {
     // AGEND-118: the one next step this device can take, by state; the other ways are folded under "Other ways to confirm".
     applyLead: "Press Apply now to confirm this change from this browser.", applyRefused: "This browser can't apply it here now. Use one of the other ways to confirm.",
     cantHere: "This device can't confirm this change yet.",
-    setupLead: "You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the computer running AgEnD (Settings → Access & security), or turn that switch off there.",
-    onHost: "A change that opens a public link can't be confirmed over a link. Confirm it from a direct connection, or in the browser on the computer running AgEnD.",
+    setupLead: "You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the AgEnD computer (Settings → Access & security), or turn that switch off there.",
+    onHost: "A change that opens a public link can't be confirmed over a link. Confirm it from a direct connection, or in the browser on the AgEnD computer.",
     hostOnly: "Only the AgEnD computer can confirm changes here: “Only the AgEnD computer can authorize” is turned on. Confirm it in the browser on that computer.",
     more: "Other ways to confirm",
-    moreHost: "On the computer running AgEnD, open AgEnD in its own browser and press Apply now on this card.",
+    moreHost: "On the AgEnD computer, open AgEnD in its own browser and press Apply now on this card.",
   },
   "zh-TW": {
     requestContextFloor: "開啟後就不能再降回舊版 AgEnD。",
@@ -1023,11 +1023,11 @@ register("pendingHost", {
     codeChanged: "這項變更已不是這裡顯示的內容，請重新整理頁面再確認一次。",
     applyLead: "按「立即套用」，就能在這個瀏覽器確認這項變更。", applyRefused: "這個瀏覽器現在無法直接套用，請改用其他確認方式。",
     cantHere: "你目前在這台裝置還無法直接確認這項變更。",
-    setupLead: "你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到執行 AgEnD 的那台電腦，在「設定 → 存取與安全」重新設定，或在那裡關閉這個開關。",
-    onHost: "會開放公開連結的變更無法透過連結確認。請改用直接連線，或在執行 AgEnD 的那台電腦的瀏覽器中確認。",
+    setupLead: "你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到 AgEnD 電腦，在「設定 → 存取與安全」重新設定，或在那裡關閉這個開關。",
+    onHost: "會開放公開連結的變更無法透過連結確認。請改用直接連線，或在 AgEnD 電腦的瀏覽器中確認。",
     hostOnly: "目前只有 AgEnD 電腦能確認變更（已開啟「只有 AgEnD 電腦可以授權」）。請到那台電腦的瀏覽器確認。",
     more: "其他確認方式",
-    moreHost: "到執行 AgEnD 的那台電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。",
+    moreHost: "到 AgEnD 電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。",
   },
 });
 /**

@@ -107,7 +107,7 @@ describe("the card as people see it (remoteCardPrompt, with the agent's shown na
 
   it.each([
     ["en", "Upgrade Lumen's Claude plan?", "A bigger plan costs more, and it applies to the whole Claude account Lumen uses. Claude Code may open the upgrade page in the browser on the AgEnD computer.", "Go to upgrade"],
-    ["zh-TW", "要升級 Lumen 的 Claude 方案嗎？", "較高的方案費用也較高，而且會套用到 Lumen 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 所在的電腦打開升級網頁。", "前往升級"],
+    ["zh-TW", "要升級 Lumen 的 Claude 方案嗎？", "較高的方案費用也較高，而且會套用到 Lumen 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 電腦打開升級網頁。", "前往升級"],
   ] as const)("M-5660, %s: the upgrade choice asks to be confirmed, on the page in the UI's language too; Request and Not now don't", async (lang, title, message, confirmLabel) => {
     const { setLocale } = await import("../src/locale.js");
     const i18n = await import("/assets/app-i18n.js");

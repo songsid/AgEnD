@@ -282,7 +282,7 @@ if (process.env.SKEW_OLD_CSS && process.env.SKEW_OLD_JS) {
 }
 
 // ── the public link: blocked by default, with the reason and the way to fix it — followed through the visible UI ──
-// The person is on the computer running AgEnD (the link's address is this machine's own): the blocked page's link opens
+// The person is on the AgEnD computer (the link's address is this machine's own): the blocked page's link opens
 // Settings → Web on the dashboard reached directly; signing in there, ticking the switch and applying it is all visible
 // UI; back on the public link, the same page now shows the rows.
 {
