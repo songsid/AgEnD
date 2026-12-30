@@ -26,7 +26,7 @@ touch the Hub's database. `audit/denials.ts` turns ten seconds of attempts into 
 network and known account, with the first and last time and how many. At most 1,024 rows come out of ten seconds: each channel
 has its own part, and what finds no room is counted in one `overflow` row of its channel.
 
-- The typed name, the address, headers and the path are never kept. An account is named, by its code, only when the directory
+- The typed name, headers and the path are never kept, and the address only while [full IP addresses](#full-ip-addresses) are on. An account is named, by its code, only when the directory
   itself chose it for the attempt.
 - The kind of network is `this-computer`, `office`, `cloudflare`, `public` or `unknown`. Someone in the office can claim
   `cloudflare`.
@@ -141,6 +141,29 @@ administrator hasn't put away yet about how long events stay; `POST …/notices/
   the next start if the Hub was killed. It has no address that works without the sign-in that asked for it.
 - **Going back:** an AgEnD from before this can't read a role with `audit.export`, and refuses role changes until it is gone.
   Take the permission out of every role first.
+
+### Full IP addresses
+
+Off by default. The Hub host's owner turns it on in the Fleet's own Settings → Hub, as a confirmed change
+(`PUT /api/settings/hub/audit-addresses`). Hub Administration can't. The card is only there while the recorder runs.
+
+- **From what:** sign-ins and refused attempts, nothing else. A stolen session that is used from elsewhere shows no address.
+- **Which:** `seen` is where the connection came from. `told` is what a tunnel in front of the Hub says it was forwarded for, and
+  only when `seen` isn't a public address: whoever reaches the Hub from inside the network can claim any `told`. Of a refused
+  attempt an IPv6 address counts as its /64.
+- **Who sees them:** Hub administrators, checked on every page. Everybody else with `audit.view` sees that there is one. A file has
+  them only when a Hub administrator asked for it, and stops when the switch is turned meanwhile. No agent, AI app, email,
+  notice, log line or error ever has one.
+- **Limits:** four addresses beside one row of refused attempts, then only how many more. Known accounts and strangers have room for
+  10,989 each a day, sign-ins for 21,978; after a burst of 1,000 it refills evenly. Beyond that the event stays, without an address.
+- **Where:** `hub/audit/addresses-<id>.sqlite`, owner-only (0600), a new file each time it is turned on. Until an event is
+  recorded its address is only in memory: after a restart of the Hub it has none.
+- **How long:** as long as the event, at least 90 days. Turned off, none is shown from that moment, and the file is deleted before
+  the answer. When that fails, it is tried every round and at the next start, and the card says so. A Hub that starts without
+  the recorder deletes all of them, and so does a recorder that couldn't clean up for a day once one may be too old.
+- **Out of reach:** exported files, and backups or snapshots of the disk.
+- **Noted:** `audit.addresses-on` and `audit.addresses-off`, with who and when. It isn't turned on when that can't be written; it is
+  always turned off, and written as soon as it can be.
 
 ## When something goes wrong
 
