@@ -718,7 +718,7 @@ export function UpdatesControls() {
       </div>`)}
       <div class="uc-row-actions">
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => [...rows, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }])}>${tc("pauseAdd")}</button>
-        <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged(pauseChanged() ? { pause } : {})}>${tc("save")}</button>
+        ${pauseChanged() ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${() => saveChanged({ pause })}>${tc("save")}</button>` : null}
       </div>
     </fieldset>
     <details class="s-ui-disclosure uc-advanced"><summary>${tc("advanced")}</summary><div class="s-disclosure-body">

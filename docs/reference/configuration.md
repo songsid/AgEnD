@@ -469,7 +469,7 @@ preventing replay on later restarts.
 
 ## classicBot.yaml
 
-Located at `~/.agend/classicBot.yaml`. Manages ClassicBot channels (auto-created on first `/start`).
+Located at `~/.agend/classicBot.yaml`. Manages ClassicBot rooms (auto-created on first `/start`).
 
 ### defaults
 
@@ -518,7 +518,7 @@ New starts: ClassicBot admins (`admin_users`) may start directly. Other callers 
 - **Hot reload**: changes detected every 30 seconds
 - **Instance naming**: `classic-<sanitized-channel-name>-<last4-of-channelId>`, plus a sanitized adapter suffix on non-primary connections. A persisted `instanceName` wins; otherwise the display `name` (or channel ID), rather than an arbitrary YAML key, supplies the name.
 - **DC auto-collab**: Discord `/start` auto-enables collab mode. By default, only an exact `<@bot>` mention in the sender’s own text triggers a turn. Enable `reply_triggers` to also accept a one-hop native reply to that bot; a reply to its message that itself answered a bot still does not trigger. Forward references and mentions inside forwarded content never count as addressing, regardless of this switch. Forwarded images remain available as context.
-- **Reply-trigger Settings**: **Settings → Shared agent settings** shows the fleet default (off); **Chat & connections → ClassicBot defaults** and each ClassicBot channel’s edit dialog show inherited effective values and overrides. Changes apply immediately without restarting agents. For example, `fleet.yaml` can set `defaults.reply_triggers: true`, while `classicBot.yaml` sets `channels.<key>.reply_triggers: false` to keep one room mention-only.
+- **Reply-trigger Settings**: **Settings → Shared agent settings** shows the fleet default (off); **Chat & connections → ClassicBot defaults** and each ClassicBot room’s edit dialog show inherited effective values and overrides. Changes apply immediately without restarting agents. For example, `fleet.yaml` can set `defaults.reply_triggers: true`, while `classicBot.yaml` sets `channels.<key>.reply_triggers: false` to keep one room mention-only.
 - **Fleet /collab**: per-instance in-memory toggle (non-persistent, resets on fleet restart). Lets bot/webhook messages pass the fleet topic's bot prefilter; it does not replace access control.
 
 ### Telegram ClassicBot commands

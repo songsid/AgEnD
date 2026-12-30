@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openHubDatabase } from "../../db.js";
+import { RECORDER_CLEANING_ROWS } from "./protocol.js";
 
 export const HUB_AUDIT_PEOPLE_FILE = "hub/audit/people.sqlite";
 const KEPT = 2_048;
@@ -17,8 +18,11 @@ export class HubAuditPeople {
   private readonly known = new Map<string, { code: string; day: number }>();
   constructor(readonly db: Database.Database, private readonly now: () => number = Date.now) {
     db.exec("CREATE TABLE IF NOT EXISTS audit_people (person TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, made_at INTEGER NOT NULL)");
-    if (!(db.pragma("table_info(audit_people)") as { name: string }[]).some(column => column.name === "used_day"))
-      db.exec("ALTER TABLE audit_people ADD COLUMN used_day INTEGER NOT NULL DEFAULT 0; UPDATE audit_people SET used_day = made_at / 86400000; CREATE INDEX audit_people_used ON audit_people(used_day)");
+    // An older list doesn't say when a code was last used: that may have been today.
+    if (!(db.pragma("table_info(audit_people)") as { name: string }[]).some(column => column.name === "used_day")) db.transaction(() => {
+      db.exec("ALTER TABLE audit_people ADD COLUMN used_day INTEGER NOT NULL DEFAULT 0; CREATE INDEX audit_people_used ON audit_people(used_day)");
+      db.prepare("UPDATE audit_people SET used_day = max(made_at / 86400000, ?)").run(today(this.now));
+    }).immediate();
   }
   static open(home: string, now?: () => number): HubAuditPeople {
     const db = openHubDatabase(home, HUB_AUDIT_PEOPLE_FILE, { create: !existsSync(join(home, HUB_AUDIT_PEOPLE_FILE)) });
@@ -45,9 +49,9 @@ export class HubAuditPeople {
   codeOf(person: string): string | null { return (this.db.prepare("SELECT code FROM audit_people WHERE person=?").pluck().get(person) as string | undefined) ?? null; }
   /** Who a code is; null when nobody can tell any more. */
   personOf(code: string): string | null { return (this.db.prepare("SELECT person FROM audit_people WHERE code=?").pluck().get(code) as string | undefined) ?? null; }
-  /** Forget who the codes were that no event has any more. Somebody who comes back gets a new one. */
+  /** Forget who the codes were that no event has any more, so many at a time. Somebody who comes back gets a new one. */
   forget(unused: number): number {
-    const gone = this.db.prepare("DELETE FROM audit_people WHERE person IN (SELECT person FROM audit_people WHERE used_day<? LIMIT 500)").run(unused).changes;
+    const gone = this.db.prepare("DELETE FROM audit_people WHERE person IN (SELECT person FROM audit_people WHERE used_day<? LIMIT ?)").run(unused, RECORDER_CLEANING_ROWS).changes;
     if (gone) this.known.clear();
     return gone;
   }

@@ -43,7 +43,8 @@ import {
 } from "./prompts/registry.js";
 import { loweredFleetWarning } from "./agent-priority.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
-import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { subTopicKeyOf, subTopicOf, SUB_TOPIC_NOTES_CARRY } from "./sub-topic.js";
+import { agentToolRefusal, type AgentRoomHold } from "./agent-tool-refusal.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
 import { pendingConversions } from "./sub-topic-conversion.js";
@@ -614,7 +615,6 @@ import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouActions } from "./needs-you-actions.js";
-import { READ_ONLY_COMMUNICATION } from "./classic-cli-guard.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
@@ -22996,18 +22996,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       : fleet.classicChannels?.getAll?.().some(room => room.instanceName === name && room.restrictedMode === true) === true;
   }
 
+  private static roomHold(fleet: FleetManager, name: string): AgentRoomHold {
+    return FleetManager.detachedRoomChild(fleet, name) ? "detached" : FleetManager.restrictedChannel(fleet, name) ? "restricted" : null;
+  }
+  agentRoomHold(instance: string): AgentRoomHold { return FleetManager.roomHold(this, instance); }
+
   private checkToolPermission(sink: ToolSink, instanceName: string, tool: string): { allowed: boolean; message: string } {
-    if (this.fleetConfig?.instances[instanceName]?.workspace_read_only && !READ_ONLY_COMMUNICATION.some(name => name === tool))
-      return { allowed: false, message: "read_only_unavailable" };
-    if (FleetManager.detachedRoomChild(this, instanceName)) return { allowed: false, message: "Room unavailable" };
-    if (FleetManager.restrictedChannel(this, instanceName) && !CLASSIC_RESTRICTED_TOOLS.includes(tool)) {
-      return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
-    }
-    if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
-    // M-4350 PR 2 (§12): a sub-topic creates no agents and starts no sub-topics (depth 1), whatever its tool set.
-    if (SUB_TOPIC_REFUSED_TOOLS.has(tool) && subTopicOf(this.fleetConfig?.instances[instanceName])) {
-      return { allowed: false, message: tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL };
-    }
+    // M-5914: what this agent is and where it runs, the same for `agend-agent` (agent-endpoint.ts).
+    const refusal = agentToolRefusal(this.fleetConfig?.instances[instanceName], FleetManager.roomHold(this, instanceName), tool);
+    if (refusal) return { allowed: false, message: refusal };
     // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
     if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);

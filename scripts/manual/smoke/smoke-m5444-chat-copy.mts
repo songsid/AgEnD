@@ -1,6 +1,6 @@
 // M-5444: the encrypted copy of recent chats, in a real browser: IndexedDB and WebCrypto are simulated in the unit tests, here they are the browser's own.
 // It walks a copy's whole life on the shared fixture (scratch home, loopback only, made-up messages): kept, locked, shown before the server answers and
-// replaced by the answer, "couldn't update", another tab, off and on in Preferences, "Delete now", sign-out, and `web.chat_copy: false`.
+// replaced by the answer, "couldn't update", another tab, off and on in Preferences, "Delete saved chats", sign-out, and `web.chat_copy: false`.
 //   PW_DIR=<dir with playwright-core> CHROME=<binary> REPO=<checkout> OUT=<dir for the pictures> npx tsx scripts/manual/smoke/smoke-m5444-chat-copy.mts
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ for (const c of matrix("phone-light-en,phone-dark-en,phone-dark-zh-TW,desk-dark-
   const other = await ctx.newPage(); await other.goto(`${fx.base}/ui/chat/${enc(B)}`); await other.waitForSelector(".p-chat .msg[data-key]"); ok("a second chat is kept too", await until(async () => (await held(other))?.chats === 2));
   const prefs = await ctx.newPage(); await prefs.goto(`${fx.base}/settings/preferences`); await prefs.waitForSelector("#pref-chat-copy", { timeout: 20_000 }); await prefs.locator("#pref-chat-copy").scrollIntoViewIfNeeded(); await prefs.waitForTimeout(300);
   const lefts = await prefs.evaluate(() => ["#pref-previews", "#pref-chat-copy"].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().left))); ok("the switch is on, in line with the one above it", (await prefs.isChecked("#pref-chat-copy")) && lefts[0] === lefts[1], lefts); await prefs.screenshot({ path: join(OUT, `${tag}-4-preferences.png`) });
-  await prefs.click("#chatCopyDrop"); ok("Delete now: every chat is gone", await until(async () => { const h = await held(prefs); return h === null || h.chats === 0; })); await prefs.waitForTimeout(200); await prefs.screenshot({ path: join(OUT, `${tag}-5-deleted.png`) });
+  await prefs.click("#chatCopyDrop"); ok("Delete saved chats: every chat is gone", await until(async () => { const h = await held(prefs); return h === null || h.chats === 0; })); await prefs.waitForTimeout(200); await prefs.screenshot({ path: join(OUT, `${tag}-5-deleted.png`) });
   await prefs.locator("#pref-chat-copy").setChecked(false, { force: true }); ok("off: the database is gone", await until(async () => (await held(prefs)) === null));
   fx.fm.emitSseEvent("message", { instance: B, sender: B, role: "agent", text: "A new answer after it was turned off.", ts: new Date().toISOString() }); await other.waitForTimeout(4_000);
   ok("a tab that was open before writes nothing after that", (await held(other)) === null);

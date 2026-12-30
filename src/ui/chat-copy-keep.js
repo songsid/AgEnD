@@ -11,13 +11,13 @@ register("chatCopy", {
     updating: "Saved copy from {0} · updating…", failed: "Saved copy from {0} · couldn't update", again: "Try again", files: "{0} files not kept in this browser", fileOne: "1 file not kept in this browser",
     keep: "Keep recent chats in this browser",
     keepHelp: "Recent chats show at once, also when AgEnD is busy. This browser keeps the text of the last 50 messages of 10 chats, encrypted. After you sign out, it can't be read. The switch counts for your account in this browser, at this address.",
-    yesterday: "yesterday {0}", drop: "Delete now", dropped: "Deleted from this browser.", notSaved: "This couldn't be saved. Try again.",
+    yesterday: "yesterday {0}", drop: "Delete saved chats", dropped: "Deleted from this browser.", notSaved: "This couldn't be saved. Try again.",
   },
   "zh-TW": {
     updating: "{0} 存下的內容 · 更新中…", failed: "{0} 存下的內容 · 無法更新", again: "再試一次", files: "{0} 個檔案未保留在這個瀏覽器", fileOne: "1 個檔案未保留在這個瀏覽器",
     keep: "在這個瀏覽器保留最近的聊天",
     keepHelp: "最近的聊天會立刻顯示，AgEnD 忙碌時也一樣。這個瀏覽器會保留 10 個聊天、每個最近 50 則訊息的文字，並且加密。登出後就無法讀取。這個開關只套用在你的帳號、這個瀏覽器和這個網址。",
-    yesterday: "昨天 {0}", drop: "立即刪除", dropped: "已從這個瀏覽器刪除。", notSaved: "無法儲存，請再試一次。",
+    yesterday: "昨天 {0}", drop: "刪除保留的聊天", dropped: "已從這個瀏覽器刪除。", notSaved: "無法儲存，請再試一次。",
   },
 });
 
