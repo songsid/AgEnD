@@ -63,6 +63,8 @@ export class HubAuditSupervisor {
   /** What the recorder has not answered yet: never more than one. */
   private sent: Sent | null = null;
   private readonly due = new Set<AuditSource>();
+  /** What the last batch was from: with both due, the other one is next, so neither can keep the other waiting. */
+  private last: AuditSource = "chain";
   private failures = 0;
   /** What reading the last batch took. */
   private took = 0;
@@ -201,12 +203,11 @@ export class HubAuditSupervisor {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
     try {
-      // What waits in the Hub's pending table is short of room there, so it goes first.
-      for (const source of ["pending", "chain"] as const) {
+      for (const source of this.last === "pending" ? ["chain", "pending"] as const : ["pending", "chain"] as const) {
         if (!this.due.has(source)) continue;
         const batch = this.options.handover.next(source);
         if (batch) {
-          this.took = performance.now() - began;
+          this.took = performance.now() - began; this.last = source;
           if (!batch.full) this.due.delete(source);   // now, not with the answer: what comes in between is due again
           this.send(batch);
           return;

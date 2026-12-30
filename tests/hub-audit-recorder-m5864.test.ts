@@ -198,6 +198,7 @@ describe("the hand-over", () => {
     before.attach([]);
     r.store.accept(frame(before.next("pending")!)); r.store.accept(frame(before.next("chain")!));   // stored, never answered
     const after = handoverOf(h); after.attach(r.store.cursors());
+    expect(h.waiting()).toEqual([3]);   // gone at once, not with the next event
     expect(after.next("pending")).toBeNull(); expect(after.next("chain")).toBeNull();
     h.pending(); drain(after, r.store);
     expect(r.events("pending").map(e => e.sequence)).toEqual([1, 2, 3, 4]);
@@ -228,6 +229,18 @@ describe("the hand-over", () => {
     drain(handover, r.store);
     const again = handoverOf(h); again.attach(old);
     expect(again.next("pending")).toMatchObject({ fresh: false, from: 2, to: 6, gaps: [{ reason: "purged", first: 3, last: 5, missing: 3 }] });
+  });
+  it("cleans up after a lost answer only when it recognises the row, and keeps the changes that are recorded once", () => {
+    const h = hub(), r = record(), before = handoverOf(h), once = randomUUID();
+    h.pending({ action: "settings.email-changed", reason: "server", channel: "web", actor: { kind: "person", person }, targetPerson: undefined, once, at: 1_000 });
+    h.pending(); h.pending();
+    before.attach([]); r.store.accept(frame(before.next("pending")!));
+    const day = () => 1_000 + DAY, gone = hubOn(new Database(h.db.serialize())); undo.push(() => gone.db.close());
+    handoverOf(h, day).attach(r.store.cursors());
+    expect(h.waiting()).toEqual([1, 3]);
+    gone.db.exec("DELETE FROM hub_audit_pending WHERE sequence = 3");   // the row to recognise is gone
+    handoverOf(gone, day).attach(r.store.cursors());
+    expect(gone.waiting()).toEqual([1, 2]);
   });
   it("says what the Hub's retention took before the recorder came", () => {
     const h = hub(), handover = handoverOf(h);
@@ -330,6 +343,16 @@ describe("the recorder's process, supervised", () => {
     expect(batches(s.sent())).toHaveLength(1);
     hold!(); await vi.advanceTimersByTimeAsync(1_000);
     expect(batches(s.sent()).map(b => b.to)).toEqual([1, 2]);
+  });
+  it("takes turns when both sources have something, so a steady stream of one never keeps the other waiting", async () => {
+    vi.useFakeTimers();
+    const s = supervised((c, m) => { if (m.t === "batch") setTimeout(() => good(c, m), 1_500); else good(c, m); });   // slower than the flush
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(10);
+    for (let i = 0; i < 300; i++) s.h.chain();
+    for (let i = 0; i < 40; i++) { s.h.pending(); s.supervisor.wake(); await vi.advanceTimersByTimeAsync(500); }
+    const sources = batches(s.sent()).map(b => b.source);
+    expect(sources.slice(0, 6)).toEqual(["pending", "chain", "pending", "chain", "pending", "chain"]);
+    expect(s.handover.recordedTo("chain")).toBe(300);
   });
   it("does nothing while nothing happens, but for a sign of life a minute", async () => {
     vi.useFakeTimers();
