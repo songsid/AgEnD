@@ -1734,7 +1734,7 @@ function HubRoomView({ room: given }) {
     <section class="hub-chat-main" aria-label=${name} ref=${mainRef}>
       ${attach ? html`<${DropOverlay} />` : null}
       <header class=${`hub-chat-head${room.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">${back}<${Avatar} name=${name} size="sm" />
-        ${about ? html`<button type="button" class="hub-chat-title hub-chat-about" aria-haspopup="dialog" onClick=${toggleInfo}><strong>${name}</strong><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`} title=${aboutLine}>${aboutLine}</span></button>`
+        ${about ? html`<button type="button" class="hub-chat-title hub-chat-about" aria-haspopup="dialog" onClick=${toggleInfo}><span class="hub-about-name"><strong>${name}</strong><${Icon} name="chevron" size=${14} cls="hub-about-chev" /></span><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`} title=${aboutLine}>${aboutLine}</span></button>`
         : html`<span class="hub-chat-title"><strong>${name}</strong><span class=${`s${room.answerOnly?" hub-answer-only-note":""}`}>${room.answerOnly?hp("answerOnlyAsker"):room.ownerName ? hc("answersFor", room.ownerName) : ""}</span>${room.intro?html`<span class="s hub-agent-intro-line">${room.intro}</span>`:null}</span>`}
         ${tag}
         <button type="button" class="icon-btn" aria-pressed=${wide ? String(showRail) : undefined} aria-label=${hc("showInfo")} title=${hc("showInfo")} onClick=${toggleInfo}><${Icon} name="info" /></button>
