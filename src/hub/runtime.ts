@@ -362,6 +362,8 @@ export class HubRuntime {
           // for a group call, the failure kind) — never the server's text, which can repeat a DN or a login.
           createDirectory: options.createDirectory ?? ((config, secrets) => createHubDirectory(config, secrets, { poolServiceReads: true, onDiagnostic: hubDirectoryDiagnostics(options.log) })),
           directoryResponses: this.directoryResponses,
+          // M-5864: off by default; for M-5867's measurements.
+          auditRecorder: process.env.AGEND_HUB_AUDIT_RECORDER === "1",
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
           ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
           ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),

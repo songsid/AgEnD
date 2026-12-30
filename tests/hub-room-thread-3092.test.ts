@@ -691,7 +691,6 @@ describe("a room on the page", () => {
       // A room's own line (created …): no message tools, Copy included (Lumen).
       expect([...pg.root.querySelectorAll(".hub-room-page .thread .status-line")].every((el: any) => !el.querySelector(".msg-tools"))).toBe(true);
       expect(msgs(pg).filter((m) => m.classList.contains("user") && m.querySelector(".sender").textContent === "You")).not.toHaveLength(0);
-      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")).toBeNull();   // I have written here (M-5893)
       // The working bar: who is on an answer now (project-helper's answer row arrives, still being worked on), worded by
       // workingLine() (S-148); none before it.
       expect(pg.root.querySelector(".hub-room-page .work-bar.working")).toBeNull();
@@ -847,7 +846,6 @@ describe("a room on the page", () => {
       await until(() => pg.root.querySelector(".hub-room-page .hub-assistant-empty"));
       expect(pg.root.querySelector(".hub-room-page .hub-assistant-empty")!.textContent).toContain("這是 Hub 提供的 AI 助理。它讀不到你的電腦，也讀不到其他房間。");
       expect(pg.root.querySelector(".hub-room-page .hub-assistant-empty")!.textContent).toContain("Hub 助理");   // the shared Empty: its title
-      expect(pg.root.querySelector(".hub-room-page .hub-room-hint")).toBeNull();                       // a 1:1: no @ needed
       // Named by its flag in the viewer's words, never by its stored English name (Ridge on #3864).
       expect(pg.root.querySelector(".hub-room-page .hub-chat-head strong")!.textContent).toBe("Hub 助理");
       expect(pg.root.querySelector(".hub-room-page .composer-ph")!.textContent).toBe("問 Hub 助理");          // not the room prompt (Lumen)
@@ -862,7 +860,6 @@ describe("a room on the page", () => {
       expect([...col.children].map((n: any) => n.className.split(" ")[0])).toEqual(["work-bar", "composer-box", "composer-row"]);
       // Four of the agents its @all asked are paused or away (M-5466).
       expect(col.querySelector(".work-bar .lbl")!.textContent).toBe("4 agents can't answer right now. They get the question when they're back.");
-      expect(col.querySelector(".hub-room-hint")).toBeNull();   // I have written here (M-5893)
       expect(pg.document.activeElement).toBe(col.querySelector("textarea"));
     } finally { restore(); }
   });
@@ -884,7 +881,6 @@ describe("a room on the page", () => {
     expect(css).not.toMatch(/\.hub-scroller \.thread\s*\{/);
     expect(css).toContain(".hub-dock .composer-box { border: 1px solid var(--border); }");
     expect(css).toContain(".hub-dock .composer .btn-send { width: var(--tap); min-width: var(--tap); min-height: var(--tap); }");
-    expect(css).toContain(".hub-room-page .composer-row .hub-room-hint { display: inline; white-space: normal; }");
   });
   it("S-152: a message's menu, as the Fleet chat's — right-click (a phone's long press): Reply, Add reaction (M-3127), Copy text, Copy link (M-3311); Reply opens the reply bar", async () => {
     const { pg, restore } = await roomPage("room-weekly");

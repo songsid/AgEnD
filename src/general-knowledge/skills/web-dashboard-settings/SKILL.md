@@ -64,7 +64,7 @@ confirm. After a failure, unapplied changes are staged again
 | Keep recent chats in this browser（在這個瀏覽器保留最近的聊天）; **Delete now** deletes the copy that is there | a chat shows an encrypted copy (text of its last 50 messages, 10 chats, at most 7 days) until AgEnD answers. Admins only; no switch where no copy is kept (a guest, a temporary link, `web.chat_copy: false`). Can't be read after sign-out | this browser at this address, for your account (a cookie) |
 | Chat tour (this device) | replays the chat tour | browser |
 
-**Look** — Theme (System / Light / Dark; host prefs `theme`) is its first card; for the others see the `web-dashboard` skill, "Look".
+**Look** — Theme (System / Light / Dark; host prefs `theme`) is its first card, followed by **Settings content width** (this device, saves immediately: 1000 / **1200** / 1440 px) and **Phone keyboard** (「手機鍵盤」, this device, trial, saves immediately: **The page moves up (default)** / 畫面往上移（預設）, **Only the input box moves** / 只移動輸入框, **The chat moves with the keyboard** / 對話跟著鍵盤移動, or **The phone moves the page** / 由手機移動畫面); for the other cards see the `web-dashboard` skill, "Look".
 
 **Connecting an AI account (#2233; S-117 wording: 連接 AI 帳號 / 已連接 / 撤銷連接, never "sign in with a device
 code")** — admin sessions only (never a guest; over the public link too since M-3278): Settings → **AI accounts & keys** → **Accounts** (one card per CLI: its default

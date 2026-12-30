@@ -133,6 +133,8 @@ Or send `/web` in General (fleet admins). The bot sends you the link and the cod
 
 The dashboard listens only on `127.0.0.1`. To open it from a phone, and for sessions and signing out, see the [Web Guide](/AgEnD/docs/web-guide/).
 
+After a new setup on the AgEnD computer, the dashboard shows **Finish setup** with three steps: **Prepare an AI tool** (or **Sign in to an AI tool**), **Create your first agent** and **Get the first answer** (**Ask now**). **Later** hides the card from chat, and you can finish it any time under **Settings → AI accounts & keys**. After the first answer, it turns into **Setup complete** with one-tap examples of what General can do until you press **Dismiss**.
+
 If nothing answers, check the fleet first:
 
 ```bash

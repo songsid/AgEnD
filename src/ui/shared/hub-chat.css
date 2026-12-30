@@ -53,11 +53,8 @@
   /* …and its Send is a full tap target (chat-work-bar.css, linked by the Fleet chat only). */
   .hub-dock .composer .btn-send { width: var(--tap); min-width: var(--tap); min-height: var(--tap); }
 }
-/* Spec §4: the room's hint (messages without an @agent reach only people) stays under the box on a phone too, where the
-   Fleet chat's own keyboard hint (.hint) is hidden. */
-.hub-room-page .composer-row .hub-room-hint { display: inline; white-space: normal; }
-/* The room composer's fixed hint and @all bar wrap without leaving a lone word on the last line. */
-.hub-room-hint, .hub-room-allbar { text-wrap: pretty; }
+/* The room composer's @all bar wraps without leaving a lone word on the last line. */
+.hub-room-allbar { text-wrap: pretty; }
 /* Keep a room event and its time together. Untimed progress and actions keep their own layout. */
 .hub-room-page .msg.status-line:has(> .meta .time[data-ts]) { display: flex; flex-direction: row; gap: var(--s-2); align-items: baseline; }
 .hub-room-page .msg.status-line > .meta { margin: 0; flex: none; }
@@ -273,7 +270,6 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-room-page .thread { padding-block-end: var(--s-4); }
 @media (max-width: 899px), (pointer: coarse) { .hub-room-page .thread .msg.agent:not(.msg-person) > .msg-tools { inset-block-start: 0; } }
 .composer-row.hub-hints { flex-wrap: wrap; gap: var(--s-2); }
-.composer-row.hub-hints .hub-room-hint { order: -1; margin-inline-end: auto; }
 .composer-row.hub-hints > .hint { flex-shrink: 0; max-width: 100%; }
 
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {

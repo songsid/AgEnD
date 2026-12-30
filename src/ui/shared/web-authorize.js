@@ -226,9 +226,9 @@ export function AuthorizeChip() {
  * ends, and a tap on "Not verified" why it can't be authorized here (#2889; touch has no hover), in a bubble above the
  * composer, until the next tap, a tap or key elsewhere, or Escape. What pressing Authorize answered (sent, refused) is
  * said in the row itself, in the hint's place (#2216 review: a bubble left over the composer covered Attach and what was
- * being typed, with nothing to close it).
+ * being typed, with nothing to close it). A row with no room for it (a phone's, M-5884) passes `onNotice` and says it itself.
  */
-export function ComposerAuth() {
+export function ComposerAuth({ onNotice } = {}) {
   const a = useWebAuthorization();
   const [open, setOpen] = useState(false);
   const tip = useRef("wa-tip-" + Math.random().toString(36).slice(2, 8)), opener = useRef(null);
@@ -251,9 +251,10 @@ export function ComposerAuth() {
     const lift = Math.max(0, Math.round(row.getBoundingClientRect().top - composer.getBoundingClientRect().top));
     el.style.setProperty("bottom", `calc(100% + ${lift + 4}px)`);
   }, [open]);
+  useEffect(() => { onNotice?.(a.notice); }, [a.notice]);
   if (!a.st) return null;
   const st = a.st, id = tip.current;
-  const said = a.notice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
+  const said = a.notice && !onNotice ? html`<span class="webauth-notice" role="status">${a.notice}</span>` : null;
   // The words in the row, a button whose tap shows `text` in the bubble; `title` keeps the hover on a desk.
   const tipped = (cls, label, name, text) => html`<button type="button" class=${cls} ref=${opener} title=${text} aria-label=${name}
       aria-expanded=${open ? "true" : "false"} aria-controls=${id} onClick=${() => setOpen((v) => !v)} onBlur=${() => setOpen(false)}
@@ -273,7 +274,7 @@ export function ComposerAuth() {
   }
   const why = REASONS.includes(st.reason) ? tn(`reason_${st.reason}`) : tn("reason_other");
   return html`<span class="webauth-row" data-state="none">${tipped("webauth-why", tn("notVerified"), tn("notVerifiedWhy", why), why)}${fixable(st.reason)
-    ? html` · <a href="/settings/access#webAuthority" title=${why}>${tn("settings")}</a>` : null}</span>`;
+    ? html`<span class="webauth-more">· <a href="/settings/access#webAuthority" title=${why}>${tn("settings")}</a></span>` : null}</span>`;
 }
 
 /**

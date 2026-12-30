@@ -2380,7 +2380,6 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
   const [rowQuestion, setRowQuestion] = useState(null), [named, setNamed] = useState([]);
   const inRow = !!rowQuestion && (store.openQuestions?.() || []).includes(rowQuestion), rowOfOther = !!rowQuestion && !inRow;
   // The note on @ is for someone who hasn't written here yet: not beside my own messages. An empty room says it in its middle.
-  const firstTime = group && store.loaded() && ((rows) => rows.length > 0 && !rows.some((x) => x.mine))(store.messages());
   // M-3596: a 1:1 room says what its own question is doing — the Fleet chat's bar: working (with the time since the agent got
   // it), or waiting and why (behind another question, busy, paused, offline, or just sent). The asker's own questions only.
   const statusOf = (now) => room.kind === "direct" && typeof store.pendingAnswers === "function"
@@ -2435,7 +2434,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} parkKey=${storeKey} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
         emptyView=${room.assistant ? html`<div class="hub-assistant-empty"><${Empty} icon="bot" title=${hroom("hubAssistant")} hint=${hroom("hubAssistantEmpty")} /></div>`
-          : group ? html`<p class="note">${hroom("composerHint")}</p>`
+          : group ? []   /* nothing: the box says how to ask; null would be a 1:1's "Ask … your first question" */
           : sharePaused ? html`<${Empty} icon="chat" title=${t("hubSharing.paused")} />` : null} />`}   ${/* the why is at the composer, once */ ""}
       ${/* M-3117: under the thread, the Fleet chat's dock — its column, its padding, the working line and the box in it.
          M-3533 R1: the office shows none (design §2.1: no message box under it; to ask, back to Chat). It stays mounted, hidden,
@@ -2450,7 +2449,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
         <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
-          onNamed=${setNamed} roomHint=${firstTime}
+          onNamed=${setNamed}
           withdraw=${!files.length && !rowOfOther && store.myOpenQuestion?.() ? { busy: withdrawing, inRow, onClick: () => { void withdrawQuestion(inRow ? rowQuestion : undefined); } } : null} />
       </div></div>`}
     </section>
