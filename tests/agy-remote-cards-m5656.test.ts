@@ -149,6 +149,23 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
     ]) expect(agyPermissionCard(fake, 120)).toBeNull();
   });
 
+  it("holds a wrapped 1.6.5 command and rejects its longest rule as a permission border", () => {
+    const pane = readFixture("agy-1.6.5-strict-long-command.pane.txt");
+    const width = 120; // Measured by tmux independently of the command text.
+    const body = pane.split("Requesting permission for:\n")[1]!.split("\nRun this command?")[0]!;
+    const rules = body.split("\n").filter(row => /^─+$/.test(row));
+    expect(body.match(/─/g)).toHaveLength(300);
+    expect(rules.map(row => row.length)).toEqual([114, 114, 72]);
+    expect(runtimeMatches(pane)).toMatchObject([{ holdOnly: true, humanOnly: true, keys: [] }]);
+    expect(agyPermissionCard(pane, width)).toBeNull();
+
+    // Isolate the width check from the rejection of multiline commands.
+    const longest = rules.reduce((a, b) => a.length >= b.length ? a : b);
+    expect(longest.length).toBeLessThan(width);
+    expect(agyPermissionCard(strict, width)).not.toBeNull();
+    expect(agyPermissionCard(strict.replace("─".repeat(width), longest), width)).toBeNull();
+  });
+
   const allowOnce = readFixture("agy-1.5.32-audit/permission-allow-once.pane.txt");
   const allowUntilExit = readFixture("agy-1.6.2-audit/allow-until-exit.pane.txt");
   const perm164 = readFixture("agy-1.6.4-m5656/permission-command.pane.txt");

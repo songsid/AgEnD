@@ -11,7 +11,6 @@
  "tap": {
   "phone chat div.chat-meta > span.chat-meta-right > button.focus-switch": 1,
   "phone chat div.codeblock > div.cb-head > button.chip-btn": 2,
-  "phone chat div.msg.agent > div.msg-tools > button.chip-btn.icon-only": 2,
   "phone chat div.panel-sub > span.cli-badge > button.cli-badge-btn": 1,
   "phone chat div.work-line > div.chat-meta > button.chat-meta-left.chat-meta-model": 1,
   "phone chat span.chat-meta-right > span.webauth-row > button.webauth-why": 1,

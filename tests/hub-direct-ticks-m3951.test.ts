@@ -43,6 +43,23 @@ it("maps each Hub stage of my 1:1 question to the Fleet chat's mark", async () =
   expect(directDelivery({ id: "q" }, [])).toBeNull();
 });
 
+it("keeps both ticks when the final direct reply arrives before the question receipt", async () => {
+  const { toThreadMessages, directDelivery } = await thread();
+  const q = question("delivered");
+  const draw = (row: object) => toThreadMessages([q, row], { meId: "me", ids: new Map(), direct: true })[0];
+  expect(draw(answerRow({ stage: "working" })).delivery).toBe("delivered");
+  const reply = { id: "q:answer", roomId: "r", at: 3, author: agent, text: "👍", mentions: [], replyTo: "q" };
+  const reaction = { ...reply, directReaction: true };
+  expect(draw(reaction)).toMatchObject({ delivery: "delivered", reactions: ["👍"] });
+  expect(directDelivery(q, [q, reaction])).toBe("delivered");
+  expect(draw(reply).delivery).toBe("delivered");
+  expect(draw(reply)).not.toHaveProperty("reactions");
+  for (const other of [{ ...reaction, replyTo: "other" }, { ...reaction, id: "other:answer" }]) {
+    expect(draw(other).delivery).toBe("processing");
+    expect(directDelivery(q, [q, other])).toBe("processing");
+  }
+});
+
 it("marks only my own question, and only in a 1:1 room", async () => {
   const { toThreadMessages } = await thread();
   const other = { ...question("delivered"), author: { ...person, id: "someone-else" } };

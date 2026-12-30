@@ -174,10 +174,11 @@ describe("the messages", () => {
     expect(open.at(-1)).toMatchObject({ answerTo: "one", stage: "working" }); expect(quoted(open)).not.toContain(true);
   });
   it("in a group room every answer says what it answers", () => { expect(quoted([q("one", 1), { ...a("one", 2), id: "x" }], false)).toEqual([true]); });
-  it("Copy by the name and the 16px above the box are the Hub's only, for now", () => {
+  it("the 16px above the box are the Hub's only, for now; Copy by the name is both chats' (M-5899), lower here only on a phone", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-chat.css"), "utf8");
     expect(css).toMatch(/\.hub-room-page \.thread \{ padding-block-end: var\(--s-4\); \}/);
-    expect(css).toMatch(/\.hub-room-page \.msg\.agent > \.msg-tools \{ position: absolute; inset-block-start: 0;/);
+    expect(css.match(/\.msg-tools[^{]*\{[^}]*\}/g)).toEqual([".msg-tools { inset-block-start: 0; }"]);
+    expect(css).toMatch(/@media \(max-width: 899px\), \(pointer: coarse\) \{ \.hub-room-page \.thread \.msg\.agent:not\(\.msg-person\) > \.msg-tools /);
     expect(css).toMatch(/\.hub-status-line \{[^}]*flex-wrap: wrap;[^}]*max-block-size: var\(--s-5\); overflow: hidden;/);
     expect(css).not.toContain("text-wrap: balance; }\n.hub-dock .work-bar .elapsed");
   });

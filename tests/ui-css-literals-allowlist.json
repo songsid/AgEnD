@@ -469,7 +469,6 @@
     "spacing-px margin-block-end: -6px": 1,
     "spacing-px margin-block: calc((22px - var(--tap)) / 2)": 2,
     "spacing-px margin-bottom: calc((var(--composer-line, 36px) - var(--composer-ctl, 36px)) / 2)": 1,
-    "spacing-px margin: -3px 0": 1,
     "spacing-px padding: 0 6px": 1,
     "spacing-px padding: 4px 4px 0": 1
   },

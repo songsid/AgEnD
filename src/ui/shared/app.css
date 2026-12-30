@@ -12,6 +12,8 @@ h1, h2, h3, p, ul, ol, figure, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 ul, ol { list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* M-5889: placeholder text reaches >= 4.5:1 across light/dark palettes; opacity: 1 overrides Firefox's 0.54 UA dim. */
+input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
 /* #1615: and a field with no size of its own, inside small text, is still never under 16px on a touch screen or the phone
    layout (iOS zooms on focusing one; #1611's tokens only reach a field sized from them). After the reset above, as weak
    as it (an element selector: any rule of a field's own still wins), keeping a larger inherited size. */
@@ -1086,7 +1088,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 /* #1773: the bubble hugs its text. The message is as wide as its widest child — usually the meta row (sender, a time
    such as 「昨天 下午03:58」, ticks) — and a block body would stretch to it; fit-content keeps a short message short, on
    the right under its meta, and a long one still wraps at the message's max-width. */
-.msg.user .body { background: var(--user-bubble); border-radius: var(--r-lg); padding: 10px var(--s-4); width: fit-content; max-width: 100%; margin-left: auto; }
+.msg.user .body { --tbl-bg: var(--user-bubble); background: var(--user-bubble); border-radius: var(--r-lg); padding: 10px var(--s-4); width: fit-content; max-width: 100%; margin-left: auto; }
 /* A message this page is sending (chat-thread.js outgoingHtml): shown at once, its text dimmed with "Sending…" until the
    server takes it; failed, a straight red bar with Retry and Delete. Each file: a picture as itself (or a document mark),
    its name, a square-ended bar and its percentage, moved in place. */
@@ -1185,6 +1187,16 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .shell .thread .codeblock > .cb-head { contain: paint; overflow: clip; overflow-clip-margin: 0px; }
 .msg:hover .msg-tools, .msg:focus-within .msg-tools { opacity: 1; }
 @media (hover: none) { .msg-tools { opacity: 1; } }
+/* M-5899 (the Hub's M-5893): a reply ends with its text. Its Copy sits at the right end of the name's row, not in a row of its
+   own, and the hover strip beside it. The padding keeps the focus ring inside the toolbar's clipped paint. */
+.thread .msg.agent > .msg-tools { position: absolute; inset-block-start: calc(-1 * var(--s-1)); inset-inline-end: calc(-1 * var(--s-1)); margin: 0; padding: var(--s-1); }
+.thread .msg.agent:has(> .msg-tools) > .meta { margin-inline-end: var(--s-7); }
+.thread .msg.agent:has(> .msg-tools) > .msg-actions { right: var(--s-7); }
+@media (max-width: 899px), (pointer: coarse) {
+  /* A full tap around the icon, in the middle of a name row that is one line high, and into the thread's side space. */
+  .thread .msg.agent > .msg-tools { inset-block-start: calc((var(--s-6) - var(--tap)) / 2); inset-inline-end: calc(-1 * var(--s-3)); padding: 0; }
+  .thread .msg.agent > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; outline-offset: -2px; }
+}
 /* Delivery ticks: always visible, in colour, with their label on hover and for screen readers (rough edge 10). */
 .tick { margin-left: var(--s-1); font-size: var(--fs-xs); color: var(--text-3); }
 .tick-delivered, .tick-consumed { color: var(--ok); }
@@ -1300,6 +1312,18 @@ html.lb-open .scroller { overflow: hidden; }
 /* #1812: a table too wide for its message scrolls in this wrapper (see the cell rule below); the bottom padding keeps an
    overlay scrollbar off the last row. */
 .msg .md .tbl { overflow-x: auto; margin: var(--s-2) 0 0; padding-bottom: var(--s-3); }
+/* M-5889: subtle edge shadows hint a wide table scrolls horizontally even with overlay scrollbars (light & dark). */
+.msg .md .tbl, .text-card .tc-table-wrap {
+  background-image:
+    linear-gradient(to right, var(--tbl-bg, var(--bg)), var(--tbl-bg, var(--bg))),
+    linear-gradient(to left, var(--tbl-bg, var(--bg)), var(--tbl-bg, var(--bg))),
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 16%, transparent), transparent),
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 20px 100%, 20px 100%, 12px 100%, 12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
 .msg .md table { border-collapse: collapse; font-size: var(--fs-sm); }
 .msg .md th, .msg .md td { border: 1px solid var(--border); padding: 5px 9px; text-align: left; vertical-align: top; }
 .msg .md th { background: var(--surface); font-weight: var(--fw-semibold); }
@@ -1424,7 +1448,7 @@ html.lb-open .scroller { overflow: hidden; }
 .p-chat.th-font-mono .thread, .p-chat.th-font-mono .composer textarea, .p-chat.th-font-mono .composer-ph { font-family: var(--font-mono); }
 .p-chat.th-bubble-thin .msg.user .body { box-shadow: inset 0 0 0 1px var(--border); }
 .p-chat.th-bubble-accent .msg.user .body { box-shadow: inset 0 0 0 1px var(--accent); }
-.p-chat.th-agent-bubble .msg.agent .body { background: var(--agent-bubble); border-radius: var(--bubble-radius, var(--r-lg)); padding: 10px var(--s-4); }
+.p-chat.th-agent-bubble .msg.agent .body { --tbl-bg: var(--agent-bubble); background: var(--agent-bubble); border-radius: var(--bubble-radius, var(--r-lg)); padding: 10px var(--s-4); }
 .chat-main.has-th-bg { position: relative; }
 .chat-main.has-th-bg > :not(.th-bg) { position: relative; z-index: 1; }
 .th-bg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: var(--th-bg-opacity, 1); pointer-events: none; z-index: 0; user-select: none; }
@@ -1774,7 +1798,7 @@ img.amb-p { object-fit: contain; }
    there: the prompts at most 30% of the view, the box at most 20% (never under one line), the thread the rest. */
 .shell.kb-open .prompts { max-height: calc(var(--view-h, 100vh) * 0.3); }
 .shell.kb-open .dock-col:has(> .prompts) .composer textarea { max-height: max(48px, calc(var(--view-h, 100vh) * 0.2)); }
-.composer textarea::placeholder { color: var(--text-3); }
+.composer textarea::placeholder { color: var(--text-3); opacity: 1; }
 /* #2478: the placeholder, drawn over the empty box at its text's place: one line ending in "…" (a textarea's own is
    clipped, never ellipsized). The same size and line as the box's text; it never takes a tap. */
 .composer-field { position: relative; flex: 1; min-width: 0; display: flex; }
@@ -2269,7 +2293,7 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .v-filter-box { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-1) 0 var(--s-3); border-radius: var(--r-sm); background: var(--surface); color: var(--text-3); }
 .v-filter-box:focus-within { box-shadow: 0 0 0 2px var(--focus); }
 .v-filter-box input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); outline: none; }
-.v-filter-box input::placeholder { color: var(--text-3); }
+.v-filter-box input::placeholder { color: var(--text-3); opacity: 1; }
 .v-filter-clear { width: 28px; height: 28px; }
 .v-filter .note { padding: var(--s-1) var(--s-1) 0; font-variant-numeric: tabular-nums; }
 /* A short viewport (a phone in landscape: about 300–480 px tall): the head, nav, filter and footer pinned around the
@@ -4646,7 +4670,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-windows-cli .windows-cli-field > textarea { min-height: 120px; resize: vertical; }
 .p-windows-cli .windows-cli-field .windows-cli-directory { font-family: var(--font-mono); font-size: var(--fs-xs); }
 .p-windows-cli .windows-cli-field > p { margin-top: 6px; font-size: var(--fs-2xs); line-height: 1.6; color: var(--text-3); }
-.p-windows-cli .windows-cli-field ::placeholder { color: var(--text-3); }
+.p-windows-cli .windows-cli-field ::placeholder { color: var(--text-3); opacity: 1; }
 .p-windows-cli .windows-cli-access-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .p-windows-cli .windows-cli-access-option { display: flex; align-items: flex-start; gap: 8px; padding: 11px 10px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
 .p-windows-cli .windows-cli-access-option.selected { background: var(--accent-dim); border-color: var(--focus); }
@@ -6756,6 +6780,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .qr button:disabled { opacity: .55; cursor: default; }
 .qr small { color: var(--text-3); font-size: var(--fs-xs); }
 .qr-menu, .qr-edit, .qr-row { flex-wrap: wrap; padding-block: var(--s-1); }
+.qr-edit-label { flex-basis: 100%; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); }
 .qr-edit textarea { width: 100%; resize: vertical; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: var(--s-2); }
 .qr-edit small { flex: 1 1 12rem; }
 .qr-settings .qr-list { flex: 1; flex-direction: column; align-items: start; }
@@ -6906,3 +6931,43 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 #museDoor :is(select, .btn) { min-height: var(--tap); }
 #museDoor .s-muse-address { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 #museDoor .mono { overflow-wrap: anywhere; }
+
+/* M-5889 (style guide rule 7): 44 px phone tap areas in Fleet chat, file cards, code blocks, question answers,
+   filter box, attached file chips, reply cancel, and picture viewer (whose bar wraps so the filename stays visible). */
+@media (max-width: 899px), (pointer: coarse) {
+  .codeblock > .cb-head { padding-block: 0; }
+  .codeblock > .cb-head .chip-btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
+  .codeblock > .cb-head .chip-btn:focus-visible { outline-offset: -2px; }
+  .codeblock .cb-more { min-height: var(--tap); }
+  .text-card .tc-head { flex-wrap: wrap; }
+  .text-card .tc-head :is(.btn, a.btn), .text-card .tc-more { min-width: var(--tap); min-height: var(--tap); }
+  .html-card .pv-head :is(.btn, a.btn), .html-card .pv-menu > summary, .html-card .pv-menu[open] > .chip-btn {
+    min-width: var(--tap); min-height: var(--tap); display: inline-flex; align-items: center; justify-content: center;
+  }
+  .prompt .acts .btn, .prompt .prompt-text .btn, .rb-row .rb-btn, .rb-row.secret-ask .btn,
+  .perm-card .perm-actions .btn, .sub-topic-actions .btn { min-width: var(--tap); min-height: var(--tap); }
+  .v-filter-box { min-height: var(--tap); }
+  .v-filter-box input { min-height: var(--tap); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-box input { min-height: 0; }
+  .v-filter-clear { min-width: var(--tap); min-height: var(--tap); }
+  .sidebar.fleet-side:not(.drawer-narrow) .v-filter-clear { width: var(--tap); height: 100%; min-height: 0; }
+  .file-chip { max-width: 100%; }
+  .file-chip .chip-x { min-width: var(--tap); min-height: var(--tap); justify-content: center; align-items: center; margin-inline-end: calc(-1 * var(--s-2)); }
+  .file-chip .as-text { min-height: var(--tap); display: inline-flex; align-items: center; }
+  .reply-bar .reply-cancel { min-width: var(--tap); min-height: var(--tap); }
+  .lb .lb-bar .icon-btn, .lb .lb-bar .btn, .lb .lb-nav, .lb .lb-trouble .btn { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
+}
+/* M-5889: wrap .lb-bar into two rows only at narrow widths where controls exceed one row, keeping .lb-close on the right. */
+@media (max-width: 600px) {
+  .lb-bar { flex-wrap: wrap; }
+  .lb-name { order: -3; flex: 1 1 calc(100% - 8rem); min-width: 0; }
+  .lb-count { order: -2; flex: none; }
+  .lb-close { order: -1; flex: none; }
+  .lb-bar > .lb-zoom { order: 1; margin-right: auto; }
+  .lb-bar > .lb-annotate { order: 2; }
+  .lb-bar > .lb-orig { order: 3; }
+  .lb-stage { padding-top: calc(var(--tap) * 2 + var(--s-4)); }
+}
+@media (max-width: 480px) and (pointer: coarse) {
+  .lb .lb-zoom-in, .lb .lb-zoom-out { display: none; }
+}

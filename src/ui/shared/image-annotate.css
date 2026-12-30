@@ -24,6 +24,7 @@
 .lb .an-text { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); background: var(--media-panel); }
 .lb .an-text-label { flex: 1; display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); }
 .lb .an-text input { flex: 1; min-width: 0; color: var(--media-ink); background: var(--media-btn); border: 1px solid var(--media-line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+.lb .an-text input::placeholder { color: color-mix(in srgb, var(--media-ink) 75%, transparent); opacity: 1; }
 .lb .an-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: var(--s-3); box-sizing: border-box; overflow: hidden;
   position: relative; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* M-3267: the canvas keeps its own pixel size; the editor places it (a CSSOM transform from its top-left: the view's
@@ -62,7 +63,7 @@
   .lb .an .an-bar > .an-colours { order: 3; }
   .lb .an .an-bar > .an-history { order: 4; }
 }
-@media (pointer: coarse) {
+@media (max-width: 899px), (pointer: coarse) {
   .lb .an .btn, .lb .an .icon-btn { min-width: 44px; min-height: 44px; }
   .lb .an-colour { width: 44px; height: 44px; }
 }

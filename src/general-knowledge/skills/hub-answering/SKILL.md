@@ -18,6 +18,9 @@ The question reaches you when you are idle, as a turn of its own. Answer it in t
 `report_result` with `target_instance: "agend-hub"`, its `correlation_id`, and your whole answer in `summary`.
 The asker sees `summary` itself; it is not a title. Your `reply` tool does not reach the asker.
 
+- **Simple acknowledgements.** When a one-to-one Hub question offers `react`, use its `hub-…` correlation ID as
+  `message_id` with one supported emoji. A confirmed reaction uses the entire answer. If the Hub refuses it before
+  accepting an answer, use `report_result`. Questions that need a conclusion still need a written answer.
 - **One complete answer.** Each question takes exactly one answer. Put everything in it: the result, any caveat,
   and the next step. A second `report_result` on the same id is refused.
 - **Do the work in the foreground.** Read an image, a file or a page yourself, or with a subagent you wait for, then

@@ -8068,6 +8068,17 @@ export function withHubSheets(page: string): string {
   const last = '<link rel="stylesheet" href="/assets/loading.css">';
   return page.replace(last, () => last + HUB_SHELL_SHEETS);
 }
+let hubEarlyReads: string | null = null;
+/**
+ * M-5900: the Hub page's first read (ui/shared/hub-early-reads.js), inlined before <title> so GET /hub/v1/bootstrap
+ * runs in parallel with stylesheets and modules. sendPanelHtml gives it the response's CSP nonce.
+ */
+export function withHubEarlyReads(page: string): string {
+  try { hubEarlyReads ??= readFileSync(join(__dirname, "ui", "shared", "hub-early-reads.js"), "utf-8").replace(/^\s*\/\/.*\n/gm, "").trim(); }
+  catch { return page; }
+  if (!hubEarlyReads || /<\/script/i.test(hubEarlyReads)) return page;
+  return page.replace("<title>", () => `<script>${hubEarlyReads}</script>\n<title>`);
+}
 export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; deviceGate?: boolean; loginWithEmail?: boolean; modules?: readonly string[] }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
@@ -8093,7 +8104,7 @@ export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string;
     const hubGraph = new Map([...graph].filter(([k]) => k !== "/assets/agend-auth.js" && (!allowedUi || !k.startsWith("/ui/js/") || allowedUi.has(k))));
     const preload = staticClosure(hubGraph, ["/assets/hub-app.js", "/ui/js/panel-hub.js"]);
     const shell = assetsUnchanged() ? versionShell(rawShell, assetVersion(), preload, hubGraph) : rawShell;
-    sendPanelHtml(res, shell, 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
+    sendPanelHtml(res, withHubEarlyReads(shell), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {
     json(res, 500, { error: "app.html not found" });
   }
