@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error -- a JS module of the app, with no types
 import { LOOP_STEP, everyShown, slowLoops } from "../src/ui/shared/idle-work.js";
 
 const UI = join(import.meta.dirname, "..", "src", "ui");
