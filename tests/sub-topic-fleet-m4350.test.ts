@@ -9,7 +9,9 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { dispatchAgentOperation, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { Daemon } from "../src/daemon.js";
+import { outboundHandlers } from "../src/outbound-handlers.js";
 import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
@@ -71,6 +73,33 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(h.fm.checkToolPermission("ipc-outbound", "dev", "propose_sub_topic").allowed).toBe(true);
     // §12: never shared on the Hub — not even offered.
     expect(h.fm.hubMemberAgents().map((a: { name: string }) => a.name)).toEqual(["dev"]);
+  });
+
+  it.each([
+    ["spawn", { topic_name: "extra", directory: "/tmp/x" }],
+    ["deploy", { template: "team", directory: "/tmp/x" }],
+    ["replace", { name: "dev-sub1" }],
+  ])("M-5913: agend-agent %s refuses a child as the MCP path does, whatever its tool set, and reaches no handler", async (op, args) => {
+    const h = fleet();
+    const create = vi.spyOn(h.fm.lifecycle, "handleCreate").mockImplementation(async (_args: unknown, respond: any) => { respond({ success: true }); });
+    const handler = vi.spyOn(outboundHandlers, "get");
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record };
+    for (const tool_set of [undefined, "minimal", "worker", "coordinator", "full"]) {
+      h.fm.fleetConfig.instances["dev-sub1"].tool_set = tool_set;
+      const call = dispatchAgentOperation(h.fm, "dev-sub1", op, args);
+      await expect(call, String(tool_set)).rejects.toBeInstanceOf(ToolNotPermittedError);
+      await expect(call, String(tool_set)).rejects.toThrow(SUB_TOPIC_CREATE_REFUSAL);
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("M-5913: the same command from an ordinary agent with that tool set still creates one", async () => {
+    const h = fleet();
+    const create = vi.spyOn(h.fm.lifecycle, "handleCreate").mockImplementation(async (_args: unknown, respond: any) => { respond({ success: true }); });
+    h.fm.fleetConfig.instances.dev.tool_set = "full";
+    await dispatchAgentOperation(h.fm, "dev", "spawn", { topic_name: "extra", directory: h.parentDir });
+    expect(create).toHaveBeenCalledOnce();
   });
 
   it("a child's reply goes to its web chat on a channel fleet, never to the group (and not 'retry shortly')", async () => {
