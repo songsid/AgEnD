@@ -68,7 +68,9 @@ describe("a file of the record", () => {
     expect(x.w.notes).toEqual([["anna", "requested", "allowed", "class-person", 0], ["anna", "completed", "completed", null, 1], ["anna", "downloaded", "completed", null, 1]]);
     x.w.noteFails = "downloaded"; await expect(x.exports.file(x.ctx, done.id)).rejects.toThrow();
     x.w.noteFails = ""; expect((await x.read(done.id)).length).toBe(done.bytes);   // and can be tried again
-    const y = world(3); y.w.noteFails = "requested"; await expect(y.start()).rejects.toThrow("the audit is full"); expect(y.files()).toEqual([]); expect(await y.exports.status(y.ctx)).toEqual({ state: "none" });
+    const y = world(3), look = vi.spyOn(y.people, "codeOf"); y.w.noteFails = "requested"; await expect(y.start()).rejects.toThrow("the audit is full");
+    // Nobody asked about is looked up before it is noted.
+    await expect(y.start({ person: `corp/${bob.objectId}` })).rejects.toThrow("the audit is full"); expect(look).not.toHaveBeenCalled(); expect(y.files()).toEqual([]); expect(await y.exports.status(y.ctx)).toEqual({ state: "none" });
     y.w.noteFails = "completed"; await y.start(); expect(await y.settled()).toMatchObject({ state: "failed", reason: "server" }); expect(y.files()).toEqual([]);
   });
   it("each of its notes keeps its reason in the record", () => {
@@ -122,6 +124,11 @@ describe("its limits", () => {
     const x = world(3); await x.start(); const done = await x.settled(); x.w.now += AUDIT_EXPORT_LIMITS.lifeMs; await expect(x.exports.file(x.ctx, done.id)).rejects.toMatchObject({ code: "expired" });
     await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); expect(x.w.notes.map(note => note[1])).toEqual(["requested", "completed"]);   // its normal end is no news
     const y = world(); y.w.onFind = () => { y.w.now += AUDIT_EXPORT_LIMITS.lifeMs; }; await y.start(); expect(await y.settled()).toMatchObject({ state: "failed", reason: "expired" }); expect(y.files()).toEqual([]);
+  });
+  it("says how far the record was when it started: what arrives meanwhile isn't in it", async () => {
+    const x = world(); x.w.behind = T0 + 400; x.w.onFind = () => { x.w.behind = null; x.w.now += 1_000; };
+    await x.start(); const done = await x.settled(); expect(done).toMatchObject({ state: "ready", rows: 120 });
+    expect(JSON.parse((await x.read(done.id)).toString().trimEnd().split("\n").at(-1)!)).toMatchObject({ end: true, completeUntil: new Date(T0 + 400).toISOString(), waiting: 1 });
   });
   it("stops when the recorder is behind, gone or can't answer, or the disk runs low", async () => {
     for (const [set, reason] of [[{ running: false }, "record-behind"], [{ behind: T0 - AUDIT_EXPORT_LIMITS.behindMs }, "record-behind"], [{ busy: true }, "unavailable"]] as const) {
