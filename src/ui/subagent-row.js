@@ -4,6 +4,7 @@ import { register, t } from "/assets/app-i18n.js";
 import { ErrorState } from "/assets/ui-states.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 register("subagents", {
   en: { title: "Subagents", completed: "{0} finished", running: "{0} running", unknown: "{0} unconfirmed", parent: "Main Agent task: {0}", turn: "Main Agent task turn: {0}", done: "Finished", live: "Running", unsure: "Unconfirmed", seconds: "{0} s", elapsed: "{0} s elapsed", note: "A subagent's report is not the main Agent's final answer.", gap: "Some records are missing or no longer current. Their state is unconfirmed.", failed: "Subagent status could not be checked.", fallback: "Subagent", scroll: "Scroll to see all child runs.", bound: "Up to 16 recent child runs are shown." },
   "zh-TW": { title: "子 Agent", completed: "{0} 已完成", running: "{0} 執行中", unknown: "{0} 待確認", parent: "主 Agent 工作：{0}", turn: "主 Agent 工作回合：{0}", done: "已完成", live: "執行中", unsure: "待確認", seconds: "{0} 秒", elapsed: "已經過 {0} 秒", note: "子 Agent 的回報不是主 Agent 的最終答覆。", gap: "部分紀錄缺漏或已不再是目前的紀錄，狀態待確認。", failed: "暫時無法確認子 Agent 的狀態。", fallback: "子 Agent", scroll: "捲動檢視所有子工作回合。", bound: "最多顯示最近 16 個子工作回合。" },
@@ -16,14 +17,16 @@ const visible = (rows, now) => rows.filter(r => {
   const deadline = Number.isFinite(r.expiresAt) ? r.expiresAt : Number.isFinite(r.startedAt) ? r.startedAt + 120000 : 0;
   return now < deadline;
 });
+const nothing = (v) => !v.runs.length && !v.error;                      // two of these in a row: nothing to draw again
 /** One physical fetch at a time; unmount/name changes retire the continuation, not just the timer. */
 export function observeSubagents(name, { fetcher = fetch, changed, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let live = true, busy = false, timer = null, abort = null, state = { owner: null, runs: [], error: false };
+  let live = true, busy = false, waiting = false, timer = null, abort = null, state = { owner: null, runs: [], error: false };
   const publish = value => { if (live) { state = value; changed(value); } };
   const schedule = () => { if (live) timer = setTimer(read, 6000); };
   async function read() {
     if (!live || busy) return;
     if (timer !== null) { clearTimer(timer); timer = null; }
+    waiting = hidden(); if (waiting) return;          // M-5936: nobody looks: the next read is due when the page is shown again
     busy = true; abort = typeof AbortController === "function" ? new AbortController() : null;
     let denied = false;
     try {
@@ -44,8 +47,10 @@ export function observeSubagents(name, { fetcher = fetch, changed, setTimer = se
     } catch { if (live) publish({ ...state, runs: uncertain(state.runs), error: true }); }
     finally { busy = false; abort = null; if (!denied) schedule(); }
   }
+  const doc = typeof document === "undefined" ? null : document, hidden = () => doc?.hidden === true, shown = () => { if (waiting && !hidden()) void read(); };
+  doc?.addEventListener?.("visibilitychange", shown);
   void read();
-  return { retry: read, stop() { live = false; if (timer !== null) clearTimer(timer); abort?.abort(); } };
+  return { retry: read, stop() { live = false; doc?.removeEventListener?.("visibilitychange", shown); if (timer !== null) clearTimer(timer); abort?.abort(); } };
 }
 function styles() {
   if (document.querySelector(`link[href="${assetUrl("/assets/subagent-row.css")}"]`)) return;
@@ -69,9 +74,9 @@ export function SubagentRow({ name }) {
   });
   const [value, setValue] = useState({ owner: null, runs: [], error: false }), [tick, setTick] = useState(Date.now());
   const observer = useRef(null);
-  useEffect(() => { styles(); setValue({ owner: null, runs: [], error: false }); const o = observeSubagents(name, { changed: setValue }); observer.current = o; return () => { o.stop(); observer.current = null; }; }, [name]);
+  useEffect(() => { styles(); setValue({ owner: null, runs: [], error: false }); const o = observeSubagents(name, { changed: (next) => setValue((was) => (nothing(was) && nothing(next) && was.owner === next.owner ? was : next)) }); observer.current = o; return () => { o.stop(); observer.current = null; }; }, [name]);
   const runs = visible(value.runs, Date.now());
-  useEffect(() => { if (!runs.length) return; const id = setInterval(() => setTick(Date.now()), 1000); return () => clearInterval(id); }, [value, runs.length]);
+  useEffect(() => { if (!runs.length) return; return everyShown(() => setTick(Date.now()), 1000); }, [value, runs.length]);
   // An error cannot keep expired work alive. The next ordinary poll can reveal newly proved work.
   if (!runs.length) return null;
   const counts = ["completed", "running", "unknown"].map(s => { const n = runs.filter(r => r.state === s).length; return n ? copy(s, n) : null; }).filter(Boolean);

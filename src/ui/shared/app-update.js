@@ -13,6 +13,7 @@ import { TopNotice } from "./top-notice.js";
 import { Icon } from "./ui-icons.js";
 import { toast } from "./ui-toast.js";
 import { quietReload, reloadPage } from "./page-reload.js";
+import { everyShown } from "./idle-work.js";
 // M-3770 1.4: the one update card (a module of its own: the module-skew rule).
 import { PickTimeHost, cardLine, updateAttention } from "./update-card-ui.js";
 import { navStore } from "./app-nav.js";
@@ -418,7 +419,7 @@ export function UpdateLine() {
   const [, tick] = useState(0);
   const info = s.info;
   const active = updateActive(info);
-  useEffect(() => { if (!active) return undefined; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [active]);
+  useEffect(() => { if (!active) return undefined; return everyShown(() => tick((n) => n + 1), 1000); }, [active]);
   // M-4381 PR2: a tab on an older version than AgEnD now can't be trusted. The line below offers Reload; while the tab
   // is hidden and the page idle (nothing unsent, no dialog, no one typing) it reloads by itself, and says so after.
   // Dismissing the line puts off the button only: the page still runs the older code, so the quiet reload stays.

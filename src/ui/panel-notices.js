@@ -12,6 +12,7 @@ import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
 import { HubUpdateNotice, useHubUpdateActions } from "./notice-hub-update.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { everyShown } from "/assets/idle-work.js";
 
 register("notices", {
   en: {
@@ -72,7 +73,7 @@ export function NoticesPanel({ navKey }) {
   const [seenAtOpen] = useState(() => (notices ? notices.seen | 0 : 0));
   const [, tick] = useState(0);
   useEffect(() => { setTitle(tn("title")); const read = appStore.get().readNotices; if (read) read(); }, [navKey]);
-  useEffect(() => { lease.interval(() => tick((n) => n + 1), 30_000); }, [lease]);
+  useEffect(() => everyShown(() => tick((n) => n + 1), 30_000, lease), [lease]);
   // Shown → read: the newest one on the page, whenever a newer one arrives while it is open and visible.
   const newest = items.length ? items[0].id : 0;
   // …and, if one arrived while the tab was hidden, when it is shown again (#2925 review): one listener per visit.

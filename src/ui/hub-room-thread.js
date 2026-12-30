@@ -85,6 +85,7 @@ function LazyRoomOffice(props) {
 import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";
 import { chatTime, chatTimeFull } from "/assets/chat-time.js";
 import { escAttr, msgKey } from "/assets/chat-thread.js";
+import { everyShown } from "/assets/idle-work.js";
 import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
 // M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
@@ -2475,8 +2476,8 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
 export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, silentOf = () => null, withdraw = () => null, onOffer = null }) {
   const [, tick] = useState(0);
   useEffect(() => {
-    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), h = setInterval(bump, 10_000);
-    return () => { off(); clearInterval(h); };
+    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), stop = everyShown(bump, 10_000);
+    return () => { off(); stop(); };
   }, [store]);
   const now = Date.now(), late = unansweredOf(now), line = late ? null : lineOf(now);
   const row = statusRow({ late, line, resting: late || line ? null : restingOf(now), silent: silentOf(now) });   // nobody at it: why (M-5466)
@@ -2497,8 +2498,7 @@ export function DirectStatusBar({ statusOf, withdraw = () => null }) {
   const kind = status ? status.kind : null;
   useEffect(() => {
     if (kind !== "working") return undefined;
-    const h = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(h);
+    return everyShown(() => tick((n) => n + 1), 1000);
   }, [kind]);
   if (!status) return null;
   // M-4522: 「撤回」 at the end of the line, in words — it takes back the question this line is about.
