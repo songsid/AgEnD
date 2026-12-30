@@ -665,3 +665,17 @@ it("M-4466: Details → Effort, none set: the level the CLI reports, marked as t
   pg = await reload(pg, "/ui/fleet/agent/web-dev");
   expect(effort(pg)).toBeNull();
 });
+
+it("shows a Kiro recommendation rather than a hard cutoff in Details", async () => {
+  webDevDetail = { backend: "kiro-cli", instruction_files: { total: 40001, files: [
+    { label: "AGENTS.md", bytes: 40001, kind: "file", budgets: [
+      { unit: "chars", used: 40001, max: 40000, status: "over", effect: "guide" },
+    ] },
+  ] } };
+  const pg = await app("/ui/fleet/agent/web-dev?cat=overview");
+  const text = pg.root.querySelector("[data-instruction-files]").textContent;
+  expect(text).toContain("Over the recommended size");
+  expect(text).not.toContain("Over limit");
+  const { tIn } = await import("/assets/app-i18n.js");
+  expect(tIn("zh-TW", "agentPage.guideOver")).toBe("超過建議值");
+});

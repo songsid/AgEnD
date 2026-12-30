@@ -2327,7 +2327,7 @@ const enMessages = {
     "fleet.reload_removed_all": "it removed every instance ({0} → 0)",
     "fleet.reload_removed_half": "it removed more than half the instances ({0} → {1})",
     "fleet.error_suppressed": "(plus {0} more in the last {1}m)",
-    "instruction.loss": "{0}: Some instructions won’t load. Open Details → Loaded every session to see which files to shorten.",
+    "instruction.loss": "{0}: Some instructions won't load. Open Details → Loaded every session to see which files to shorten.",
     "runtime.enroll_folded": "⚠️ {0} more computers joined AgEnD with a one-time install-command token, with no approval step, and their individual notices could not be delivered. Open Settings → Runtime and revoke any computer you do not recognise.",
     "runtime.enroll_joined": "⚠️ A computer joined AgEnD with a one-time install-command token, with no approval step: {0} (host {1}, token {2}, computer {3}). Agent work can now be sent to it. If this is not yours, revoke it now: Settings → Runtime → the computer named above → Revoke connection (it disconnects at once), and treat that install command as leaked.",
     "dashboard.port_in_use": "⚠️ Dashboard unavailable — health port {0} is already in use. Stop the conflicting process or configure a different health_port.",
