@@ -189,7 +189,7 @@ can still message each other from the dashboard.
 
 - Can: everything chat fleets do, through `/ui` instead of chat.
 - Can't: chat ingress; `/web revoke` (there is no `/web`) — its Notice names
-  the host's way, signing every browser out.
+  the AgEnD computer's way, signing every browser out.
 - Code: `src/web-only-fleet.ts:10-22`; `src/fleet-manager.ts:1132-1141` (WEB_ONLY_REPLY_SINK: replies on a fleet with no chat platform are shown in the web chat).
 - Refs: 28c2d3a3.
 
@@ -602,7 +602,7 @@ stable release since 2.4.0 (adapting the external #2934 — decision 72353fdf).
   pinned to it keep their working directories on that PC.
 - General can run on a Windows pane: "Run General on" moves General to an
   approved, online paired PC while the coordinator — and chat and
-  administrator authority — stay on the host (#3007).
+  administrator authority — stay on the AgEnD computer (#3007).
 - People are allowed through **Settings → Chat & connections → Chat connections → the bot → Allowed users (primary bot)**, not runtime pairing. Legacy people-access codes are removed;
   existing saved grants remain. This does not grant fleet-admin authority.
 - Code: `docs/remote-runtime.md`, `docs/windows-cli-preview.md`,
@@ -611,7 +611,7 @@ stable release since 2.4.0 (adapting the external #2934 — decision 72353fdf).
 
 ## public link (quick vs named)
 
-Temporary dashboard access for someone off the host. Quick: an auto-made
+Temporary dashboard access for someone away from the AgEnD computer. Quick: an auto-made
 `trycloudflare.com` tunnel URL with a short TTL. Named: the operator's own
 hostname, with a longer TTL. Guests may ride an open public link, but never
 with authority.
