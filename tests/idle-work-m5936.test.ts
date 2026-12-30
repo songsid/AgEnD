@@ -66,11 +66,16 @@ describe("M-5936 the endless pulses move by one slow timer", () => {
     at = 5000; tick(); expect(a.sets.at(-1)).toBe(5000);
   });
 
-  it("a shimmer keeps its ten steps a second, and the dots beside it stay at five", () => {
+  it("a slower and a faster loop share one timer, each at its own pace (tf-shimmer: ten steps a second)", () => {
     const p = fakePage(); slowLoops(p.doc);
-    const dot = p.start("pulse"), shimmer = p.start("wb-shimmer"); dot.sets.length = shimmer.sets.length = 0;
+    const dot = p.start("pulse"), shimmer = p.start("tf-shimmer"); dot.sets.length = shimmer.sets.length = 0;
     vi.advanceTimersByTime(1000);
     expect([dot.sets.length, shimmer.sets.length, vi.getTimerCount()]).toEqual([5, 10, 1]);
+  });
+
+  it("M-5953: the shimmer over a running step moves five times a second, as the dots do", () => {
+    const p = fakePage(); slowLoops(p.doc); const shimmer = p.start("wb-shimmer"); shimmer.sets.length = 0;
+    vi.advanceTimersByTime(2400); expect(shimmer.sets).toEqual(Array.from({ length: 12 }, (_, i) => (i + 1) * 200));
   });
 
   it("the page hidden: no timer at all; shown again: on it goes", () => {

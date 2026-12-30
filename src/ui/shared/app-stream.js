@@ -22,7 +22,8 @@
 // - a dropped stream is closed (no browser retry) and reopened on a capped exponential backoff with jitter (about
 //   1, 2, 4, 8, 16, then 30 s; each 50–100 % of its step). One EventSource at a time, ever.
 // - a stream that fails before it speaks is followed by ONE /ui/poll probe: answered → the fleet is up and only the
-//   stream is broken (a buffering proxy): poll every 5 s as before, and keep retrying the stream on the backoff; not
+//   stream is broken (a buffering proxy): poll every 5 s as before (M-5953: every 30 s while the page is hidden, and at
+//   once when it is shown again), and keep retrying the stream on the backoff; not
 //   answered → "reconnecting", and no poll loop at all. The public link's poll loop backs off the same way.
 // - a step due while the tab is hidden waits until it is shown again (a live stream stays open: Needs you).
 // - every reconnect catches up once the new stream speaks (catchUp(), with the page's cursor — #1566/#1578), so what
@@ -73,6 +74,9 @@ export function reconnectDelay(step, random = Math.random) {
   return Math.round(full * (0.5 + random() * 0.5));
 }
 
+/** M-5953: how often the poll loop asks: a page nobody sees asks less often. With the stream up there is no loop. */
+export const POLL = { shownMs: 5000, hiddenMs: 30000 };
+
 /**
  * M-5148: how long nothing was heard before a page shown again takes its connection for dead (the stream's heartbeat is
  * 10 s, the poll 5 s); how long it was away before it asks at all; how long it waits before asking (a request made in the
@@ -95,6 +99,7 @@ export function createStream(opts) {
   const now = () => (env.performance && typeof env.performance.now === "function" ? env.performance.now() : Date.now());
   // M-5148: the wall clock, not `now()`: a monotonic clock may stand still while the device sleeps.
   const wall = () => (typeof env.wallNow === "function" ? env.wallNow() : Date.now());
+  let askedAt = 0, rested = false;                 // M-5953: when the poll loop last asked, and whether it left a turn out since
   let heardAt = 0, hiddenAt = null, returnTimer = null, streamSpoke = false;
   const heard = () => { heardAt = wall(); };
   // Prism on #5750: a reconnected stream says nothing of what came before it listened. A read that began after it did is
@@ -244,10 +249,21 @@ export function createStream(opts) {
     if (pollTimer || closed || suspended || ended) return;
     heard();
     setConnection("polling");
+    askedAt = wall(); rested = false;                // read just now, or in this turn
     if (pollNow) pollTick();
-    pollTimer = env.setInterval(pollTick, 5000);
+    pollTimer = env.setInterval(() => {
+      // Half a turn early counts as due: a browser's timers in a hidden tab come a little off.
+      if (hidden() && wall() - askedAt < POLL.hiddenMs - POLL.shownMs / 2) { rested = true; return; }
+      void pollTick();
+    }, POLL.shownMs);
+  }
+  /** Shown again, and the poll loop had left turns out: what is on the page may be old, so it asks now (RETURN.settleMs: not in the very turn a phone wakes it). */
+  function askSoon() {
+    env.clearTimeout(returnTimer);
+    returnTimer = env.setTimeout(() => { returnTimer = null; if (pollTimer && rested) void pollTick(); }, RETURN.settleMs);
   }
   async function pollTick() {
+    askedAt = wall(); rested = false;
     const ep = epoch;
     const r = await pollOnce();
     if (closed || suspended || ended || ep !== epoch || r.stale || r.ok || r.overflow) return;
@@ -363,9 +379,10 @@ export function createStream(opts) {
     if (hidden()) { hiddenAt ??= wall(); return; }
     const away = hiddenAt === null ? 0 : wall() - hiddenAt;
     hiddenAt = null;
-    if (waitingVisible) { waitingVisible = false; step(); return; }
+    if (waitingVisible) { waitingVisible = false; step(); if (rested) askSoon(); return; }
     if (closed || suspended || ended || !started) return;
-    if (silentTooLong()) { reconnect(); return; }
+    if (silentTooLong()) { reconnect(); return; }      // it asks as it comes back
+    if (rested) { askSoon(); return; }
     if (away < RETURN.awayMs || !sse) return;
     env.clearTimeout(returnTimer);
     returnTimer = env.setTimeout(() => {
