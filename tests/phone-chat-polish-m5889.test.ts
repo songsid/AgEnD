@@ -57,7 +57,7 @@ describe("M-5889 Finding 6: 44 px phone tap targets in Fleet chat", () => {
     const annotate = readUi("shared/image-annotate.css");
     expect(annotate).toContain("@media (max-width: 899px), (pointer: coarse)");
     const bar = readUi("shared/chat-work-bar.css");
-    expect(bar).toContain(".chat-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); height: 36px;");
+    expect(bar).toMatch(/\n {2}\.chat-meta \{ display: grid; [^}]*height: 36px;/);
     expect(bar).toContain(".chat-meta-right .focus-switch { min-height: var(--tap); min-width: var(--tap); }");
     expect(bar).toContain(".chat-meta-right .webauth-row :is(button, a) { min-height: var(--tap); min-width: var(--tap);");
     expect(bar).toContain(".chat-meta-stop { min-height: var(--tap); min-width: var(--tap);");

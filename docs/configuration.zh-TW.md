@@ -28,7 +28,7 @@ agend validate
 | `fleet_label` | string | 主機名稱 | 這個 fleet 在 `/login` 裡的名字，讓同一個 Discord server 裡多個 fleet 的 bot 分得出來 |
 | `web` | object | — | 網頁 dashboard 選項，見下 |
 | `web_terminal` | object | — | `/login` 背後的瀏覽器終端：`enabled`（`true`）、`bind`（`127.0.0.1`）、`ttl_minutes`（1–20，`10`）和 `tunnel.allow_public` |
-| `needs_you` | object | — | 「**等你處理**」清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除）；`dm`（`false`）另外私訊該 bot 的管理員；`task_board`（`false`）會加入等你處理的任務看板卡片 |
+| `needs_you` | object | — | 「**等你處理**」清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除），`dm`（`false`）另外私訊該 Bot 的管理員，`task_board`（`false`）會加入等你處理的任務看板卡片。有 Fleet 管理員（`access.allowed_users`）的 Bot 也會列出整個 Fleet 的項目 |
 
 ### web
 
@@ -135,7 +135,7 @@ Telegram 吃：
 
 | 欄位 | 型別 | 預設 | 作用 |
 |---|---|---|---|
-| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效 |
+| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效，也適用於設定 `cli_adapter: acp` 的 Agent |
 | `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。`false` 會關閉 |
 
 ### instances
