@@ -422,8 +422,9 @@ preserved. Closing is final: the same message cannot be retried, but the asker m
 the item in place and explain what to do. **Try again** remains a separate action that can deliver the question.
 
 **Notices**: on a fleet with no chat connection, what General would have posted (a version's new features, a
-restart, a sign-in, fleet errors) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
-chat**; fleet-level notices show the **Fleet** label and an alert icon).
+restart, a sign-in, fleet errors) is listed on the **Notices** page in the sidebar ("News from this Fleet and its
+agents"; **New**; fleet-wide notices show the **Fleet** label; real errors have the red warning icon, routine notices
+stay neutral).
 
 ## Search
 
@@ -655,7 +656,7 @@ closes that pane).
   Everyone who may open the View sees it — a signed-in admin, an anonymous reader under `view_access: open`, a Trusted
   guest for its agents; the Log tab's switch plays no part.
 - **Log** — [the Log tab](#the-log-tab).
-- **Settings** (was Details) — the agent's facts beside its settings: Configuration (display name, description, directory, bound to, tags), Runtime (backend, model, effort, cost, context, 5 h and 7 d rate), **Loaded every session** (每次對話載入: lists instruction files read each session with sizes and total, warns when over the backend's limit, skips symlinks and shows a non-text placeholder for non-UTF-8 files; on Windows agents, links to the agent's folder), Recent
+- **Settings** (was Details) — the agent's facts beside its settings: Configuration (display name, description, directory, bound to, tags), Runtime (backend, model, effort, cost, context, 5 h and 7 d rate), **Loaded every session** (每次對話都會讀: lists instruction files read each session with sizes and total, warns when over the backend's limit, skips symlinks and shows a non-text placeholder for non-UTF-8 files; on Windows agents, links to the agent's folder), Recent
   activity, its identity card and widget. The ⋯ menu: Start / Restart / Stop instance, Pause / Wake, Colour…, **Page
   colours** (the agent's choice / on the whole page / only its chat — host prefs `theme.pageByInstance`), and
   the theme lock/reset.
