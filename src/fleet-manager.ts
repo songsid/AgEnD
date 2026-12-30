@@ -27689,10 +27689,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             safeguard: {
               beforeStop: async () => {
                 if (!same()) { preRefusal = "stale_plan"; return false; }
-                if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+                if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !(await agent.safeguardTrimIdle?.())) {
                   preRefusal = "agent_busy"; return false;
                 }
-                if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle()) {
+                if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle?.()) {
                   preRefusal = "agent_busy"; return false;
                 }
                 try {
@@ -27749,7 +27749,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.scheduleDeliveryOutboxPump();
         if (next && next !== agent) {
           const undoNote = buildSafeguardUndoNote();
-          void next.deliverSafeguardTrimNote(source.sessionId, undoNote, "safeguard-trim-undo", () => this.daemons.get(name) === next).catch(() => {});
+          void next.deliverSafeguardTrimNote?.(source.sessionId, undoNote, "safeguard-trim-undo", () => this.daemons.get(name) === next).catch(() => {});
         }
         return { ok: true, instance: name, backupName: restoredBackupName };
       } finally {
@@ -27774,7 +27774,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const configuredModel = agent.getConfigSnapshot().model ?? this.fleetConfig?.defaults?.model ?? null;
 
     if (action === "inspect-trim") {
-      if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+      if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !(await agent.safeguardTrimIdle?.())) {
         return { ok: false, code: "agent_busy" };
       }
       if (!authorized()) return { ok: false, code: "failed" };
@@ -27844,10 +27844,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           safeguard: {
             beforeStop: async () => {
               if (!same()) { preRefusal = "stale_plan"; return false; }
-              if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+              if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !(await agent.safeguardTrimIdle?.())) {
                 preRefusal = "agent_busy"; return false;
               }
-              if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle()) {
+              if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle?.()) {
                 preRefusal = "agent_busy"; return false;
               }
               // O(1) dev/ino/size check in beforeStop; full single-pass hash runs once inside stopped() (Fable Point #8).
@@ -27910,7 +27910,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.onAttentionChanged(name);
       this.scheduleDeliveryOutboxPump();
       if (next && next !== agent) {
-        void next.deliverSafeguardTrimNote(source.sessionId, noteText, "safeguard-trim", () => this.daemons.get(name) === next).catch(() => {});
+        void next.deliverSafeguardTrimNote?.(source.sessionId, noteText, "safeguard-trim", () => this.daemons.get(name) === next).catch(() => {});
       }
       return {
         ok: true,
