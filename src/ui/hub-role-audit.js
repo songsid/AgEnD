@@ -3,12 +3,25 @@ import {hr} from "./hub-roles-strings.js";
 import {auditActor,auditAction,auditCsv,auditResult,auditSentence,valueLines,roleAuditActions} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import {groupName,groupPath} from "./hub-role-forms.js";
-import {auditFilter,auditWords} from "./hub-audit-words.js";
+import {auditWords} from "./hub-audit-words.js";
 // S-1487: hub-role-view.js names only what concerns roles (and stays the release's, M-4187). Every other event has its name from the
 // audit record's page. So has a look at this list: in Chinese, its name here is also that of the other look at the audit log.
 const OWN=new Set(roleAuditActions.filter(action=>action!=="role.audit-read"));
 const actionWords=action=>OWN.has(action)?auditAction(action):auditWords(action);
 const sentence=row=>{const text=auditSentence(row);return text===auditAction(row.action)?actionWords(row.action):text;};
+/** The names that share their family's words: the filter offers them as one. Kept here: a tab opened before an update may hold the
+ *  older hub-audit-words.js, without them (M-4548). */
+export const AUDIT_STEPS=Object.freeze({
+ "authorize":["admit","begin","tool","release-answer"],
+ "group-policy":["ask-agents","publish-agents","pair-fleet"],
+ "hub-initialization":["prepare","test","commit","ca-inspect","ca-fetch","cancel"],
+ "receipt":["queued","delivered","consumed","answered","rejected","cancelled","failed","uncertain"],
+});
+/** What a filter asks for to find an event: its name, or all names that read the same, with commas. */
+export const auditFilter=action=>{
+ const at=action.indexOf("."),family=action.slice(0,Math.max(0,at)),steps=Object.hasOwn(AUDIT_STEPS,family)?AUDIT_STEPS[family]:[];
+ return steps.includes(action.slice(at+1))?steps.map(step=>`${family}.${step}`).join(","):action;
+};
 /** The CSV of hub-role-view.js, with these words in its third column. */
 export function auditExport(rows){
  const head=auditCsv([]);

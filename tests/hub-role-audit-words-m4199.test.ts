@@ -89,19 +89,17 @@ it("in the CSV only the action's column changes, whatever the person is called",
   expect(auditExport([event("a","room.message",name),event("b","session.signed-out",name)]).slice(1).split('"1970-01-01T00:00:00.100Z"').slice(1))
    .toEqual([`,"${name.replace(/"/g,'""')}","Message sent in a room","Done","",""\r\n`,`,"${name.replace(/"/g,'""')}","Signed out","Done","",""`]);
 });
-it("no two events of the filter read the same, in either language",async()=>{
- const {AUDIT_ACTIONS,AUDIT_STEPS,auditFilter}=await import("/ui/js/hub-audit-words.js"),{roleAuditActions}=await import("/ui/js/hub-role-view.js");
+it.each(["en","zh-TW"])("no two events of the filter read the same (%s)",async lang=>{
+ const {AUDIT_ACTIONS}=await import("/ui/js/hub-audit-words.js"),{AUDIT_STEPS,auditFilter}=await import("/ui/js/hub-role-audit.js"),{roleAuditActions}=await import("/ui/js/hub-role-view.js");
  const every=[...roleAuditActions,...Object.keys(AUDIT_ACTIONS),...Object.entries(AUDIT_STEPS as Record<string,string[]>).flatMap(([family,steps])=>steps.map(step=>`${family}.${step}`)),"question.cancelled"];
  expect(every.length).toBeGreaterThan(200);
- for(const lang of ["en","zh-TW"]){
-  const {p}=await audit(lang,[...new Set(every)].map((action,i)=>event(String(i),action))),names=[...p.root.querySelectorAll(".hub-role-audit-filters select")[1]!.querySelectorAll("option")].map(text);
-  expect(names.length).toBeGreaterThan(190);expect(names.filter((name,i)=>names.indexOf(name)!==i)).toEqual([]);
-  for(const none of ["Recorded a Hub action","Another event","記錄 Hub 動作","其他事件"])expect(names).not.toContain(none);
- }
+ const {p}=await audit(lang,[...new Set(every)].map((action,i)=>event(String(i),action))),names=[...p.root.querySelectorAll(".hub-role-audit-filters select")[1]!.querySelectorAll("option")].map(text);
+ expect(names.length).toBeGreaterThan(190);expect(names.filter((name,i)=>names.indexOf(name)!==i)).toEqual([]);
+ for(const none of ["Recorded a Hub action","Another event","記錄 Hub 動作","其他事件"])expect(names).not.toContain(none);
  expect(auditFilter("group-policy.changed")).toBe("group-policy.changed");expect(auditFilter("constructor.x")).toBe("constructor.x");expect(auditFilter("unlisted")).toBe("unlisted");
 });
 it("the names that read the same are all the names there are",async()=>{
- const {AUDIT_STEPS:steps}=await import("/ui/js/hub-audit-words.js"),protocol=readFileSync("src/hub/protocol.ts","utf8"),init=readFileSync("src/hub/init/web-audit.ts","utf8");
+ const {AUDIT_STEPS:steps}=await import("/ui/js/hub-role-audit.js"),protocol=readFileSync("src/hub/protocol.ts","utf8"),init=readFileSync("src/hub/init/web-audit.ts","utf8");
  const listed=(source:string,pattern:RegExp)=>JSON.parse(source.match(pattern)![1]!);
  expect(steps.receipt).toEqual(listed(protocol,/receiptSchema = [^]*?stage: z\.enum\((\[[^\]]*\])\)/));
  expect(steps.authorize).toEqual(listed(protocol,/phase: z\.enum\((\[[^\]]*\])\), operationDigest/));
