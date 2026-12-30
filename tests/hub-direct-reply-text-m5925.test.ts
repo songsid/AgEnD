@@ -89,11 +89,13 @@ describe("what the Hub sends", () => {
     expect(Buffer.byteLength(got.text.slice(0, -1))).toBeLessThanOrEqual(HUB_DIRECT_REPLY_TEXT_MAX); expect(Buffer.byteLength(got.text.slice(0, -1))).toBeGreaterThan(HUB_DIRECT_REPLY_TEXT_MAX - 3);
   });
 
-  it("a message with files says how many, never which", async () => {
+  it.each(["Here", ""])("a message with files says how many, never which (its words: %j)", async words => {
     const w = await world(), mine = await w.ask("Here"), forMessage = r!.httpDeps.attachments!.forMessage.bind(r!.httpDeps.attachments!);
     vi.spyOn(r!.httpDeps.attachments!, "forMessage").mockImplementation((db, id, direction) => id === mine && direction === "question" ? [{ name: "secret-name.pdf" }, { name: "b.png" }] as never : forMessage(db, id, direction));
+    const ref = (r!.db.prepare("SELECT question_ref AS ref FROM hub_messages WHERE id=?").get(mine) as { ref: string }).ref, get = r!.httpDeps.content.get.bind(r!.httpDeps.content);
+    vi.spyOn(r!.httpDeps.content, "get").mockImplementation(x => x === ref ? { question: words } : get(x));
     w.drop(); await w.ask("Reply", mine); r!.db.prepare("UPDATE hub_messages SET stage='answered' WHERE id=?").run(mine); await w.reconnect();
-    const question = await w.sent("Reply"); expect(question.repliedTo).toEqual({ from: "asker", text: "Here", files: 2 }); expect(JSON.stringify(question)).not.toContain("secret-name");
+    const question = await w.sent("Reply"); expect(question.repliedTo).toEqual({ from: "asker", text: words, files: 2 }); expect(JSON.stringify(question)).not.toContain("secret-name");
   });
 });
 
