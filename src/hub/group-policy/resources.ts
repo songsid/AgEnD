@@ -9,7 +9,7 @@ import type { PersonKey } from "../types.js";
 import type { Eligibility, HubDirectory } from "../directory/types.js";
 import { personKeyString } from "../identity.js";
 import { identifier, person, uuid, parseStrictJson, validated } from "../validation.js";
-import { assertHubSelfUseDecisionCurrent, readHubOperationalPolicy, type HubSelfUseDecision, HubGroupPolicyError, type GroupCheckContext, type HubGroupPolicyStore } from "./store.js";
+import { assertHubSelfUseDecisionCurrent, hubOperationalPolicyImage, readHubOperationalPolicy, type HubSelfUseDecision, HubGroupPolicyError, type GroupCheckContext, type HubGroupPolicyStore } from "./store.js";
 import type { GroupCapability } from "./model.js";
 
 const resourceSchema = z.strictObject({ kind: z.enum(["fleet", "exposure", "asker"]), id: identifier,
@@ -146,7 +146,7 @@ export function createHubGroupResources(options: {
   /** Caller must use this result before every protected action, dispatch and release; it creates no underlying resource. */
   const check = async (input: HubGroupResource, incoming: GroupCheckContext, resumeActor?: PersonKey): Promise<HubGroupResourceDecision> => {
     const r = capture(input), ctx = snapshotContext(incoming), actor = resumeActor === undefined ? undefined : validated(person, resumeActor);
-    assert(ctx); const p = readHubOperationalPolicy(policy), before = row(r);
+    assert(ctx); const p = readHubOperationalPolicy(policy), before = row(r), image = hubOperationalPolicyImage(policy, p);
     if (!before || r.owner.realm !== p.realm || (actor && actor.realm !== p.realm)) throw new HubGroupPolicyError("invalid");
     const explicitlyDenied = (before.source === "code" || p.state !== "never-enabled")
       && p.denies.some(d => d.person.objectId === r.owner.objectId && d.deny.includes(capability(r)));
@@ -161,7 +161,7 @@ export function createHubGroupResources(options: {
     }
     if ((before.source === "manual" || before.source === "code")) return db.transaction((): HubGroupResourceDecision => {
       assert(ctx);
-      if (readHubOperationalPolicy(policy).revision !== p.revision || JSON.stringify(row(r)) !== JSON.stringify(before)) throw new HubGroupPolicyError("conflict");
+      if (hubOperationalPolicyImage(policy) !== image || JSON.stringify(row(r)) !== JSON.stringify(before)) throw new HubGroupPolicyError("conflict");
       // Grandfathering exempts membership, never an explicit person deny or ordinary account/resource revocation.
       if (explicitlyDenied) { update(before, "suspended", r.owner, ctx); return { outcome: "deny" }; }
       if (eligibility) {
@@ -265,7 +265,7 @@ export function createHubGroupResources(options: {
     /** A distinct explicit-admin grant, never inferred from group membership or pre-enable inventory. */
     prepareManualRegistration(input: HubGroupResource, confirmedBy: PersonKey, incoming: GroupCheckContext) {
       const r = capture(input), actor = validated(person, confirmedBy), ctx = snapshotContext(incoming);
-      assert(ctx); const p = readHubOperationalPolicy(policy), image = JSON.stringify(p);
+      assert(ctx); const p = readHubOperationalPolicy(policy), image = hubOperationalPolicyImage(policy, p);
       if (r.kind !== "fleet" || r.owner.realm !== p.realm || actor.realm !== p.realm) throw new HubGroupPolicyError("invalid");
       if (p.state !== "never-enabled" && p.denies.some(d => d.person.objectId === r.owner.objectId && d.deny.includes("pair_fleet"))) {
         throw new HubGroupEnrollmentRefusal("denied");
@@ -274,7 +274,7 @@ export function createHubGroupResources(options: {
       return { commit(database: Database.Database): void {
         if (database !== db || !db.inTransaction || used) throw new HubGroupPolicyError("invalid");
         used = true; assert(ctx);
-        if (JSON.stringify(readHubOperationalPolicy(policy)) !== image || row(r)) throw new HubGroupPolicyError("conflict");
+        if (hubOperationalPolicyImage(policy) !== image || row(r)) throw new HubGroupPolicyError("conflict");
         record(r, actor, "group-resource.admin-granted", ctx, { source: "manual", approval: "explicit-admin", selfServicePermission: "not-required" });
         db.prepare("INSERT INTO hub_group_resources VALUES(?,?,'manual','active',1)").run(keyOf(r), JSON.stringify(r));
         assert(ctx);
@@ -282,14 +282,14 @@ export function createHubGroupResources(options: {
     },
     prepareCodeRegistration(input: HubGroupResource, grant: { codeId: string; approvedBy: PersonKey }, incoming: GroupCheckContext) {
       const r = capture(input), code = { codeId: validated(uuid, grant.codeId), approvedBy: validated(person, grant.approvedBy) }, ctx = snapshotContext(incoming);
-      assert(ctx); const p = readHubOperationalPolicy(policy), image = JSON.stringify(p);
+      assert(ctx); const p = readHubOperationalPolicy(policy), image = hubOperationalPolicyImage(policy, p);
       if (r.kind !== "fleet" || r.owner.realm !== p.realm || code.approvedBy.realm !== p.realm) throw new HubGroupPolicyError("invalid");
       if (p.denies.some(d => personKeyString(d.person) === personKeyString(r.owner) && d.deny.includes("pair_fleet"))) throw new HubGroupEnrollmentRefusal("denied");
       let used = false;
       return { commit(database: Database.Database): void {
         if (database !== db || !db.inTransaction || used) throw new HubGroupPolicyError("invalid");
         used = true; assert(ctx);
-        if (JSON.stringify(readHubOperationalPolicy(policy)) !== image || row(r)) throw new HubGroupPolicyError("conflict");
+        if (hubOperationalPolicyImage(policy) !== image || row(r)) throw new HubGroupPolicyError("conflict");
         record(r, code.approvedBy, "group-resource.code-granted", ctx, { source: "code", ...code });
         db.prepare("INSERT INTO hub_group_resources VALUES(?,?,'code','active',1)").run(keyOf(r), JSON.stringify({ ...r, ...code }));
         assert(ctx);

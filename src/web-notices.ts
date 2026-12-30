@@ -75,6 +75,8 @@ export class WebNotices {
   /** M-5355: goes up with every notice added, reworded or taken back. It starts at the clock, so a restart never goes back even when the last write was lost. */
   private rev: number;
   private warned = false;
+  // Saved with the notice, independently of read state and the 500-item history.
+  private instructionLoss = new Set<string>();
 
   constructor(private readonly path: string, private readonly log: { warn(obj: object, msg?: string): void },
     private readonly now: () => number = Date.now) {
@@ -85,8 +87,11 @@ export class WebNotices {
       return;
     }
     try {
-      const v = JSON.parse(raw) as { v?: unknown; next?: unknown; seen?: unknown; rev?: unknown; items?: unknown };
+      const v = JSON.parse(raw) as { instructionLoss?: unknown; v?: unknown; next?: unknown; seen?: unknown; rev?: unknown; items?: unknown };
       if (v.v !== 1 || !Array.isArray(v.items)) throw new Error("shape");
+      if (Array.isArray(v.instructionLoss)) {
+        for (const name of v.instructionLoss) if (typeof name === "string") this.instructionLoss.add(name);
+      }
       // Increasing ids only (a hand-edited file cannot reorder or repeat them), the newest NOTICES_MAX.
       let last = 0;
       for (const n of v.items) if (valid(n) && n.id > last) { this.items.push(Object.freeze({ ...n, text: n.text.slice(0, NOTICE_TEXT_MAX) })); last = n.id; }
@@ -129,6 +134,21 @@ export class WebNotices {
     if (this.flush()) return notice;
     this.items = before.items; this.next = before.next; this.rev = before.rev;
     return null;
+  }
+
+  /** At most one private warning per agent until a scan shows recovery.
+   * The episode and the message commit together. A failed write can retry. */
+  instructionWarning(instance: string, lost: boolean, text: string): WebNotice | null {
+    if (this.instructionLoss.has(instance) === lost) return null;
+    if (!lost) {
+      this.instructionLoss.delete(instance);
+      if (!this.flush()) this.instructionLoss.add(instance);
+      return null;
+    }
+    this.instructionLoss.add(instance);
+    const notice = this.addDurable({ kind: "instance", instance, text });
+    if (!notice) this.instructionLoss.delete(instance);
+    return notice;
   }
 
   /** M-5355: say `text` in a kept notice instead (its id, time and read mark stay). Null: not kept any more. */
@@ -217,7 +237,7 @@ export class WebNotices {
 
   private flush(): boolean {
     try {
-      atomicWriteFileSync(this.path, JSON.stringify({ v: 1, next: this.next, seen: this.seen, rev: this.rev, items: this.items }) + "\n", { mode: 0o600 });
+      atomicWriteFileSync(this.path, JSON.stringify({ v: 1, next: this.next, seen: this.seen, rev: this.rev, items: this.items, ...(this.instructionLoss.size ? { instructionLoss: [...this.instructionLoss] } : {}) }) + "\n", { mode: 0o600 });
       this.warned = false;
       return true;
     } catch (err) {

@@ -11,6 +11,7 @@ import { MANAGEMENT_PERMISSIONS, SEPARATE_PERMISSIONS } from "./model.js";
 import type { HubCanonicalPolicy } from "./read.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "../kept-age.js";
+import { createHubRoleClockFence, type HubRoleClockFence } from "./clock-step.js";
 
 export type HubManagementPermission = typeof MANAGEMENT_PERMISSIONS[number];
 export const HUB_MANAGEMENT_PROOF_TTL = 5_000;
@@ -64,6 +65,8 @@ export interface HubManagementAuthorityOptions {
   version(): number;
   /** The real expiry settlement's persisted clock fence; synchronous and mandatory on role images. */
   assertAuthorizationTime(): void;
+  /** M-5955: the Hub's one fence against a clock that steps back, shared with the policy store; without it, one of its own. */
+  clock?: HubRoleClockFence;
   now?: () => number;
   elapsedNow?: () => number;
   /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
@@ -97,12 +100,14 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
     };
     return kept ? ask() : reads.withDirectoryRead(who, ask);
   };
-  let closed = false, clockRetired = false, latestWall = 0, latestElapsed = 0;
+  const clockFence = options.clock ?? createHubRoleClockFence();
+  let closed = false, elapsedRetired = false, latestElapsed = 0;
+  /** `steps`: an operation that began before the wall clock stepped back never finishes, also once the clock has caught up (M-5955). */
   const time = () => {
     const wall = validated(epoch, clock()), elapsed = elapsedClock();
-    if (!Number.isFinite(elapsed) || elapsed < latestElapsed || wall < latestWall) clockRetired = true;
-    if (clockRetired) throw new HubProtocolError("unavailable");
-    latestWall = wall; latestElapsed = elapsed; return { wall, elapsed };
+    if (!Number.isFinite(elapsed) || elapsed < latestElapsed) elapsedRetired = true;   // a monotonic clock never does: nothing to wait for
+    if (elapsedRetired || !clockFence.observe(wall)) throw new HubProtocolError("unavailable");
+    latestElapsed = elapsed; return { wall, elapsed, steps: clockFence.steps };
   };
   const live = () => {
     if (closed || current() !== true || directory.realm !== root.realm || directory.checkEligibility !== method) throw new HubProtocolError("unavailable");
@@ -124,7 +129,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         try {
           if (retired || sessionCurrent() !== true || cap === "rooms.create" && (directory.readPolicyGroups !== groupsMethod || directory.groupPolicy !== groupsProfile)) throw new HubProtocolError("unavailable");
           const at = time();
-          if ((!issued && (at.wall - started.wall >= PREPARATION_BUDGET || at.elapsed - started.elapsed >= PREPARATION_BUDGET))
+          if (at.steps !== started.steps || (!issued && (at.wall - started.wall >= PREPARATION_BUDGET || at.elapsed - started.elapsed >= PREPARATION_BUDGET))
             || read().raw !== before.raw || version() !== authEpoch) throw new HubProtocolError("unavailable");
           if (actor && identityCurrent(actor.person, actor.sessionId) !== true) throw new HubProtocolError("unavailable");
           return at;
@@ -224,7 +229,7 @@ export function createHubManagementAuthority(options: HubManagementAuthorityOpti
         try {
           if (retired || caller() !== true) throw new HubProtocolError("unavailable");
           const at = time();
-          if (at.wall - started.wall >= PREPARATION_BUDGET || at.elapsed - started.elapsed >= PREPARATION_BUDGET
+          if (at.steps !== started.steps || at.wall - started.wall >= PREPARATION_BUDGET || at.elapsed - started.elapsed >= PREPARATION_BUDGET
             || read().raw !== before.raw || version() !== authEpoch) throw new HubProtocolError("unavailable");
           return at;
         } catch (error) { retired = true; throw error; }

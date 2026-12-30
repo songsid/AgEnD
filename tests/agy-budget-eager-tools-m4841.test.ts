@@ -6,7 +6,7 @@ import { AntigravityBackend, AGY_EAGER_TOOLS } from "../src/backend/antigravity.
 import { TOOLS } from "../src/channel/mcp-tools.js";
 import { DelegateTaskArgs, SendToInstanceArgs } from "../src/outbound-schemas.js";
 import type { CliBackendConfig } from "../src/backend/types.js";
-import { CODEX_PROJECT_DOC_MAX_BYTES, INSTRUCTION_FILE_WARN_BYTES, instructionFileSizes } from "../src/instruction-file-sizes.js";
+import { CODEX_PROJECT_DOC_MAX_BYTES, instructionFileSizes } from "../src/instruction-file-sizes.js";
 
 const EXPECTED_AGY_EAGER_TOOLS = {
   reply: { eager: true },
@@ -63,7 +63,7 @@ describe("M-4841: Antigravity 24,000 B instruction budget and eager core MCP too
 
       writeFileSync(file, "a".repeat(24_000));
       const atLimit = instructionFileSizes({ working_directory: workspace }, "antigravity");
-      expect(atLimit.files).toEqual([
+      expect(atLimit.files).toMatchObject([
         { label: ".agents/AGENTS.md", kind: "file", bytes: 24_000, limit: 24_000, truncates: true },
       ]);
       expect(atLimit.total).toBe(24_000);
@@ -73,14 +73,14 @@ describe("M-4841: Antigravity 24,000 B instruction budget and eager core MCP too
         { working_directory: workspace, systemPrompt: "Be concise.", operations: "Tests are routine." },
         "antigravity",
       );
-      expect(overLimit.files[0]).toEqual({
+      expect(overLimit.files[0]).toMatchObject({
         label: ".agents/AGENTS.md",
         kind: "file",
         bytes: 24_001,
         limit: 24_000,
         truncates: true,
       });
-      expect(overLimit.files[0]!.bytes > overLimit.files[0]!.limit).toBe(true);
+      expect(overLimit.files[0]!.bytes > overLimit.files[0]!.limit!).toBe(true);
       expect(overLimit.total).toBe(24_001);
       expect(overLimit.files.filter(f => f.kind === "inline").map(f => f.includedIn)).toEqual([
         ".agents/AGENTS.md",
@@ -88,13 +88,13 @@ describe("M-4841: Antigravity 24,000 B instruction budget and eager core MCP too
       ]);
     });
 
-    it("preserves Codex 32 KiB truncating limit and non-truncating 50 KB default for other backends", () => {
+    it("preserves Codex 32 KiB truncating limit and OpenCode 2 whole-file skip limit", () => {
       writeFileSync(join(workspace, "AGENTS.md"), "b".repeat(100));
       const codex = instructionFileSizes({ working_directory: workspace }, "codex").files[0];
       expect(codex).toMatchObject({ label: "AGENTS.md", limit: CODEX_PROJECT_DOC_MAX_BYTES, truncates: true });
 
       const oc2 = instructionFileSizes({ working_directory: workspace }, "opencode2").files[0];
-      expect(oc2).toMatchObject({ label: "AGENTS.md", limit: INSTRUCTION_FILE_WARN_BYTES });
+      expect(oc2).toMatchObject({ label: "AGENTS.md", budgets: [{ max: 524288, effect: "skip" }] });
       expect(oc2?.truncates).toBeUndefined();
     });
   });

@@ -116,6 +116,20 @@ describe("S129 operation-owned management authority", () => {
     if (change === "rewind") w.time(1);
     expect(() => permit.assertCurrent()).toThrow();
   });
+  it("M-5955: refuses while the clock is behind and works again by itself; a permit or an operation from before the step doesn't", async () => {
+    const w = await fixture(), permit = await w.authority.require(w.ctx.ctx, "join.manage"), started = gate<void>(), answer = gate<Eligibility>();
+    w.eligible.mockImplementationOnce(async () => { started.resolve(); return answer.promise; });
+    const running = w.authority.require(w.ctx.ctx, "join.manage").catch(error => error); await started.promise;
+    w.time(-1); await expect(w.authority.require(w.ctx.ctx, "join.manage")).rejects.toMatchObject({ code: "unavailable" });
+    w.time(1); answer.resolve({ eligible: true, person: w.person(w.admin) });
+    expect(await running).toHaveProperty("code", "unavailable"); expect(() => permit.assertCurrent()).toThrow();
+    const next = await w.authority.require(w.ctx.ctx, "join.manage"); expect(() => next.assertCurrent()).not.toThrow();
+  });
+  it("M-5955: a monotonic clock that goes back is broken, not late: it stays refused", async () => {
+    const w = await fixture(); w.elapsed(5); await w.authority.require(w.ctx.ctx, "join.manage");
+    w.elapsed(-1); await expect(w.authority.require(w.ctx.ctx, "join.manage")).rejects.toMatchObject({ code: "unavailable" });
+    w.elapsed(10); await expect(w.authority.require(w.ctx.ctx, "join.manage")).rejects.toMatchObject({ code: "unavailable" });
+  });
   it("uses the actual persisted expiry clock floor even when a new reader starts with a rewound clock", async () => {
     const w = await fixture(); w.db.prepare("INSERT INTO hub_role_expiry_terms VALUES(?,?,?,?,?)").run("synthetic", "old", 200, "synthetic", 200);
     await expect(w.authority.require(w.ctx.ctx, "hub.admin")).rejects.toBeTruthy();
