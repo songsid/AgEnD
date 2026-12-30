@@ -2867,7 +2867,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
   "general_location.host": "AgEnD 電腦",
   "general_location.windows": "已配對的 Windows 電腦",
   "general_location.confirm_windows": "要讓 General 在 {0} 執行嗎？必須先停止目前的程序。聊天位置不變。AgEnD 電腦上的對話會保留，Windows 使用自己的對話。切換時等待中的輸入會停止：失敗且仍需要的請再送一次。結果不明的請先確認，再決定是否重送。",
-  "general_location.confirm_host": "要讓 General 回到 AgEnD 電腦執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續 AgEnD 電腦儲存的對話。若沒有既有對話，才開啟新對話。",
+  "general_location.confirm_host": "要讓 General 回到 AgEnD 電腦執行嗎？必須先停止 Windows 程序，其對話會保留。General 會繼續 AgEnD 電腦上儲存的對話。若沒有既有對話，才開啟新對話。",
   "general_location.exit_unconfirmed": "General 維持在原位置，要先確認前一個程序已停止。請重新連線那台電腦，或完成現有的程序停止復原，再試一次。",
   "general_location.complete": "General 現在於 {0} 執行。先前的對話已保留。",
   "general_location.start_failed": "General 的執行位置已儲存，但在那裡未能啟動。請到「等你處理」選擇啟動或切回原位置。先前的對話都保留著。",
