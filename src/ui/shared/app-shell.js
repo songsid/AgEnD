@@ -1509,9 +1509,30 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // the fit works out below is then only where the keyboard is, for the lifted box.
     // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
     // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
-    let still = false, coming = 0, tapOn = null; const lift = createLift();
+    let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
+    const PAN_SETTLE_MS = 120;
+    const clearPan = () => { if (panTimer && typeof clearTimeout === "function") clearTimeout(panTimer); panTimer = 0; panLast = 0; };
+    // M-5923: in box/chat modes, calling window.scrollTo(0, 0) while iOS is mid-pan collides with UIKit's pan animation and
+    // drops the header to mid-screen over a black void. Wait until the pan stops changing and the keyboard reading has landed.
+    const settlePan = (top, ready) => {
+      const pan = Math.max(top, Math.round(Number(window.scrollY) || 0));
+      if (pan <= 0) { clearPan(); return; }
+      if (!ready || pan !== panLast) {
+        panLast = pan;
+        if (panTimer && typeof clearTimeout === "function") clearTimeout(panTimer);
+        if (typeof setTimeout === "function") panTimer = setTimeout(() => {
+          panTimer = 0;
+          const cur = Math.max(Math.round(Number(vv.offsetTop) || 0), Math.round(Number(window.scrollY) || 0));
+          const nowReady = !isTextEntry(document.activeElement) || tallest - Math.round(viewHeight(true)) > KEYBOARD_MIN_PX;
+          if (cur > 0 && cur === panLast && nowReady) { panLast = 0; unpan(cur); check(); }
+          else if (cur > 0) fit();
+        }, PAN_SETTLE_MS);
+        return;
+      }
+      if (!panTimer) { panLast = 0; unpan(pan); }
+    };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); lift.drop(); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); clearPan(); lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1542,7 +1563,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const typingNow = coarse() && isTextEntry(document.activeElement);
       const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
       if (!on) {
-        if (still && kbMoveStore.get().mode === "native") unpan(Number(vv.offsetTop) || 0);   // the phone's own scroll, if it stayed
+        if (still) unpan(Math.max(Number(vv.offsetTop) || 0, Number(window.scrollY) || 0));   // the phone's own scroll, if it stayed
         unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return;
       }
       // M-3244 (the user, iPhone, Zhuyin): while an IME composes, the keyboard's state waits for compositionend (check) — the
@@ -1599,7 +1620,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const covered = typingNow && tallest - fitH > KEYBOARD_MIN_PX;       // a keyboard is there, or on its way
       if (still && covered) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
       if (up && covered) lift.raise(up, fitH, tallest - fitH, now() < coming); else lift.drop();
-      if (!(still && kbMoveStore.get().mode === "native")) unpan(top);
+      if (!still) unpan(top);
+      else if (kbMoveStore.get().mode !== "native") settlePan(top, !typingNow || tallest - Math.round(viewHeight(typingNow)) > KEYBOARD_MIN_PX);
     };
     const follow = () => {
       if (!frame || !coarse()) return;
@@ -1702,15 +1724,36 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Its click then lands on what is behind the box, where a helper clears the selection and focuses the box again
     // (composer-focus.js): no caret either. That click has done its work here and goes no further.
     let taking = false, took = false;
+    const PAD_CONTROL = "button, select, a, label, summary, [contenteditable], [role='button'], [role='link'], [tabindex], .cmd-card, .pending-files, .reply-bar";
+    const pressField = (target) => {
+      if (isTextEntry(target)) return target;
+      if (!target?.matches?.("[data-composer-focus]")) return null;
+      const dock = target.closest?.(".dock");
+      if (!dock) return null;
+      const control = target.closest?.(PAD_CONTROL);
+      if (control && dock.contains?.(control)) return null;
+      return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
+    };
     const pressed = (e) => {
-      const field = e?.target;
-      if (!coarse() || !isTextEntry(field) || !liftOf(field) || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
+      const field = pressField(e?.target);
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
       try { if (had) field.blur(); } finally { taking = false; }
       field.focus({ preventScroll: true });
       if (!had) try { const n = String(field.value ?? "").length; field.setSelectionRange?.(n, n); } catch { /* a field with no caret to set */ }
+    };
+    // M-5923: in box/chat modes, tapping non-interactive space (e.g. a chat message or background) moves no button under the
+    // finger, so waiting for tapQueue delays keyboard dismissal by 2–3 frames; interactive controls inside a lifted/following
+    // container (Send, message actions, jump-dock) still wait for their click (#4894).
+    const CLICK_CONTROL = "button, a, input, select, textarea, label, summary, [role='button'], [role='link'], [role='option'], [role='menuitem'], [role='tab']";
+    const holdsTap = (field) => {
+      const lifted = liftOf(field);
+      if (!lifted) return true;
+      const hit = tapOn?.closest?.(CLICK_CONTROL);
+      if (!hit) return false;
+      return [lifted.host, lifted.thread, lifted.latest].some((el) => el && (el === hit || el.contains?.(hit) === true));
     };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
@@ -1720,7 +1763,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn)) coming = now() + FOLLOW_MS;
         if (tapQueue.length) flushTap(); focusTaken(e); return;
       }
-      if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
+      const hold = e?.type === "focusout" ? holdsTap(e.target) : tapQueue.length > 0 || holdsTap(e?.relatedTarget);
+      if (hold && tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
         tapQueue.push(() => focusTaken(e));
         if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
         return;
@@ -1800,6 +1844,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (roomTimer && typeof clearTimeout === "function") clearTimeout(roomTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+      clearPan();
       unfit(root.current); lift.drop(true);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
     };
