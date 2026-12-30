@@ -5,12 +5,14 @@
  * It has to say "on" for the switch to be on after a start: without it, or when nobody can read it, the switch is off. So
  * turning it off never depends on being able to write a new one: when that fails, the file is deleted or emptied instead.
  */
+import Database from "better-sqlite3";
 import { lstatSync, readFileSync, truncateSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "../../atomic-write.js";
 import { ADDRESS_SWITCH_FILE } from "./address-files.js";
 import type { HubAuditAddresses } from "./addresses.js";
 import { hostAuditActor } from "./host-actor.js";
+import { HUB_AUDIT_PEOPLE_FILE } from "./recorder/people.js";
 
 /** With which revision of the switch it was turned on or off, when, and by whom (as the audit has it; null when not known any more). */
 interface Said { readonly on: boolean; readonly revision: number; readonly at: number; readonly actor: string | null }
@@ -57,4 +59,20 @@ export function keepAddressSwitch(home: string, addresses: HubAuditAddresses, st
   const { on, revision, changedAt } = addresses.view();
   if (said ? said.on === on && said.revision === revision : !on && changedAt === null) return true;
   return say(home, { on, revision, at: changedAt ?? now(), actor: addresses.unnoted()?.actor ?? null }) || on;
+}
+/**
+ * Before a restore puts the switch's database back, under the Hub's lease: when it is off and the file still says on, the
+ * file is put right now, or the restore must not go on. Null, or why not. A database that can't be read counts as off.
+ */
+export function settleAddressSwitch(home: string): string | null {
+  const said = read(home);
+  if (!said?.on) return null;
+  let now: { epoch: string | null; revision: number; changed_at: number | null; unnoted: string | null } | undefined;
+  try {
+    const db = new Database(join(home, HUB_AUDIT_PEOPLE_FILE), { fileMustExist: true });
+    try { now = db.prepare("SELECT epoch, revision, changed_at, unnoted FROM audit_addresses").get() as typeof now; } finally { db.close(); }
+  } catch { /* off */ }
+  if (now?.epoch) return null;
+  const off = { on: false, revision: Math.max(said.revision, now?.revision ?? 0), at: now?.changed_at ?? said.at, actor: now?.unnoted ?? null };
+  return say(home, off) ? null : `${ADDRESS_SWITCH_FILE} can't be updated to keep full IP addresses off. Remove that file by hand.`;
 }

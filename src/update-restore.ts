@@ -50,6 +50,8 @@ export interface RestoreDeps {
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
   /** Supplied by the installed updater after its state drain. The built-ins-only recovery kit cannot take this lease. */
   takeHubRestoreLease?(home: string): { release(): void };
+  /** Under that lease, before anything moves: what was turned off since the snapshot stays off (M-5866). Null, or why it can't. */
+  settleHub?(home: string): string | null;
   io?: RestoreIo;
 }
 
@@ -164,10 +166,11 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     // M-5866: full IP addresses aren't in the snapshot, and the version gone back to may never delete them. They go before
     // anything else, so that they are gone also when it ends in manual recovery. Never while somebody may still have the
     // file open: under the Hub's lease, with every writer gone. Until then nothing is touched, and it is run again.
-    if (hasAuditAddresses(home)) {
+    const unsettled = hubOwner && !existsSync(logPath) ? deps.settleHub : undefined;
+    if (unsettled || hasAuditAddresses(home)) {
       const writers = deps.proveWritersGone();
       if (!writers.ok) throw new Retryable(`a writer appeared during the restore: ${writers.reason}`);
-      const stuck = deleteAuditAddresses(home);
+      const stuck = unsettled?.(home) ?? deleteAuditAddresses(home);
       if (stuck) throw new Retryable(stuck);
     }
     if (!sourceManifest) throw new Manual("the snapshot's manifest can't be read");
