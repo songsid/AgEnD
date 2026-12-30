@@ -1,3 +1,4 @@
+import { HUB_QUESTION_ENTRY_MIGRATION } from "../question-source.js";
 import { HUB_PREVIEW_SHARES_MIGRATION } from "../preview-share-schema.js";
 import { GATEWAY_MIGRATION, GATEWAY_RULES_MIGRATION } from "../gateway/schema.js";
 import { ACCESS_REQUESTS_MIGRATION } from "../access-requests.js";
@@ -281,4 +282,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       room_count INTEGER NOT NULL
     );`);
   } }),
+  HUB_QUESTION_ENTRY_MIGRATION,   // M-5945: one nullable column on hub_messages; older questions stay without a proven door
 ]);

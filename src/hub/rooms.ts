@@ -21,6 +21,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
  * - Reads re-check both people and the grant on every poll, and are paced.
  */
 import { directPostsAvailable, nextDirectSequence, type DirectPostRow } from "./direct-posts.js";
+import { questionEntry, sourceFor, storedSource } from "./question-source.js";
 import { HUB_DIRECT_REPLY_CAPABILITY, directReplyText, type HubDirectReply } from "./direct-reply-model.js";
 import { DIRECT_PIN_ID, directPinLive, directPinRows, directPinsAvailable, dropDirectPins } from "./direct-pins.js";
 import { HubRoomRefusal, ROOM_PINS_MAX } from "./rooms/service.js";
@@ -495,7 +496,7 @@ export class HubRoomsService {
     if (!/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
     const { asker, permit } = await this.ownerEligible(ctx, roomId);
     const out = this.core.atomic((db, tx) => this.insertQuestion(db, tx, {
-      roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant,
+      roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant, entry: questionEntry(ctx),
       ...(replyTo === undefined ? {} : { replyTo }),
     }, fileIds,ctx.application,true), permit);
     if (out.fleet) void this.flush(out.fleet);
@@ -537,8 +538,8 @@ export class HubRoomsService {
     if(application){if(!this.core.deps.content.bindMessage)throw new HubProtocolError("unavailable");this.core.deps.content.bindMessage(tx,ref,id);}
     if (files.length) { this.requireFiles(exposure.fleetId);store!.bindQuestion(db, files, id, exposure.fleetId); }
     runHubSql(db, `INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
-      content_digest, question_ref, stage, stage_at, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?)`,
-      id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS);
+      content_digest, question_ref, stage, stage_at, created_at, expires_at, entry) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?)`,
+      id, roomId, idempotencyKey, sequence, exposure.fleetId, exposure.id, exposure.revision, grant.id, grant.revision, me, personKeyString(exposure.owner), digest, ref, now, now, now + QUESTION_LIFETIME_MS, input.entry ?? null);
     if(application)db.prepare("INSERT INTO hub_mcp_direct_questions VALUES(?,?,?)").run(id,application.id,application.name);
     this.core.audit(tx, { requestId: input.requestId, actor: input.actor, action: "question.accepted", result: "allowed",
       messageId: id, roomId, fleetId: exposure.fleetId??undefined, exposureId: exposure.id, ownerAtEvent: exposure.owner, grantId: grant.id, grantRevision: grant.revision,...(application?{}:{contentRef:ref}) });
@@ -1134,7 +1135,7 @@ export class HubRoomsService {
           const askerName = link.features.has(HUB_ASKER_NAME_CAPABILITY) ? askerDisplayName(db, msg.asker) : undefined;
           const repliedTo = asked?.replyTo && link.features.has(HUB_DIRECT_REPLY_CAPABILITY) ? directReplyFor(this.core, db, msg.room_id, asked.replyTo) : undefined;
           return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch,
-            payload: { text, identity, ...(files.length ? { attachments: files } : {}), ...(askerName ? { askerName } : {}), ...(repliedTo ? { repliedTo } : {}) } };
+            payload: { text, identity, ...sourceFor(link, this.core.deps.issuer, identity, storedSource(msg.entry)), ...(files.length ? { attachments: files } : {}), ...(askerName ? { askerName } : {}), ...(repliedTo ? { repliedTo } : {}) } };
         });
         if (!frame) continue;
         try { permit?.assertCurrent(); } catch { return false; }

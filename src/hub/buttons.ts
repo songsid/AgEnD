@@ -10,6 +10,7 @@ import { personKeyString } from "./identity.js";
 import { HubProtocolError } from "./validation.js";
 import { exposureOf, grantApplies, grantOf, readExposure, readDirectAccess } from "./catalog.js";
 import { readMessage, type MessageRow } from "./policy.js";
+import { questionEntry } from "./question-source.js";
 import { personFromString, type HubCore } from "./http/core.js";
 import type { HubGrantSubjectProof } from "./grant-access.js";
 export { buttonsDigest } from "./buttons-model.js";
@@ -37,6 +38,8 @@ type Room = { id: string; asker: string; exposure_id: string; grant_id: string; 
 export interface HubButtonQuestion {
   roomId: string; asker: PersonKey; idempotencyKey: string; text: string; requestId: string;
   actor: HubAuditRecord["actor"];
+  /** M-5945: the door this question came in by (questionEntry). Left out, as for a poll's result, it is not proven. */
+  entry?: "hub-web" | "ai-app" | null;
   /** M-5924: a typed question's reply reference; checked against the room before it is stored. */
   replyTo?: string;
   /** Server-only operation proof, never accepted from an HTTP or member DTO. */
@@ -162,7 +165,7 @@ export class HubButtonsService {
       if (!b.poll) {
         // A public click key belongs to the button-operation namespace, not a previous typed question.
         receipt = this.queue.insert(db, tx, { roomId, asker, idempotencyKey: row.result_key, requestId: ctx.requestId, grantProof: permit.grant,
-          text: replyButtonClickText({ label: b.labels[picked[0]!]!, value: b.values?.[picked[0]!] ?? b.labels[picked[0]!]! }), actor: auditActor });
+          text: replyButtonClickText({ label: b.labels[picked[0]!]!, value: b.values?.[picked[0]!] ?? b.labels[picked[0]!]! }), actor: auditActor, entry: questionEntry(ctx) });
         this.sets.choose(db, row, picked[0]!, this.core.now());
         this.audit(tx, msg, "buttons.chosen", "completed", ctx.requestId, auditActor);
       } else {

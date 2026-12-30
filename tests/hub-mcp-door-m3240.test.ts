@@ -56,6 +56,8 @@ it("lists and asks the signed-in owner's published agent without a grant", async
   expect(listed[0]).not.toHaveProperty("expiresAt");
   expect(await owner.call("hub_ask", { agent: exposure.id, text: "Hello" })).toMatchObject({ok:true, status:"still-working"});
   expect(rig!.db.prepare("SELECT grant_id FROM hub_rooms WHERE exposure_id=?").all(exposure.id)).toEqual([{grant_id:null}]);
+  // M-5945: the app asks with the same person's account, and the question says it was the app.
+  expect(rig!.db.prepare("SELECT asker,owner,entry FROM hub_messages").all()).toEqual([{asker:personKeyString(w.member),owner:personKeyString(w.member),entry:"ai-app"}]);
   expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_grants").get()).toEqual({n:0});
   const grant = await rig!.fixtureGrant(w.browser, {exposureId:exposure.id, exposureRevision:1, login:"member", days:7});
   expect(grant.status).toBe(200);

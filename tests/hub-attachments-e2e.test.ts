@@ -22,7 +22,7 @@ import { HubServer } from "../src/hub/server.js";
 import { beginHubPairing, claimHubPairing } from "../src/hub/pairing-client.js";
 import { HubMemberClient, type HubMemberLink } from "../src/hub/client.js";
 import { readPrivateFile } from "../src/hub/private-files.js";
-import { messageContentDigest, signAsker, verifyAsker, personKeyString } from "../src/hub/identity.js";
+import { messageContentDigest, signAsker, signQuestionSource, verifyAsker, personKeyString } from "../src/hub/identity.js";
 import { HubCore } from "../src/hub/http/core.js";
 import { HubSessions } from "../src/hub/sessions.js";
 import { HubCatalogService } from "../src/hub/catalog.js";
@@ -78,7 +78,7 @@ async function world(opts: { memberCapabilities?: readonly string[]; hubCapabili
     identity: { hubId: identity.hubId, memberOrigin, webOrigin, spkiSha256: identity.spkiSha256, issuerPublicKey: identity.issuerPublicKey } });
   const deps: Parameters<typeof createHubHttp>[0] = { uow, audit, directory, pairing, store, content, attachments, current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
-    issuer: { keyId: identity.issuerKeyId, sign: (e) => signAsker(e, issuerKey) } };
+    issuer: { keyId: identity.issuerKeyId, sign: (e) => signAsker(e, issuerKey), signQuestionSource: (e, source) => signQuestionSource(e, source, issuerKey) } };
   const http = createHubHttp(deps, sql);
   const setupCore = new HubCore(deps, sql);
   const setupSessions = new HubSessions(setupCore);

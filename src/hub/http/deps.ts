@@ -29,6 +29,8 @@ export interface HubHttpConfig {
 export interface HubIssuer {
   readonly keyId: string;
   signRoomAsker?(envelope: Omit<import("../room-asker-identity-model.js").HubRoomAskerIdentity,"signature">):import("../room-asker-identity-model.js").HubRoomAskerIdentity;
+  /** M-5945: S1's `signQuestionSource`, same key. */
+  signQuestionSource?(identity: HubAskerEnvelope, source: import("../question-source.js").HubQuestionSourceKind): import("../question-source.js").HubQuestionSource;
   sign(envelope: Omit<HubAskerEnvelope, "signature">): HubAskerEnvelope;
 }
 /** Encrypted question/answer payloads (S5, under content.key). One payload per record; S5 chooses the ref. */

@@ -15,7 +15,7 @@ import { HubServer } from "../../src/hub/server.js";
 import { beginHubPairing, claimHubPairing } from "../../src/hub/pairing-client.js";
 import { HubMemberClient } from "../../src/hub/client.js";
 import { readPrivateFile } from "../../src/hub/private-files.js";
-import { signAsker, personKeyString } from "../../src/hub/identity.js";
+import { signAsker, signQuestionSource, personKeyString } from "../../src/hub/identity.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../../src/hub/attachments/store.js";
 import { hubLinkCapabilities } from "../../src/hub/compose/server.js";
@@ -62,7 +62,7 @@ export async function pairedHub(opts: { ports: { next(): Promise<number>; close(
   const deps: Parameters<typeof createHubHttp>[0] = { uow, audit: audit as never, directory, pairing, store, content, attachments: new HubAttachmentStore({ contentKey: randomBytes(32) }),
     current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
-    issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey) } };
+    issuer: { keyId: identity.issuerKeyId, sign: e => signAsker(e, issuerKey), signQuestionSource: (e, source) => signQuestionSource(e, source, issuerKey) } };
   const http = createHubHttp(deps, sql); cleanup.push(() => http.close());
   const make = () => new HubServer({ home: hubHome, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing, capabilities: hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1", ...(opts.owner ? [HUB_FLEET_UPDATE_CAPABILITY] : [])], ...(opts.owner ? { ownerManageV1: true, memberConnected: true } : {}) }).filter(c => c !== opts.without?.hub),
     headerFeatures: HUB_HEADER_FEATURES.filter(c => c !== opts.without?.hub),

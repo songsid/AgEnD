@@ -10,7 +10,7 @@ import { hubRig } from "./helpers/hub-rig.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createMemberReceive } from "../src/hub/compose/member.js";
 import { HUB_DIRECT_REPLY_CAPABILITY, HUB_DIRECT_REPLY_TEXT_MAX, directReplyLine, directReplyText } from "../src/hub/direct-reply-model.js";
-import { messageContentDigest, sha256, signAsker } from "../src/hub/identity.js";
+import { messageContentDigest, sha256, signAsker, signQuestionSource } from "../src/hub/identity.js";
 import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, encodeServerFrame, parseServerFrame, questionSchema } from "../src/hub/protocol.js";
 import { HubRepliedMessages } from "../src/hub/representative.js";
 import type { HubAttachmentRef, HubQuestion } from "../src/hub/types.js";
@@ -114,9 +114,9 @@ it.each([["agreed", true], ["never agreed", false]] as const)("a question that n
   const x = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES], clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY], ...(agreed ? {} : { serverHeaderFeatures: HUB_HEADER_FEATURES.filter(f => f !== HUB_DIRECT_REPLY_CAPABILITY) }) }); rigs.push(x);
   let epoch = 0; x.setReceive(async (frame, link) => { epoch = link.linkEpoch; return { v: 1, type: "reconcile", requestId: frame.requestId, linkEpoch: epoch, payload: { receipts: [], nextReceiptSequence: 0, more: false } }; });
   const profile = await x.pair(), got: any[] = [], c = x.client(async frame => { got.push(frame); }); await c.value.start(); await vi.waitFor(() => expect(epoch).toBeGreaterThan(0));
-  const text = "What about this one?", at = Date.now(), identity = signAsker({ v: 1, issuer: x.identity.hubId, issuerKeyId: x.identity.issuerKeyId, messageId: randomUUID(), asker: x.owner, owner: x.owner, destinationFleetId: profile.fleetId, exposureId: randomUUID(),
-    roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: 0, contentDigest: sha256(text), issuedAt: at, expiresAt: at + 120_000, nonce: randomBytes(32).toString("hex") }, createPrivateKey(readFileSync(join(x.root, "hub/keys/issuer-key.pem"))));
-  const first = c.state.link!, send = () => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { text, identity, repliedTo: { part: "post", message: identity.messageId, text: "Earlier" } } });
+  const key = createPrivateKey(readFileSync(join(x.root, "hub/keys/issuer-key.pem"))), text = "What about this one?", at = Date.now(), identity = signAsker({ v: 1, issuer: x.identity.hubId, issuerKeyId: x.identity.issuerKeyId, messageId: randomUUID(), asker: x.owner, owner: x.owner, destinationFleetId: profile.fleetId, exposureId: randomUUID(),
+    roomId: randomUUID(), grantId: randomUUID(), grantRevision: 1, exposureRevision: 1, revocationVersion: 0, contentDigest: sha256(text), issuedAt: at, expiresAt: at + 120_000, nonce: randomBytes(32).toString("hex") }, key);
+  const first = c.state.link!, send = () => x.server.send(profile.fleetId, { v: 1, type: "question", requestId: randomUUID(), linkEpoch: epoch, payload: { text, identity, source: signQuestionSource(identity, "hub-web", key), repliedTo: { part: "post", message: identity.messageId, text: "Earlier" } } });
   await send().catch(() => {});
   if (agreed) { await vi.waitFor(() => expect(got).toHaveLength(1)); expect(got[0].payload.repliedTo).toEqual({ part: "post", message: identity.messageId, text: "Earlier" }); return; }
   await vi.waitFor(() => expect(first.current()).toBe(false)); expect(got).toEqual([]);
