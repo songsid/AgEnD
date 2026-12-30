@@ -268,19 +268,10 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 @media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) {
   .hub-chat[data-width="full"] .thread, .hub-chat[data-width="full"] .dock-col { max-width: none; }
 }
-/* M-5893 (Lumen): a reply ends with its text. Its Copy sits at the right end of the name's row, not in a row of its own, and
-   there are 16px between the last message and the box. The Hub only, for now: without `.hub-room-page` these rules are the
-   Fleet chat's too. */
+/* M-5893 (Lumen): 16px between the last message and the box. The Hub only, for now. Copy beside the name is both chats'
+   (app.css); on a phone an agent's name row is a full tap high here (its badge opens a card), so Copy starts at its top. */
 .hub-room-page .thread { padding-block-end: var(--s-4); }
-.hub-room-page .msg.agent > .msg-tools { position: absolute; inset-block-start: 0; inset-inline-end: 0; margin: 0; padding: 0; }
-.hub-room-page .msg.agent:has(> .msg-tools) > .meta { padding-inline-end: var(--s-7); }
-.hub-room-page .msg.agent:has(> .msg-tools) > .msg-actions { right: var(--s-7); }
-@media (max-width: 899px), (pointer: coarse) {
-  .hub-room-page .msg.agent > .msg-tools { inset-inline-end: calc(-1 * var(--s-3)); }
-  /* A person's name row is one line high, an agent's a full tap (its badge opens a card): both have Copy in the middle. */
-  .hub-room-page .msg.agent.msg-person > .msg-tools { inset-block-start: calc((var(--s-6) - var(--tap)) / 2); }
-  .hub-room-page .msg.agent > .msg-tools > .chip-btn { min-block-size: var(--tap); min-inline-size: var(--tap); justify-content: center; }
-}
+@media (max-width: 899px), (pointer: coarse) { .hub-room-page .thread .msg.agent:not(.msg-person) > .msg-tools { inset-block-start: 0; } }
 .composer-row.hub-hints { flex-wrap: wrap; gap: var(--s-2); }
 .composer-row.hub-hints .hub-room-hint { order: -1; margin-inline-end: auto; }
 .composer-row.hub-hints > .hint { flex-shrink: 0; max-width: 100%; }
