@@ -157,12 +157,14 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
     it.state = "ready";
   };
   const run = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
+    // The clock may be set back meanwhile: the file goes after this much real time as well.
+    const over = setTimeout(() => { try { finish(it, "expired"); } catch { /* `run` tries again to delete it */ } }, limits.lifeMs); over.unref?.();
     try {
       await make(it, filter, words, arrived);
       // The right may go while the file waits to be fetched.
       for (;;) { await pause(Math.max(1, Math.min(limits.watchMs, it.until - now())), it.over.signal); await still(it); }
     } catch (error) { finish(it, error instanceof Ended ? error.reason : "server"); }
-    finally { if (it.state === "failed") drop(it); }
+    finally { clearTimeout(over); if (it.state === "failed") drop(it); }
   };
   const mine = (holder: Holder, id?: string): Job | null => job && job.key === holder.key && job.session === holder.session && (id === undefined || job.id === id) ? job : null;
   const show = (it: Job | null): AuditExportState => !it ? { state: "none" }
