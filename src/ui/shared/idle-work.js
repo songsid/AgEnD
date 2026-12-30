@@ -5,7 +5,7 @@
 // Both sides (the dashboard and the Hub) load this file. It imports nothing.
 
 /** How often each endless animation moves on, in ms, by its @keyframes name. A new one goes in here, or on the list of spinners in tests/idle-work-m5936.test.ts. */
-export const LOOP_STEP = new Map([["pulse", 200], ["wb-pulse", 200], ["hub-pulse", 200], ["oc-work", 200], ["wb-shimmer", 100], ["tf-shimmer", 100]]);
+export const LOOP_STEP = new Map([["pulse", 200], ["wb-pulse", 200], ["hub-pulse", 200], ["oc-work", 200], ["wb-shimmer", 200], ["tf-shimmer", 100]]);
 
 const hiddenPage = (doc) => doc?.hidden === true;
 

@@ -216,10 +216,11 @@ it("retains the newest five verified backups across sessions and ignores unrelat
   const { dir, path, all, hold } = setup();
   const folder = join(dir, "safeguard-backups");
   mkdirSync(folder);
+  const baseSec = Math.floor(Date.now() / 1000) - 100;
   const old = Array.from({ length: 6 }, (_, i) => {
     const file = join(folder, "12345678-1234-4234-8234-123456789abc-12345678-1234-4234-8234-123456789ab" + i + ".jsonl");
     writeFileSync(file, "old");
-    utimesSync(file, i + 1, i + 1);
+    utimesSync(file, baseSec + i, baseSec + i);
     return file;
   });
   writeFileSync(join(folder, "manual.jsonl"), "keep");
