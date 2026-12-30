@@ -1532,8 +1532,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // M-5923: in box/chat modes, calling window.scrollTo(0, 0) while iOS is mid-pan collides with UIKit's pan animation and
     // drops the header to mid-screen over a black void. Wait until the pan stops changing and the keyboard reading has landed.
     const settlePan = (top, ready) => {
-      if (isComposingNow()) { clearPan(); if (top > 0) deferredFit = true; return; }
       const pan = Math.max(top, Math.round(Number(window.scrollY) || 0));
+      if (isComposingNow()) { clearPan(); if (pan > 0) deferredFit = true; return; }
       if (pan <= 0) { clearPan(); return; }
       if (!ready || pan !== panLast) {
         panLast = pan;

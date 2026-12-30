@@ -386,6 +386,60 @@ describe("M-5944: Hub room composer never reads selectionStart/End inside compos
     await settle(4);
     expect(send, "RoomComposer Enter submits after implicit commit without compositionend").toHaveBeenCalledTimes(1);
   });
+
+  it("RoomComposer keeps mid-text caret after click + 229 keydown so composing before an @mention shifts bindings cleanly", async () => {
+    vi.resetModules();
+    const harness = await import("./helpers/app-harness.js");
+    const pg = harness.page({ storage: { agend_tour_done: "1" }, matchNarrow: false });
+    pages.push(pg);
+    (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const send = vi.fn(async () => ({ ok: true }));
+    const insertRef: { current: ((text: string, bind?: { id: string; name: string }) => void) | null } = { current: null };
+    const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
+    await pg.mount(harness.h(RoomComposer, {
+      store: { send },
+      insertRef,
+      detail: {
+        room: { id: "r1", kind: "group", name: "Room" },
+        me: { id: "me" },
+        settings: {},
+        members: [{ id: "ext-1", kind: "external", name: "Bot", displayName: "Bot" }],
+      },
+    }));
+    await settle(4);
+    const box = pg.root.querySelector("textarea") as any;
+    box.focus(); fire(box, "focusin");
+
+    // Insert a bound external @Bot mention at offset 0: "@Bot ".
+    insertRef.current?.("@Bot", { id: "ext-1", name: "Bot" });
+    await settle(4);
+    expect(box.value).toBe("@Bot ");
+
+    // Click at offset 0 (before @Bot) inside the already-focused box, then press an IME key (keyCode 229).
+    let sel = 0, reads = 0, composing = false;
+    Object.defineProperty(box, "selectionStart", { configurable: true, get() { if (composing) reads++; return sel; }, set(v) { sel = v; } });
+    Object.defineProperty(box, "selectionEnd", { configurable: true, get() { if (composing) reads++; return sel; }, set(v) { sel = v; } });
+    fire(box, "pointerup");
+    fire(box, "click");
+    composing = true;
+    fire(box, "keydown", { key: "Process", keyCode: 229, isComposing: true });
+    fire(box, "compositionstart", { data: "" });
+    expect(reads, "no selection reads on 229 keydown or compositionstart").toBe(0);
+
+    // Commit "機 " before "@Bot ": bound mention offset shifts from 0 to 2.
+    composing = false;
+    box.value = "機 @Bot "; sel = 2;
+    fire(box, "compositionend", { data: "機 " });
+    fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: "機 " });
+    await settle(4);
+
+    fire(box, "keydown", { key: "Enter", keyCode: 13 });
+    await settle(4);
+    expect(send).toHaveBeenCalledTimes(1);
+    const call = send.mock.calls[0] as any[];
+    expect(call[0]).toBe("機 @Bot");
+    expect(call[1]?.bindings, "bound @Bot shifted from offset 0 to 2").toEqual([{ id: "ext-1", name: "Bot", start: 2 }]);
+  });
 });
 
 describe("M-5944: composer-focus, keyboard-move and app-shell skip while composing", () => {

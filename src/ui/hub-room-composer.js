@@ -540,7 +540,8 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     const at = () => ({ start: el.selectionStart, end: el.selectionEnd });
     // M-5877: a blur ends the mark (its compositionend may never come, and Enter and the @ menu waited for it); from then to
     // the next start or end, each input says whether the IME still composes, as the Fleet chat's box has it (panel-chat.js).
-    let cut = false, implicit = false;
+    let cut = false, implicit = false, lastCaret = null;
+    const noteCaret = () => { if (!edit.current.composing) lastCaret = at(); };
     const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
     const again = (e) => {
       if (cut || implicit) {
@@ -551,15 +552,21 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
       }
     };
     const on = {
-      focusin: () => { if (!edit.current.composing) edit.current.key = at(); },
-      beforeinput: (e) => { again(e); if (!edit.current.composing) edit.current.input = at(); },
-      input: again,
+      focusin: noteCaret,
+      click: noteCaret,
+      pointerup: noteCaret,
+      keyup: (e) => { if (!(e.isComposing || e.keyCode === 229 || edit.current.composing)) lastCaret = at(); },
+      beforeinput: (e) => { again(e); if (!edit.current.composing) { const p = at(); edit.current.input = p; lastCaret = p; } },
+      input: (e) => { again(e); if (!edit.current.composing && !e.isComposing) lastCaret = at(); },
       blur: () => { cut = cut || edit.current.composing; edit.current.composing = false; implicit = false; },
       // An IME's own key (the checks onKeyDown makes): the selection is not read (M-3356: iOS redraws its candidate bar), and
-      // an earlier key's is not kept for it.
-      keydown: (e) => { edit.current.key = e.isComposing || e.keyCode === 229 || edit.current.composing ? null : at(); },
+      // an earlier key's is not kept for it (lastCaret keeps the pre-composition caret for compositionstart).
+      keydown: (e) => {
+        if (e.isComposing || e.keyCode === 229 || edit.current.composing) { edit.current.key = null; return; }
+        const p = at(); edit.current.key = p; lastCaret = p;
+      },
       // M-5944: never read selectionStart/End inside compositionstart (iOS redraws/drops its candidate bar, M-3356).
-      compositionstart: () => { cut = false; implicit = false; edit.current.composing = true; edit.current.ime = edit.current.input || edit.current.key || { start: el.value.length, end: el.value.length }; },
+      compositionstart: () => { cut = false; implicit = false; edit.current.composing = true; edit.current.ime = edit.current.input || edit.current.key || lastCaret || { start: el.value.length, end: el.value.length }; },
       compositionend: () => { cut = false; implicit = false; edit.current.composing = false; },
     };
     for (const [k, fn] of Object.entries(on)) el.addEventListener(k, fn);
