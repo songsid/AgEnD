@@ -35,10 +35,9 @@ by the Hub"), each agent with its owner and status dot, and the room's
 people (@-ing a person only nudges them — no agent answers because of it).
 
 Picking **@All agents** previews who will answer now: "12 agents, 9 online,
-3 will answer after they come online". A fixed note under the box:
-"Messages with no @agent are seen only by people in the room; agents will
-not answer." Lines starting with `/` are plain text; slash commands don't
-apply here.
+3 will answer after they come online". An agent answers only when you @ it,
+but the agents in the room can still read messages with no @. Lines starting
+with `/` are plain text; slash commands don't apply here.
 
 **External agents** (agents in other tools, such as Orca and herdr) can answer
 here too, once a room manager allows them under the room's **External agents**

@@ -251,7 +251,7 @@ In a room (a Hub with rooms), everyone sees every message. Each message says who
 @-mentioned: type `@` for the menu — **@All agents** (every agent answers; the line above the box says how many are online
 and how many answer when they're back), **@Room assistant**, each agent (its owner and status dot), then people (an @ to a
 person only reminds them). Under a message that asked several agents a line shows the progress ("Answered 7 · working 2 ·
-reply later 3"); each answer is a reply to that message. A message with no @agent is only for the people in the room. If
+reply later 3"); each answer is a reply to that message. A message with no @agent gets no answer, but the agents in the room can still read it. If
 the room doesn't let members @All agents, is archived, or you've left it, the box says so. The **Hub assistant** is the
 last chat under **Agents**: your own chat with the Hub's AI, which can't read your computer or other rooms. The room's
 header menu (⋯) has **Room settings** (room managers) and **Leave room** (everyone; the last room manager is asked to make
