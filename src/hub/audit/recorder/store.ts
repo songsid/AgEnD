@@ -15,12 +15,13 @@ const MIB = 1024 * 1024;
  * a class (about 530 bytes each). `free`: below this much free disk the class is left out. Below `keepFree` nothing is
  * written any more, because the Hub's own database is on the same disk; what waits stays in the Hub.
  */
-export const RECORDER_ROOM = Object.freeze({
+export const RECORDER_ROOM: RecorderRoom = Object.freeze({
   rows: Object.freeze({ refused: 500_000, activity: 8_000_000, access: 2_000_000 }),
   free: Object.freeze({ refused: 2_048 * MIB, activity: 1_024 * MIB, access: 512 * MIB }),
   keepFree: 256 * MIB,
 });
-export type RecorderRoom = typeof RECORDER_ROOM;
+type Limits = Readonly<Record<"refused" | "activity" | "access", number>>;
+export interface RecorderRoom { readonly rows: Limits; readonly free: Limits; readonly keepFree: number }
 export class RecorderSchemaError extends Error {
   constructor() { super("the audit record was written by a newer AgEnD"); }
 }
