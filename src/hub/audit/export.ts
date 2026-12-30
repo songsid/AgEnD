@@ -26,7 +26,8 @@ export type AuditExportState =
   | { readonly state: "none" }
   | { readonly state: "running" | "ready"; readonly id: string; readonly rows: number; readonly bytes: number; readonly until: number }
   | { readonly state: "failed"; readonly id: string; readonly reason: AuditExportEnd };
-export interface AuditExportFile { readonly name: string; readonly bytes: number; pieces(): AsyncGenerator<Buffer> }
+/** `over`: the file is gone (deleted, its time is up, the right went): whoever still sends it stops at once. */
+export interface AuditExportFile { readonly name: string; readonly bytes: number; readonly over: AbortSignal; pieces(): AsyncGenerator<Buffer> }
 export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "recorder"> {
   readonly home: string;
   /** Every right that is needed, checked now. */
@@ -171,8 +172,8 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       for (const [key, times] of asked) { const recent = times.filter(at => t >= at && t - at < limits.eachMs); if (recent.length) asked.set(key, recent); else asked.delete(key); }
       const times = asked.get(holder.key) ?? [];
       if (times.length >= limits.each || asked.size >= 1_024 && !times.length) throw new HubProtocolError("backpressure");
-      // One in the whole Hub. Somebody's own finished one makes room for the next.
-      if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready")) throw new HubProtocolError("conflict");
+      // One in the whole Hub. Somebody's own finished one makes room for the next, unless it is being downloaded right now.
+      if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready" && !job.reading)) throw new HubProtocolError("conflict");
       if (free() < limits.keepFree + limits.bytes) throw new HubProtocolError("unavailable");
       const words = auditFilterWords(ask), arrived = auditArrived(options.recorder, now()), id = randomUUID();
       options.note(ctx, holder.person, "requested", "allowed", words);
@@ -207,9 +208,11 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
         it.reading = false; await file?.close();
         throw error instanceof HubProtocolError ? error : new HubProtocolError(error instanceof Ended && error.reason !== "unavailable" ? "expired" : "unavailable");
       }
-      const opened = file, until = setTimeout(() => { it.reading = false; void opened.close().catch(() => undefined); }, Math.max(0, it.until - now()) + 1_000);
-      until.unref?.();
-      return { name: `agend-hub-audit-${iso(now())!.slice(0, 10)}.jsonl`, bytes: it.bytes, async *pieces() {
+      const opened = file, over = it.over.signal;
+      // Closed when it is read, when its reader stops, and at the end of the job, also while the reader waits for a slow line.
+      const release = (): void => { over.removeEventListener("abort", release); it.reading = false; void opened.close().catch(() => undefined); };
+      if (over.aborted) release(); else over.addEventListener("abort", release);
+      return { name: `agend-hub-audit-${iso(now())!.slice(0, 10)}.jsonl`, bytes: it.bytes, over, async *pieces() {
         try {
           for (let at = 0; at < it.bytes;) {
             await still(it);
@@ -218,7 +221,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
             at += bytesRead;
             yield piece.subarray(0, bytesRead);
           }
-        } finally { clearTimeout(until); it.reading = false; await opened.close().catch(() => undefined); }
+        } finally { release(); }
       } };
     },
     /** With the Hub: what was made goes with it. */

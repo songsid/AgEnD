@@ -2239,9 +2239,17 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Content-Length": String(file.bytes), "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Disposition": `attachment; filename="${file.name}"` });
-      // Cut short, not finished with less: the length above tells the browser.
-      try { for await (const piece of file.pieces()) { if (res.destroyed || !live()) break; if (!res.write(piece)) await new Promise<void>(next => { const on = () => { res.off("drain", on); res.off("close", on); next(); }; res.on("drain", on); res.on("close", on); }); } res.end(); }
-      catch { res.destroy(); }
+      // Cut short, not finished with less: the length above tells the browser. The end of the file cuts it as well, also while the browser takes nothing.
+      const cut = () => { res.destroy(); };
+      file.over.addEventListener("abort", cut); res.once("close", () => file.over.removeEventListener("abort", cut));
+      try {
+        for await (const piece of file.pieces()) {
+          if (!live()) cut();
+          if (res.destroyed) break;
+          if (!res.write(piece)) await new Promise<void>(next => { const on = () => { res.off("drain", on); res.off("close", on); next(); }; res.on("drain", on); res.on("close", on); });
+        }
+        if (!res.destroyed) res.end();
+      } catch { cut(); }
       return;
     }
     if (path === "/hub/v1/audit/record/notices" || /^\/hub\/v1\/audit\/record\/notices\/[1-9][0-9]{0,8}\/seen$/.test(path)) {

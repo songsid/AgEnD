@@ -1,7 +1,8 @@
 /** M-5866: the audit record as a file: one at a time, only for whoever may take it out right now, noted before it leaves, and gone in 15 minutes. */
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUDIT_EXPORT_LIMITS, createHubAuditExport, sweepAuditExports } from "../src/hub/audit/export.js";
@@ -50,6 +51,9 @@ function world(rows = 120, limits: Partial<typeof AUDIT_EXPORT_LIMITS> = {}) {
   const read = async (key: string) => { const file = await exports.file(ctx, key), pieces: Buffer[] = []; for await (const piece of file.pieces()) pieces.push(Buffer.from(piece)); return Buffer.concat(pieces); };
   return { w, home, exports, ctx, start, settled, read, files, people };
 }
+
+/** Whether this process still holds a file of that name open, also a deleted one (Linux; elsewhere it can't be asked: null). */
+const held = (name: string): boolean | null => { try { return readdirSync("/proc/self/fd").some(fd => { try { return readlinkSync(`/proc/self/fd/${fd}`).includes(name); } catch { return false; } }); } catch { return null; } };
 
 describe("a file of the record", () => {
   it("has every event once, says what is missing and closes with its own check sum; codes, never names", async () => {
@@ -115,6 +119,25 @@ describe("its limits", () => {
   it("one in the whole Hub; one's own finished one makes room", async () => {
     let go!: () => void; const x = world(3); x.w.hold = new Promise(done => { go = done; }); await x.start(); await expect(x.start()).rejects.toMatchObject({ code: "conflict" });
     go(); const first = await x.settled(); await x.start(); const second = await x.settled(); expect(second.id).not.toBe(first.id); expect(x.files()).toEqual([`${second.id}.jsonl`]);
+  });
+  it("its own finished one makes no room while it is being downloaded: the download gets all of it", async () => {
+    const x = world(120, { piece: 1_000 }); await x.start(); const first = await x.settled(), file = await x.exports.file(x.ctx, first.id);
+    await expect(x.start()).rejects.toMatchObject({ code: "conflict" });   // from the first moment on
+    const pieces = file.pieces(), got = [Buffer.from((await pieces.next()).value!)], notes = x.w.notes.length;
+    await expect(x.start()).rejects.toMatchObject({ code: "conflict" }); expect(x.w.notes).toHaveLength(notes); expect(await x.exports.status(x.ctx)).toMatchObject({ state: "ready", id: first.id });
+    for await (const piece of pieces) got.push(Buffer.from(piece)); expect(Buffer.concat(got)).toHaveLength(first.bytes);
+    await x.start(); expect((await x.settled()).id).not.toBe(first.id);
+    // A download that was broken off doesn't stand in the way either.
+    const second = await x.settled(), broken = (await x.exports.file(x.ctx, second.id)).pieces(); await broken.next(); await broken.return(undefined); await x.start();
+  });
+  it("a download that stands still ends with the file: deleted, or its time is up", async () => {
+    for (const end of ["cancel", "time"]) {
+      const x = world(120, { piece: 1_000, ...(end === "time" ? { lifeMs: 600 } : {}) }); await x.start(); const done = await x.settled(), file = await x.exports.file(x.ctx, done.id), pieces = file.pieces();
+      await pieces.next(); expect(file.over.aborted).toBe(false); expect(held(done.id)).not.toBe(false);
+      if (end === "cancel") await x.exports.cancel(x.ctx, done.id);
+      await vi.waitFor(() => { expect(file.over.aborted, end).toBe(true); expect(held(done.id), end).not.toBe(true); }, { timeout: 5_000 });
+      expect(x.files()).toEqual([]); await expect(pieces.next()).rejects.toThrow();
+    }
   });
   it("too large is no file, not a shorter one", async () => {
     const x = world(120, { bytes: 16 * 1024 + 4_000 }); await x.start(); expect(await x.settled()).toMatchObject({ state: "failed", reason: "too-large" }); expect(x.files()).toEqual([]);
@@ -198,3 +221,25 @@ it("over the Hub's own door: both rights, the sign-in and its own page only", as
   rights.delete("audit.view"); expect((await r.call(b, "GET", FILE)).status).toBe(403);
   await r.http.close(); expect(existsSync(join(x.home, "hub/audit/export", `${job.id}.jsonl`))).toBe(false);
 });
+
+it("over the door: deleting the file cuts a download that the browser has stopped taking", async () => {
+  const r = await s3bRig({ now: () => T0 }); undo.push(() => r.close());
+  const x = world(1), long = "x".repeat(20_000), rows = Array.from({ length: 1_500 }, (_, i) => ({ ...event(i + 1), id: i + 1, action: long }));   // 30 MB: more than the sockets take in between
+  r.httpDeps.auditRecord = { recorder: { people: x.people, status: () => ({ running: true, waiting: {}, leftOut: [], recordedAt: T0, since: null }), find: async () => ({ high: 1_500, rows, after: null, since: null, gaps: [], moreGaps: false }), notices: { open: () => [], seen: () => undefined } } as never, home: x.home };
+  r.httpDeps.management = { require: async (ctx: HubRequestContext) => ({ actor: await ctx.current(), assertCurrent() {} }) } as never;
+  await r.restartHttp(); r.addPerson("anna"); const b = await r.signIn("anna"), PATH = "/hub/v1/audit/record/export", ask = { from: T0, to: T0 + 1 };
+  await r.call(b, "POST", PATH, ask); let job!: { state: string; id: string; bytes: number }; await vi.waitFor(async () => { job = (await r.call(b, "GET", PATH)).json; expect(job.state).toBe("ready"); }, { timeout: 10_000 });
+  let taken = 0, ended = "";
+  const request = get(`${r.base}${PATH}/${job.id}/file`, { headers: { Cookie: b.cookie } }, answer => {
+    expect(answer.statusCode).toBe(200); answer.on("error", () => { ended ||= "cut"; }).on("end", () => { ended ||= "whole"; }).on("close", () => { ended ||= "cut"; });
+    answer.once("data", (piece: Buffer) => { taken = piece.length; answer.pause(); });
+  });
+  request.on("error", () => { ended ||= "cut"; }); undo.push(() => request.destroy());
+  await vi.waitFor(() => expect(taken).toBeGreaterThan(0), { timeout: 5_000 }); await new Promise(done => setTimeout(done, 300));
+  expect(held(job.id)).not.toBe(false); expect((await r.call(b, "POST", PATH, ask)).status).toBe(409);   // still on its way
+  let open = 0; const count = () => new Promise<number>(done => r.server.getConnections((_error, n) => done(n))); open = await count();
+  expect((await r.call(b, "POST", `${PATH}/${job.id}/cancel`, {})).json).toEqual({ state: "none" });
+  await vi.waitFor(async () => { expect(held(job.id)).not.toBe(true); expect(await count()).toBeLessThan(open); }, { timeout: 5_000 });
+  // What it had been given already is less than the file, and the browser sees that it was cut.
+  request.destroy(); await vi.waitFor(() => expect(ended).toBe("cut"), { timeout: 5_000 });
+}, 30_000);

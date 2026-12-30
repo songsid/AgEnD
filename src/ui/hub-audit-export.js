@@ -19,21 +19,31 @@ register("hubAuditExport",{
  },
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAuditExport.${key}`));
-const count=n=>n.toLocaleString("en-US"),LOOK_MS=2_000,REFUSED={conflict:"busy",backpressure:"many",denied:"denied"};
+const count=n=>n.toLocaleString("en-US"),LOOK_MS=2_000,SLOW_MS=30_000,LOST=3,REFUSED={conflict:"busy",backpressure:"many",denied:"denied"};
 export const sizeText=bytes=>bytes<100_000?`${count(Math.ceil(bytes/1000))} KB`:`${(bytes/1_000_000).toFixed(1)} MB`;
 export function AuditExport({client,question,disabled=false}){
- const [job,setJob]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),live=useRef(true),mine=useRef(0);
- const act=async work=>{
-  const turn=++mine.current;let out;try{out=await work();}catch{out={ok:false};}
+ const [job,setJob]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),[missed,setMissed]=useState(0),live=useRef(true),mine=useRef(0),doing=useRef(false);
+ // How it stands. What somebody presses comes first: no look starts meanwhile, and one under way no longer counts.
+ const look=async()=>{
+  if(doing.current)return;
+  const turn=mine.current;let out;try{out=await client.auditExport();}catch{out={ok:false};}
   if(!live.current||turn!==mine.current)return;
-  setBusy(false);if(out.ok){setJob(out);setError(null);}else setError(REFUSED[out.code]||"unavailable");
+  if(out.ok){setMissed(0);if(out.state!==(job?.state||"none"))setError(null);setJob(out);}
+  else if(out.status===401||out.code==="denied"){setMissed(0);setJob({state:"none"});setError(out.code==="denied"?"denied":"unavailable");}
+  else setMissed(n=>n+1);
  };
- useEffect(()=>{live.current=true;void act(()=>client.auditExport());return()=>{live.current=false;};},[client]);
- // While it is made, and once when its time is over.
- useEffect(()=>{if(job?.state!=="running"&&job?.state!=="ready")return;
-  const wait=job.state==="running"?LOOK_MS:Math.max(LOOK_MS,job.until-Date.now()+500),timer=setTimeout(()=>void act(()=>client.auditExport()),wait);return()=>clearTimeout(timer);},[job]);
- const press=work=>()=>{if(busy)return;setBusy(true);setError(null);void act(work);};
- const said=error||(job?.state==="failed"&&job.reason!=="manual"?job.reason:null);
+ const press=work=>async()=>{
+  if(doing.current)return;
+  doing.current=true;const turn=++mine.current;setBusy(true);setError(null);setMissed(0);
+  let out;try{out=await work();}catch{out={ok:false};}
+  if(!live.current||turn!==mine.current)return;
+  doing.current=false;setBusy(false);if(out.ok)setJob(out);else{setError(REFUSED[out.code]||"unavailable");if(!REFUSED[out.code])setMissed(1);}   // it may have arrived all the same: look
+ };
+ useEffect(()=>{live.current=true;doing.current=false;setBusy(false);void look();return()=>{live.current=false;mine.current++;};},[client]);
+ // While it is made, and once when its time is over. After an answer that didn't come: again, each time a little later.
+ useEffect(()=>{if(busy||!missed&&job?.state!=="running"&&job?.state!=="ready")return;
+  const wait=missed?Math.min(SLOW_MS,LOOK_MS*2**missed):job.state==="running"?LOOK_MS:Math.max(LOOK_MS,job.until-Date.now()+500),timer=setTimeout(()=>void look(),wait);return()=>clearTimeout(timer);},[job,missed,busy]);
+ const said=error||(missed>=LOST?"unavailable":null)||(job?.state==="failed"&&job.reason!=="manual"?job.reason:null);
  return html`<div class="hub-audit-export">
   ${job?.state==="running"?html`<p role="status">${w("running",count(job.rows))}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("stop")}</button>`
    :job?.state==="ready"?html`<p role="status">${w("ready",count(job.rows),sizeText(job.bytes))} ${w("until",timeText(job.until,{hour:"2-digit",minute:"2-digit"}))}</p><a class="btn btn-sm btn-primary" href=${client.auditExportUrl(job.id)} download>${w("download")}</a><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("remove")}</button>`

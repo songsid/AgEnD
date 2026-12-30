@@ -124,6 +124,42 @@ describe("the file",()=>{
   }
   const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>({ok:true,state:"running",id:ID,rows:3500,bytes:1,until:T0}))}),"zh-TW");expect(m.text()).toContain("正在準備檔案，目前 3,500 筆事件。");expect(m.button("停止")).toBeTruthy();
  });
+/** The page's long waits, run by hand: which one is set, and how long it is. */
+ const waits=()=>{const set:{fn:()=>void;ms:number}[]=[],real=globalThis.setTimeout,clear=globalThis.clearTimeout;
+  vi.spyOn(globalThis,"setTimeout").mockImplementation(((fn:any,ms=0,...rest:any[])=>{if(ms<1_500)return real(fn,ms,...rest);const wait={fn,ms};set.push(wait);return wait;}) as any);
+  vi.spyOn(globalThis,"clearTimeout").mockImplementation(((wait:any)=>{const at=set.indexOf(wait);if(at>=0)set.splice(at,1);else clear(wait);}) as any);
+  return{ms:()=>set.map(wait=>wait.ms),next:async()=>{expect(set).toHaveLength(1);set.shift()!.fn();await settle(15);}};};
+ const running=(rows:number)=>({ok:true,state:"running",id:ID,rows,bytes:1,until:Date.now()+900_000});
+ it("goes on looking after an answer that didn't come, each time a little later",async()=>{
+  const answers:any[]=[running(100),{ok:false},{ok:false,code:"backpressure",status:429},{ok:false,code:"unreachable",status:0},running(700),{...ready,until:Date.now()+900_000}],timers=waits();
+  const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>answers.shift())}));
+  expect(timers.ms()).toEqual([2_000]);await timers.next();expect(timers.ms()).toEqual([4_000]);expect(m.text()).toContain("100 events so far");expect(m.text()).not.toContain("can't make a file");
+  await timers.next();expect(timers.ms()).toEqual([8_000]);await timers.next();expect(timers.ms()).toEqual([16_000]);expect(m.text()).toContain("can't make a file right now");expect(m.button("Stop")).toBeTruthy();
+  await timers.next();expect(timers.ms()).toEqual([2_000]);expect(m.text()).toContain("700 events so far");expect(m.text()).not.toContain("can't make a file");
+  await timers.next();expect(m.text()).toContain("The file is ready");expect(timers.ms()[0]).toBeGreaterThan(800_000);
+ });
+ it("also when the first look fails; without the right or the sign-in it looks no more",async()=>{
+  const first:any[]=[{ok:false},running(5)],timers=waits(),m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>first.shift())}));await timers.next();expect(m.text()).toContain("5 events so far");
+  for(const [out,said] of [[{ok:false,status:403,code:"denied"},"no longer have permission"],[{ok:false,status:401,code:"unauthenticated"},"can't make a file right now"]] as const){
+   vi.restoreAllMocks();const again=waits(),looks:any[]=[running(5),out],n=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>looks.shift())}));await again.next();expect(n.text()).toContain(said);expect(again.ms()).toEqual([]);expect(n.button("Export")).toBeTruthy();
+  }
+ });
+ it("Stop counts, whichever answer comes first: a look under way before it, or one that would start meanwhile",async()=>{
+  for(const lookFirst of [true,false]){
+   const timers=waits();let looked!:(out:any)=>void,stopped!:(out:any)=>void;
+   const looks=vi.fn(async():Promise<any>=>running(100)),m=await mount(async()=>answer([row(1)]),withExport({auditExport:looks,auditExportCancel:vi.fn(()=>new Promise(done=>{stopped=done;}))}));
+   looks.mockImplementationOnce(()=>new Promise(done=>{looked=done;}));await timers.next();expect(looks).toHaveBeenCalledTimes(2);
+   await m.click("Stop");expect(m.button("Stop").disabled).toBe(true);expect(timers.ms()).toEqual([]);await m.click("Stop");expect((m.client as any).auditExportCancel).toHaveBeenCalledTimes(1);
+   const answers=[async()=>{looked(running(900));await settle(15);expect(m.text()).not.toContain("900 events");},async()=>{stopped({ok:true,state:"none"});await settle(15);}];if(!lookFirst)answers.reverse();
+   for(const next of answers)await next();
+   expect(m.button("Export"),String(lookFirst)).toBeTruthy();expect(m.button("Stop")).toBeUndefined();expect(timers.ms()).toEqual([]);expect(looks).toHaveBeenCalledTimes(2);vi.restoreAllMocks();
+  }
+ });
+ it("looks again after a Stop or a start whose answer didn't come",async()=>{
+  const timers=waits(),looks=vi.fn(async():Promise<any>=>running(100)),m=await mount(async()=>answer([row(1)]),withExport({auditExport:looks,auditExportCancel:vi.fn(async()=>({ok:false,code:"unreachable",status:0})),auditExportStart:vi.fn(async()=>({ok:false,code:"unreachable",status:0}))}));
+  await m.click("Stop");expect(m.text()).toContain("can't make a file right now");expect(timers.ms()).toEqual([4_000]);looks.mockImplementation(async()=>({ok:true,state:"none"}));await timers.next();expect(m.button("Export")).toBeTruthy();expect(m.text()).not.toContain("can't make a file");expect(timers.ms()).toEqual([]);
+  await m.click("Export");looks.mockImplementation(async()=>running(7));await timers.next();expect(m.text()).toContain("7 events so far");expect(m.text()).not.toContain("can't make a file");
+ });
  it("every end of an export has words",()=>{const source=readFileSync("src/ui/hub-audit-export.js","utf8");for(const reason of ["manual","revoked","expired","too-large","record-behind","unavailable","server"])expect(source.match(new RegExp(`"?${reason}"?:"`,"g")),reason).toHaveLength(2);});
 });
 
