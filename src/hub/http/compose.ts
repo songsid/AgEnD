@@ -12,6 +12,7 @@ import { clearExpiredPreviewShares, HubPreviewShares } from "../preview-shares.j
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubDeviceGate } from "../device-gate/gate.js";
+import { auditNetworkOf } from "../audit/denials.js";
 import { hubDeviceCookieName, hubDevices, readNamedCookie, type HubDevice } from "../device-gate/devices.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";

@@ -17,6 +17,7 @@
 import type Database from "better-sqlite3";
 import { readHubSqlRow, readHubSqlRows, runHubSql } from "./read-statement.js";
 import { recordHubEnding, type HubPendingReason } from "./audit/pending.js";
+import type { DenialReason } from "./audit/denials.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
 import { hubDevices, type HubDevice } from "./device-gate/devices.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";

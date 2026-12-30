@@ -5,6 +5,7 @@ import { HubProtocolError, parseStrictJson, validated, hash, uuid } from "../val
 import { CompanyJoinLimit, CompanyJoinOfferPending, type HubCompanyJoin } from "./service.js";
 import { HUB_TIME_HEADER } from "../clock.js";
 import { createLogLimiter } from "../log-lines.js";
+import { auditNetworkOf, type HubDenied } from "../audit/denials.js";
 const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" };
 const status: Record<string, number> = { denied: 403, invalid: 400, stale: 409, conflict: 409, expired: 410, revoked: 403,

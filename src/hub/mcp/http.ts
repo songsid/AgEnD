@@ -8,6 +8,7 @@ import {hubPersonMcp} from "./server.js";
 import type {HubCore} from "../http/core.js";
 import type {HubSessions} from "../sessions.js";
 import {HubProtocolError,parseStrictJson} from "../validation.js";
+import {auditNetworkOf} from "../audit/denials.js";
 
 const paths=new Set(["/mcp","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server",
   "/mcp/oauth/register","/mcp/oauth/authorize","/mcp/oauth/token","/mcp/oauth/revoke","/hub/v1/me/ai-apps","/hub/v1/mcp/consent","/hub/v1/admin/ai-apps","/hub/v1/admin/ai-apps/search","/hub/v1/admin/ai-apps/resolve"]);
@@ -48,13 +49,18 @@ export class HubMcpDoor {
     const old=this.buckets.get(key);if(old?old.window>window||old.used>=120:this.buckets.size>=1024)throw new HubProtocolError("backpressure");
     this.buckets.set(key,{window,used:(old?.used??0)+1});
   }
+  /** M-5864: an app without a valid sign-in, for the audit's summaries. */
+  private denied(req:IncomingMessage):void {
+    try{this.core.deps.denied?.({channel:"app",reason:"denied",network:auditNetworkOf(req)});}catch{/* noting it never changes the answer */}
+  }
   handle(req:IncomingMessage,res:ServerResponse,url:URL):boolean {
     const owned=paths.has(url.pathname)||url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/")||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/me\/external-agents\/[a-f0-9-]{36}\/answer-rules$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);
     if(!owned)return false;
     void this.route(req,res,url).catch(error=>{
-      if(url.pathname==="/mcp"&&(error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable"||error instanceof HubProtocolError&&["denied","revoked"].includes(error.code)))return json(res,401,{error:"invalid_token",message:"Sign in again."},{"WWW-Authenticate":`Bearer resource_metadata="${this.core.deps.config.webOrigin}/.well-known/oauth-protected-resource/mcp"`});
+      if(url.pathname==="/mcp"&&(error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable"||error instanceof HubProtocolError&&["denied","revoked"].includes(error.code)))return this.denied(req),json(res,401,{error:"invalid_token",message:"Sign in again."},{"WWW-Authenticate":`Bearer resource_metadata="${this.core.deps.config.webOrigin}/.well-known/oauth-protected-resource/mcp"`});
       // M-4254: a file link whose app can no longer read is refused like any other ended access.
-      if((url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/"))&&error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable")return json(res,403,{code:"denied"});
+      if((url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/"))&&error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable")return this.denied(req),json(res,403,{code:"denied"});
+      if(error instanceof HubMcpOAuthError&&["invalid_client","invalid_grant"].includes(error.error))this.denied(req);
       if(error instanceof HubMcpOAuthError)return json(res,error.error==="temporarily_unavailable"?503:400,{error:error.error});
       const code=error instanceof HubProtocolError?error.code:"unavailable";
       json(res,code==="denied"||code==="revoked"?403:code==="backpressure"?429:code==="not-found"?404:code==="invalid"?400:code==="conflict"?409:503,{code});
