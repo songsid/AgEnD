@@ -307,7 +307,7 @@ describe("M-5944: Fleet chat leaves value, selection and dock untouched while co
     const harness = await import("./helpers/app-harness.js");
     const p = harness.page({ url: "http://127.0.0.1:19280/ui/chat/fleet-lead", storage: { agend_tour_done: "1" }, matchNarrow: false });
     pages.push(p);
-    (p.document.body as any).dataset = { tier: "guest" };
+    p.document.body.setAttribute("data-tier", "guest");
     (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const app = await import("/assets/app-store.js" as string);
     const panel = await import("/ui/js/panel-chat.js" as string);
