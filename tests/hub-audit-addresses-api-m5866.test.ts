@@ -11,7 +11,7 @@ const caps: SettingsExecution[] = [];
 afterEach(() => { for (const cap of caps.splice(0)) cap.close(); });
 async function call(o: { method?: string; replay?: boolean; admin?: boolean; gateway?: boolean; absent?: boolean;
   json?: unknown; overLink?: boolean; localAdmin?: () => boolean; meanwhile?: (ctx: any, cap: SettingsExecution) => void } = {}) {
-  const body = Buffer.from(JSON.stringify(o.json ?? input)), method = o.method ?? "PUT";
+  const body = Buffer.from(JSON.stringify("json" in o ? o.json : input)), method = o.method ?? "PUT";
   const cap = new SettingsExecution({ current: () => true, snapshot: () => null }); caps.push(cap);
   const req = o.replay ? createSettingsReplay({ method, url: path, body, binding: "owner", ...(o.overLink ? { requester: { handle: "h", label: "Anna", overLink: true as const } } : {}), localAdmin: o.localAdmin ?? (() => o.admin !== false) }, cap)
     : Object.assign(new EventEmitter(), { method, url: path, headers: o.admin === false ? { cookie: "__Host-agend_hub_fake=not-a-host-session" } : { "x-agend-token": "tok" } }) as unknown as IncomingMessage;

@@ -3,7 +3,7 @@ import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
 const mounted: AppPage[] = [];
-afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } });
+afterEach(async () => { for (const pg of mounted.splice(0).reverse()) { await pg.unmount(); pg.restore(); } });
 const until = async (test: () => unknown) => { for (let i = 0; i < 120 && !test(); i++) await settle(3); };
 async function fixture(language: string, first: { status?: number; addresses?: unknown }, then: { status: number; body: unknown } = { status: 200, body: {} }) {
   const pg = page({ url: "http://127.0.0.1:19280/settings/access", storage: { agend_tour_done: "1" } }); mounted.push(pg);
