@@ -42,15 +42,15 @@ export type SkillSignal = "onload" | "tools" | "hooks" | "plugin" | "scripts" | 
 export type SkillWithheld = { reason: "secret"; line: number } | { reason: "too_large" };
 export interface SkillAgent {
   name: string; backend: string; folder: string;
-  /** Runs on a Windows computer or another machine: its folder is not on this one. */
-  remote?: boolean;
+  /** Its folder is not on this computer's own system: a Windows computer, or another paired one. */
+  remote?: "windows" | "other" | null;
   /** Claude Code with its own sign-in: that account's configuration folder. */
   configHome?: string;
 }
-export interface SkillVersion { hash: string; agents: string[]; folders: string[]; header: string | null; files: string[]; hiddenFiles: number; cut: boolean; changed: string | null; signals: SkillSignal[]; withheld: SkillWithheld | null }
+export interface SkillVersion { hash: string; /** A link to another folder: listed, never read. */ linked: boolean; agents: string[]; folders: string[]; header: string | null; files: string[]; hiddenFiles: number; cut: boolean; changed: string | null; signals: SkillSignal[]; withheld: SkillWithheld | null }
 /** `id` names a row in a request; `name` is only for showing (its special characters are spelled out). */
-export interface SkillRow { id: string; name: string; description: string; source: SkillSource; linked: boolean; /** AgEnD ships a skill of this name with another text (changed here, or from another release). */ differs: boolean; versions: SkillVersion[]; hiddenFor: string[]; ownFor: string[] }
-export interface SkillList { skills: SkillRow[]; unread: Array<{ agent: string; reason: "windows" | "no_folder" | "too_many" }>; linkedFolders: string[] }
+export interface SkillRow { id: string; name: string; description: string; source: SkillSource; /** AgEnD ships a skill of this name with another text (changed here, or from another release). */ differs: boolean; versions: SkillVersion[]; hiddenFor: string[]; ownFor: string[] }
+export interface SkillList { skills: SkillRow[]; unread: Array<{ agent: string; reason: "windows" | "other" | "no_folder" | "too_many" }>; linkedFolders: string[] }
 
 // ── What is shown ──
 
@@ -193,7 +193,7 @@ async function readSkill(dir: string, name: string, shipped: Map<string, Set<str
   await walk(dir, "", 0);
   const textHash = sha(text), builtin = main.ok && shape.length === 1 && !!shipped.get(name)?.has(textHash);
   const header = readHeader(text), line = builtin ? null : secretLine(text);
-  return { name, dir, linked: false, textHash, version: sha(textHash, ...shape), builtin, header, files, hiddenFiles, cut, changed: main.ok ? main.mtime : null, signals: builtin ? [] : [...signals],
+  return { name, dir, linked: false, textHash, version: sha(textHash, [...signals].sort().join(), ...shape), builtin, header, files, hiddenFiles, cut, changed: main.ok ? main.mtime : null, signals: builtin ? [] : [...signals],
     withheld: !main.ok ? { reason: "too_large" } : line !== null ? { reason: "secret", line } : null,
     // A description can fold several lines into one, so it is scanned once more as it will be shown.
     safeDescription: line !== null || secretLine(header.description) !== null ? "" : plainLine(header.description, SKILL_LIMITS.description) };
@@ -270,7 +270,7 @@ export class SkillInventory {
       return r;
     };
     for (const agent of agents) {
-      if (agent.remote) { unread.push({ agent: agent.name, reason: "windows" }); continue; }
+      if (agent.remote) { unread.push({ agent: agent.name, reason: agent.remote }); continue; }
       const root = isAbsolute(agent.folder) ? await realpath(agent.folder).catch(() => null) : null;
       if (!root || !(await lstat(root).catch(() => null))?.isDirectory()) { unread.push({ agent: agent.name, reason: "no_folder" }); continue; }
       const mine: Array<{ key: string; found: Found; computer: boolean }> = [], done = new Set<string>();
@@ -294,13 +294,13 @@ export class SkillInventory {
           mine.push({ key: id, found, computer });
           const shownAt = show(found.dir, computer ? null : root);
           let k = kept.get(id);
-          if (!k) kept.set(id, k = { row: { id, name: nameLine(found.name, SKILL_LIMITS.name), description: "", source, linked: true, differs: source !== "builtin" && shipped.has(found.name), versions: [], hiddenFor: [], ownFor: [] }, texts: new Map() });
-          if (!found.linked) k.row.linked = false;
+          if (!k) kept.set(id, k = { row: { id, name: nameLine(found.name, SKILL_LIMITS.name), description: "", source, differs: false, versions: [], hiddenFor: [], ownFor: [] }, texts: new Map() });
+          if (!found.linked && source !== "builtin" && shipped.has(found.name)) k.row.differs = true;
           k.row.description ||= found.safeDescription;
           let v = k.row.versions.find((x) => x.hash === found.version);
           if (!v) {
             const inside = found.withheld?.reason === "secret" ? null : found.header.name;
-            k.row.versions.push(v = { hash: found.version, agents: [], folders: [], header: inside && inside !== found.name ? nameLine(inside, SKILL_LIMITS.name) : null, files: found.files, hiddenFiles: found.hiddenFiles, cut: found.cut,
+            k.row.versions.push(v = { hash: found.version, linked: found.linked, agents: [], folders: [], header: inside && inside !== found.name ? nameLine(inside, SKILL_LIMITS.name) : null, files: found.files, hiddenFiles: found.hiddenFiles, cut: found.cut,
               changed: source === "computer" ? found.changed?.toISOString() ?? null : null, signals: found.signals, withheld: found.withheld });
             if (!found.linked) k.texts.set(found.version, { path: join(found.dir, "SKILL.md"), textHash: found.textHash });
           }

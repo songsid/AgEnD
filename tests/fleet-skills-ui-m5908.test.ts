@@ -12,8 +12,8 @@ import { SkillsTab } from "../src/ui/fleet-skills.js";
 
 const pages: AppPage[] = [], leases: Array<{ dispose(): void }> = [], savedFetch = globalThis.fetch;
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } for (const l of leases.splice(0)) l.dispose(); globalThis.fetch = savedFetch; setLang("en"); });
-const version = (more = {}) => ({ hash: "h1", agents: ["dev"], folders: [".claude/skills/x"], header: null, files: ["SKILL.md"], hiddenFiles: 0, cut: false, changed: null, signals: [], withheld: null, ...more });
-const skill = (name: string, source: string, versions = [version()], more = {}) => ({ id: `id-${source}-${name}`, name, description: `About ${name}`, source, linked: false, differs: false, versions, hiddenFor: [], ownFor: [], ...more });
+const version = (more = {}) => ({ hash: "h1", linked: false, agents: ["dev"], folders: [".claude/skills/x"], header: null, files: ["SKILL.md"], hiddenFiles: 0, cut: false, changed: null, signals: [], withheld: null, ...more });
+const skill = (name: string, source: string, versions = [version()], more = {}) => ({ id: `id-${source}-${name}`, name, description: `About ${name}`, source, differs: false, versions, hiddenFor: [], ownFor: [], ...more });
 const DATA = { skills: [skill("notes", "agent", [version({ signals: ["tools", "scripts"] }), version({ hash: "h2", agents: ["docs"] })], { hiddenFor: ["dev"] }), skill("plan", "builtin"), skill("tidy", "computer", [version({ changed: "2026-12-01T00:00:00Z", agents: ["dev", "docs"] })], { ownFor: ["docs"] })], unread: [] as unknown[], linkedFolders: [] as string[] };
 type Answer = { status?: number; body: unknown };
 async function open(list: Answer, text: (q: URLSearchParams) => Answer = () => ({ body: { text: "Body." } })) {
@@ -68,8 +68,8 @@ describe("the list", () => {
     expect(v.calls.slice(1)).toEqual([["GET", "/ui/skills/text?skill=id-agent-notes&version=h1"], ["GET", "/ui/skills/text?skill=id-agent-notes&version=h2"]]);
   });
   it("names what could not be read, each with its reason", async () => {
-    const v = await open({ body: { ...DATA, unread: [{ agent: "win", reason: "windows" }, { agent: "gone", reason: "no_folder" }, { agent: "many", reason: "too_many" }], linkedFolders: [".agents/skills"] } });
-    for (const x of ["win isn't included. It runs on a Windows computer", "gone isn't included. AgEnD couldn't open its folder.", "many has more skills than are listed here.", "Skills in .agents/skills aren't listed."]) expect(v.text()).toContain(x);
+    const v = await open({ body: { ...DATA, unread: [{ agent: "win", reason: "windows" }, { agent: "far", reason: "other" }, { agent: "gone", reason: "no_folder" }, { agent: "many", reason: "too_many" }], linkedFolders: [".agents/skills"] } });
+    for (const x of ["win isn't included. It runs on a Windows computer", "far isn't included. It runs on another computer, and AgEnD can't read its skills from here yet.", "gone isn't included. AgEnD couldn't open its folder.", "many has more skills than are listed here.", "Skills in .agents/skills aren't listed."]) expect(v.text()).toContain(x);
   });
   it("an empty Fleet says so", async () => { expect((await open({ body: { skills: [], unread: [], linkedFolders: [] } })).text()).toContain("No skills found"); });
   it("a failed read is an error to retry, not an empty list", async () => {
@@ -92,11 +92,17 @@ describe("an open row", () => {
     await v.press("hub"); expect(v.text()).toContain("AgEnD has a built-in skill with this name, but this text is different.");
   });
   it("a withheld or linked text is explained and never asked for", async () => {
-    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [] })], { linked: true })] } });
+    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [], linked: true })])] } });
     expect(v.text()).toContain("Linked folder, not read");
     await v.press("key"); expect(v.text()).toContain("line 7 looks like it contains a password or key"); expect(v.text()).toContain("1 file isn't listed because of its name.");
     await v.press("big"); for (const x of ["larger than 1 MB", "more files than are listed here", "2 files aren't listed because of their names."]) expect(v.text()).toContain(x);
     await v.press("link"); expect(v.text()).toContain("This skill is a link to another folder."); expect(v.calls.length).toBe(1);
+  });
+  it("a linked copy beside a real one: the real text is asked for, the linked one only explained", async () => {
+    const v = await open({ body: { ...DATA, skills: [skill("both", "agent", [version(), version({ hash: "h2", agents: ["docs"], files: [], linked: true })])] } });
+    expect(v.text()).toContain("Linked folder, not read"); await v.press("both");
+    expect(v.calls.slice(1)).toEqual([["GET", "/ui/skills/text?skill=id-agent-both&version=h1"]]);
+    expect(v.text()).toContain("Body."); expect(v.text()).toContain("This skill is a link to another folder."); expect(v.text()).not.toContain("This skill has changed");
   });
   it("a text that changed since says to refresh; a long one shows its first lines and then all", async () => {
     const v = await open({ body: DATA }, (q) => (q.get("skill") === "id-builtin-plan" ? { body: { text: Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n") } } : { status: 409, body: { error: "changed" } }));

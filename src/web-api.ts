@@ -2717,7 +2717,7 @@ function skillAgents(ctx: WebApiContext): SkillAgent[] {
     const backend = String(cfg.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code");
     let profile: string | null = null;
     try { profile = resolveCredentialProfile(cfg.backend_options?.[backend]); } catch { /* a name the launch refuses too: the shared account's */ }
-    return { name, backend, folder: String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), remote: cfg.runtime === "windows" || !!(cfg as { machine_id?: unknown }).machine_id,
+    return { name, backend, folder: String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), remote: cfg.runtime === "windows" ? "windows" : cfg.machine_id || cfg.runtime === "linux" ? "other" : null,
       ...(profile ? { configHome: credentialProfileHome(getAgendHome(), backend, profile) } : {}) };
   });
 }

@@ -53,6 +53,12 @@ describe("GET /ui/skills", () => {
     expect(has).toEqual({ "agent:mine": ["dev", "second"], "computer:shared": ["dev"], "computer:account": ["second"] });
     expect(r.body.unread).toEqual([]);
   });
+  it("an agent on another computer is named with which kind, and its folder is never looked for here", async () => {
+    const all = fm.fleetConfig.instances;
+    fm.fleetConfig.instances = { win: { working_directory: work, runtime: "windows" }, box: { working_directory: work, runtime: "linux", machine_id: "m1" }, paired: { working_directory: work, runtime: "windows", machine_id: "m2" } };
+    try { const r = await get("/ui/skills"); expect(r.body.skills).toEqual([]); expect(r.body.unread).toEqual([{ agent: "win", reason: "windows" }, { agent: "box", reason: "other" }, { agent: "paired", reason: "windows" }]); }
+    finally { fm.fleetConfig.instances = all; }
+  });
   it("not a guest (one signed in with a chat of its own, too), not the header token, not a visitor, on either address", async () => {
     const token = { "x-agend-token": String(fm.getDashboardAccess().token) };
     for (const path of ["/ui/skills", query({ skill: "mine", version: "0" })]) {

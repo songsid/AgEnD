@@ -73,6 +73,28 @@ describe("agents and versions", () => {
     const k = row(await inv.list([agent("a"), agent("b"), agent("c", "codex", other)]), "plan");
     expect(k.versions.map((v) => v.agents)).toEqual([["a", "b"], ["c"]]);
   });
+  it("equal main text and equal sizes with other tags are two versions, whichever agent is read first", async () => {
+    const quiet = join(top, "quiet"), loud = join(top, "loud"), inner = (field: string) => `---\nname: in\n${field}: Read\n---\n`;
+    for (const [at, field] of [[quiet, "compatibility"], [loud, "allowed-tools"]] as const) { put(join(at, ".claude/skills/same/SKILL.md"), md("same")); put(join(at, ".claude/skills/same/x/SKILL.md"), inner(field)); }
+    expect(inner("compatibility").length).toBe(inner("allowed-tools").length);
+    for (const order of [[quiet, loud], [loud, quiet]]) {
+      const l = await new SkillInventory({ home }).list(order.map((at) => agent(at === loud ? "loud" : "quiet", "claude-code", at)));
+      expect(Object.fromEntries(row(l, "same").versions.map((v) => [v.agents.join(), v.signals.includes("tools")]))).toEqual({ quiet: false, loud: true });
+    }
+  });
+  it("a linked and a real copy under one name are two versions, and only the real one can be read", async () => {
+    const real = join(top, "real"), away = join(top, "away"); put(join(real, ".claude/skills/browser/SKILL.md"), md("browser")); put(join(top, "else/SKILL.md"), md("browser"));
+    mkdirSync(join(away, ".claude/skills"), { recursive: true }); symlinkSync(join(top, "else"), join(away, ".claude/skills/browser"));
+    const both = [agent("real", "claude-code", real), agent("away", "claude-code", away)];
+    for (const agents of [both, [...both].reverse()]) {
+      const one = new SkillInventory({ home }), k = row(await one.list(agents), "browser");
+      expect(Object.fromEntries(k.versions.map((v) => [v.agents.join(), v.linked]))).toEqual({ real: false, away: true });
+      expect(k.differs).toBe(true);
+      expect((await one.text(agents, k.id, k.versions.find((v) => !v.linked)!.hash)).ok).toBe(true);
+      expect((await one.text(agents, k.id, k.versions.find((v) => v.linked)!.hash)).ok).toBe(false);
+    }
+    expect(row(await new SkillInventory({ home }).list([both[1]!]), "browser").differs).toBe(false);   // never read: nothing is said about its text
+  });
   it("the same name on the computer: Claude Code uses that one, Kiro and Grok the agent's own, and nothing is claimed for Codex", async () => {
     for (const p of [".claude", ".kiro", ".grok", ".agents"]) { put(join(home, p, "skills/x/SKILL.md"), md("x", "", "Computer.\n")); put(join(dir, p, "skills/x/SKILL.md"), md("x", "", "Own.\n")); }
     const one = async (backend: string) => { const l = await inv.list([agent("a", backend)]); return [row(l, "x", "agent").hiddenFor, row(l, "x", "computer").ownFor]; };
@@ -80,8 +102,8 @@ describe("agents and versions", () => {
     expect(await one("grok")).toEqual([[], ["a"]]); expect(await one("codex")).toEqual([[], []]);
   });
   it("an agent that cannot be read is named with the reason, never shown as having none", async () => {
-    const l = await inv.list([agent("win", "codex", "C:\\work", { remote: true }), agent("gone", "codex", join(top, "nowhere")), agent("rel", "codex", "work")]);
-    expect(l.unread).toEqual([{ agent: "win", reason: "windows" }, { agent: "gone", reason: "no_folder" }, { agent: "rel", reason: "no_folder" }]);
+    const l = await inv.list([agent("win", "codex", "C:\\work", { remote: "windows" }), agent("far", "codex", dir, { remote: "other" }), agent("gone", "codex", join(top, "nowhere")), agent("rel", "codex", "work")]);
+    expect(l.unread).toEqual([{ agent: "win", reason: "windows" }, { agent: "far", reason: "other" }, { agent: "gone", reason: "no_folder" }, { agent: "rel", reason: "no_folder" }]);
   });
   it("every AI tool AgEnD runs has its folders", () => {
     expect(Object.keys(SKILL_PLACES).sort()).toEqual(["antigravity", "claude-code", "codex", "grok", "kiro-cli", "muse", "opencode", "opencode2"]);
@@ -129,7 +151,7 @@ describe("hostile folders", () => {
     symlinkSync(out, join(s, "whole")); symlinkSync(join(out, "SKILL.md"), join(s, "file/SKILL.md"));
     put(join(s, "part/SKILL.md"), md("part")); symlinkSync(join(out, "deep"), join(s, "part/more"));
     const l = await inv.list([agent("a")]);
-    expect(l.skills.map((k) => [k.name, k.linked])).toEqual([["part", false], ["whole", true]]);
+    expect(l.skills.map((k) => [k.name, k.versions[0]!.linked])).toEqual([["part", false], ["whole", true]]);
     expect(row(l, "whole")).toMatchObject({ description: "", versions: [{ files: [], signals: [], agents: ["a"] }] });
     expect(row(l, "part").versions[0]!.signals).toEqual(["scripts"]);
     expect(await inv.text([], row(l, "whole").id, row(l, "whole").versions[0]!.hash)).toMatchObject({ ok: false });

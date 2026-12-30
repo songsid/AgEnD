@@ -31,6 +31,7 @@ register("skills", {
     usedBy: "Agents that have it", folder: "Folder", files: "Files", text: "SKILL.md", version: "Version {0}", showAll: "Show all",
     hidden: "{0} uses another skill with the same name instead: the one on this computer.",
     unread: "{0} isn't included. It runs on a Windows computer, and AgEnD can't read its skills from here yet.",
+    unreadOther: "{0} isn't included. It runs on another computer, and AgEnD can't read its skills from here yet.",
     none: "No matching skills", noneHint: "Try other words, or another source or agent.", clear: "Clear filters",
     own: "{0} uses its own skill with this name instead.",
     linked: "Linked folder, not read", linkedTip: "This skill is a link to another folder. AgEnD doesn't follow links here, so its content isn't shown.",
@@ -54,6 +55,7 @@ register("skills", {
     usedBy: "有這個 Skill 的 Agent", folder: "資料夾", files: "檔案", text: "SKILL.md", version: "版本 {0}", showAll: "顯示全部",
     hidden: "{0} 用的是這台電腦上另一個同名的 Skill。",
     unread: "未列入 {0}。它在 Windows 電腦上執行，AgEnD 目前還讀不到它的 Skill。",
+    unreadOther: "未列入 {0}。它在另一台電腦上執行，AgEnD 目前還讀不到它的 Skill。",
     none: "沒有符合的 Skill", noneHint: "換個關鍵字，或改選其他來源或 Agent。", clear: "清除篩選",
     own: "{0} 用的是它自己的同名 Skill。",
     linked: "連結的資料夾，未讀取", linkedTip: "這個 Skill 是連到其他資料夾的連結。AgEnD 在這裡不會跟著連結走，所以沒有顯示內容。",
@@ -67,7 +69,7 @@ register("skills", {
   },
 });
 const s = (key, ...v) => t(`skills.${key}`, ...v);
-const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "scripts", "other"], PLAIN = ["scripts", "other"], UNREAD = { windows: "unread", no_folder: "noFolder", too_many: "tooMany" };
+const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "scripts", "other"], PLAIN = ["scripts", "other"], UNREAD = { windows: "unread", other: "unreadOther", no_folder: "noFolder", too_many: "tooMany" };
 const when = (iso) => dateTimeText(new Date(iso), { dateStyle: "medium", timeStyle: "short" }, []);
 
 /** Not by colour alone: the app's warning icon goes with it. */
@@ -114,7 +116,7 @@ function Detail({ skill, name, lease }) {
         ${v.changed ? html`<dt>${s("changed")}</dt><dd>${when(v.changed)}</dd>` : null}
       </dl>
       ${v.hiddenFiles ? html`<p class="note">${v.hiddenFiles === 1 ? s("privateFile") : s("privateFiles", v.hiddenFiles)}</p>` : null}${v.cut ? html`<p class="note">${s("cut")}</p>` : null}
-      ${skill.linked ? html`<p class="note">${s("linkedTip")}</p>` : html`<h4>${s("text")}</h4>${v.withheld ? html`<p class="note skill-withheld">${v.withheld.reason === "secret" ? s("secret", v.withheld.line) : s("tooLarge")}</p>` : html`<${SkillText} key=${v.hash} skill=${skill} version=${v} lease=${lease} />`}`}
+      ${v.linked ? html`<p class="note">${s("linkedTip")}</p>` : html`<h4>${s("text")}</h4>${v.withheld ? html`<p class="note skill-withheld">${v.withheld.reason === "secret" ? s("secret", v.withheld.line) : s("tooLarge")}</p>` : html`<${SkillText} key=${v.hash} skill=${skill} version=${v} lease=${lease} />`}`}
     </section>`)}
   </div>`;
 }
@@ -155,7 +157,7 @@ export function SkillsTab({ lease }) {
       const id = k.id, on = open === id, n = agentsOf(k).length, signals = SIGNALS.filter((x) => k.versions.some((v) => v.signals.includes(x)));
       return html`<li key=${id} class="skill-item" data-skill=${k.name} data-source=${k.source}><button type="button" class="row-item skill-row" aria-expanded=${on ? "true" : "false"} onClick=${() => setOpen(on ? "" : id)}>
         <span class="skill-what"><span class="skill-top"><span class="skill-name">${k.name}</span><span class="skill-count">${n === 1 ? s("agentOne") : s("agents", n)}</span></span><span class="skill-desc">${k.description}</span>
-          <span class="skill-tags"><span class="skill-from">${s(`s_${k.source}`)}</span>${signals.map((x) => PLAIN.includes(x) ? html`<span key=${x} class="tag">${s(x)}</span>` : html`<${Warn} key=${x} text=${s(x)} />`)}${k.linked ? html`<span class="tag">${s("linked")}</span>` : null}${k.versions.length > 1 ? html`<span class="tag">${s("versions", k.versions.length)}</span>` : null}</span></span>
+          <span class="skill-tags"><span class="skill-from">${s(`s_${k.source}`)}</span>${signals.map((x) => PLAIN.includes(x) ? html`<span key=${x} class="tag">${s(x)}</span>` : html`<${Warn} key=${x} text=${s(x)} />`)}${k.versions.some((v) => v.linked) ? html`<span class="tag">${s("linked")}</span>` : null}${k.versions.length > 1 ? html`<span class="tag">${s("versions", k.versions.length)}</span>` : null}</span></span>
         <${Icon} name="chevron" size=${16} cls="skill-chev" /></button>
         ${on ? html`<${Detail} skill=${k} name=${name} lease=${lease} />` : null}</li>`;
     })}</ul>` : !all.length ? html`<${Empty} icon="wand" title=${s("empty")} />` : html`<${Empty} icon="search" title=${s("none")} hint=${s("noneHint")} action=${html`<button type="button" class="btn" onClick=${clear}>${s("clear")}</button>`} />`}

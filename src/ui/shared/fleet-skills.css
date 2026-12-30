@@ -1,10 +1,13 @@
 /* M-5908: Fleet → Skills (fleet-skills.js). Tokens only. Not ".sk-": that is the loading placeholder's (loading.css). */
 .skill-lead { margin: 0 0 var(--s-3); }
 .skill-filters { display: grid; grid-template-columns: minmax(0, 1fr) 200px 200px; gap: var(--s-3); align-items: end; }
-.skill-head-actions { display: inline-flex; gap: var(--s-1); }
+/* The count stays whole: on the narrowest screens the buttons go below it. */
+.skill-page .list-head { flex-wrap: wrap; }
+.skill-page .list-head > [role="status"] { white-space: nowrap; }
+.skill-head-actions { display: inline-flex; align-items: center; gap: var(--s-1); margin-left: auto; }
+.skill-head-actions .btn { white-space: nowrap; }
 .skill-item { border-radius: var(--r-md); background: var(--surface); }
 .skill-row { width: 100%; border: 0; color: inherit; font-family: inherit; text-align: left; cursor: pointer; flex-wrap: nowrap; }
-.skill-row:hover { background: var(--surface-2); }
 .skill-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); }
 .skill-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
 .skill-name { min-width: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
@@ -12,7 +15,11 @@
 .skill-row[aria-expanded="true"] .skill-desc { display: block; }
 .skill-filters input, .skill-filters select { height: 40px; min-height: 40px; }
 .skill-tags, .skill-agents { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
-.skill-row:hover .tag:not(.warn) { background: var(--surface); }
+/* Only with a pointer that hovers: after a tap the colour would stay on the row. */
+@media (hover: hover) {
+  .skill-row:hover { background: var(--surface-2); }
+  .skill-row:hover .tag:not(.warn) { background: var(--surface); }
+}
 .skill-count { color: var(--text-2); white-space: nowrap; }
 .skill-chev { color: var(--text-3); flex-shrink: 0; }
 .skill-row[aria-expanded="true"] .skill-chev { transform: rotate(180deg); }
