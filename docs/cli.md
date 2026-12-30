@@ -68,6 +68,8 @@ Stop every instance:
 agend stop
 ```
 
+Without a background service, `agend stop` and `agend fleet stop` wait up to 5 minutes for AgEnD to finish shutting down and release its lock, and exit with an error if it is still running.
+
 Restart AgEnD — through systemd or launchd when they run it, so it also picks up a new version of AgEnD itself:
 
 ```bash
