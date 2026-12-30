@@ -138,6 +138,7 @@
   .chat-meta-model .chat-meta-text { grid-template-columns: minmax(4ch, max-content) auto; }   /* idle there is room to say which model, at least its start */
   .chat-meta-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chat-meta-fit, .chat-meta-more { white-space: pre; }
+  .chat-meta-time { font-variant-numeric: tabular-nums; }   /* M-5936: a second more is as wide as before, so the line needn't be measured each second */
   .chat-meta-model .chev { flex: none; color: var(--text-3); }
   .chat-meta-dot { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
   .chat-meta.awaiting .chat-meta-dot, .chat-meta.stuck .chat-meta-dot { background: var(--warn); animation: none; }

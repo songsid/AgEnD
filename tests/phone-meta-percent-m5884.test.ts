@@ -90,3 +90,13 @@ it("the style sheet: a word that is gone takes no room but stays in the page, an
   expect(rule(".chat-meta-right .webauth-row :is(button, a)")).toMatch(/min-width: var\(--tap\);[^}]*color: var\(--warn\)/);
   expect(rule(".chat-meta-said")).toMatch(/order: -1; grid-column: 1 \/ -1;/); expect(rule(".chat-meta-said-close")).toMatch(/min-width: var\(--tap\); min-height: var\(--tap\);/);
 });
+it("M-5936: the running time a second further, as long as before, needs no measuring; anything else does", () => {
+  const change = (cls: string, was: string, now: string, type = "characterData") => ({ type, oldValue: was, target: { data: now, parentElement: { classList: { contains: (c: string) => c === cls } } } });
+  const only = (...c: unknown[]) => (chat as any).onlyTimeMoved(c);
+  expect([only(change("chat-meta-time", "0:12", "0:13")), only(change("chat-meta-time", "0:59", "1:00"))]).toEqual([true, true]);
+  expect(only(change("chat-meta-time", "9:59", "10:00")), "a digit more").toBe(false);
+  expect(only(change("chat-meta-word", "Work", "Stop")), "another word").toBe(false);
+  expect(only(change("chat-meta-time", "0:12", "0:13"), change("chat-meta-time", "", "", "childList")), "something came or went").toBe(false);
+  expect([only(), (chat as any).onlyTimeMoved(undefined)], "nothing said: measure").toEqual([false, false]);
+  expect(css, "digits of one width").toContain(".chat-meta-time { font-variant-numeric: tabular-nums; }");
+});
