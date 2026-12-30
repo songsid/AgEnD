@@ -194,6 +194,8 @@ Agent：→ create_schedule(cron: "0 9 * * *", …)
 
 **權限詢問**會變成按鈕 — 不用打開終端機就能同意或拒絕一次工具呼叫。OpenCode 1 的詢問要到 Agent 的「檢視」回答。
 
+**聊天裡的「等你處理」。** 每個 Bot 會在 General 維持一則即時的「等你處理」訊息（`needs_you.live_message` 預設開啟，設為 `needs_you.dm: true` 時也會私訊該 Bot 的管理員）。有 Fleet 管理員（`access.allowed_users`）的 Bot 也會列出整個 Fleet 的項目，包括主機警示、設定檔問題、Hub 連線與存取請求、AI 帳號登入、未指派的卡片與 Windows Runtime 的 Agent，沒有 Fleet 管理員的 Bot 則不會顯示這些項目。更多項目也能直接在聊天裡處理：暫留的 Hub 問題（「再試一次」／「不處理這題」）、已分享 Agent 的第一批 Hub 問題（「選擇回答範圍」），以及有未提交變更的子主題（「保留或捨棄」→「保留」、「提交到分支」或「捨棄」，子主題的資料夾和檔案清單只會走私訊，過長時請在儀表板操作）。超過 20 個選項的問題在 Discord 和 Telegram 會分成每頁 20 個按鈕（儀表板一次顯示全部）。會消耗額度或切換帳號的選項在聊天裡需要點兩次確認，Claude 的升級選項在儀表板和聊天裡也會先要求確認（「前往升級」）。
+
 **語音訊息**在有設 `GROQ_API_KEY` 時會用 Groq Whisper 轉成文字。
 
 ## Discord
