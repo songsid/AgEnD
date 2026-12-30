@@ -289,7 +289,7 @@ export function sqlStatementParts(sources: ReadonlyMap<string, string>): SqlRepo
       if (d && ts.isParameter(d) && env.has(d)) { const g = env.get(d)!; return property(g.node, key, at, g.env, depth + 1); }
       if (d && ts.isVariableDeclaration(d) && d.initializer) {
         for (const id of uses.get(o.text) ?? []) if (target(id) === d && ts.isCallExpression(id.parent) && id.parent.arguments[0] === id && text(id.parent.expression) === "Object.assign") doubt(id.parent, "more is put into the object here");
-        else if (target(id) === d && ts.isAccessExpression(id.parent) && ts.isBinaryExpression(id.parent.parent) && id.parent.parent.left === id.parent && id.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) follow(id.parent.parent.right, env);
+        else if (target(id) === d && (ts.isPropertyAccessExpression(id.parent) || ts.isElementAccessExpression(id.parent)) && ts.isBinaryExpression(id.parent.parent) && id.parent.parent.left === id.parent && id.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) follow(id.parent.parent.right, env);
         return property(d.initializer, key, at, NONE, depth + 1);
       }
       if (d && ts.isVariableDeclaration(d) && ts.isForOfStatement(d.parent.parent)) return elements(d.parent.parent.expression, key, at, env, depth + 1);
@@ -429,7 +429,7 @@ export function sqlStatementParts(sources: ReadonlyMap<string, string>): SqlRepo
     doubt(n, "a call that can't be followed");
   };
 
-  const isSql = (a: ts.Expression) => ts.isStringLiteralLike(a) ? SQL_START.test(a.text) : ts.isTemplateExpression(a) ? SQL_START.test(a.head.text) : ts.isBinaryExpression(a) ? isSql(leftmost(a)) : false;
+  const isSql = (a: ts.Expression): boolean => ts.isStringLiteralLike(a) ? SQL_START.test(a.text) : ts.isTemplateExpression(a) ? SQL_START.test(a.head.text) : ts.isBinaryExpression(a) ? isSql(leftmost(a)) : false;
   const leftmost = (a: ts.Expression): ts.Expression => { a = strip(a); while (ts.isBinaryExpression(a)) a = strip(a.left); return a; };
   let statements = 0, built = 0;
   const parts = new Map<string, SqlPart>();
