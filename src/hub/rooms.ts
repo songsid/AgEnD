@@ -496,9 +496,10 @@ export class HubRoomsService {
       if (dup.grant_id !== grant.id || dup.grant_revision !== grant.revision) throw new HubProtocolError("conflict");
       const bound = store?.forMessage(db, dup.id, "question") ?? [];
       if (dup.content_digest !== messageContentDigest("question", text, { attachments: bound }) || bound.map(f => f.id).join() !== fileIds.join()) throw new HubProtocolError("conflict");
-      // M-5924: another reply is another message, as in a group room. Content that is gone (deleted, retention) can't tell.
+      // M-5924: another reply is another message, as in a group room. Once the content is gone (deleted, retention) a named
+      // reply can't be checked against it, and the target isn't checked here: refused, never answered with an unproven one.
       const kept = this.core.deps.content.get(dup.question_ref);
-      if (kept && kept.replyTo !== input.replyTo) throw new HubProtocolError("conflict");
+      if (kept ? kept.replyTo !== input.replyTo : input.replyTo !== undefined) throw new HubProtocolError("conflict");
       return { receipt: receiptOf(dup), fleet: null };
     }
     if (input.replyTo !== undefined && !directReplyTarget(db, roomId, input.replyTo)) throw new HubProtocolError("not-found");
