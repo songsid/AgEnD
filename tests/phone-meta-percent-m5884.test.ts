@@ -19,9 +19,9 @@ beforeAll(async () => {
   chat = await import("../src/ui/panel-chat.js");
   chat.boot({ stream: { on() {} }, boot: null, deps: { fetch: (path: string) => { calls.push(path); return new Promise(() => {}); } } }); dom.restore();
 });
-afterEach(async () => { await p?.unmount(); p?.restore(); p = null; calls.length = 0; });
+afterEach(async () => { await p?.unmount(); (await import("/assets/app-i18n.js")).setLang("en", { store: false }); p?.restore(); p = null; calls.length = 0; });
 const line = async (inst: Record<string, unknown>, lang = "en") => {
-  p = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1", agend_lang: lang }, matchNarrow: true }); (globalThis as any).fetch = answer;
+  p = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true }); (globalThis as any).fetch = answer; (await import("/assets/app-i18n.js")).setLang(lang, { store: false });
   const { startRouter } = await import("/assets/app-nav.js"), { applyStatus } = await import("/assets/app-store.js"), { Shell } = await import("/assets/app-shell.js");
   startRouter(p.window); applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code", model: "opus", effort: "high", context_pct: 72, ...inst }] });
   await p.mount(h(Shell, { panels: new Map([["chat", { load: async () => chat.ChatPanel }]]), onNewInstance() {} })); await settle(8);
@@ -31,7 +31,7 @@ const parts = (el: any) => [...el.children].map((c: any) => c.textContent);
 
 it("working: the word, the time and the percentage are three parts, in reading order, the separator with the part before it", async () => {
   const $ = await line({ execution_state: "working" }), fit = $(".chat-meta-doing .chat-meta-fit"), said = parts(fit);
-  expect(said.at(-1)).toBe("72%"); expect(said[0]).toMatch(/^Working( · )?$|^Working $/); expect(said.join("")).toMatch(/^Working( \d+:\d\d)? · 72%$/);
+  expect(said.at(-1)).toBe("72%"); expect(said[0]).toMatch(/^Working( · | )$/); expect(said.join("")).toMatch(/^Working( \d+:\d\d)? · 72%$/);
 });
 it.each([["stuck", /^Looks stuck/], ["idle", /^Opus · high$/]])("%s: the text may be cut, the percentage is beside it, not in it", async (execution_state, text) => {
   const $ = await line({ execution_state }), [cut, pct, ...rest] = parts($(".chat-meta-left .chat-meta-text"));
