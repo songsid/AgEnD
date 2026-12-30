@@ -95,3 +95,10 @@ it.each(["en","zh-TW"])("keeps Classic room sharing consent visible in %s before
  app.appStore.set({pendingChanges:[pending]});await p.mount(h(shell.PendingChanges,{}));expect(p.root.querySelector(".pending-details").open).toBe(true);
  expect(p.root.querySelector(".pending-summary").textContent).toContain(language==="en"?"what people said in the room":"可能用到房間裡的人說過的內容");expect(p.root.querySelector(".pending-summary").textContent).toContain("Example room");expect(app.appStore.get().pendingChanges[0]).toBe(pending);expect(applyNow).not.toHaveBeenCalled();
 });
+
+it.each([["en","hub.auditAddresses.on","Every Hub administrator can see them."],["zh-TW","hub.auditAddresses.on","所有 Hub 管理員都看得到。"],["en","hub.auditAddresses.off","delete the stored ones"],["zh-TW","hub.auditAddresses.off","刪除已保存的位址"]])("says what storing full IP addresses means in %s before confirmation (%s)",async(language,key,said)=>{
+ const p=page();pages.push(p);words.setLang(language,{store:false});
+ const change=(id:string,part:string)=>({id:id.repeat(32),state:"pending",summary:["source"],summary_i18n:[{v:1,fallback:"source",parts:[{key:part,args:[]}]}],deadline:Date.now()+60000,confirmation:{kind:"web",code:"fixture"}});
+ app.appStore.set({pendingChanges:[change("e",key),change("f","settings.section.access")]});await p.mount(h(shell.PendingChanges,{}));
+ const cards=[...p.root.querySelectorAll(".pending-details")] as any[];expect(cards.map(card=>!!card.open)).toEqual([true,false]);expect(cards[0].textContent).toContain(said);
+});

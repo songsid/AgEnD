@@ -45,7 +45,8 @@ describe("the audit page", () => {
     const { auditFromLines } = await import("/ui/js/hub-audit-record.js");
     expect(auditFromLines(null)).toEqual([]); expect(auditFromLines("hidden")).toEqual(["IP address stored"]);
     expect(auditFromLines({ list: [{ seen: "203.0.113.9", told: null, count: 1 }, { seen: "10.0.0.2", told: "198.51.100.7", count: 1200 }], more: 3, dropped: 4 })).toEqual([
-      "203.0.113.9", "10.0.0.2 (forwarding for 198.51.100.7) (1,200 times)", "and 3 times from other addresses", "4 times without an address, too many at once"]);
+      "203.0.113.9", "10.0.0.2, forwarding for 198.51.100.7 (1,200 times)", "and 3 times from other addresses", "4 times without an address, too many at once"]);
     i18n.setLang("zh-TW", { store: false }); expect(auditFromLines("hidden")).toEqual(["已保存 IP 位址"]);
+    expect(auditFromLines({ list: [{ seen: "10.0.0.2", told: "198.51.100.7", count: 5 }], more: 0, dropped: 0 })).toEqual(["10.0.0.2，為 198.51.100.7 轉送（5 次）"]);
   });
 });
