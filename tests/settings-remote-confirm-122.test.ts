@@ -519,7 +519,7 @@ describe("every set-up, replacement, removal and switch change posts a Notice na
     expect(f.any.setWebPersonName({ adapterId: "a", userId: ADMIN }, "Ada").ok).toBe(true);
     const name = kind === "account" ? "Ada" : t("settings_confirm.host_operator_label");
     life(f, f.session(kind, where), away);
-    expect(say.mock.calls).toEqual(KEYS.map(k => [t(k, name), { throttle: false }]));
+    expect(say.mock.calls).toEqual(KEYS.map(k => [t(k, name), { throttle: false, tone: "info" }]));
     expect(say.mock.calls.every(c => (c[0] as string).includes(name))).toBe(true);
   });
   it("a refused or empty call posts nothing: a wrong code, a switch already in that state, a remove with nothing to remove", () => {

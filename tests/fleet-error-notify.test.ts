@@ -22,6 +22,7 @@ describe("notifyFleetError", () => {
     const notify = vi.fn().mockReturnValue(true);
     const manager = fm({ notifyInstanceTopic: notify });
     (manager as unknown as { fleetConfig: unknown }).fleetConfig = {
+      channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100" },   // a chat fleet: without one General has no topic (S-1507)
       defaults: {},
       instances: { dispatcher: { general_topic: true } },
     };
@@ -39,6 +40,7 @@ describe("notifyFleetError", () => {
     const notify = vi.fn().mockReturnValue(true);
     const manager = fm({ notifyInstanceTopic: notify });
     (manager as unknown as { fleetConfig: unknown }).fleetConfig = {
+      channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100" },   // a chat fleet: without one General has no topic (S-1507)
       defaults: {},
       instances: { dispatcher: { general_topic: true } },
     };
@@ -64,6 +66,7 @@ describe("notifyFleetError", () => {
     const notify = vi.fn().mockReturnValue(true);
     const manager = fm({ notifyInstanceTopic: notify });
     (manager as unknown as { fleetConfig: unknown }).fleetConfig = {
+      channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100" },   // a chat fleet: without one General has no topic (S-1507)
       defaults: {},
       instances: { dispatcher: { general_topic: true } },
     };
@@ -79,6 +82,7 @@ describe("notifyFleetError", () => {
     const notify = vi.fn().mockReturnValue(true);
     const manager = fm({ notifyInstanceTopic: notify });
     (manager as unknown as { fleetConfig: unknown }).fleetConfig = {
+      channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100" },   // a chat fleet: without one General has no topic (S-1507)
       defaults: {},
       instances: { dispatcher: { general_topic: true } },
     };

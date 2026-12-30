@@ -695,7 +695,7 @@ describe("the owner is told when a computer joins with a token", () => {
   });
   it("is wired into the fleet: a `used` entry reaches the fleet's notice dispatch, and a failure there never changes the join, and the notice is kept until a delivery is acknowledged", () => {
     const source = readFileSync("src/fleet-manager.ts", "utf8");
-    expect(source).toMatch(/if\(entry\.event==="used"\)try\{[\s\S]{0,400}enrolledRuntimeNotice\(entry,[\s\S]{0,400}if\(text\)this\.deliverOwnerNotice\(text\)[\s\S]{0,200}catch\(error\)/);
+    expect(source).toMatch(/if\(entry\.event==="used"\)try\{[\s\S]{0,400}enrolledRuntimeNotice\(entry,[\s\S]{0,400}if\(text\)this\.deliverOwnerNotice\(text,"info"\)[\s\S]{0,200}catch\(error\)/);
   });
 });
 

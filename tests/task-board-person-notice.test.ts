@@ -268,7 +268,7 @@ describe("3. a chat fleet: said in General; what Needs you lists is left to it",
     finishBoth(a.board, p);
     expect(sa).toHaveBeenCalledTimes(1);
     expect(sa.mock.calls[0]![0]).toBe(`🔔 ${p.main.code} "Publish the report" is ready for your confirmation: all its sub tasks are finished. Open it in Fleet › Tasks.`);
-    expect(sa.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+    expect(sa.mock.calls[0]![1]).toEqual({ throttle: false, tone: "info", sendOpts: { allowedMentions: { parse: [] } } });
 
     const b = fleet({ ...CHAT, needs_you: { task_board: true } });
     const sb = vi.spyOn(b.fm, "notifyFleetError").mockReturnValue(true);
@@ -350,7 +350,7 @@ describe("6. a card title pings nobody in General", () => {
       finishBoth(f.board, plan(f.board, ANN, { title }));
       expect(said).toHaveBeenCalledTimes(1);
       expect(String(said.mock.calls[0]![0])).toContain(title);
-      expect(said.mock.calls[0]![1]).toEqual({ throttle: false, sendOpts: { allowedMentions: { parse: [] } } });
+      expect(said.mock.calls[0]![1]).toEqual({ throttle: false, tone: "info", sendOpts: { allowedMentions: { parse: [] } } });
     }
   });
 

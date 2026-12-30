@@ -67,7 +67,7 @@ describe("#2233 FleetManager: a dashboard sign-in", () => {
     const { fm } = makeFleet([]);
     const notify = vi.spyOn(fm, "notifyFleetError").mockImplementation(() => {});
     (fm.webBackendLogins as any).deps.notice({ shown: "claude-code", label: "Chrome on Windows", handle: "0123456789abcdef" });
-    expect(notify).toHaveBeenCalledWith(t("login.web_dashboard_notice", "claude-code", "Chrome on Windows", "01234567"));
+    expect(notify).toHaveBeenCalledWith(t("login.web_dashboard_notice", "claude-code", "Chrome on Windows", "01234567"), { tone: "info" });
     fm.webBackendLogins.dispose();
   });
 });

@@ -134,7 +134,7 @@ describe("General confirmation and Log boundary", () => {
     expect(t("kiro_reconcile.applying", "wiki")).not.toContain("TUI");
     expect(t("kiro_reconcile.applying", "wiki")).not.toBe("kiro_reconcile.applying");
     expect(x.d.restart).toHaveBeenCalledTimes(2); expect(f.eventLog.insert).toHaveBeenCalledWith("wiki", "kiro_reconcile", expect.objectContaining({ phase: "completed", receipt }));
-    expect(f.notifyFleetError).toHaveBeenCalledWith(expect.stringContaining(receipt)); expect(f.notifyInstanceTopic).toHaveBeenCalledWith("wiki", expect.stringContaining(receipt));
+    expect(f.notifyFleetError).toHaveBeenCalledWith(expect.stringContaining(receipt), { tone: "info" }); expect(f.notifyInstanceTopic).toHaveBeenCalledWith("wiki", expect.stringContaining(receipt));
   });
   it.each(["cancel", "denied", "expired"])("%s cannot mutate stores or run lifecycle handlers", async mode => {
     const x = fixture(), { f } = manager(x); await f.requestKiroReconciliation("wiki", "original", "newer");

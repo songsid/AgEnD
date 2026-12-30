@@ -313,7 +313,7 @@ describe("#3008 a real fleet: connections from outside", () => {
     // The switch on from a LAN session: nothing asked (it only tightens), a Notice says who.
     const on = await h.local(s, "POST", "/ui/outside/strict", { on: true }, lan);
     expect([on.status, parse(on)]).toEqual([200, { ok: true }]);
-    expect(say.mock.calls.at(-1)).toEqual([expect.stringContaining("turned on"), { throttle: false }]);
+    expect(say.mock.calls.at(-1)).toEqual([expect.stringContaining("turned on"), { throttle: false, tone: "info" }]);
     // An app is set up and the switch is on: the LAN session may manage it, with the code; this computer needs none.
     expect(parse(await h.local(s, "GET", "/ui/outside", undefined, lan))).toMatchObject({ strict: true, manage: true, codeNeeded: true, enrolled: true });
     expect(parse(await h.local(s, "GET", "/ui/outside"))).toMatchObject({ strict: true, manage: true, codeNeeded: false, enrolled: true });
@@ -339,7 +339,7 @@ describe("#3008 a real fleet: connections from outside", () => {
     // The next step's code turns the switch off from the LAN; then this computer's own removal asks nothing.
     const off = await h.local(s, "POST", "/ui/outside/strict", { on: false, code: hotp(key, totpStep(h.authNow()) + 1) }, lan);
     expect([off.status, parse(off)]).toEqual([200, { ok: true }]);
-    expect(say.mock.calls.at(-1)).toEqual([expect.stringContaining("turned off"), { throttle: false }]);
+    expect(say.mock.calls.at(-1)).toEqual([expect.stringContaining("turned off"), { throttle: false, tone: "info" }]);
     // The switch is off now, but an app that exists is still changed only by its owner: off this computer the code is asked whatever the switch says.
     expect(parse(await h.local(s, "GET", "/ui/outside", undefined, lan))).toMatchObject({ strict: false, codeNeeded: true, enrolled: true });
     const noCode = await h.local(s, "POST", "/ui/outside/remove", {}, lan);

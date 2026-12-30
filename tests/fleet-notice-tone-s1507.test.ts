@@ -67,7 +67,7 @@ const SENDERS: Record<string, Look[]> = {
   // ── the outcome decides ──
   'hostAlertSummary(changes,getLocale())': ["either"],
   'outcome.text': ["either", "either"],
-  't( reason === "timeout" ? "storm.timed_out" : "storm.recovered"': ["either"],
+  't(reason === "timeout" ? "storm.timed_out" : "storm.recovered"': ["either"],
   // ── a text handed on, in the order of the code ──
   'text': [
     "either",   // attemptOwnerNotice: the kept notice's own look
@@ -112,7 +112,7 @@ function senders(): Array<{ text: string; look: Look; where: string }> {
     for (const m of src.matchAll(call)) {
       const lineStart = src.lastIndexOf("\n", m.index) + 1;
       if (/^\s*(?:\*|\/\/)/.test(src.slice(lineStart, m.index))) continue;        // a comment
-      const open = src.indexOf("(", m.index), args = src.slice(open + 1, closeOf(src, open)).replace(/\s+/g, " ").trim().replace(/^"fleet"\s*,\s*/, "");
+      const open = src.indexOf("(", m.index), args = src.slice(open + 1, closeOf(src, open)).replace(/\s+/g, " ").replace(/\( /g, "(").trim().replace(/^"fleet"\s*,\s*/, "");
       if (/^body\b/.test(args)) continue;                                           // notifyFleetError's own record
       out.push({ text: args, look: lookOf(args), where: `${file}:${src.slice(0, m.index).split("\n").length}` });
     }
