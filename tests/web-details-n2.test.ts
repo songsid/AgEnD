@@ -697,5 +697,5 @@ it("shows the incomplete scan note until Details receives a complete report", as
   expect(card()).toContain("AGENTS.md");
   expect(card()).not.toContain(note);
   const { tIn } = await import("/assets/app-i18n.js");
-  expect(tIn("zh-TW", "agentPage.incomplete")).toBe("有些檔案無法讀取，所以上限和總計可能不完整。");
+  expect(tIn("zh-TW", "agentPage.incomplete")).toBe("有些檔案無法讀取，所以上限和合計可能不完整。");
 });

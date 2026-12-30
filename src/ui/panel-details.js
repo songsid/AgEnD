@@ -63,7 +63,7 @@ register("agentPage", {
     missing: "部分指示可能不會載入。請縮短檔案，或把細節移到另一份筆記。",
     skipped: "OpenCode 會略過整份檔案。請把檔案縮小，它才會被載入。",
     advice: "達到這個建議值時，Kiro 仍會載入全文。",
-    incomplete: "有些檔案無法讀取，所以上限和總計可能不完整。",
+    incomplete: "有些檔案無法讀取，所以上限和合計可能不完整。",
     sizes: "大小以位元組（B）計，包含 AgEnD 加上的指示。上限不明的檔案只顯示大小。",
     soulFile: "soul.md", onDemand: "需要時才讀取",
     loadedTruncatesAgy: "Antigravity 每個規則檔只讀前 {0}，後面的內容會被截掉。請縮短，或把細節移到 skill。" },
