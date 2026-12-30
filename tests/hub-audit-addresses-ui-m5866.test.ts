@@ -40,9 +40,9 @@ describe("the host's card for full IP addresses", () => {
     await press(); fire(yes(), "click"); await until(() => calls.length === 2); await settle(5);
     expect(JSON.parse(calls[1]!.options.body)).toEqual({ on: false, revision: 3 }); expect([box().checked, dialog()]).toEqual([false, null]);
   });
-  it.each([["en", "Every Hub administrator can see them", "Saved.", "On since"], ["zh-TW", "所有 Hub 管理員都看得到", "已儲存。", "開始保存"]])("says in %s who will see them, and saves only what was changed", async (language, who, saved, since) => {
+  it.each([["en", "Every Hub administrator can see them", "Turning this off deletes all stored addresses within a day, and the events stay.", "Saved.", "On since"], ["zh-TW", "所有 Hub 管理員都看得到", "關閉後會在一天內刪除所有已保存的位址，事件會留著。", "已儲存。", "開始保存"]])("says in %s who will see them and when they go, and saves only what was changed", async (language, who, leave, saved, since) => {
     const { pg, calls, box, button, dialog } = await fixture(language, { addresses: off }, { status: 200, body: { ok: true, addresses: { on: true, revision: 4, changedAt: 1_800_000_000_000, deleting: false } } });
-    expect(pg.root.textContent).toContain(who); expect(pg.root.textContent).not.toContain("hubAuditAddresses."); expect(box().checked).toBe(false); expect(button().disabled).toBe(true);
+    expect(pg.root.textContent).toContain(who); expect(pg.root.textContent).toContain(leave); expect(pg.root.textContent).not.toContain("hubAuditAddresses."); expect(box().checked).toBe(false); expect(button().disabled).toBe(true);
     box().checked = true; fire(box(), "change"); await settle(); expect(button().disabled).toBe(false); expect(calls).toHaveLength(1);
     fire(pg.root.querySelector("form")!, "submit"); await settle(); expect(dialog(), "turning it on asks nothing here").toBeNull(); await until(() => pg.root.textContent.includes(saved));
     expect(calls).toHaveLength(2); expect([calls[1]!.options.method, JSON.parse(calls[1]!.options.body)]).toEqual(["PUT", { on: true, revision: 3 }]);
