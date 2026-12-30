@@ -76,7 +76,7 @@ describe("S-246: Install as a service", () => {
     expect(fixes()[0]!.key).toMatch(/^[A-Za-z0-9_.:-]{8,128}$/);
     expect(shown().slice(before)).toEqual([]);
     // The cause in the product's words, the raw words as a code detail, then the next step (#4564 look).
-    expect(machine()!.querySelector(".uc-fix-refused")?.textContent).toBe("AgEnD couldn't install the service: this computer's user service manager can't be reached. AgEnD keeps running as before. Details: Failed to connect to bus: No medium found");
+    expect(machine()!.querySelector(".uc-fix-refused")?.textContent).toBe("The service couldn't be installed: the AgEnD computer's user service manager can't be reached. AgEnD keeps running as before. Details: Failed to connect to bus: No medium found");
     expect(machine()!.querySelector(".uc-fix-refused code")?.textContent).toBe("Failed to connect to bus: No medium found");
     expect(machine()!.querySelector(".uc-fix-next")?.textContent).toContain("run wsl --update in Windows");
     expect(serviceButton()).toBeUndefined();                                                          // pressing again is not the next step

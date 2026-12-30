@@ -32,8 +32,8 @@ export function linuxAssignmentRefusal(home: string, snapshotTree?: string): str
   try {
     if (!hasAssignments(home) && (!snapshotTree || !hasAssignments(snapshotTree))) return null;
     return getLocale() === "zh-TW"
-      ? "舊版無法在已配對的 Linux 電腦上執行 Agent。請先把這些 Agent 移到這台電腦或 Windows 電腦。要退回的備份裡如果仍有 Agent 在 Linux 電腦上，請保留目前版本。"
-      : "Older versions can't run agents on paired Linux computers. Move those agents to this computer or a Windows computer first. If the backup you're going back to still has agents on Linux computers, keep this version.";
+      ? "舊版無法在已配對的 Linux 電腦上執行 Agent。請先把這些 Agent 移到 AgEnD 電腦或 Windows 電腦。要退回的備份裡如果仍有 Agent 在 Linux 電腦上，請保留目前版本。"
+      : "Older versions can't run agents on paired Linux computers. Move those agents to the AgEnD computer or a Windows computer first. If the backup you're going back to still has agents on Linux computers, keep this version.";
   } catch {
     return getLocale() === "zh-TW"
       ? "無法確認 Fleet 設定中是否有 Agent 使用已配對的 Linux 電腦。請檢查 fleet.yaml 後再試一次。"

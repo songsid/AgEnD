@@ -293,7 +293,7 @@ const VERIFIED = ["fleet", "web", "verified_authority"] as const;
 const atVerified = (path: readonly string[]): boolean => (path.length === 3 && VERIFIED.every((k, i) => path[i] === k))
   || (path.length === 2 && path[0] === "web" && path[1] === "verified_authority");
 /**
- * #1939 §0.1: web authority's keys apply at once, either way — the switch, "Only this computer can authorize" and the
+ * #1939 §0.1: web authority's keys apply at once, either way — the switch, "Only the AgEnD computer can authorize" and the
  * hours grant nothing by themselves (a session still needs its account's Confirm in Discord or Telegram), so no change
  * to them waits for a confirmation. Returns [] (nothing to confirm), or null when the change touches another key (then
  * walked key by key, as everything else).

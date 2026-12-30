@@ -227,8 +227,8 @@ describe("the Connect dialog names its account and says when it is already conne
   });
 
   it.each([
-    ["en", "Account: Default connection (this computer’s shared Claude login)", "Account: “teamlogin”", "This account is already connected as t***@example.com. Connect it again only to replace its sign-in.", "This account is already connected. Connect it again only to replace its sign-in."],
-    ["zh-TW", "帳號: 預設連接（這台電腦共用的 Claude 登入）", "帳號: 「teamlogin」", "這個帳號已經以 t***@example.com 連接。只有要更換它的登入時，才需要重新連接。", "這個帳號已經連接。只有要更換它的登入時，才需要重新連接。"],
+    ["en", "Account: Default connection (the AgEnD computer’s shared Claude login)", "Account: “teamlogin”", "This account is already connected as t***@example.com. Connect it again only to replace its sign-in.", "This account is already connected. Connect it again only to replace its sign-in."],
+    ["zh-TW", "帳號: 預設連接（AgEnD 電腦共用的 Claude 登入）", "帳號: 「teamlogin」", "這個帳號已經以 t***@example.com 連接。只有要更換它的登入時，才需要重新連接。", "這個帳號已經連接。只有要更換它的登入時，才需要重新連接。"],
   ])("%s", async (language, defaultLine, namedLine, connectedAs, connected) => {
     i18n.setLang(language, { store: false });
     row = { scope: { kind: "host" }, profile: null, state: "usable", identity: { maskedEmail: "t***@example.com" } };

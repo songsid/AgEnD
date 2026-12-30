@@ -146,7 +146,7 @@ register("hubPersonal",{
     "ready": "待命",
     "working": "處理中",
     "later": "上線時回答",
-    "unchecked": "正在檢查這部電腦…",
+    "unchecked": "正在檢查這台電腦…",
     "unavailable": "無法使用",
     "codexSandbox": "這裡不能使用 Codex：這個版本的 Windows 無法把它限制在單一資料夾內。可以使用 Claude。",
     "signIn": "請在那台電腦登入，再重新整理。",

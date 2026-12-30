@@ -8,7 +8,7 @@
  *   - the role (settings-role.ts), as a pure decision: who qualifies and the first check each other caller fails;
  *   - the default: every change class (a secret, access, a connection, an outward Hub change, opening a link) gets Apply now from this
  *     computer, a tailnet-style request and the public gateway; never an agent's request, a guest, a header token, the switch off, or
- *     "Only this computer can authorize" off this computer;
+ *     "Only the AgEnD computer can authorize" off this computer;
  *   - strict mode (the admin's own switch): off this computer a code replaces Apply now for every session of THAT admin — the owner
  *     signed in from outside included — and a change that opens a link is refused over the gateway, a real gateway-bound request,
  *     beside the tailnet-style `lan` request;
@@ -18,7 +18,7 @@
  *     chat fleet with nowhere else to post it, in the dashboard's Notices (once);
  *   - a pending set-up is nobody else's to clear or replace (a remote remove with no app, a second session's begin);
  *   - the ordinary New Agent shortcut follows the same policy (through the real gate): held for a strict admin off the computer and
- *     under "Only this computer can authorize", created at once otherwise, asked again at execution;
+ *     under "Only the AgEnD computer can authorize", created at once otherwise, asked again at execution;
  *   - a chat fleet has no "Allow connections from outside" link or switch (a web-only fleet's); its admins' authenticators confirm
  *     changes, and (#3486, tests/signin-per-admin-totp-3486.test.ts) sign a new browser in as THAT admin;
  *   - the page is told it is remote (`remote: true`) so the card names no host command.
@@ -160,7 +160,7 @@ describe("the role, as a pure decision (settings-role.ts)", () => {
     ["a guest", { session: rec({ tier: "guest" }) }, "not_admin_session"],
     ["a rotated token", { tokenEpoch: "other" }, "token_rotated"],
     ["the web authorization switch off", { policy: { enabled: false, loopbackOnly: false, namedLink: false, quickLink: true } }, "disabled"],
-    ["Only this computer can authorize, from the LAN", { policy: { enabled: true, loopbackOnly: true, namedLink: false, quickLink: true } }, "loopback_only"],
+    ["Only the AgEnD computer can authorize, from the LAN", { policy: { enabled: true, loopbackOnly: true, namedLink: false, quickLink: true } }, "loopback_only"],
     ["a chat account that is no longer an admin", { webOnly: false, session: rec({ owner: { adapterId: "a", userId: "1" } }), isAdmin: () => false }, "not_admin"],
     ["an owner-less admin session on a chat fleet that is not the host's", { webOnly: false }, "no_account"],
     ["a web-only fleet's session over a link that did not sign in from outside", { gateway: true, peer: "quick_link", session: rec({ surface: "gateway" }) }, "outside_sign_in"],
@@ -211,7 +211,7 @@ describe("the default: every class of change gets Apply now, from anywhere", () 
     expect(f.any.settingsSelfConfirmation(f.store, bare.req, p.view.id)).toBeNull();
     expect(f.any.settingsSelfConfirmation(f.store, f.session("code", "lan").req, p.view.id)).toBeNull();
   });
-  it("the owner's knobs still hold: the web authorization switch off, and Only this computer can authorize off this computer", () => {
+  it("the owner's knobs still hold: the web authorization switch off, and Only the AgEnD computer can authorize off this computer", () => {
     const off = fleet({ va: { enabled: false } }), onlyHere = fleet({ va: { loopback_only: true } });
     for (const f of [off, onlyHere]) {
       const p = f.classes().access();
@@ -665,7 +665,7 @@ describe("the ordinary New Agent shortcut follows the same policy (Prism P2-1), 
     await vi.waitFor(() => expect(h.stateOf(rb, b)).toBe("applied"));
     expect([h.created.length, h.stateOf(ra, a)]).toEqual([1, "pending"]);
   });
-  it("(d) \"Only this computer can authorize\" on: from the LAN held with host_only, on this computer created at once", async () => {
+  it("(d) \"Only the AgEnD computer can authorize\" on: from the LAN held with host_only, on this computer created at once", async () => {
     const f = fleet({ enrolled: true, va: { loopback_only: true } }), g = creationGate(f);
     const away = f.session("code", "lan"), r = await g.create(away);
     expect([r.status, r.body.pending_change.state, r.body.pending_change.totp]).toEqual([202, "pending", "host_only"]);
@@ -723,7 +723,7 @@ describe("the ordinary New Agent shortcut follows the same policy (Prism P2-1), 
     expect(r.status).toBe(202);
   });
   // Round 3 (Prism P2-1, second half): the switch being off is the one legacy exception, and it must not stand in for admin eligibility —
-  // the other checks (admin tier, a chat account still an admin, the host's / a web-only admin, "Only this computer can authorize") still run.
+  // the other checks (admin tier, a chat account still an admin, the host's / a web-only admin, "Only the AgEnD computer can authorize") still run.
   it("(i1) switch off, a revoked chat account: held at admission (nothing created); admitted while an admin and revoked before execution → stale", async () => {
     const f = fleet({ chat: true, va: { enabled: false } }), g = creationGate(f);
     const ada = f.session("account", "lan", { user: ADMIN }), adaHere = f.session("account", "here", { user: ADMIN });
@@ -762,7 +762,7 @@ describe("the ordinary New Agent shortcut follows the same policy (Prism P2-1), 
     expect(ok.status).toBe(202);
     await vi.waitFor(() => expect(g.created.length).toBe(1));
   });
-  it("(i3) switch off + \"Only this computer can authorize\": from the LAN held at admission; admitted on the LAN before it was turned on → stale; on this computer created", async () => {
+  it("(i3) switch off + \"Only the AgEnD computer can authorize\": from the LAN held at admission; admitted on the LAN before it was turned on → stale; on this computer created", async () => {
     const f = fleet({ enrolled: true, va: { enabled: false } }), g = creationGate(f), lan = f.session("code", "lan"), here = f.session("code", "here");
     const release = g.holdExecution();
     const admitted = await g.create(lan);                                            // loopback_only still off: created like (h)

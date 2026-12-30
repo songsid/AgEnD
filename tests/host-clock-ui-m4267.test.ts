@@ -1,5 +1,5 @@
 /**
- * M-4267: Settings' "This computer's clock" card. It says whether automatic time sync is on and how far this computer's
+ * M-4267: Settings' "The AgEnD computer's clock" card. It says whether automatic time sync is on and how far this computer's
  * clock is from the Hub and from Windows; Sync time now only where this process may set the clock (else the command to
  * run with sudo, to copy); the offsets before and after a sync. Not on the public link, and only where the server says
  * the row exists (Linux).
@@ -33,7 +33,7 @@ async function mount(schema: Record<string, unknown> = { host_clock: true }, pub
 }
 const text = (p: AppPage) => p.root.textContent ?? "";
 
-describe("This computer's clock", () => {
+describe("The AgEnD computer's clock", () => {
   it("auto sync and the offsets from the Hub and Windows, with Sync time now where this process may set the clock", async () => {
     const calls = serve(view());
     const p = await mount();

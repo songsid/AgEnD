@@ -54,7 +54,7 @@ describe("M-3770 1.6: the fix buttons", () => {
     expect(machine()?.textContent).toContain("AgEnD stops when the example account signs out");
     expect(fixButton()).toBeDefined();
     // The button's line says what it does (#4557 UX look): no restart, the agents keep working, else run it yourself.
-    expect(machine()!.querySelector(".uc-fix .uc-fix-hint")?.textContent).toBe("AgEnD turns it on for you; nothing restarts and your agents keep working. If this computer doesn't allow it, run the command yourself.");
+    expect(machine()!.querySelector(".uc-fix .uc-fix-hint")?.textContent).toBe("AgEnD turns it on for you; nothing restarts and your agents keep working. If the AgEnD computer doesn't allow it, run the command yourself.");
     const before = shown().length;
     fixButton().click();
     await vi.waitFor(() => expect(fixes().length).toBe(1)); await settle(10);

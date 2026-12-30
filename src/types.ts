@@ -654,7 +654,7 @@ export interface WebVerifiedAuthorityConfig {
    * every web authority read as none at once; turning it back on never brings back authority given before.
    */
   enabled?: boolean;
-  /** "Only this computer can authorize": only loopback requests qualify (default false: LAN and tailnet too). */
+  /** "Only the AgEnD computer can authorize": only loopback requests qualify (default false: LAN and tailnet too). */
   loopback_only?: boolean;
   /** A session's authorization lasts this many hours after it was given, 1–48 (default 48). */
   max_session_hours?: number;

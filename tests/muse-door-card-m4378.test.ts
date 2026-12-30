@@ -73,8 +73,8 @@ async function openMuse(hostname?: string, lang = "en", link: Record<string, unk
 
 describe("M-4724: Personal assistant token management", () => {
   it.each([
-    ["en", "Tokens can only be managed on this computer's local dashboard.", "Couldn't save", "Create token"],
-    ["zh-TW", "只能在這台電腦的本機儀表板管理權杖。", "沒能儲存", "建立權杖"],
+    ["en", "Tokens can only be managed on the AgEnD computer's local dashboard.", "Couldn't save", "Create token"],
+    ["zh-TW", "只能在 AgEnD 電腦的本機儀表板管理權杖。", "沒能儲存", "建立權杖"],
   ])("explains the fixed-link 403 in %s and offers no creation action", async (lang, note, failed, create) => {
     refusal = "muse_door_local_only";
     const { text } = await openMuse("demo.example.org", lang);
@@ -158,7 +158,7 @@ describe("M-4378: the Personal assistant card's address", () => {
     expect(w.text()).toContain("Keep your fixed link open so your assistant can connect.");
     expect(w.text().indexOf("https://agend.example.net/mcp/fleet")).toBeLessThan(w.text().indexOf("http://localhost:19280/mcp/fleet"));
     expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
-    expect(w.text()).toContain("Address on this computer only");
+    expect(w.text()).toContain("Address on the AgEnD computer only");
     expect(w.$("museNeedsFixed")).toBeNull();
     fire(w.$("museCopyCloud"), "click"); await settle(4);
     expect(copied).toEqual(["https://agend.example.net/mcp/fleet"]);
@@ -182,7 +182,7 @@ describe("M-4378: the Personal assistant card's address", () => {
     let w = await openMuse("agend.example.net", "zh-TW");
     expect(w.text()).toContain("雲端連線網址");
     expect(w.text()).toContain("請保持固定網址開啟，讓助理可以連線。");
-    expect(w.text()).toContain("只在這台電腦上可用的網址");
+    expect(w.text()).toContain("只在 AgEnD 電腦上可用的網址");
     w = await openMuse(undefined, "zh-TW");
     expect(w.$("museNeedsFixed").textContent).toBe("雲端助理無法連到 localhost。請先設定固定公開網域。");
   });

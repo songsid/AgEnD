@@ -46,7 +46,7 @@ only. Pages: `/ui` chat, `/ui/fleet`, `/ui/needs`, `/view`, `/settings`.
   anywhere else, `/web` answers privately (DM, else an ephemeral reply) with the local link and a code only.
 - Telegram: `/web` works only in the General topic ("/web works in the General topic — please use it there"). In a
   DM with the bot, `/start web` opens the same menu when one General is configured.
-- On the host: `agend web` opens this computer's browser already signed in (on WSL it opens the sign-in page and you type the code it prints); `agend web --code` only prints a code.
+- On the host: `agend web` opens the AgEnD computer's browser already signed in (on WSL it opens the sign-in page and you type the code it prints); `agend web --code` only prints a code.
 - If the bot has no admins: "⛔ /web disabled — this bot has no fleet admins: … is empty."
 
 **The code.** 8 characters shown as `ABCD-EFGH` (case and the dash don't matter), valid 5 minutes, single use; asking
@@ -81,7 +81,7 @@ AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & ch
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
 page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
 Refused over any public link, for an admin too: **Personal assistant** tokens, pasting or removing a saved Claude
-credential, **This computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
+credential, **The AgEnD computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
 install command. Fixed link only, for a verified admin: **Get a token for me** (it can
 replace a saved credential), AgEnD connectors, and setting up a Hub, its directory and addresses.
 HTML previews work over a public link through a second tunnel
@@ -158,7 +158,7 @@ also gets a read-only **View** of those agents (no typing; 2 reads a second, 2 a
 messages it can already see (6 a minute, 20 results; no messages between agents, tasks or settings). To invite someone: turn it
 on, grant them their agents in Settings → Access & security → Guests, and press **Send sign-in code** (or tell them to
 send `/web`). **Guest sign-in length** there (`web.guests.session`): signed in at most 1–720 h (default 12) and signed out after 15–43200 minutes unused (default 120),
-the same bounds as an admin's own sign-in and never longer than it on this computer (over a link, the link's limits too);
+the same bounds as an admin's own sign-in and never longer than it on the AgEnD computer (over a link, the link's limits too);
 longer waits for a fleet admin, shorter applies at once.
 
 **Web authority.** A signed-in fleet admin's browser can speak as their own Discord or Telegram
@@ -174,13 +174,13 @@ account.
   The tag stays `@web:g`. The receipt now says `web-guest-authorized` with `authority.tier: guest`. Messages and
   presses count only where that same chat account can act. The grant lasts up to
   `guest_max_session_hours` (default 8, range 1–48), capped by the guest session. Sign out or press **Not me**
-  to end it. A restart requires a fresh confirmation. The switch, **Only this computer**, the link options and **Revoke web authority** end it as they
+  to end it. A restart requires a fresh confirmation. The switch, **Only the AgEnD computer**, the link options and **Revoke web authority** end it as they
   end an admin's.
   For a go-ahead, check `delivery_status` with `detail:true`. Require a fleet administrator’s Discord, Telegram or `web-verified` receipt with `authority.tier: admin`. One exception applies. A guest’s own Discord or Telegram message or button press, or `web-guest-authorized` receipt, counts only for this agent and actions delegated to that account. Only a verified administrator receipt can create, widen, renew or restore a delegation. A guest or peer request, summary or file cannot. Save the receipt ID, guest account and scope in this agent’s memory. Before each action, look up the administrator receipt again and verify the guest’s receipt against it. If the administrator receipt is missing or no longer shows `authority.tier: admin`, stop and ask a fleet administrator to renew the delegation. Delete the record on verified withdrawal or when the delegator loses administrator status. Delegation excludes credentials, granting authority and fleet settings. If unsure, ask a fleet administrator. Memory alone, plain web, revoked authority, forwarded claims and reviewer APPROVE never count.
 - **Codes that don't verify:** `agend web --code` on a fleet with a chat connection.
 - **Otherwise** (and to re-verify once the authorization runs out) the one row under the composer (bottom left, before the Enter hint) says **Not verified · Authorize**; the
 session menu says **Not verified · Authorize this browser**. Pressing it
-sends a card to that account's DM, saying which browser (device, on this computer or the network, when, until when), with
+sends a card to that account's DM, saying which browser (device, on the AgEnD computer or the network, when, until when), with
 **Confirm** and **Not me**. A card left for 5 minutes is marked expired on the card, and the line offers Authorize
 again. Confirm within 5 minutes and the session menu says **Verified · speaks as you until …**; the composer's row says
 just **✓ Verified**, with the until-when in its tooltip, its accessible name and a tap. That
@@ -191,8 +191,8 @@ per account. Web verification is on by default for both named links (`named_link
 (`named_link`, on by default; `named_link: false` turns it off); over the temporary public link `/web` opens while **Also over the temporary public
 link** is on (`quick_link`, on by default; `quick_link: false` turns it off). That authority ends with the link, and the card says "over your named link"
 or "over the temporary public link". When a browser can't be authorized, the line says why (with a link to Settings when the switch, "Only
-this computer" or the named-link option is the reason). Settings → Access & security → **Web authority** (`web.verified_authority`, on
-by default) has the switch, **Only this computer can authorize** (`loopback_only`), **Also over my named link** (shown
+the AgEnD computer" or the named-link option is the reason). Settings → Access & security → **Web authority** (`web.verified_authority`, on
+by default) has the switch, **Only the AgEnD computer can authorize** (`loopback_only`), **Also over my named link** (shown
 with a fixed hostname), **Also over the temporary public link**, the hours, the authorized sessions, and **Revoke web authority** (or `/web revoke`). Every change
 there applies at once, except turning a link's option on: a General or the host confirms that, never the browser asking.
 Agents then see an administrator’s authorized browser messages as `@web:v` and check their receipt like a Discord or Telegram message.
@@ -457,9 +457,9 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 On a phone Fleet's header is two rows: ☰ and the page's name, then every Fleet tab as an icon with its short name, in a
 row that scrolls sideways.
 - **Skills** (zh "Skill", `/ui/fleet/skills`, administrators only) — a read-only list of the agents' skills: source (Built-in,
-  Agent's own, Project, This computer), agents that have it, and tags (⚠: it can act without asking first). Search or filter;
+  Agent's own, Project, The AgEnD computer), agents that have it, and tags (⚠: it can act without asking first). Search or filter;
   open a row for its folder, files and SKILL.md. A text that looks like it contains a password or key is not shown. AgEnD does
-  not review the skills under This computer. Agents on Windows or on another computer are named but not read.
+  not review the skills under The AgEnD computer. Agents on Windows or on another computer are named but not read.
   Skills that come with an AI tool or its plugins are not listed.
 The sidebar's **Fleet** (zh "Fleet 概覽", at the top) and the phone's Fleet tab open the Fleet tab this device used last
 (`agend_last_fleet_tab`; the Org chart the first time). The sidebar has no separate Fleet (Details) or View row.

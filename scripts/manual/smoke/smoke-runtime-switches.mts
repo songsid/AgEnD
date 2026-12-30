@@ -26,9 +26,9 @@ const CASES = [
   { device: "phone", theme: "dark", lang: "zh-TW", flow: true },
 ] as const;
 const T = {
-  en: { local: "Use this PC's Windows CLIs", remote: "Allow other Windows PCs to pair", stays: "This computer stays your fleet", funnel: "Never use Tailscale Funnel",
+  en: { local: "Use the AgEnD computer's Windows CLIs", remote: "Allow other Windows PCs to pair", stays: "The AgEnD computer stays your fleet", funnel: "Never use Tailscale Funnel",
     wait: "Waiting for a fleet admin to confirm. It turns on once they do.", off: "Turn off", saved: "Saved.", env: "Set by the environment (AGEND_WINDOWS_CLI=1)", limit: "Agents at once on each Windows PC", download: "Download Windows Runtime" },
-  "zh-TW": { local: "使用這台電腦 Windows 上的 CLI", remote: "允許其他 Windows 電腦配對", stays: "這台電腦仍是你的 Fleet", funnel: "請勿使用 Tailscale Funnel",
+  "zh-TW": { local: "使用 AgEnD 電腦 Windows 上的 CLI", remote: "允許其他 Windows 電腦配對", stays: "AgEnD 電腦仍是你的 Fleet", funnel: "請勿使用 Tailscale Funnel",
     wait: "等待 Fleet 管理員確認，確認後就會開啟。", off: "關閉此功能", saved: "已儲存。", env: "由環境變數設定（AGEND_WINDOWS_CLI=1）", limit: "每台 Windows 電腦同時執行的 Agent 數", download: "下載 Windows Runtime" },
 } as const;
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
