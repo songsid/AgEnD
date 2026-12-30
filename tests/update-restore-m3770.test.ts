@@ -179,13 +179,15 @@ describe("M-3770 §5.5: the restore", () => {
     writeFileSync(join(home, "fleet.yaml"), "version: newer\n");
     // Everything else is back in place when the folder refuses.
     const io: RestoreIo = { step: name => { if (name === "log:credentials") chmodSync(folder, 0o500); } };
-    const refused = { ok: false, manual: false, reason: "stored IP addresses in hub/audit can't be deleted" };
+    const refused = { ok: false, manual: false, reason: "stored IP addresses in hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite can't be deleted. Remove that file by hand." };
     try {
       expect(restoreHome(home, attempt, { ...gone, io })).toEqual(refused); expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe(before);
       expect(restoreHome(home, attempt, gone), "again, while it still refuses").toEqual(refused); expect(existsSync(file)).toBe(true);
+      // Two of them: one is named after the other, never the folder, which holds the events as well.
+      chmodSync(folder, 0o700); writeFileSync(`${file}-journal`, "203.0.113.9"); chmodSync(folder, 0o500); expect(restoreHome(home, attempt, gone)).toEqual(refused);
     } finally { chmodSync(folder, 0o700); }
     const log = readFileSync(join(attempt, RESTORE_LOG), "utf8");
-    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false); expect(readFileSync(record, "utf8")).toBe("events");
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]); expect(readFileSync(record, "utf8")).toBe("events");
     expect(readFileSync(join(attempt, RESTORE_LOG), "utf8"), "nothing else is done again").toBe(log);
   });
 

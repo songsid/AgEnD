@@ -170,7 +170,7 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
   used, all of them go once one may be too old; that day starts over when the Hub restarts.
 - **Updates:** the copy that an AgEnD update keeps for Go back has no addresses. Going back, also after a failed update, deletes
   them: the version it goes back to may not know the file and would keep it for good. If they can't be deleted, going back isn't done
-  yet and can be run again. The events stay.
+  yet: the message names the file to remove by hand, and it can be run again. The events stay.
 - **Out of reach:** exported files that were downloaded, and backups or snapshots of the disk.
 - **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
   that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is

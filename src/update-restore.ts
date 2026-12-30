@@ -314,7 +314,8 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     }
     // M-5866: full IP addresses aren't in the snapshot, and the restored version may never delete them. So the restore isn't
     // done before they are gone: the retry does only this. Not logged as done; there is nothing to do the next time.
-    if (!deleteAuditAddresses(home)) throw new Retryable("stored IP addresses in hub/audit can't be deleted");
+    const stuck = deleteAuditAddresses(home);
+    if (stuck) throw new Retryable(stuck);
     return { ok: true };
   } catch (err) {
     if (err instanceof Manual) return { ok: false, manual: true, reason: err.message };

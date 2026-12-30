@@ -11,26 +11,36 @@ export const addressFileOf = (epoch: string): string => `${FOLDER}/addresses-${e
 /** Of a path relative to the home. */
 export const isAuditAddressFile = (rel: string): boolean => rel.startsWith(`${FOLDER}/`) && NAME.test(rel.slice(FOLDER.length + 1));
 
-/** Delete every address file but `keep`'s. Whether none is left. Only plain files with exactly such a name. */
-export function sweepAuditAddresses(home: string, keep: string | null): boolean {
+const missing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** Deletes every address file but `keep`'s: only plain files with exactly such a name. The paths of those that are left; null when the folder can't be read. */
+function sweep(home: string, keep: string | null): string[] | null {
   let names: string[];
-  try { names = readdirSync(join(home, FOLDER)); }
-  catch (error) { return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""); }
-  let clean = true;
+  try { names = readdirSync(join(home, FOLDER)).sort(); }
+  catch (error) { return missing(error) ? [] : null; }
+  const left: string[] = [];
   for (const name of names) {
     const epoch = NAME.exec(name)?.[1];
     if (!epoch || epoch === keep) continue;
     const path = join(home, FOLDER, name);
     try { if (lstatSync(path).isFile()) unlinkSync(path); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") clean = false; }
+    catch (error) { if (!missing(error)) left.push(`${FOLDER}/${name}`); }
   }
-  return clean;
+  return left;
 }
+/** Delete every address file but `keep`'s. Whether none is left. */
+export const sweepAuditAddresses = (home: string, keep: string | null): boolean => sweep(home, keep)?.length === 0;
 
-/** For going back to an earlier version: all of them, and still gone after a power cut. Whether that worked. */
-export function deleteAuditAddresses(home: string): boolean {
-  if (!sweepAuditAddresses(home, null)) return false;
+/**
+ * For going back to an earlier version: all of them, and still gone after a power cut. Null when that worked, otherwise why
+ * not, for the person. It names one file, never the folder as something to remove: the events are in there too.
+ */
+export function deleteAuditAddresses(home: string): string | null {
+  const left = sweep(home, null);
+  if (left?.length) return `stored IP addresses in ${left[0]} can't be deleted. Remove that file by hand.`;
+  const unsure = `stored IP addresses in ${FOLDER} can't be deleted.`;
+  if (!left) return unsure;
   try { const fd = openSync(join(home, FOLDER), "r"); try { fsyncSync(fd); } finally { closeSync(fd); } }
-  catch (error) { return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""); }
-  return true;
+  catch (error) { return missing(error) ? null : unsure; }
+  return null;
 }

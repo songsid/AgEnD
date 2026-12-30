@@ -358,7 +358,7 @@ describe("M-3770 2.5: the rollback, end to end on a scratch world", () => {
     const w = world(), folder = join(w.home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
     mkdirSync(folder, { recursive: true }); writeFileSync(file, "203.0.113.9"); chmodSync(folder, 0o500);
     const d = w.deps(), start = vi.spyOn(d.manager, "start");
-    try { expect(rollBack(w.home, current(w.home), d)).toMatchObject({ ok: false, manual: false, reason: "stored IP addresses in hub/audit can't be deleted" }); }
+    try { expect(rollBack(w.home, current(w.home), d)).toMatchObject({ ok: false, manual: false, reason: "stored IP addresses in hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite can't be deleted. Remove that file by hand." }); }
     finally { chmodSync(folder, 0o700); }
     expect(start).not.toHaveBeenCalled(); expect(existsSync(file)).toBe(true);
     expect(rollBack(w.home, current(w.home), d)).toMatchObject({ ok: true }); expect(existsSync(file)).toBe(false);
