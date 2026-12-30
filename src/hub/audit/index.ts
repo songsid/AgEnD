@@ -13,6 +13,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { personKeyString } from "../directory/index.js";
 import { currentHubTxBuffer, hubTxBuffer, hubTxDatabase, type HubMigration } from "../db.js";
 import { HUB_AUDIT_GAP_ACTION, prepareHubAuditGaps, reportHubAuditGaps } from "./removals.js";
+import { HUB_PENDING_HOLD_DAYS } from "./pending.js";
 import { signalHubAudit } from "./signal.js";
 import type { HubAuditContent, HubAuditRecord, HubAuditSink, HubRequestContext, HubTx, PersonKey } from "../types.js";
 
@@ -177,6 +178,11 @@ export interface HubAuditPurgeChunkOptions {
   contentBatchBytes?: number;
   eventBatchRows?: number;
   chunkBudgetMs?: number;
+  /**
+   * M-5865: up to which number the audit recorder has the events. What it doesn't have yet waits `HUB_PENDING_HOLD_DAYS`
+   * longer, and no longer than that. Absent: no recorder, nothing waits.
+   */
+  recordedTo?: () => number;
   current?: () => boolean;
   yieldTurn?: () => Promise<void>;
 }
@@ -651,6 +657,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
         const t = now();
         const { anchors } = resolveRoots(roots);
         const eventCut = t - policy.eventDays * DAY_MS;
+        const recorded = options?.recordedTo?.() ?? Number.MAX_SAFE_INTEGER, heldCut = eventCut - HUB_PENDING_HOLD_DAYS * DAY_MS;
         const rows = (retained ? selectAuditHeadFull.all(eventBatchRows) : selectAuditHeadLean.all(eventBatchRows)) as AuditRow[];
         const start = performance.now();
         let last: { sequence: number; hash: string } | undefined;
@@ -658,7 +665,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
         for (const row of rows) {
           if (scanned > 0 && performance.now() - start >= chunkBudgetMs) break;
           scanned += 1;
-          if (row.at >= eventCut || anchors.has(row.id) || checkRetained(retained, row)) {
+          if (row.at >= eventCut || row.sequence > recorded && row.at >= heldCut || anchors.has(row.id) || checkRetained(retained, row)) {
             hitStop = true;
             break;
           }

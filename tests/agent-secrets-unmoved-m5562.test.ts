@@ -76,7 +76,7 @@ describe("the owner's message", () => {
   }
   it("en: one, readable by others, once over two starts; no name in the log", async () => {
     const { x, sent, log } = await started("en", ["deploy-key"]);
-    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on this computer can read it.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 1 secret of atlas into the encrypted store: deploy-key. Save it again in the agent's settings, then delete the file in ${x.folder}.\nOther accounts on the AgEnD computer can read it.`]); expect(log).not.toMatch(/deploy-key|v-fixture/); expect(log).toContain("could not move some agent secrets");
   });
   it("the mark can't be written: the whole start goes on, the log says so without a name, and the owner is told again next time", async () => {
     const x = fleet(); chmodSync(await x.save("deploy-key"), 0o644); writeFileSync(join(x.home, "fleet.yaml"), "instances: {}\n"); const fm = new FleetManager(x.home) as any, sent: string[] = [], dir = join(x.home, "secret-migrations");
@@ -97,14 +97,14 @@ describe("the owner's message", () => {
   });
   it("en: several, readable by others", async () => {
     const { x, sent } = await started("en", ["a-key", "b-key"]);
-    expect(sent).toEqual([`🔒 AgEnD couldn't move 2 secrets of atlas into the encrypted store: a-key, b-key. Save them again in the agent's settings, then delete the files in ${x.folder}.\nOther accounts on this computer can read them.`]);
+    expect(sent).toEqual([`🔒 AgEnD couldn't move 2 secrets of atlas into the encrypted store: a-key, b-key. Save them again in the agent's settings, then delete the files in ${x.folder}.\nOther accounts on the AgEnD computer can read them.`]);
   });
   it("zh-TW: one", async () => {
     const { x, sent } = await started("zh-TW", ["a-key"]);
-    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 1 筆機密移到加密的儲存區：a-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這個檔案。`]);
+    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 1 筆機密移到加密的儲存區：a-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\nAgEnD 電腦上的其他帳號也讀得到這個檔案。`]);
   });
   it("zh-TW: several", async () => {
     const { x, sent } = await started("zh-TW", ["a-key", "b-key"]);
-    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 2 筆機密移到加密的儲存區：a-key、b-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\n這台電腦上的其他帳號也讀得到這些檔案。`]);
+    expect(sent).toEqual([`🔒 AgEnD 無法把 atlas 的 2 筆機密移到加密的儲存區：a-key、b-key。請到 Agent 的設定重新存成機密，再刪除 ${x.folder} 裡的檔案。\nAgEnD 電腦上的其他帳號也讀得到這些檔案。`]);
   });
 });

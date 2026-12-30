@@ -364,11 +364,11 @@ describe("the public link: the fixed link asks for it, and the message says how 
       setLocale("en");
       const en = renderPublicLinkProgress(tracker.snapshot, now, "Sent.");
       expect(en.split("\n").slice(-3)).toEqual([
-        "Opened. This computer's network can't open the address, so it was checked through Cloudflare's tunnel settings instead. Other networks, such as a phone on mobile data, should open it.",
+        "Opened. The AgEnD computer's network can't open the address, so it was checked through Cloudflare's tunnel settings instead. Other networks, such as a phone on mobile data, should open it.",
         "", "Sent."]);
       expect(en).toContain("✅ ⑤ Wait for the public address to answer · 12 s");
       setLocale("zh-TW");
-      expect(renderPublicLinkProgress(tracker.snapshot, now)).toContain("已開啟。這台電腦的網路打不開這個網址，所以改用 Cloudflare 的通道設定確認。其他網路（例如手機行動網路）應該可以開啟。");
+      expect(renderPublicLinkProgress(tracker.snapshot, now)).toContain("已開啟。AgEnD 電腦的網路打不開這個網址，所以改用 Cloudflare 的通道設定確認。其他網路（例如手機行動網路）應該可以開啟。");
       const failed = new PublicLinkProgressTracker(() => now, () => {}, true);
       failed.begin("address"); failed.fail("named-route-missing"); failed.checkedThroughTunnel();
       expect(failed.snapshot.checkedVia).toBeUndefined();

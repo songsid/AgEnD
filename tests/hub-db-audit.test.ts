@@ -513,6 +513,20 @@ describe("W2-14 chunked audit retention", () => {
     expect(chunkW.db.pragma("synchronous", { simple: true })).toBe(2);
   });
 
+  it("keeps events the audit recorder doesn't have yet for 30 days longer, not their content, and no longer (M-5865)", async () => {
+    const w = setupChunked(), days = { contentDays: 30, eventDays: 30 };
+    for (const action of ["one", "two", "three"]) w.add(`old.${action}`, action);
+    const actions = () => w.db.prepare("SELECT action FROM hub_audit WHERE action LIKE 'old.%' ORDER BY sequence").pluck().all();
+    let recorded = w.db.prepare("SELECT sequence FROM hub_audit WHERE action='old.one'").pluck().get() as number;
+    w.advance(40);
+    const first = await w.audit.purgeChunked(days, undefined, undefined, { recordedTo: () => recorded });
+    expect([first.events, first.content, actions()]).toEqual([1, 3, ["old.two", "old.three"]]);
+    recorded++; expect((await w.audit.purgeChunked(days, undefined, undefined, { recordedTo: () => recorded })).events).toBe(1); expect(actions()).toEqual(["old.three"]);
+    w.advance(19); await w.audit.purgeChunked(days, undefined, undefined, { recordedTo: () => 0 }); expect(actions()).toEqual(["old.three"]);
+    w.advance(2); await w.audit.purgeChunked(days, undefined, undefined, { recordedTo: () => 0 }); expect(actions()).toEqual([]);
+    expect(w.audit.verifyChain().ok).toBe(true);
+  });
+
   it("survives crash/restart between chunks with a valid chain and resumes cleanly", async () => {
     const w = setupChunked();
     for (let i = 0; i < 15; i += 1) w.add(`old.n${i}`, `body-${i}`);

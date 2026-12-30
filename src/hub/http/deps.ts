@@ -47,6 +47,8 @@ export interface HubHttpDeps {
   internalAddressFromOutside?(origin: string): void;
   /** M-5864: counts a refused attempt by a stranger; absent when no recorder runs. */
   denied?: import("../audit/denials.js").HubDenied;
+  /** M-5866: the audit recorder is switched on; null when it couldn't start. Absent when it is off. */
+  auditRecord?: { readonly recorder: import("../audit/recorder/index.js").HubAuditRecorder | null };
   /** M-5856: standalone private file (0600) for rolling 24h external-address usage counts; omitted in memory-only tests. */
   externalUsageFile?: string;
   /** M-5856: an external address crossed a 1-hour spike threshold or the Hub-wide hourly external code cap hit. */

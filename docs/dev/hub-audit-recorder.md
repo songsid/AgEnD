@@ -45,7 +45,7 @@ Each class of event has its own room, so that what strangers and members cause n
 
 | Class | At most | Left out below this much free disk |
 |---|---|---|
-| `refused` | 500,000 rows | 2 GiB |
+| `refused` | 2,000,000 rows, and an equal share of them for each day: 21,978 with 90 days. A flood can use that up in about four minutes; for the rest of that day there is only how many were refused, and from when to when | 2 GiB |
 | `activity` | 8,000,000 rows | 1 GiB |
 | `access` | 2,000,000 rows | 512 MiB |
 | `admin` | no limit | never |
@@ -67,11 +67,65 @@ and which classes are left out. The Hub's log has one line when any of that chan
 
 All three are owner-only (0600, in 0700 folders). An AgEnD from before the recorder ignores the last two.
 
-**Nothing is deleted from `record.sqlite` or `people.sqlite` yet.** The record grows for as long as the recorder is on (about
-530 bytes an event), the Hub's retention setting doesn't shorten it, and the list of people keeps everybody who was ever in an
-event, also after their account is gone. The clean-up after the retention time, for both files, is a change of its own
-(M-5865). Until it is there, turn the recorder on only to measure it, and delete the `hub/audit` folder afterwards, with the
-Hub stopped.
+## How long events stay
+
+At least 90 full days (UTC), counted from the day an event was stored in the record. A longer setting in the Hub counts here
+too; a shorter one doesn't. **This applies once the audit recorder is on.** With it off, the Hub's own audit keeps to the Hub's
+setting, as before.
+
+- A shorter setting counts only for events stored from the next day on. A longer one counts for all that are there.
+- The Hub asks once an hour. The recorder then deletes at most 500 rows in one commit, and new events go first. The file
+  doesn't get smaller; the space is used again.
+- **A wrong clock.** After a pause of more than 26 hours, or a step back of more than five minutes, nothing is deleted for a
+  day. After that, at most two recorded days go in one day. A clock that jumps ahead by less than 26 hours isn't noticed: then
+  events go up to that much too early.
+  Smaller steps add up: whoever controls the computer's clock for days can make events go early. The recorder doesn't
+  protect from that.
+- What is deleted is overwritten in the file, and the log beside it is emptied after the last step.
+- Events go in the order they were stored. One that was stored while the clock was behind waits for those before it. One that
+  was stored while the clock was ahead holds back what came after it until its own date has passed. In doubt, events stay longer.
+- **Not recorded yet.** The Hub's own audit rows that the recorder doesn't have wait 30 days longer than the Hub's setting, and
+  no longer. Questions, answers and files aren't kept longer because of it. After that the record shows them as `purged`.
+- **Told to every administrator:** that events stay longer than the Hub's setting says, and that later events will stay for a
+  shorter time. They are stored in `people.sqlite` until the audit page (M-5866) shows them.
+- `status().daysLeft` says when the disk will be full, going by the last week; the log warns 14 days ahead. `status().tight`
+  names the classes that have used 80 % of their room.
+- `status().since` is the first time the record can speak for. Before it nothing is claimed.
+- **People.** `people.sqlite` notes the day a person's code was last used. When every event from that day or
+  before is gone, so is the line, also in a Hub where nothing new happens, and nobody can tell any more who it was. Somebody who comes back gets a new code.
+
+### Turning it off again
+
+Switch the recorder off and start the Hub again. Both files stay as they are and nothing is deleted from them; the Hub's own
+audit goes back to its setting. Switched on again, the recorder goes on where it was, deletes nothing for a day, and records a
+gap for what the Hub has deleted meanwhile. An older AgEnD leaves a record of a newer version alone and runs without one.
+After either file was put back from a backup, the same rules apply to what is in it.
+
+## Reading the record
+
+Only the recorder opens its file. The Hub asks it one question at a time over the same pipe (`find`, answered by `found`), in
+turns with the batches, so neither waits for all of the other.
+
+- **Who.** `POST /hub/v1/audit/record/search` needs a sign-in and the right to view the audit log (`audit.view`), checked for
+  every page: before the question, when the answer comes back, and again before it leaves. What members do with agents and
+  rooms is part of the record and needs no other right.
+- **Noted first.** Each page is an `audit.search` event in the Hub's own audit, written before anything is looked up,
+  not even whether the record knows a person asked about. When that fails, nothing is looked up. Its reason names the kinds of filter used (`action-person`, or `all`), never what for. An
+  attempt without the right is noted once a minute for each person.
+- **What can be asked.** A stretch of at most 31 days, and a class, action, result, person, target, Fleet or operation. There
+  is no text search. The question travels in the body, so it is in no address and no web server's log.
+- **Pages.** 50 events, newest first, as they were at the first page: later events don't move them. The mark for the next
+  page is random, stays in the Hub's memory for ten minutes, and works only for the same person in the same sign-in.
+- **Effort.** One question looks at up to 10,000 events and the Hub asks up to five in a row. A page can come back empty with
+  a mark to go on; that isn't the end. Thirty pages a minute for each person, eight questions waiting at most.
+- **What it covers.** Every answer says since when the record goes back, up to when everything has arrived, and which gaps
+  touch the stretch. All pages of one list say how far it was when the first was asked for: what arrives later isn't in them. When it isn't known from when on something is missing, the gap counts for every earlier stretch too. "Nothing
+  found" and "not all of it is there" are therefore never the same answer.
+- **Names.** The Hub adds a person's name to the code when it still knows it. Asking about somebody the record has never heard
+  of finds nothing and makes no code.
+
+`GET /hub/v1/audit/record` says whether the recorder is on and how far it is. `GET /hub/v1/audit/record/notices` lists what an
+administrator hasn't put away yet about how long events stay; `POST …/notices/<id>/seen` puts one away for that administrator.
 
 ## When something goes wrong
 

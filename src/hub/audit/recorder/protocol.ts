@@ -9,6 +9,11 @@
 export const RECORDER_PROTOCOL = 1;
 /** Fable, M-5857: a batch is at most 128 rows or 128 KiB, and waits at most a second. */
 export const RECORDER_LIMITS = Object.freeze({ rows: 128, bytes: 128 * 1024, flushMs: 1_000, gaps: 8 });
+/** M-5865: no event leaves the record before this many full days (UTC), whatever the Hub's own setting says. */
+export const RECORDER_KEEP_DAYS = Object.freeze({ least: 90, most: 3_650 });
+
+/** At most this many rows go in one commit, of whatever kind. */
+export const RECORDER_CLEANING_ROWS = 500;
 
 export const AUDIT_SOURCES = Object.freeze(["chain", "pending", "denials"] as const);
 /** `chain`: the Hub's own hash-chained audit. `pending`: events that wait for the recorder (audit/pending.ts).
@@ -86,7 +91,10 @@ export interface RecorderBatch {
 export type HubToRecorder =
   | { readonly t: "open"; readonly v: number; readonly home: string; readonly file: string }
   | RecorderBatch
-  | { readonly t: "beat"; readonly n: number; readonly whole: number | null };
+  | { readonly t: "beat"; readonly n: number; readonly whole: number | null }
+  /** How many full days events stay, and one small step of cleaning up. */
+  | { readonly t: "keep"; readonly n: number; readonly days: number }
+  | RecorderFind;
 export interface RecorderCursor { readonly source: AuditSource; readonly generation: string; readonly sequence: number; readonly mark: string | null }
 /** `mismatch`: not the batch that comes next. `busy`, `full`, `storage`: not stored, try again. `invalid`: this batch can never be stored. */
 export type RecorderRefusal = "mismatch" | "busy" | "full" | "storage" | "invalid";
@@ -95,7 +103,40 @@ export type RecorderToHub =
   | { readonly t: "failed"; readonly reason: "path" | "newer" | "storage" }
   /** `out`: the classes that are left out at the moment. */
   | { readonly t: "ack"; readonly n: number; readonly out: readonly AuditClass[] }
+  | RecorderKept
+  | RecorderFound
   | { readonly t: "no"; readonly n: number; readonly reason: RecorderRefusal };
+/** M-5866: a page of the record. At most this many events, over at most this many days. */
+export const RECORDER_PAGE = Object.freeze({ rows: 50, days: 31, gaps: 20 });
+/** What to look for: a stretch of time, and nothing but listed words, codes and ids. `person`: the one who did it or whom it was about. */
+export interface AuditFilter {
+  readonly from: number; readonly to: number;
+  readonly class: AuditClass | null; readonly action: string | null; readonly result: AuditEvent["result"] | null;
+  readonly person: string | null; readonly target: string | null; readonly fleet: string | null; readonly operation: string | null;
+}
+/** A place in the record, going back in time. */
+export interface AuditPlace { readonly at: number; readonly id: number }
+/** `high`: the newest event the first page saw; later ones don't move the pages. */
+export interface RecorderFind { readonly t: "find"; readonly n: number; readonly filter: AuditFilter; readonly high: number | null; readonly after: AuditPlace | null }
+export type FoundEvent = Omit<AuditEvent, "sequence"> & { readonly id: number };
+/** Why some of this stretch isn't in the record, and when that was, as far as it is known. */
+export interface FoundGap { readonly reason: AuditGapReason; readonly class: AuditClass | null; readonly from: number | null; readonly until: number; readonly missing: number }
+/** `after`: where to go on, null at the end. With few or no rows there may still be more: only so many events are looked at in one go. */
+export interface RecorderFound {
+  readonly t: "found"; readonly n: number; readonly high: number; readonly rows: readonly FoundEvent[]; readonly after: AuditPlace | null;
+  readonly since: number | null; readonly gaps: readonly FoundGap[]; readonly moreGaps: boolean;
+}
+/**
+ * `more`: another step is waiting. `since`: from when the record is there, null while it is empty. `unused`: a person's
+ * code last used before this day (days since 1970) is in no event any more. `held`: no cleaning up until the computer's
+ * clock has gone on evenly for a day. `daysLeft`: the disk is full in so many days, before old events make room for new ones;
+ * null when it lasts, or when nobody can tell yet. `tight`: the classes that have used most of their room.
+ */
+export interface RecorderKept {
+  readonly t: "kept"; readonly n: number; readonly out: readonly AuditClass[]; readonly more: boolean;
+  readonly since: number | null; readonly unused: number; readonly held: boolean;
+  readonly daysLeft: number | null; readonly tight: readonly AuditClass[];
+}
 
 const HEADER = 4;
 /** Room for a batch's own fields around its events. */
@@ -153,6 +194,22 @@ export function isAuditEvent(value: unknown): value is AuditEvent {
     && nullOr(value.room, isId) && nullOr(value.fleet, isId) && nullOr(value.operation, isCode) && nullOr(value.flow, isCode) && isCount(value.affected, 1)
     && nullOr(value.last, last => isCount(last, value.at as number)) && nullOr(value.network, network => among(AUDIT_NETWORKS, network));
 }
+const isPlace = (value: unknown): value is AuditPlace => shape(value, ["at", "id"]) && isCount(value.at, 0) && isCount(value.id, 1);
+export function isAuditFilter(value: unknown): value is AuditFilter {
+  return shape(value, ["from", "to", "class", "action", "result", "person", "target", "fleet", "operation"]) && isCount(value.from, 0) && isCount(value.to, value.from)
+    && value.to - value.from <= RECORDER_PAGE.days * 86_400_000 && nullOr(value.class, kind => among(AUDIT_CLASSES, kind)) && nullOr(value.action, isAction)
+    && nullOr(value.result, result => among(RESULTS, result)) && nullOr(value.person, isCode) && nullOr(value.target, isId) && nullOr(value.fleet, isId) && nullOr(value.operation, isCode);
+}
+export const isRecorderFind = (value: unknown): value is RecorderFind => shape(value, ["t", "n", "filter", "high", "after"]) && value.t === "find" && isCount(value.n, 1)
+  && isAuditFilter(value.filter) && nullOr(value.high, high => isCount(high, 0)) && nullOr(value.after, isPlace);
+/** The same closed shape as an event that comes in, with the record's own number instead of the source's. */
+const isFoundEvent = (value: unknown): value is FoundEvent => {
+  if (!value || typeof value !== "object" || !Object.hasOwn(value, "id") || Object.hasOwn(value, "sequence")) return false;
+  const { id, ...rest } = value as Record<string, unknown>;
+  return isAuditEvent({ sequence: id, ...rest });
+};
+const isFoundGap = (value: unknown): value is FoundGap => shape(value, ["reason", "class", "from", "until", "missing"]) && among(AUDIT_GAP_REASONS, value.reason)
+  && nullOr(value.class, kind => among(AUDIT_CLASSES, kind)) && nullOr(value.from, from => isCount(from, 0)) && isCount(value.until, 0) && isCount(value.missing, 0);
 const isGap = (value: unknown): value is AuditGap => shape(value, ["reason", "first", "last", "missing"]) && among(AUDIT_GAP_REASONS, value.reason)
   && isCount(value.first, 1) && isCount(value.last, value.first as number) && isCount(value.missing, 0);
 export const isWhole = (value: unknown): value is number | null => value === null || isCount(value, 0);
@@ -168,13 +225,20 @@ export function isRecorderBatch(value: unknown): value is RecorderBatch {
 }
 const isCursor = (value: unknown): value is RecorderCursor => shape(value, ["source", "generation", "sequence", "mark"]) && among(AUDIT_SOURCES, value.source)
   && isId(value.generation) && isCount(value.sequence, 0) && nullOr(value.mark, isCode);
+const isOut = (value: unknown): boolean => Array.isArray(value) && value.length < AUDIT_CLASSES.length && value.every(kind => kind !== "admin" && among(AUDIT_CLASSES, kind));
+export const isKeepDays = (value: unknown): value is number => isCount(value, RECORDER_KEEP_DAYS.least) && value <= RECORDER_KEEP_DAYS.most;
 /** The recorder's answer, or null: the Hub believes nothing else. */
 export function readRecorderAnswer(value: unknown): RecorderToHub | null {
   if (shape(value, ["t", "v", "cursors"]) && value.t === "ready" && value.v === RECORDER_PROTOCOL && Array.isArray(value.cursors)
     && value.cursors.length <= AUDIT_SOURCES.length && value.cursors.every(isCursor) && new Set(value.cursors.map(cursor => (cursor as RecorderCursor).source)).size === value.cursors.length) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "reason"]) && value.t === "failed" && among(["path", "newer", "storage"], value.reason)) return value as unknown as RecorderToHub;
-  if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && Array.isArray(value.out) && value.out.length < AUDIT_CLASSES.length
-    && value.out.every(kind => kind !== "admin" && among(AUDIT_CLASSES, kind))) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && isOut(value.out)) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "out", "more", "since", "unused", "held", "daysLeft", "tight"]) && value.t === "kept" && isCount(value.n, 1) && isOut(value.out) && typeof value.more === "boolean"
+    && nullOr(value.since, since => isCount(since, 0)) && isCount(value.unused, 0) && typeof value.held === "boolean"
+    && nullOr(value.daysLeft, days => isCount(days, 0)) && isOut(value.tight)) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "high", "rows", "after", "since", "gaps", "moreGaps"]) && value.t === "found" && isCount(value.n, 1) && isCount(value.high, 0) && nullOr(value.after, isPlace)
+    && Array.isArray(value.rows) && value.rows.length <= RECORDER_PAGE.rows && value.rows.every(isFoundEvent) && nullOr(value.since, since => isCount(since, 0))
+    && Array.isArray(value.gaps) && value.gaps.length <= RECORDER_PAGE.gaps && value.gaps.every(isFoundGap) && typeof value.moreGaps === "boolean") return value as unknown as RecorderToHub;
   if (shape(value, ["t", "n", "reason"]) && value.t === "no" && isCount(value.n, 1) && among(["mismatch", "busy", "full", "storage", "invalid"], value.reason)) return value as unknown as RecorderToHub;
   return null;
 }

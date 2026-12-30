@@ -4,7 +4,7 @@
  * reads it as none once the epoch has moved past it.
  *
  * The epoch moves on an explicit revocation (`/web revoke`, Settings), and whenever the configuration is seen to have
- * turned the switch on or off or turned "Only this computer can authorize" off — however it changed (Settings, an edited
+ * turned the switch on or off or turned "Only the AgEnD computer can authorize" off — however it changed (Settings, an edited
  * fleet.yaml, even while the fleet was stopped: the last positions are on disk). So a receipt from before the switch went
  * off never comes back, and neither does a `lan` one after loopback_only was on. Fail-closed: while the new state cannot
  * be written, the switch counts as off. The file is never trusted to be behind the receipts: one deleted, or restored from

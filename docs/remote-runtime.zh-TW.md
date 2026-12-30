@@ -40,7 +40,7 @@ AgEnD 需要說得出自己支援的協定（目前是協定 1）、並提供 `e
 
 ## 連接電腦
 
-1. 在 **設定 → Runtime** 開啟 **允許其他 Windows 電腦配對**（`fleet.yaml` 的 `runtimes.remote_runtime: true`，預設關閉）。開啟時需要 Fleet 管理員確認，不必重新啟動。這台電腦仍是你的 Fleet。另一台電腦只執行一個小 runner，不會執行 Fleet。即使這台電腦是沒有 Windows 互通功能的 Linux 電腦，遠端 Windows Agent 也能運作。**使用這台電腦 Windows 上的 CLI**（`runtimes.windows_cli`）是另一個開關，管的是這台電腦自己的 Windows CLI。
+1. 在 **設定 → Runtime** 開啟 **允許其他 Windows 電腦配對**（`fleet.yaml` 的 `runtimes.remote_runtime: true`，預設關閉）。開啟時需要 Fleet 管理員確認，不必重新啟動。AgEnD 電腦仍是你的 Fleet。另一台電腦只執行一個小 runner，不會執行 Fleet。即使 AgEnD 電腦是沒有 Windows 互通功能的 Linux 電腦，遠端 Windows Agent 也能運作。**使用 AgEnD 電腦 Windows 上的 CLI**（`runtimes.windows_cli`）是另一個開關，管的是那台電腦自己的 Windows CLI。
 2. 按 **連接電腦**，在步驟 1 確認 **AgEnD 位址**：必須是另一台電腦連得到的位址。遠端位址必須是 HTTPS。只有 `localhost` 這類本機位址可用 HTTP（例如 SSH 轉發）。頁面一開始會帶入瀏覽器的來源。除非另一台電腦有回送通道，否則請把 localhost 換成你既有、可連到的 HTTPS 來源。這不會設定 proxy，也不會改變網路存取。
 3. 在位址下方的分頁選擇安裝方式：
    - **Windows（PowerShell）**：複製**一次性安裝指令**（內含頁面上顯示的腳本 SHA-256，先檢查、相符才執行，並帶著一個短效、只能用一次的 token），在**任何一台** Windows 電腦的 PowerShell 貼上，或交給在那台電腦上執行的 AI agent。它會安裝 Runtime 並直接連線：不用配對碼，也不用另外核准。token 是什麼、允許什麼，請見[一次性安裝指令](#一次性安裝指令不用配對碼不限電腦ai-agent-也能用)。配對碼放在**手動選項**裡。
@@ -369,7 +369,7 @@ Runtime 的私人清單檔是本機的執行閘門。若該檔案被移除或損
 
 Runtime 會在那台電腦上讀取 `claude auth status`，對每個 credential profile 與電腦自己的預設登入，回報**完整的 email 與方案**，顯示成 `work · alice@example.com · Team`（設定 → Runtime 的電腦卡片，以及 Agent 的「Claude 帳號」選單）。同一個人的多個帳號前綴通常相同，縮短成 `al***@example.com` 會讓兩個帳號看起來一樣，所以顯示完整地址。email 只會經由 Runtime 與所配對 AgEnD 之間已驗證的連線傳送。不會被記錄，也不會出現在錯誤訊息、audit、通知或聊天回覆裡，Runtime 只把它存在該 profile 自己資料夾內的狀態快取中（Windows 上受該使用者資料夾的 ACL 保護，POSIX 為 `0600`）。沒有 email、含非 ASCII 字元、含空白或第二個 `@`、或超過 254 字元時不會回報（絕不截短後送出）。API key 登入顯示為「沒有帳號 email（API key）」。方案是 `free`、`pro`、`max`、`team`、`enterprise` 或 `unknown` 其中之一。AgEnD 只接受這個格式（舊版 Runtime 已快取的 `ab***@example.com` 仍可接受），其他一律視為通訊協定錯誤，錯誤訊息只指出欄位，不會附上內容。`agend-runtime` 在終端機中只印出遮罩後的 `ab***@example.com` 格式，絕不印出完整地址。只有按「重新偵測」或 `agend-runtime login` 之後才會更新。不認得這個欄位的舊版 Runtime 就只是不顯示。
 
-**只有 fleet 管理員的 session 看得到這些詳細資訊**（email 與方案），不論是直接連到 dashboard（這台電腦、區網、tailnet 或自己的 proxy），或自 M-3278 起經由臨時公開連結或固定位址（named tunnel），見[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。在 Runtime 頁、Claude 帳號選單、設定 → Agent 與設定 → AI 帳號與金鑰 看到。其他人看到的是同一個頁面但沒有這兩項，profile 名稱與是否已登入照舊：任何一種連線方式的 guest、唯讀 session，以及用 CLI header token 呼叫的 Agent 都看不到。Agent 工具與 Agent 能讀到的內容裡也沒有。
+**只有 fleet 管理員的 session 看得到這些詳細資訊**（email 與方案），不論是直接連到 dashboard（AgEnD 電腦、區網、tailnet 或自己的 proxy），或自 M-3278 起經由臨時公開連結或固定位址（named tunnel），見[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。在 Runtime 頁、Claude 帳號選單、設定 → Agent 與設定 → AI 帳號與金鑰 看到。其他人看到的是同一個頁面但沒有這兩項，profile 名稱與是否已登入照舊：任何一種連線方式的 guest、唯讀 session，以及用 CLI header token 呼叫的 Agent 都看不到。Agent 工具與 Agent 能讀到的內容裡也沒有。
 
 - **終端機**（常駐窗格）依終端機分別套用 profile，所以長時間執行的主機永遠不會帶著另一個帳號的環境。升級前就已在執行的終端機主機，會持續拒絕 profile，直到它的窗格關閉、新的主機啟動為止。
 

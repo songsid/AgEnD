@@ -1,5 +1,5 @@
 /**
- * #2955 review (Prism P2): "Use this PC's Windows CLIs" is asked again synchronously immediately before each Windows
+ * #2955 review (Prism P2): "Use the AgEnD computer's Windows CLIs" is asked again synchronously immediately before each Windows
  * process starts. Finding the transport awaits (PowerShell, then wslpath), and the switch can be turned off meanwhile —
  * the fleet's close is queued after the save — so a check before those awaits alone let a preparing operation spawn.
  * The real coordinator bridge (windowsBridgeFor) with the transport lookup held open while the switch goes off: a

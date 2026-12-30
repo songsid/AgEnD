@@ -13,7 +13,7 @@ import { HubAuditHandover, type HandoverBatch } from "../src/hub/audit/recorder/
 import { startHubAuditRecorder } from "../src/hub/audit/recorder/index.js";
 import { HubAuditPeople } from "../src/hub/audit/recorder/people.js";
 import { auditCodeOf } from "../src/hub/audit/recorder/projection.js";
-import { encodeFrame, FrameReader, isRecorderBatch, readRecorderAnswer, RECORDER_LIMITS, type AuditEvent, type HubToRecorder, type RecorderBatch, type RecorderToHub } from "../src/hub/audit/recorder/protocol.js";
+import { encodeFrame, FrameReader, isRecorderBatch, readRecorderAnswer, RECORDER_LIMITS, type AuditEvent, type HubToRecorder, type RecorderKept, type RecorderBatch, type RecorderToHub } from "../src/hub/audit/recorder/protocol.js";
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
 import { HubAuditRecord, RECORDER_SCHEMA } from "../src/hub/audit/recorder/store.js";
 import { HubAuditSupervisor, spawnRecorder, type HubAuditSupervisorOptions } from "../src/hub/audit/recorder/supervisor.js";
@@ -437,6 +437,93 @@ describe("the recorder's process, supervised", () => {
   });
 });
 
+describe("cleaning up (M-5865)", () => {
+  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, daysLeft: null, tight: [], ...over }) : good(c, m);
+  const keeps = (s: ReturnType<typeof supervised>) => s.sent().filter(m => m.t === "keep");
+  it("comes after the events, goes on while there is more, and then once an hour", async () => {
+    vi.useFakeTimers();
+    let steps = 0; const unused = vi.fn();
+    const s = supervised((c, m) => { if (m.t === "keep") steps++; kept({ more: steps < 3 })(c, m); }, { days: () => 30, unused });
+    for (let i = 0; i < 300; i++) s.h.chain();
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.sent().map(m => m.t)).toEqual(["open", "batch", "batch", "batch", "keep", "keep", "keep"]);
+    expect(keeps(s).map(m => (m as { days: number }).days)).toEqual([90, 90, 90]);   // the Hub's own 30 days are for the Hub's own rows
+    expect(unused.mock.calls).toEqual([[7]]); expect(s.supervisor.status()).toMatchObject({ since: 5, cleaningHeld: false, running: true });
+    await vi.advanceTimersByTimeAsync(3_500_000); expect(keeps(s)).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(200_000); expect(keeps(s)).toHaveLength(4);
+  });
+  it("asks for the longer time when the Hub's setting is longer, and for nothing while nobody can say", async () => {
+    vi.useFakeTimers();
+    let days = (): number => { throw new Error("not yet"); };
+    const s = supervised(kept(), { days: () => days() });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(30_000); expect(keeps(s)).toEqual([]);
+    days = () => 400; await vi.advanceTimersByTimeAsync(120_000); expect(keeps(s)).toMatchObject([{ days: 400 }]);
+    const none = supervised(kept()); none.supervisor.start(); await vi.advanceTimersByTimeAsync(7_300_000); expect(keeps(none)).toEqual([]);
+  });
+  it("says once that a clock may have jumped", async () => {
+    vi.useFakeTimers();
+    const s = supervised(kept({ held: true }), { days: () => 90, now: () => 10 * DAY });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect(s.log.mock.calls.filter(([level, message]) => level === "warn" && /clock jumped/.test(message))).toHaveLength(1);
+    expect(s.supervisor.status().cleaningHeld).toBe(true);
+  });
+  it("warns once before the disk is full, and about each kind that is short of room", async () => {
+    vi.useFakeTimers();
+    let answer: Partial<RecorderKept> = { daysLeft: 30 };
+    const s = supervised((c, m) => kept(answer)(c, m), { days: () => 90 }), warned = () => s.log.mock.calls.filter(([level]) => level === "warn").map(([, message, meta]) => [message.includes("disk") ? "disk" : "room", meta]);
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(2 * 3_700_000); expect(warned()).toEqual([]);
+    answer = { daysLeft: 14 }; await vi.advanceTimersByTimeAsync(3_700_000); answer = { daysLeft: 13 }; await vi.advanceTimersByTimeAsync(3_700_000);
+    expect(warned()).toEqual([["disk", { days: 14 }]]); expect(s.supervisor.status()).toMatchObject({ daysLeft: 13, tight: [] });
+    answer = { tight: ["activity"] }; await vi.advanceTimersByTimeAsync(3_700_000); expect(warned().slice(1)).toEqual([["room", { kinds: "activity" }]]);
+  });
+  it("takes no answer to something else for an answer", async () => {
+    vi.useFakeTimers();
+    const s = supervised(good, { days: () => 90 });   // "ack" to a "keep"
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    expect(s.supervisor.status()).toMatchObject({ problem: "protocol" });
+  });
+});
+
+describe("questions about the record (M-5866)", () => {
+  const FILTER = { from: 0, to: 9, class: null, action: null, result: null, person: null, target: null, fleet: null, operation: null };
+  const answer = (c: FakeChild, m: HubToRecorder): void => m.t === "find" ? c.say({ t: "found", n: m.n, high: 3, rows: [], after: null, since: 5, gaps: [], moreGaps: false }) : good(c, m);
+  const busy = { message: "the audit recorder can't answer now" };
+  it("go in between the batches, so neither waits for all of the other", async () => {
+    vi.useFakeTimers();
+    const s = supervised(answer); for (let i = 0; i < 400; i++) s.h.chain();
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(0);
+    const asked = [1, 2, 3].map(high => s.supervisor.find(FILTER, high, null)); await vi.advanceTimersByTimeAsync(10_000);
+    expect(await Promise.all(asked)).toMatchObject([{ high: 3 }, { high: 3 }, { high: 3 }]);
+    expect(s.sent().map(m => m.t).slice(0, 8)).toEqual(["open", "batch", "find", "batch", "find", "batch", "find", "batch"]);
+    const later = s.supervisor.find(FILTER, null, null); await vi.advanceTimersByTimeAsync(10); expect(await later).toMatchObject({ since: 5 });   // with nothing else to do: at once
+  });
+  it("are refused when there is no recorder, when it is full, when it stops, and when the Hub does", async () => {
+    vi.useFakeTimers();
+    const s = supervised((c, m) => { if (m.t !== "find") good(c, m); }); await expect(s.supervisor.find(FILTER, null, null)).rejects.toMatchObject(busy);
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const waiting = Array.from({ length: 9 }, () => s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"));
+    await expect(s.supervisor.find(FILTER, null, null)).rejects.toMatchObject(busy);
+    s.children[0]!.leave(1); expect(await Promise.all(waiting)).toEqual(Array(9).fill("refused"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const last = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); const closing = s.supervisor.close(); await vi.advanceTimersByTimeAsync(20_000); await closing; expect(await last).toBe("refused");
+  });
+  it("without an answer end that recorder, and lose no event", async () => {
+    vi.useFakeTimers();
+    let silent = true; const s = supervised((c, m) => { if (m.t !== "find" || !silent) answer(c, m); });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const asked = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); s.h.chain(); s.supervisor.wake();
+    await vi.advanceTimersByTimeAsync(120_000); expect(await asked).toBe("refused"); expect(s.children.length).toBeGreaterThan(1);
+    expect(batches(s.sent()).at(-1)).toMatchObject({ to: 1 }); silent = false;
+    const again = s.supervisor.find(FILTER, null, null); await vi.advanceTimersByTimeAsync(1_000); expect(await again).toMatchObject({ high: 3 });
+  });
+  it("take no answer to something else", async () => {
+    vi.useFakeTimers();
+    const s = supervised(good); s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const asked = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); await vi.advanceTimersByTimeAsync(10);
+    expect(await asked).toBe("refused"); expect(s.supervisor.status()).toMatchObject({ problem: "protocol" });
+  });
+});
+
 describe.skipIf(process.platform === "win32")("the real process", () => {
   const until = async (check: () => boolean, what: string) => { const end = Date.now() + 60_000; while (!check()) { if (Date.now() > end) throw new Error(`never: ${what}`); await new Promise(r => setTimeout(r, 20)); } };
   it("records each event exactly once although it is killed again and again", { timeout: 120_000 }, async () => {
@@ -445,13 +532,20 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
     const recorder = startHubAuditRecorder({ home, db, contentKey: KEY, log: () => {}, timing: { flushMs: 20, pauseMs: 1, retryMs: 20, retryMaxMs: 50 },
       start: () => { const child = spawnRecorder(); kills.push(child); return child; } })!;
     undo.push(() => recorder.close());
+    const recorded = () => recorder.recordedTo("chain") + recorder.recordedTo("pending");
     let written = 0;
     for (let round = 0; round < 5; round++) {
       await until(() => recorder.status().running, "running");
+      const before = recorded(), end = Date.now() + 60_000;
       for (let i = 0; i < 400; i++) { h.chain(); h.pending(); written++; }
-      await new Promise(r => setTimeout(r, 15 + round * 25));
+      // Every other time, the last one too, right after the first batch: how fast the computer is doesn't matter then, most
+      // of the rows are still to come. The others at some moment, which may be in the middle of a commit.
+      const early = round % 2 === 0;
+      if (early) while (recorded() === before) { if (Date.now() > end) throw new Error("never: a batch"); await new Promise(r => setImmediate(r)); }
+      else await new Promise(r => setTimeout(r, 15 + round * 25));
       kills.at(-1)!.kill("SIGKILL");
       await until(() => !recorder.status().running, "gone");
+      if (early) expect(recorded()).toBeLessThan(2 * written);
     }
     await until(() => recorder.recordedTo("chain") === written && recorder.recordedTo("pending") === written, "everything recorded");
     expect(kills.length).toBeGreaterThanOrEqual(6);

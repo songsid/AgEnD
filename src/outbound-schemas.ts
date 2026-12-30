@@ -666,7 +666,7 @@ export const CreateInstanceToolArgs = CreateInstanceArgs.extend({
   sandbox: z.enum(["read-only", "workspace-write"]).optional().describe("Windows runtime only: the sandbox mode (default read-only)."),
   native_adapter: z.enum(["exec", "pane"]).optional().describe("Windows runtime only: exec (default) or a persistent pane with a chat topic."),
   channel_id: z.string().min(1).max(160).optional().describe("Windows runtime, persistent pane only: the chat connection to create its topic on."),
-  machineId: z.string().uuid().optional().describe("Windows runtime only: the remote Windows computer to run it on (omit for this computer)."),
+  machineId: z.string().uuid().optional().describe("Windows runtime only: the remote Windows computer to run it on (omit for the AgEnD computer)."),
 });
 
 // ── Cross-instance communication ────────────────────────────────────────

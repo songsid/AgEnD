@@ -85,7 +85,7 @@ export function connectorUrlProblem(url: string, hasSecrets: boolean): string | 
   if (u.protocol !== "https:" && u.protocol !== "http:") return "must start with https://";
   if (u.username || u.password) return "must not carry a user or password; put the credential in a secret header";
   if (u.hash) return "must not have a #fragment";
-  if (u.protocol === "http:" && hasSecrets && !isLoopbackHost(u.hostname)) return "must use https:// when the server has a secret (http:// only on this computer)";
+  if (u.protocol === "http:" && hasSecrets && !isLoopbackHost(u.hostname)) return "must use https:// when the server has a secret (http:// only on the AgEnD computer)";
   return null;
 }
 

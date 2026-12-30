@@ -94,7 +94,7 @@ describe("S-252: a CLI-launched update reads the fleet's readiness check", () =>
       [{ runningTx: 0 }, "目前執行的 AgEnD 版本不支援新的更新方式"],
       [{ targetTx: 0 }, "要安裝的 AgEnD 版本不支援新的更新方式"],
       [{ service: null }, "這個 Fleet 是手動啟動的，無法透過系統服務復原"],
-      [{ service: "launchd" }, "這台電腦透過 macOS 服務執行 AgEnD"],
+      [{ service: "launchd" }, "AgEnD 透過 macOS 服務執行"],
       [{ systemUnit: true, root: false }, "更新系統服務需要 root 權限"],
       [{ requestContext: "on" }, "已開啟「依請求核准聯絡」，重新傳送暫存訊息時無法保留驗證資訊"],
       [{ requestContext: "unknown" }, "無法讀取「依請求核准聯絡」的設定"],

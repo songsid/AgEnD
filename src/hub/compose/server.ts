@@ -446,7 +446,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const attachments = new HubAttachmentStore({ contentKey, now });
       const uow = createHubUnitOfWork(db);
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
-      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log }) : null;
+      let eventDays = (): number => { throw new Error("not known yet"); };
+      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays() }) : null;
       if (recorder) teardown.add("the audit recorder", () => recorder.close());
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
@@ -614,6 +615,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (cleared > 0) options.log("info", "Hub agent catalogs: cleared rows from an earlier version", { count: cleared });
       } catch (error) { options.log("warn", "Hub agent catalogs: clearing skipped", { error: error instanceof Error ? error.message : String(error) }); }
       const retention = createHubRetentionControl({ db, hubId: settings.hubId, audit, current: live, now });
+      eventDays = () => retention.read().eventDays;
       const pairingNotices = new HubPairingNotices({ db, store, administrator: settings.administrator, directory, audit,
         current: live, now, transport: () => memberServer, directoryReads });
       pairingNotices.start();
@@ -726,6 +728,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
         externalUsageFile: join(options.home, "hub", "external-usage.json"),
         ...(recorder ? { denied: recorder.denied } : {}),
+        ...(options.auditRecorder ? { auditRecord: { recorder } } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
@@ -975,9 +978,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               if (!live() || retentionRun) return;
               retentionRun = (async () => {
                 try {
-                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
+                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live,
+                    // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
+                    ...(options.auditRecorder ? { recordedTo: () => recorder?.recordedTo("chain") ?? 0 } : {}) });
                   if (res.stopped || !live()) return;
-                  // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
                   purgeHubPendingEvents(db, retention.read().eventDays, now(), 500, options.auditRecorder ? recorder?.recordedTo("pending") ?? 0 : undefined);
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);

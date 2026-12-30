@@ -13,6 +13,8 @@ import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { AccessRequests, roomPerson } from "../access-requests.js";
 import { HubDeviceGate } from "../device-gate/gate.js";
 import { auditNetworkOf } from "../audit/denials.js";
+import { createHubAuditSearch } from "../audit/search.js";
+import { rolePersonLabel } from "../roles/audit-details.js";
 import { hubDeviceCookieName, hubDevices, readNamedCookie, type HubDevice } from "../device-gate/devices.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
@@ -299,6 +301,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   };
   const sessions = new HubSessions(core), catalog = new HubCatalogService(core, publishSharingSettlement), policy = new HubPolicyService(core, deps.log);
   const grantSearch = new HubGrantSearch(core);
+  const auditSearch = deps.auditRecord?.recorder ? createHubAuditSearch({
+    recorder: deps.auditRecord.recorder, now: () => core.now(), require: ctx => core.management(ctx, "audit.view"),
+    name: person => core.readAtomic(db => rolePersonLabel(db, person)),
+    note: (ctx, person, result, filters) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: "audit.search", result, policyVersion: 0, reasonCode: filters })),
+  }) : null;
   // S-345: the intro comes from hub_agent_intros only (agent-intro-v1); the agent catalog is never reported.
   const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof intros.projection>[1],_state?:unknown)=>intros.projection(e.id,batchDb);
 
@@ -2192,6 +2199,31 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       signedIn();
       const exposureId = query.get("exposureId"), after = query.get("after");
       return send(res, 200, { records: await guard(() => deps.audit.read(ctx, { ...(exposureId ? { exposureId: uuid(exposureId) } : {}), ...(after ? { after: int(after) } : {}) })) });
+    }
+    if (path === "/hub/v1/audit/record" || path === "/hub/v1/audit/record/search") {
+      // M-5866: the recorder's own record, for whoever may view the audit log. The filters come in the body, never in the address.
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      if (path.endsWith("/search")) {
+        if (method !== "POST") throw new HttpError(405, "method");
+        csrf(); const input = await body();
+        if (!auditSearch) throw new HubProtocolError("unavailable");
+        return send(res, 200, await guard(() => auditSearch.search(ctx, input)));
+      }
+      if (method !== "GET") throw new HttpError(405, "method");
+      signedIn(); const permit = await guard(() => core.management(ctx, "audit.view")); permit.assertCurrent();
+      return send(res, 200, { on: !!deps.auditRecord, coverage: auditSearch?.coverage() ?? null });
+    }
+    if (path === "/hub/v1/audit/record/notices" || /^\/hub\/v1\/audit\/record\/notices\/[1-9][0-9]{0,8}\/seen$/.test(path)) {
+      // M-5865: how long the record keeps events, told to every administrator until they put it away.
+      if ([...query.keys()].length) throw new HubProtocolError("invalid");
+      const notices = deps.auditRecord?.recorder?.notices, seen = path.endsWith("/seen");
+      if (method !== (seen ? "POST" : "GET")) throw new HttpError(405, "method");
+      if (seen) csrf(); else signedIn();
+      const permit = await guard(() => core.management(ctx, "hub.admin")); permit.assertCurrent();
+      if (permit.actor.kind !== "directory") throw new HubProtocolError("denied");
+      const me = personKeyString(permit.actor.person);
+      if (!seen) return send(res, 200, { notices: notices?.open(me) ?? [] });
+      notices?.seen(Number(path.split("/")[6]), me); return send(res, 200, { ok: true });
     }
     if (path === "/hub/v1/pairings") {
       if (method !== "GET") throw new HttpError(405, "method");

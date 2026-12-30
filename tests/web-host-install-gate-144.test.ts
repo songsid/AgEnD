@@ -308,7 +308,7 @@ describe("M-3307: the switch to Claude's native install and the npm copy's remov
     await vi.waitFor(() => expect(h.stateOf(rm, s)).toBe("applied"));
     expect(h.starts.map(x => [x.backend, x.mode])).toEqual([["codex", "native"], ["codex", "remove-npm"]]);
     expect(h.store.get(sw.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toMatch(/Switch this Fleet to standalone Codex \d+\.\d+\.\d+/);
-    expect(h.store.get(rm.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toContain("Remove the npm copy of Codex from this computer.");
+    expect(h.store.get(rm.body.pending_change.id, s.record.idHash)!.summary.join(" ")).toContain("Remove the npm copy of Codex from the AgEnD computer.");
   });
   it("any other CLI, or any extra field, is refused before it is proposed; the public link's read session, a guest and a hand-built POST start nothing", async () => {
     const h = harness({ enrolled: true });

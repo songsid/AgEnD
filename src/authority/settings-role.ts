@@ -6,7 +6,7 @@
  *   - an agent never confirms its own request: this decision is only asked of a browser's cookie session (a header token,
  *     the CLI and an agent's environment are not one: `agend settings confirm` still refuses an agent's environment);
  *   - a guest, a read-only session, a header token and a paired Windows computer never confirm;
- *   - the owner's own knobs still hold: the web authorization switch, "Only this computer can authorize"
+ *   - the owner's own knobs still hold: the web authorization switch, "Only the AgEnD computer can authorize"
  *     (`loopback_only`), and the named / quick link options for a session that arrived over that link.
  * It replaces the per-change proof the earlier rule asked for (#2170: the account's one DM confirmation of this browser
  * for a chat fleet; #2910: the host operator's own session on this computer for a web-only one). It is not
@@ -21,7 +21,7 @@ export type SettingsRoleRefusal =
   | "not_admin_session"   // a guest or read-only session
   | "token_rotated"       // the session's token epoch is not the current one
   | "disabled"            // web.verified_authority.enabled is off: no web session confirms anything
-  | "loopback_only"       // "Only this computer can authorize" is on and this request is not on this computer
+  | "loopback_only"       // "Only the AgEnD computer can authorize" is on and this request is not on this computer
   | "public_link"         // a request that is neither a direct connection nor one of the two links
   | "link_off"            // over the named / quick link while that link's option is off
   | "outside_sign_in"     // a web-only fleet's session over the link, but not the owner signed in from outside (#3008)

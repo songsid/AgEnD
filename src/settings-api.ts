@@ -173,7 +173,7 @@ export function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): vo
   } catch { /* logging only */ }
 }
 /**
- * M-4267: Settings' "This computer's clock" row. GET: auto sync, the offsets from the Hub and (with ?windows=1, on WSL)
+ * M-4267: Settings' "The AgEnD computer's clock" row. GET: auto sync, the offsets from the Hub and (with ?windows=1, on WSL)
  * from Windows, and whether Sync time now may run here. POST …/sync: a confirmed Settings change that runs the one
  * command host-clock.ts chose, then answers the offsets before and after and logs it to the event log. Only an
  * administrator on the AgEnD computer's own dashboard: never over the public link (nor on its allowlist).
@@ -2070,7 +2070,7 @@ export function handleSettingsRequest(
     return true;
   }
 
-  // ── M-2255: Settings → Runtime's switches — "Use this PC's Windows CLIs" (runtimes.windows_cli) and "Allow other
+  // ── M-2255: Settings → Runtime's switches — "Use the AgEnD computer's Windows CLIs" (runtimes.windows_cli) and "Allow other
   // Windows computers to pair" (runtimes.remote_runtime). Off by default; the environment overrides them (said here).
   // M-3278: over the public link too, for its admin session. Switching one on is confirmed by a General admin (settings-change.ts); off applies at once.
   if (method === "GET" && path === "/api/settings/runtimes") {
