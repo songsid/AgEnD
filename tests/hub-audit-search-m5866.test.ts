@@ -220,5 +220,7 @@ describe("over the web", () => {
     const w = await web(false);
     expect((await w.r.call(w.admin, "GET", PATH)).json).toEqual({ on: false, coverage: null, export: false }); expect((await w.r.call(w.admin, "POST", `${PATH}/search`, w.stretch)).status).toBe(503);
     expect((await w.r.call(w.admin, "GET", `${PATH}/notices`)).json).toEqual({ notices: [] });
+    // But only to whoever may read the record.
+    for (const what of ["search", "export"]) for (const [who, status] of [[w.member, 403], [null, 401]] as const) expect((await w.r.call(who, "POST", `${PATH}/${what}`, w.stretch)).status).toBe(status);
   });
 });
