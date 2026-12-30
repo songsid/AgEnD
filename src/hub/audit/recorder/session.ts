@@ -2,7 +2,7 @@
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensurePrivateDirectory, privatePath } from "../../private-files.js";
-import { RECORDER_PROTOCOL, type RecorderToHub } from "./protocol.js";
+import { RECORDER_PROTOCOL, isKeepDays, type RecorderToHub } from "./protocol.js";
 import { HubAuditRecord, RecorderSchemaError } from "./store.js";
 
 /** The record's file, owner-only from its first byte, in a private folder of the Hub's. */
@@ -18,7 +18,7 @@ export class RecorderSession {
   constructor(private readonly now: () => number = Date.now) {}
   /** The answer to one message, or null when the conversation is over (not our protocol, or out of turn). */
   handle(message: unknown): RecorderToHub | null {
-    const m = message as { t?: unknown; v?: unknown; home?: unknown; file?: unknown; n?: unknown } | null;
+    const m = message as { t?: unknown; v?: unknown; home?: unknown; file?: unknown; n?: unknown; days?: unknown } | null;
     if (!m || typeof m !== "object") return null;
     if (m.t === "open") {
       if (this.record || m.v !== RECORDER_PROTOCOL || typeof m.home !== "string" || typeof m.file !== "string") return null;
@@ -30,6 +30,7 @@ export class RecorderSession {
     if (!this.record) return null;
     if (m.t === "batch") return this.record.accept(message);
     if (m.t === "beat" && Number.isSafeInteger(m.n) && (m.n as number) > 0) return this.record.beat(m.n as number);
+    if (m.t === "keep" && Number.isSafeInteger(m.n) && (m.n as number) > 0 && isKeepDays(m.days)) return this.record.keep(m.n as number, m.days);
     return null;
   }
   close(): void { this.record?.close(); this.record = null; }

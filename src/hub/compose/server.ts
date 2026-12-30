@@ -446,7 +446,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const attachments = new HubAttachmentStore({ contentKey, now });
       const uow = createHubUnitOfWork(db);
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
-      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log }) : null;
+      let eventDays = (): number => { throw new Error("not known yet"); };
+      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays() }) : null;
       if (recorder) teardown.add("the audit recorder", () => recorder.close());
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
@@ -614,6 +615,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         if (cleared > 0) options.log("info", "Hub agent catalogs: cleared rows from an earlier version", { count: cleared });
       } catch (error) { options.log("warn", "Hub agent catalogs: clearing skipped", { error: error instanceof Error ? error.message : String(error) }); }
       const retention = createHubRetentionControl({ db, hubId: settings.hubId, audit, current: live, now });
+      eventDays = () => retention.read().eventDays;
       const pairingNotices = new HubPairingNotices({ db, store, administrator: settings.administrator, directory, audit,
         current: live, now, transport: () => memberServer, directoryReads });
       pairingNotices.start();

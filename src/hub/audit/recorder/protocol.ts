@@ -9,6 +9,8 @@
 export const RECORDER_PROTOCOL = 1;
 /** Fable, M-5857: a batch is at most 128 rows or 128 KiB, and waits at most a second. */
 export const RECORDER_LIMITS = Object.freeze({ rows: 128, bytes: 128 * 1024, flushMs: 1_000, gaps: 8 });
+/** M-5865: no event leaves the record before this many full days (UTC), whatever the Hub's own setting says. */
+export const RECORDER_KEEP_DAYS = Object.freeze({ least: 90, most: 3_650 });
 
 export const AUDIT_SOURCES = Object.freeze(["chain", "pending", "denials"] as const);
 /** `chain`: the Hub's own hash-chained audit. `pending`: events that wait for the recorder (audit/pending.ts).
@@ -81,7 +83,9 @@ export interface RecorderBatch {
 export type HubToRecorder =
   | { readonly t: "open"; readonly v: number; readonly home: string; readonly file: string }
   | RecorderBatch
-  | { readonly t: "beat"; readonly n: number };
+  | { readonly t: "beat"; readonly n: number }
+  /** How many full days events stay, and one small step of cleaning up. */
+  | { readonly t: "keep"; readonly n: number; readonly days: number };
 export interface RecorderCursor { readonly source: AuditSource; readonly generation: string; readonly sequence: number; readonly mark: string | null }
 /** `mismatch`: not the batch that comes next. `busy`, `full`, `storage`: not stored, try again. `invalid`: this batch can never be stored. */
 export type RecorderRefusal = "mismatch" | "busy" | "full" | "storage" | "invalid";
@@ -90,7 +94,17 @@ export type RecorderToHub =
   | { readonly t: "failed"; readonly reason: "path" | "newer" | "storage" }
   /** `out`: the classes that are left out at the moment. */
   | { readonly t: "ack"; readonly n: number; readonly out: readonly AuditClass[] }
+  | RecorderKept
   | { readonly t: "no"; readonly n: number; readonly reason: RecorderRefusal };
+/**
+ * `more`: another step is waiting. `since`: from when the record is there, null while it is empty. `unused`: a person's
+ * code last used before this day (days since 1970) is in no event any more. `held`: no cleaning up until the computer's
+ * clock has gone on evenly for a day.
+ */
+export interface RecorderKept {
+  readonly t: "kept"; readonly n: number; readonly out: readonly AuditClass[]; readonly more: boolean;
+  readonly since: number | null; readonly unused: number; readonly held: boolean;
+}
 
 const HEADER = 4;
 /** Room for a batch's own fields around its events. */
@@ -162,13 +176,16 @@ export function isRecorderBatch(value: unknown): value is RecorderBatch {
 }
 const isCursor = (value: unknown): value is RecorderCursor => shape(value, ["source", "generation", "sequence", "mark"]) && among(AUDIT_SOURCES, value.source)
   && isId(value.generation) && isCount(value.sequence, 0) && nullOr(value.mark, isCode);
+const isOut = (value: unknown): boolean => Array.isArray(value) && value.length < AUDIT_CLASSES.length && value.every(kind => kind !== "admin" && among(AUDIT_CLASSES, kind));
+export const isKeepDays = (value: unknown): value is number => isCount(value, RECORDER_KEEP_DAYS.least) && value <= RECORDER_KEEP_DAYS.most;
 /** The recorder's answer, or null: the Hub believes nothing else. */
 export function readRecorderAnswer(value: unknown): RecorderToHub | null {
   if (shape(value, ["t", "v", "cursors"]) && value.t === "ready" && value.v === RECORDER_PROTOCOL && Array.isArray(value.cursors)
     && value.cursors.length <= AUDIT_SOURCES.length && value.cursors.every(isCursor) && new Set(value.cursors.map(cursor => (cursor as RecorderCursor).source)).size === value.cursors.length) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "reason"]) && value.t === "failed" && among(["path", "newer", "storage"], value.reason)) return value as unknown as RecorderToHub;
-  if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && Array.isArray(value.out) && value.out.length < AUDIT_CLASSES.length
-    && value.out.every(kind => kind !== "admin" && among(AUDIT_CLASSES, kind))) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && isOut(value.out)) return value as unknown as RecorderToHub;
+  if (shape(value, ["t", "n", "out", "more", "since", "unused", "held"]) && value.t === "kept" && isCount(value.n, 1) && isOut(value.out) && typeof value.more === "boolean"
+    && nullOr(value.since, since => isCount(since, 0)) && isCount(value.unused, 0) && typeof value.held === "boolean") return value as unknown as RecorderToHub;
   if (shape(value, ["t", "n", "reason"]) && value.t === "no" && isCount(value.n, 1) && among(["mismatch", "busy", "full", "storage", "invalid"], value.reason)) return value as unknown as RecorderToHub;
   return null;
 }

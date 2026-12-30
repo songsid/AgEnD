@@ -17,13 +17,13 @@ export interface HubAuditRecorder {
   close(): Promise<void>;
 }
 /** Starts beside the Hub. Null when it can't: the Hub runs without a recorder, and says so in its log. */
-export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "home" | "log" | "start" | "timing"> & { db: Database.Database; contentKey: Buffer; now?: () => number }): HubAuditRecorder | null {
+export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "home" | "log" | "start" | "timing" | "days"> & { db: Database.Database; contentKey: Buffer; now?: () => number }): HubAuditRecorder | null {
   let people: HubAuditPeople | null = null;
   try {
     const opened = people = HubAuditPeople.open(options.home, options.now);
     const denials = new HubDenials(() => supervisor.wake(), options.now);
     const handover = new HubAuditHandover(options.db, opened, auditCodeOf(options.contentKey), options.now, denials);
-    const supervisor = new HubAuditSupervisor({ ...options, handover });
+    const supervisor = new HubAuditSupervisor({ ...options, handover, unused: day => { opened.forget(day); } });
     const quiet = onHubAuditSignal(options.db, () => supervisor.wake());
     supervisor.start();
     return {

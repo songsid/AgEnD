@@ -13,7 +13,7 @@ import { HubAuditHandover, type HandoverBatch } from "../src/hub/audit/recorder/
 import { startHubAuditRecorder } from "../src/hub/audit/recorder/index.js";
 import { HubAuditPeople } from "../src/hub/audit/recorder/people.js";
 import { auditCodeOf } from "../src/hub/audit/recorder/projection.js";
-import { encodeFrame, FrameReader, isRecorderBatch, readRecorderAnswer, RECORDER_LIMITS, type AuditEvent, type HubToRecorder, type RecorderBatch, type RecorderToHub } from "../src/hub/audit/recorder/protocol.js";
+import { encodeFrame, FrameReader, isRecorderBatch, readRecorderAnswer, RECORDER_LIMITS, type AuditEvent, type HubToRecorder, type RecorderKept, type RecorderBatch, type RecorderToHub } from "../src/hub/audit/recorder/protocol.js";
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
 import { HubAuditRecord, RECORDER_SCHEMA } from "../src/hub/audit/recorder/store.js";
 import { HubAuditSupervisor, spawnRecorder, type HubAuditSupervisorOptions } from "../src/hub/audit/recorder/supervisor.js";
@@ -434,6 +434,44 @@ describe("the recorder's process, supervised", () => {
     expect(s.supervisor.status()).toMatchObject({ running: false, problem: "start" });
     await s.supervisor.close(); s.supervisor.start(); s.supervisor.wake();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("cleaning up (M-5865)", () => {
+  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, ...over }) : good(c, m);
+  const keeps = (s: ReturnType<typeof supervised>) => s.sent().filter(m => m.t === "keep");
+  it("comes after the events, goes on while there is more, and then once an hour", async () => {
+    vi.useFakeTimers();
+    let steps = 0; const unused = vi.fn();
+    const s = supervised((c, m) => { if (m.t === "keep") steps++; kept({ more: steps < 3 })(c, m); }, { days: () => 30, unused });
+    for (let i = 0; i < 300; i++) s.h.chain();
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.sent().map(m => m.t)).toEqual(["open", "batch", "batch", "batch", "keep", "keep", "keep"]);
+    expect(keeps(s).map(m => (m as { days: number }).days)).toEqual([90, 90, 90]);   // the Hub's own 30 days are for the Hub's own rows
+    expect(unused.mock.calls).toEqual([[7]]); expect(s.supervisor.status()).toMatchObject({ since: 5, cleaningHeld: false, running: true });
+    await vi.advanceTimersByTimeAsync(3_500_000); expect(keeps(s)).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(200_000); expect(keeps(s)).toHaveLength(4);
+  });
+  it("asks for the longer time when the Hub's setting is longer, and for nothing while nobody can say", async () => {
+    vi.useFakeTimers();
+    let days = (): number => { throw new Error("not yet"); };
+    const s = supervised(kept(), { days: () => days() });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(30_000); expect(keeps(s)).toEqual([]);
+    days = () => 400; await vi.advanceTimersByTimeAsync(120_000); expect(keeps(s)).toMatchObject([{ days: 400 }]);
+    const none = supervised(kept()); none.supervisor.start(); await vi.advanceTimersByTimeAsync(7_300_000); expect(keeps(none)).toEqual([]);
+  });
+  it("says once that a clock may have jumped", async () => {
+    vi.useFakeTimers();
+    const s = supervised(kept({ held: true }), { days: () => 90, now: () => 10 * DAY });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+    expect(s.log.mock.calls.filter(([level, message]) => level === "warn" && /clock jumped/.test(message))).toHaveLength(1);
+    expect(s.supervisor.status().cleaningHeld).toBe(true);
+  });
+  it("takes no answer to something else for an answer", async () => {
+    vi.useFakeTimers();
+    const s = supervised(good, { days: () => 90 });   // "ack" to a "keep"
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    expect(s.supervisor.status()).toMatchObject({ problem: "protocol" });
   });
 });
 
