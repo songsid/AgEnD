@@ -61,7 +61,9 @@ describe("the page",()=>{
   // Before the record began, all of it or a part.
   expect(covered(T0-9*DAY,T0-DAY)).toBe(false);expect(covered(T0-1,T0+DAY)).toBe(false);
   // To the end of today: nothing can be missing from what is still to come, while events arrive.
-  expect(covered(T0,T0+10*DAY)).toBe(true);for(const over of [{running:false},{waiting:1}]){expect(covered(T0,T0+10*DAY,over)).toBe(false);expect(covered(T0,T0+9*DAY,over)).toBe(true);}
+  expect(covered(T0,T0+10*DAY)).toBe(true);for(const over of [{running:false},{waiting:1},{running:false,waiting:1}]){expect(covered(T0,T0+10*DAY,over)).toBe(false);expect(covered(T0,T0+9*DAY-1,over)).toBe(true);}
+  // Waiting events: the first missing one is at that very moment, which a search up to it includes. Without any, it is the last moment that is there.
+  for(const running of [true,false]){expect(covered(T0,T0+9*DAY,{running,waiting:1})).toBe(false);expect(covered(T0,T0+9*DAY,{running,waiting:0})).toBe(true);}
   for(const over of [{since:null},{completeUntil:null},{gaps:[{reason:"shed",class:null,from:T0,until:T0+1,missing:1}]}])expect(covered(T0,T0+DAY,over)).toBe(false);
  });
  it("tells one change that ended many from an attempt made many times",async()=>{
