@@ -1,7 +1,7 @@
 import { countNeeds, isRead, personalNotice, proposalNeed, updateNeedOf } from "/assets/needs-read.js";
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
 import { dateTimeText, timeText } from "/assets/clock-text.js";
-import { modelSwitchText } from "/assets/model-observation.js";
+import { modelName, modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
 //
@@ -57,6 +57,22 @@ register("needs", {
     safeguardSaved: "Conversation backed up to {0}", safeguardDone: "Model changed. Delivery has resumed.",
     safeguardFailed: "Couldn't finish this. Open the agent's screen to see what happened, then try again.",
     safeguardNone: "No other models are available.",
+    safeguardTrim: "Remove flagged turn", safeguardTrimBusy: "Removing…",
+    safeguardTrimTitle: "Remove the flagged turn?", safeguardTrimConfirmBtn: "Remove and restart",
+    safeguardTrimBody0: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1}, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBody1: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1} and 1 later turn, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBodyN: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1} and {2} later turns, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimResult: "Removed the flagged turn and restarted on {0}. Backup saved ({1}).",
+    safeguardTrimUndo: "Undo", safeguardTrimUndoBusy: "Restoring…", safeguardTrimDismiss: "Dismiss",
+    safeguardTrimUndoTitle: "Restore the backed-up conversation?", safeguardTrimUndoConfirmBtn: "Restore and restart",
+    safeguardTrimUndoBody: "AgEnD will stop the agent, save a backup copy of the current conversation, restore the earlier backup (including the flagged turn), and restart it. Safeguards may switch the model again.",
+    safeguardTrimUndoResult: "Conversation restored and agent restarted.",
+    safeguardTrim_transcript_changed: "The conversation changed while you were confirming, so nothing was modified. Try again to review the latest state.",
+    safeguardTrim_undo_changed: "Can't undo automatically because new messages were added after the cut. The backup file is still saved on the AgEnD computer.",
+    safeguardTrim_no_prior_turn: "The first turn of this session was flagged, so there is no earlier turn to go back to. Start a new session instead.",
+    safeguardTrim_agent_busy: "This agent is still working or has unsent input, so nothing was changed. Wait until it is idle and try again.",
+    safeguardTrim_compacted_after_flag: "This conversation was compacted after the flagged turn, so AgEnD can't go back before it. Nothing was changed.",
+    safeguardTrim_missing_boundary: "AgEnD couldn't confirm exactly where that turn starts in the conversation file, so nothing was changed.",
     otherEmpty: "No other items are waiting for you.", title: "Needs you", empty: "Nothing needs you right now", emptyHint: "When an agent waits for you, it shows here — and in your chat app's General.", emptyHintWeb: "When an agent waits for you, it shows here.",
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
@@ -111,6 +127,22 @@ register("needs", {
     safeguardSaved: "對話已備份到 {0}", safeguardDone: "已切換模型，訊息會繼續送出。",
     safeguardFailed: "沒有完成。請先打開這個 Agent 的畫面看看發生什麼，再試一次。",
     safeguardNone: "沒有其他可用的模型。",
+    safeguardTrim: "移除被擋下的那一輪", safeguardTrimBusy: "移除中…",
+    safeguardTrimTitle: "要移除被擋下的那一輪嗎？", safeguardTrimConfirmBtn: "移除並重新啟動",
+    safeguardTrimBody0: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBody1: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪和之後的 1 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBodyN: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪和之後的 {2} 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimResult: "已移除被擋下的那一輪，並以 {0} 重新啟動。備份已存為 {1}。",
+    safeguardTrimUndo: "復原", safeguardTrimUndoBusy: "復原中…", safeguardTrimDismiss: "關閉",
+    safeguardTrimUndoTitle: "還原備份的對話？", safeguardTrimUndoConfirmBtn: "還原並重新啟動",
+    safeguardTrimUndoBody: "AgEnD 會先停止這個 Agent、備份目前的對話，再還原移除前的備份（包含被擋下的那一輪）並重新啟動。安全機制可能會再次切換模型。",
+    safeguardTrimUndoResult: "已還原對話並重新啟動 Agent。",
+    safeguardTrim_transcript_changed: "確認期間對話內容已經變動，因此沒有做任何修改。請再按一次以檢視最新狀態。",
+    safeguardTrim_undo_changed: "移除後已有新的對話內容，無法自動復原。備份檔案仍保留在 AgEnD 電腦上。",
+    safeguardTrim_no_prior_turn: "這段對話的第一輪就被擋下了，沒有更早的一輪可以退回。請改開新的對話。",
+    safeguardTrim_agent_busy: "這個 Agent 還在處理中，或輸入框裡有尚未送出的內容，因此沒有做任何修改。請等它閒置後再試一次。",
+    safeguardTrim_compacted_after_flag: "這段對話在被擋下的那一輪之後已經壓縮過，AgEnD 無法退回那之前，因此沒有做任何修改。",
+    safeguardTrim_missing_boundary: "AgEnD 無法確認那一輪在對話檔案中的確切位置，因此沒有做任何修改。",
     otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
@@ -354,6 +386,7 @@ export function NeedsPanel({ navKey }) {
         ${asks.map((p) => html`<${ProposalItem} key=${p.id} proposal=${p} nowMs=${nowMs} />`)}
         ${decidedHere.map(([id, d]) => html`<${ProposalResult} key=${id} result=${d} />`)}
       </section>` : null}
+      <${SafeguardTrimUndoBar} nameFor=${nameFor} />
       ${verify ? html`<${ContactVerifyNeed} item=${verify} footer=${html`<${PersonalRead} item=${verify} />`} />` : null}
       ${updateNeed ? html`<div class="n-update-wrap"><${UpdateNeedsItem} info=${updateInfo} deps=${cardDeps} settingsHref=${`${settingsPath(SETTINGS_SECTIONS.includes("updates") ? "updates" : "advanced")}#settings-update`} /><${PersonalRead} item=${updateRow} /></div>` : null}
       ${(!ready || needsLoaded === false) && !items.length && !asks.length && !updateNeed ? html`<${Skeleton} variant="rows" lines=${3} />`
@@ -393,6 +426,131 @@ export function quotaGroupTitle(g, nowMs) {
   if (resetPassed) return tn(count === 1 ? "quotaAccountPassedOne" : "quotaAccountPassed", g.accountLabel, count);
   if (g.resetsAt != null) return tn(count === 1 ? "quotaAccountResetsOne" : "quotaAccountResets", g.accountLabel, count, quotaResetText(g.resetsAt, nowMs));
   return tn(count === 1 ? "quotaAccountUnknownOne" : "quotaAccountUnknown", g.accountLabel, count);
+}
+
+const trimUndoStore = createStore([]);
+
+function safeguardTrimErrorText(code) {
+  if (typeof code === "string") {
+    const key = `safeguardTrim_${code}`;
+    const s = tn(key);
+    if (s !== `needs.${key}`) return s;
+  }
+  return tn("safeguardFailed");
+}
+
+async function runSafeguardTrimUndo(entry) {
+  const yes = await confirmDialog({
+    title: tn("safeguardTrimUndoTitle"),
+    message: tn("safeguardTrimUndoBody"),
+    confirmLabel: tn("safeguardTrimUndoConfirmBtn"),
+    danger: true,
+  });
+  if (!yes) return;
+  trimUndoStore.set(list => list.map(x => x.id === entry.id ? { ...x, busy: true } : x));
+  try {
+    const res = await fetch("/ui/needs/claude-safeguard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entry.id, action: "undo-trim", confirmed: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      toast(safeguardTrimErrorText(data.code), false, { detail: true });
+      trimUndoStore.set(list => list.map(x => x.id === entry.id ? { ...x, busy: false } : x));
+      return;
+    }
+    trimUndoStore.set(list => list.filter(x => x.id !== entry.id));
+    toast(tn("safeguardTrimUndoResult"), true);
+  } catch {
+    toast(tn("safeguardFailed"), false);
+    trimUndoStore.set(list => list.map(x => x.id === entry.id ? { ...x, busy: false } : x));
+  }
+}
+
+function SafeguardTrimUndoBar({ nameFor }) {
+  const admin = useStore(appStore, s => !!s.saveNeedsRead);
+  const list = useStore(trimUndoStore);
+  if (!admin || !list.length) return null;
+  return html`<section class="n-group" aria-label=${tn("safeguardTrimUndo")}>
+    ${list.map(entry => html`<article key=${entry.id} data-trust="permission" class="n-item">
+      <span class="n-icon"><${Icon} name="check" size=${18} /></span>
+      <div class="n-body">
+        <div class="n-title"><strong>${nameFor(entry.instance)}</strong></div>
+        <p class="n-detail">${tn("safeguardTrimResult", entry.modelLabel, entry.backupName)}</p>
+        <div class="n-actions">
+          <button type="button" class="btn btn-sm" disabled=${!!entry.busy} onClick=${() => runSafeguardTrimUndo(entry)}>${entry.busy ? tn("safeguardTrimUndoBusy") : tn("safeguardTrimUndo")}</button>
+          <button type="button" class="btn btn-sm btn-ghost" disabled=${!!entry.busy} onClick=${() => trimUndoStore.set(l => l.filter(x => x.id !== entry.id))}>${tn("safeguardTrimDismiss")}</button>
+        </div>
+      </div>
+    </article>`)}
+  </section>`;
+}
+
+function SafeguardTrimActions({ item }) {
+  const admin = useStore(appStore, s => !!s.saveNeedsRead);
+  const [busy, setBusy] = useState(false);
+  if (!admin || !item.canTrimSafeguard) return null;
+  async function handleTrim() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const inspectRes = await fetch("/ui/needs/claude-safeguard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action: "inspect-trim" }),
+      });
+      const plan = await inspectRes.json().catch(() => ({}));
+      if (!inspectRes.ok || !plan.ok || !plan.planId) {
+        toast(safeguardTrimErrorText(plan.code), false, { detail: true });
+        return;
+      }
+      const modelLabel = modelName(plan.originalModel || item.modelSwitch?.original || "");
+      const when = Number.isFinite(plan.flaggedAt)
+        ? dateTimeText(new Date(plan.flaggedAt), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+        : "";
+      const later = Math.max(0, Number(plan.laterTurns) || 0);
+      const bodyKey = later === 0 ? "safeguardTrimBody0" : later === 1 ? "safeguardTrimBody1" : "safeguardTrimBodyN";
+      const message = later > 1 ? tn(bodyKey, modelLabel, when, later) : tn(bodyKey, modelLabel, when);
+      const yes = await confirmDialog({
+        title: tn("safeguardTrimTitle"),
+        message,
+        confirmLabel: tn("safeguardTrimConfirmBtn"),
+        danger: true,
+      });
+      if (!yes) return;
+      const applyRes = await fetch("/ui/needs/claude-safeguard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action: "trim", planId: plan.planId, confirmed: true }),
+      });
+      const out = await applyRes.json().catch(() => ({}));
+      if (!applyRes.ok || !out.ok) {
+        toast(safeguardTrimErrorText(out.code), false, { detail: true });
+        return;
+      }
+      const resultModel = modelName(out.originalModel || plan.originalModel || "");
+      const backupName = String(out.backupName || "");
+      const undoEntry = out.undoId && out.instance
+        ? { id: `trim-undo:${out.instance}:${out.undoId}`, instance: out.instance, modelLabel: resultModel, backupName, busy: false }
+        : null;
+      if (undoEntry) {
+        trimUndoStore.set(l => [undoEntry, ...l.filter(x => x.instance !== undoEntry.instance)]);
+      }
+      toast(tn("safeguardTrimResult", resultModel, backupName), true, {
+        detail: true,
+        duration: 20000,
+        ...(undoEntry ? { action: { label: tn("safeguardTrimUndo"), onClick: () => runSafeguardTrimUndo(undoEntry) } } : {}),
+      });
+    } catch {
+      toast(tn("safeguardFailed"), false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return html`<div class="n-actions">
+    <button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${handleTrim}>${busy ? tn("safeguardTrimBusy") : tn("safeguardTrim")}</button>
+  </div>`;
 }
 
 function SafeguardActions({ id }) {
@@ -684,6 +842,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
         ${!policyHanded && item.actions?.some(a => /^opt-/.test(a.id)) ? html`<p class="muted">${t("app.needs_policy_recourse_suggestions")}</p>` : null}
       ` : null}
       ${item.reason === "claude_safeguard" ? html`<${SafeguardActions} key=${item.id} id=${item.id}/>` : null}
+      ${item.reason === "model_switch" && item.canTrimSafeguard ? html`<${SafeguardTrimActions} key=${item.id} item=${item}/>` : null}
       <div class="n-actions">
         ${sharedPrompt && !policyHanded ? html`<${PromptCard} prompt=${sharedPrompt} answer=${answer} compact=${true} busy=${promptBusy} skipAction="handoff" />` : !policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${!handingOff && (p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}

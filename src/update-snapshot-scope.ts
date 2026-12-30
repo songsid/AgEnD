@@ -56,6 +56,9 @@ export const EXCLUDED: readonly Rule[] = [
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
   // home, the same kind as cx/ and credential-profiles/ (Fable #4523 F3).
   { rule: "instances/*/muse-xdg/", kind: "user-state", match: rel => /^instances\/[^/]+\/muse-xdg(\/|$)/.test(rel) },
+  // M-5948 (Fable design review): Claude safeguard transcript backups & last-trim metadata stay out of update snapshots
+  // (the transcripts themselves aren't snapshotted either, and a rollback must not resurrect expired copies).
+  { rule: "instances/*/safeguard-backups/", kind: "user-state", match: rel => /^instances\/[^/]+\/safeguard-backups(\/|$)/.test(rel) },
   { rule: "cache/", kind: "cache", match: under("cache") },
   { rule: "cache-codex-rollouts.json, usage-last-good.json", kind: "cache", match: exactly("cache-codex-rollouts.json", "usage-last-good.json") },
   { rule: "search.db*", kind: "cache", match: rel => !rel.includes("/") && rel.startsWith("search.db") },
@@ -168,6 +171,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
   home("instances/*/muse-xdg", "post-commit", "muse backend at agent launch (its isolated XDG home: links into ~/.config)"),
+  home("instances/*/safeguard-backups", "post-commit", "Claude safeguard recovery transcript backups and last-trim metadata (claude-safeguard-recovery)"),
   home("cache", "post-commit", "caches"),
 
   home("usage-quota-history.jsonl", "post-commit", "usage"),

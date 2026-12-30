@@ -987,6 +987,25 @@ export interface WebApiContext extends ClaudeCredentialApi {
   saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string; text?: string }>;
   resolveClaudeSafeguard?(id: string, action: "models" | "switch" | "rewind", model: string,
     authorized: () => boolean): Promise<{ models?: { id: string; label?: string }[]; ok?: boolean; backup?: string } | null>;
+  resolveClaudeSafeguardTrim?(
+    id: string,
+    action: "inspect-trim" | "trim" | "undo-trim",
+    planId: string,
+    actor: { person: string; epoch: string },
+    authorized: () => boolean,
+  ): Promise<{
+    ok: boolean;
+    code?: string;
+    planId?: string;
+    removeTurns?: number;
+    laterTurns?: number;
+    flaggedAt?: number;
+    originalModel?: string;
+    servedModel?: string;
+    backupName?: string;
+    undoId?: string;
+    instance?: string;
+  }>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -5277,7 +5296,26 @@ export function handleWebRequest(
       let body;
       try { body = await parseBody(req); } catch { json(res, 400, {}); return; }
       if (!permitWebContinuation(req, res, ctx)) return;
-      const { id, action, model, confirmed } = body ?? {};
+      const { id, action, model, confirmed, planId } = body ?? {};
+      const isTrimAction = action === "inspect-trim" || action === "trim" || action === "undo-trim";
+      if (isTrimAction) {
+        const validId = typeof id === "string" && id.length <= 250 && (
+          (action === "undo-trim" && id.startsWith("trim-undo:")) ||
+          ((action === "inspect-trim" || action === "trim") && id.startsWith("model:"))
+        );
+        const validArgs =
+          (action === "inspect-trim") ||
+          (action === "trim" && confirmed === true && typeof planId === "string" && planId.length > 0 && planId.length <= 128) ||
+          (action === "undo-trim" && confirmed === true);
+        if (!validId || !validArgs) { json(res, 400, {}); return; }
+        if (!authorized()) { json(res, 403, {}); return; }
+        const actor = { person: first!.person!, epoch: first!.epoch! };
+        const result = await ctx.resolveClaudeSafeguardTrim?.(id, action, typeof planId === "string" ? planId : "", actor, authorized);
+        if (!authorized()) { json(res, 403, {}); return; }
+        if (!result) { json(res, 409, { ok: false, code: "failed" }); return; }
+        json(res, result.ok ? 200 : 409, result);
+        return;
+      }
       if (typeof id !== "string" || id.length > 250 || !id.startsWith("safeguard:") ||
           (action !== "models" && action !== "switch" && action !== "rewind") || (action === "rewind" && confirmed !== true) ||
           (action === "switch" && (typeof model !== "string" || !model || model.length > 200))) {

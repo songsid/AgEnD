@@ -25,6 +25,7 @@ export interface NeedsYouItem {
   /** Which kind of wait, for the title (localized by the renderer, not here). */
   reason: NeedsYouReason;
   modelSwitch?: ModelSwitch;
+  canTrimSafeguard?: true;
   policyHandoff?: { done: number; total: number; at?: number };
   policyOptionCount?: number;
   policyFeedback?: boolean;
@@ -239,6 +240,8 @@ export interface InstanceInput {
   signIn?: { backend: string; profile?: string } | null;
   /** #2822: on a usage-limit hold (no known reset time): the model, and since when. */
   modelSwitch?: ModelSwitch | null;
+  /** M-5948: local Claude tmux instance with a bound session transcript eligible for safeguard turn trim. */
+  canTrimSafeguard?: true;
   modelUnavailable?: { model: string; since: number } | null;
   usageHold?: { model: string; since: number; account?: UsageAccountInfo } | null;
   generalLocation?: { key: string; detail: string; since: number; offline: boolean } | null;
@@ -429,7 +432,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
         reason: "claude_safeguard", detail: model, since });
     } else if (inst.modelSwitch) {
       items.push({ id: `model:${inst.name}:${inst.modelSwitch.id}`, type: "instance", instance: inst.name, reason: "model_switch",
-        modelSwitch: inst.modelSwitch, ...(inst.modelSwitch.baseline ? { quiet: true as const } : {}), detail: `${inst.modelSwitch.original} → ${inst.modelSwitch.served}`, since: inst.modelSwitch.since });
+        modelSwitch: inst.modelSwitch, ...(inst.canTrimSafeguard ? { canTrimSafeguard: true as const } : {}), ...(inst.modelSwitch.baseline ? { quiet: true as const } : {}), detail: `${inst.modelSwitch.original} → ${inst.modelSwitch.served}`, since: inst.modelSwitch.since });
     }
     if (inst.modelUnavailable) {
       const { model, since } = inst.modelUnavailable;

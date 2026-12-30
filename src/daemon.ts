@@ -1,5 +1,5 @@
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
-import { readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
+import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
 import { AutoPauseController, readLastInboundAt, writeLastInboundAt } from "./auto-pause.js";
 export { AutoPauseController, readLastInboundAt, writeLastInboundAt };
@@ -1550,6 +1550,23 @@ export class Daemon extends EventEmitter {
     return pane !== null && tmux === this.tmux && sameInteractionOwner(owner, this.interactionOwner())
       && this.processStatus === "running" && !this.spawning && !this.runtimeMonitorsFrozen && this.paneAuthoritativelyIdle(pane);
   }
+  /** M-5948: synchronous idle/owed-work check adjacent to stopInstance. */
+  safeguardTrimStillIdle(): boolean {
+    return !!this.tmux && !this.spawning && !this.runtimeMonitorsFrozen && this.processStatus === "running"
+      && this.instanceState === "idle" && !this.workingBackgroundObservation
+      && this.admittedInputs === 0 && this.pasteQueueDepth === 0 && this.rawPastesPending === 0
+      && this.routedInputsPending === 0 && !this.paneWriteLock.isBusy
+      && !hasSafeguardOwedWork(this.instanceDir);
+  }
+  /** M-5948: live pane idle + empty input box + zero owed-work stores check before stop. */
+  async safeguardTrimIdle(): Promise<boolean> {
+    const tmux = this.tmux, owner = this.interactionOwner();
+    if (!tmux || !this.safeguardTrimStillIdle()) return false;
+    const pane = await tmux.capturePane(2000).catch(() => null);
+    return pane !== null && tmux === this.tmux && sameInteractionOwner(owner, this.interactionOwner())
+      && this.safeguardTrimStillIdle()
+      && this.paneAuthoritativelyIdle(pane) && !this.inputTransientInPane(pane) && this.continuationBoxFree(pane);
+  }
   /** One read-only migration observation. Never types into a pane or selects a picker. */
   async kiroMigrationObservation(): Promise<{ sessionId: string; model: string; transcript: string } | null> {
     const tmux = this.tmux, owner = this.interactionOwner(), backend = this.backend;
@@ -2167,6 +2184,31 @@ export class Daemon extends EventEmitter {
           this.safeguardHold = null;
           this.emit("claude_safeguard_stop", { announce: false });
           return true;
+        });
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    return false;
+  }
+
+  /** M-5948: send one fixed post-restart system note after safeguard trim or undo on the resumed session. */
+  async deliverSafeguardTrimNote(session: string, text: string, label: string, current: () => boolean): Promise<boolean> {
+    const epoch = this.deliveryEpoch;
+    const valid = () => current() && this.isDeliveryEpochCurrent(epoch)
+      && !this.deliveryWritesStopping && !this.runtimeMonitorsFrozen && !this.claudeSessionIssue() && !this.staleAuthIssue();
+    const bound = () => this.subagentSource()?.sessionId === session;
+    const deadline = Date.now() + 30_000;
+    while (valid() && Date.now() < deadline) {
+      if (this.tmux && bound()) {
+        const empty = (pane: string) => {
+          const box = this.backend?.readInputRow?.(pane);
+          return !!box && !box.text.trim() && !box.queued && !box.collapsedPastes &&
+            !this.backend?.getBusyPattern?.()?.test(pane) && this.deliveryInputReadyPane(pane);
+        };
+        const pane = await this.tmux.capturePane().catch(() => "");
+        if (pane && empty(pane)) return this.paneWriteLock.run(async () => {
+          if (!valid() || !bound()) return false;
+          return this.submitSystemPaste(text, label, { current: () => valid() && bound(), accept: empty });
         });
       }
       await new Promise(resolve => setTimeout(resolve, 200));

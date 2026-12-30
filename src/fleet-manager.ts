@@ -1,4 +1,22 @@
-import { cutSafeguardTurn, inspectSafeguardTurn, promptDigest, readSafeguardHold, stoppedSafeguardTurn } from "./claude-safeguard-recovery.js";
+import {
+  buildSafeguardTrimNote,
+  buildSafeguardUndoNote,
+  cutSafeguardTrim,
+  cutSafeguardTurn,
+  hasSafeguardOwedWork,
+  inspectSafeguardTrim,
+  inspectSafeguardTurn,
+  promptDigest,
+  readLastSafeguardTrim,
+  readSafeguardHold,
+  SafeguardRefusalError,
+  statSafeguardTranscript,
+  stoppedSafeguardTurn,
+  sweepAllSafeguardBackups,
+  undoSafeguardTrim,
+  type SafeguardRefusalCode,
+  type SafeguardTrimInspection,
+} from "./claude-safeguard-recovery.js";
 import { SetupCheck } from "./setup-check.js";
 import { defaultUsageTarget, isDefaultUsageTarget, storedDefaultUsageTarget } from "./usage/default-usage-target.js";
 import { redactManagedClaudeUsage, type ProviderUsage } from "./usage/providers.js";
@@ -960,7 +978,7 @@ class CodexRestartDeferred extends Error {}
 
 /** restartSingleInstance's options. `carry` (#1753): a credential-profile switch; its outcome is written into `result`. */
 export interface RestartOpts {
-  safeguard?: { beforeStop(): boolean; stopped(backend: string, profile: string | null): void };
+  safeguard?: { beforeStop(): boolean | Promise<boolean>; stopped(backend: string, profile: string | null): void | Promise<void> };
   /** A switch cannot invalidate credentials or stop a CLI if new work arrived in the restart queue. */
   codexIdle?: () => Promise<(() => boolean) | null>;
   /** Internal ownership of a complete migration workflow. Never supplied by tool input. */
@@ -6367,7 +6385,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #1753: each in-flight restart's stop → start gap — the conversation carry it will run there (its own, or one a later
    * caller joined with before the gap), and whether the gap has been reached.
    */
-  private readonly restartGaps = new Map<string, { carry?: RestartOpts["carry"]; reached: boolean }>();
+  private readonly restartGaps = new Map<string, { carry?: RestartOpts["carry"]; reached: boolean; noCarry?: boolean }>();
   /**
    * Delayed automatic retries for instances whose startup failed. Before this a
    * failed start was logged once and the instance stayed `stopped` until an
@@ -8782,6 +8800,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private secretNoticeTimer: ReturnType<typeof setInterval> | null = null;
+  private safeguardBackupSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   // A backend must prove direct and room input ownership separately before opt-in.
   hubSecretProofs(_name: string): SecretProofs { return { directProof: false, roomProof: false }; }
@@ -8844,6 +8863,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
     }, 10_000);
     this.secretNoticeTimer.unref?.();
+
+    // M-5948 (Fable Condition #3): sweep expired (>7d) safeguard backups and >24h undo metadata at Fleet start and daily.
+    try { sweepAllSafeguardBackups(join(this.dataDir, "instances")); } catch { /* best effort */ }
+    if (this.safeguardBackupSweepTimer) clearInterval(this.safeguardBackupSweepTimer);
+    this.safeguardBackupSweepTimer = setInterval(() => {
+      if (this.shuttingDown) return;
+      try { sweepAllSafeguardBackups(join(this.dataDir, "instances")); } catch { /* best effort */ }
+    }, 24 * 60 * 60 * 1000);
+    this.safeguardBackupSweepTimer.unref?.();
   }
 
   /**
@@ -16941,8 +16969,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // carried, and said so — the restart has already started, or will start, the CLI without it.
       if (opts?.carry) {
         const gap = this.restartGaps.get(name);
-        if (gap && !gap.reached && !gap.carry) gap.carry = opts.carry;
-        else opts.carry.result = { carried: false, reason: gap?.carry ? "a restart in flight carries another switch" : "joined a restart in flight past its stop" };
+        if (gap && !gap.reached && !gap.carry && !gap.noCarry) gap.carry = opts.carry;
+        else opts.carry.result = { carried: false, reason: gap?.noCarry ? "a safeguard recovery restart is in flight" : gap?.carry ? "a restart in flight carries another switch" : "joined a restart in flight past its stop" };
       }
       return inFlight;
     }
@@ -16953,7 +16981,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // the start being waited for can still get its own gate slot.
     // A conditional restart must keep the active agent's credentials usable until its final idle check.
     if (!opts?.codexIdle && !opts?.safeguard) this.lifecycle.invalidate(name);
-    const gap = { carry: opts?.carry, reached: false };
+    const gap = { carry: opts?.carry, reached: false, ...(opts?.safeguard ? { noCarry: true } : {}) };
     this.restartGaps.set(name, gap);
     const run = this.lifecycle.runTransition(name, transition => this.spawnGate.run({
       instanceName: name,
@@ -17057,7 +17085,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // this action's serialized transition; an unseen later stop is retained.
       if (opts?.safeguard) {
         const { backend, profile } = launching();
-        opts.safeguard.stopped(backend, profile);
+        await opts.safeguard.stopped(backend, profile);
       }
       if (retry) clearSessionOomStopForRetry(this.getInstanceDir(name), retry);
       else assertNoSessionOomStop(this.getInstanceDir(name));
@@ -17086,7 +17114,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
     if (opts?.safeguard) {
-      if (!opts.safeguard.beforeStop()) throw new Error("Safeguard hold changed");
+      if (!await opts.safeguard.beforeStop()) throw new Error("Safeguard hold changed");
       this.lifecycle.invalidate(name);
     }
     if (opts?.codexIdle) {
@@ -27585,6 +27613,317 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { status: code === "closed" || code === "answered" ? 200 : code === "not-found" ? 404 : 503, code };
   }
   private readonly safeguardActions = new Set<string>();
+  /** M-5948: at most one live trim plan per instance (5-minute TTL, single-use). */
+  private readonly safeguardTrimPlans = new Map<string, {
+    planId: string;
+    instance: string;
+    itemId: string;
+    profile: string | null;
+    actor: string;
+    epoch: string;
+    expiresAt: number;
+    inspection: SafeguardTrimInspection;
+  }>();
+
+  private safeguardTrimDeliveryIdle(name: string): boolean {
+    const worker = this.queueWorkers.get(name);
+    return !this.shuttingDown && !this.lifecycle.hasWorkLease(name)
+      && !worker?.busy && !worker?.inFlight
+      && !this.deliveryOutbox?.countForTarget(name, DELIVERY_ON_ITS_WAY_STATES);
+  }
+
+  async resolveClaudeSafeguardTrim(
+    id: string,
+    action: "inspect-trim" | "trim" | "undo-trim",
+    planId: string,
+    actor: { person: string; epoch: string },
+    authorized: () => boolean,
+  ): Promise<{
+    ok: boolean;
+    code?: SafeguardRefusalCode;
+    planId?: string;
+    removeTurns?: number;
+    laterTurns?: number;
+    flaggedAt?: number;
+    originalModel?: string;
+    servedModel?: string;
+    backupName?: string;
+    undoId?: string;
+    instance?: string;
+  }> {
+    if (!authorized()) return { ok: false, code: "failed" };
+
+    if (action === "undo-trim") {
+      // id format: trim-undo:<instance>:<undoId>
+      const rest = id.slice("trim-undo:".length);
+      const sep = rest.lastIndexOf(":");
+      if (sep <= 0) return { ok: false, code: "stale_plan" };
+      const name = rest.slice(0, sep), undoId = rest.slice(sep + 1);
+      if (!name || !undoId || this.safeguardActions.has(name) || this.isInstanceRestarting(name)) {
+        return { ok: false, code: "agent_busy" };
+      }
+      const agent = this.daemons.get(name);
+      if (!agent || this.instanceRunsAcp(name)) return { ok: false, code: "failed" };
+      const source = agent.subagentSource();
+      if (!source || source.backend !== "claude-code") return { ok: false, code: "failed" };
+      const dir = this.getInstanceDir(name);
+      const profile = instanceCredentialProfile(agent.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
+      const lastTrim = readLastSafeguardTrim(dir);
+      if (!lastTrim || lastTrim.undoId !== undoId || lastTrim.sessionId !== source.sessionId || lastTrim.profile !== profile) {
+        return { ok: false, code: "stale_plan" };
+      }
+      const same = () => authorized() && this.daemons.get(name) === agent
+        && agent.subagentSource()?.owner === source.owner && agent.subagentSource()?.path === source.path;
+
+      this.safeguardActions.add(name);
+      try {
+        let beforeStat: { dev: number; ino: number; size: number } | null = null;
+        let preRefusal: SafeguardRefusalCode = "agent_busy";
+        let postRefusal: SafeguardRefusalCode = "failed";
+        let prepared = false;
+        let restoredBackupName = "";
+
+        try {
+          await this.restartSingleInstance(name, {
+            ownerCurrent: same,
+            safeguard: {
+              beforeStop: async () => {
+                if (!same()) { preRefusal = "stale_plan"; return false; }
+                if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+                  preRefusal = "agent_busy"; return false;
+                }
+                if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle()) {
+                  preRefusal = "agent_busy"; return false;
+                }
+                try {
+                  beforeStat = statSafeguardTranscript(source.root, source.path, source.sessionId);
+                } catch (err) {
+                  preRefusal = err instanceof SafeguardRefusalError ? err.code : "undo_changed";
+                  return false;
+                }
+                if (beforeStat.size < lastTrim.cutSize) { preRefusal = "undo_changed"; return false; }
+                return true;
+              },
+              stopped: async (backend, nextProfile) => {
+                // Never throw out of stopped(): every post-stop refusal restarts the agent unchanged.
+                try {
+                  if (!authorized() || backend !== "claude-code" || profile !== nextProfile ||
+                      this.restartGaps.get(name)?.carry || !beforeStat) {
+                    postRefusal = "undo_changed";
+                    return;
+                  }
+                  const res = await undoSafeguardTrim(dir, source.root, source.path, {
+                    undoId,
+                    sessionId: source.sessionId,
+                    profile,
+                    beforeDev: beforeStat.dev,
+                    beforeIno: beforeStat.ino,
+                    checkAlive: () => {
+                      if (!authorized() || this.shuttingDown || backend !== "claude-code" ||
+                          profile !== nextProfile || this.restartGaps.get(name)?.carry) {
+                        throw new SafeguardRefusalError("undo_changed", "Owner or profile changed during undo");
+                      }
+                    },
+                  });
+                  restoredBackupName = res.restoredBackupName;
+                  prepared = true;
+                } catch (err) {
+                  postRefusal = err instanceof SafeguardRefusalError ? err.code : "failed";
+                  this.logger.warn({ err, name, code: postRefusal }, "Safeguard undo refused after stop; restarting agent unchanged");
+                }
+              },
+            },
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message === "Safeguard hold changed") {
+            return { ok: false, code: preRefusal };
+          }
+          return { ok: false, code: "agent_busy" };
+        }
+
+        if (!prepared) return { ok: false, code: postRefusal };
+        const next = this.daemons.get(name);
+        this.logger.info({ action: "undo-trim", actor: actor.person, instance: name, backupName: restoredBackupName },
+          "Claude safeguard trim undone; restored backup");
+        this.onAttentionChanged(name);
+        this.scheduleDeliveryOutboxPump();
+        if (next && next !== agent) {
+          const undoNote = buildSafeguardUndoNote();
+          void next.deliverSafeguardTrimNote(source.sessionId, undoNote, "safeguard-trim-undo", () => this.daemons.get(name) === next).catch(() => {});
+        }
+        return { ok: true, instance: name, backupName: restoredBackupName };
+      } finally {
+        this.safeguardActions.delete(name);
+      }
+    }
+
+    // inspect-trim or trim on a model_switch Needs-you item
+    const item = this.needsYouItems().find(i => i.id === id && i.reason === "model_switch" && i.canTrimSafeguard === true);
+    const name = item?.instance;
+    const sw = item?.modelSwitch;
+    if (!name || !sw || sw.cause !== "safeguards" || sw.scope !== "session") return { ok: false, code: "stale_plan" };
+    if (this.safeguardActions.has(name) || this.isInstanceRestarting(name)) return { ok: false, code: "agent_busy" };
+    const agent = this.daemons.get(name);
+    if (!agent || this.instanceRunsAcp(name)) return { ok: false, code: "failed" };
+    const source = agent.subagentSource();
+    if (!source || source.backend !== "claude-code" || !sw.id.startsWith(`${source.sessionId}:notice:`)) {
+      return { ok: false, code: "stale_plan" };
+    }
+    const dir = this.getInstanceDir(name);
+    const profile = instanceCredentialProfile(agent.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
+    const configuredModel = agent.getConfigSnapshot().model ?? this.fleetConfig?.defaults?.model ?? null;
+
+    if (action === "inspect-trim") {
+      if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+        return { ok: false, code: "agent_busy" };
+      }
+      if (!authorized()) return { ok: false, code: "failed" };
+      try {
+        const inspection = await inspectSafeguardTrim(source.root, source.path, {
+          sessionId: source.sessionId,
+          switchId: sw.id,
+          configuredModel,
+        });
+        if (!authorized()) return { ok: false, code: "failed" };
+        const nextPlanId = randomUUID();
+        // One live plan per instance (replaces any prior plan).
+        this.safeguardTrimPlans.set(name, {
+          planId: nextPlanId,
+          instance: name,
+          itemId: id,
+          profile,
+          actor: actor.person,
+          epoch: actor.epoch,
+          expiresAt: Date.now() + 5 * 60_000,
+          inspection,
+        });
+        return {
+          ok: true,
+          planId: nextPlanId,
+          removeTurns: inspection.removeTurns,
+          laterTurns: inspection.laterTurns,
+          flaggedAt: inspection.flaggedAt,
+          originalModel: inspection.originalModel,
+          servedModel: inspection.servedModel,
+          instance: name,
+        };
+      } catch (err) {
+        const code = err instanceof SafeguardRefusalError ? err.code : "failed";
+        return { ok: false, code };
+      }
+    }
+
+    // action === "trim": single-use bound plan
+    const stored = this.safeguardTrimPlans.get(name);
+    this.safeguardTrimPlans.delete(name);
+    if (!stored || stored.planId !== planId || stored.itemId !== id || stored.profile !== profile ||
+        stored.actor !== actor.person || stored.epoch !== actor.epoch || Date.now() > stored.expiresAt ||
+        stored.inspection.sessionId !== source.sessionId || stored.inspection.switchId !== sw.id ||
+        stored.inspection.path !== source.path || stored.inspection.root !== source.root) {
+      return { ok: false, code: "stale_plan" };
+    }
+
+    const same = () => authorized() && this.daemons.get(name) === agent
+      && this.modelObservationForInstance(name)?.active?.id === sw.id
+      && agent.subagentSource()?.owner === source.owner && agent.subagentSource()?.path === source.path;
+
+    const noteText = buildSafeguardTrimNote(stored.inspection.flaggedAt, stored.inspection.removeTurns, stored.inspection.originalModel);
+    const noteHash = promptDigest(noteText);
+
+    this.safeguardActions.add(name);
+    try {
+      let preRefusal: SafeguardRefusalCode = "agent_busy";
+      let postRefusal: SafeguardRefusalCode = "failed";
+      let prepared = false;
+      let backupName = "";
+      let undoId = "";
+
+      try {
+        await this.restartSingleInstance(name, {
+          ownerCurrent: same,
+          safeguard: {
+            beforeStop: async () => {
+              if (!same()) { preRefusal = "stale_plan"; return false; }
+              if (!this.safeguardTrimDeliveryIdle(name) || hasSafeguardOwedWork(dir) || !await agent.safeguardTrimIdle()) {
+                preRefusal = "agent_busy"; return false;
+              }
+              if (!same() || !this.safeguardTrimDeliveryIdle(name) || !agent.safeguardTrimStillIdle()) {
+                preRefusal = "agent_busy"; return false;
+              }
+              // O(1) dev/ino/size check in beforeStop; full single-pass hash runs once inside stopped() (Fable Point #8).
+              try {
+                const st = statSafeguardTranscript(source.root, source.path, source.sessionId);
+                if (st.dev !== stored.inspection.dev || st.ino !== stored.inspection.ino || st.size !== stored.inspection.size) {
+                  preRefusal = "transcript_changed";
+                  return false;
+                }
+              } catch (err) {
+                preRefusal = err instanceof SafeguardRefusalError ? err.code : "transcript_changed";
+                return false;
+              }
+              return true;
+            },
+            stopped: async (backend, nextProfile) => {
+              // Never throw out of stopped(): every post-stop refusal restarts the agent unchanged (Fable Condition #5).
+              try {
+                if (!authorized() || backend !== "claude-code" || profile !== nextProfile || this.restartGaps.get(name)?.carry) {
+                  postRefusal = "transcript_changed";
+                  return;
+                }
+                const res = await cutSafeguardTrim(dir, stored.inspection, {
+                  profile,
+                  noteHash,
+                  checkAlive: () => {
+                    if (!authorized() || this.shuttingDown || backend !== "claude-code" ||
+                        profile !== nextProfile || this.restartGaps.get(name)?.carry) {
+                      throw new SafeguardRefusalError("transcript_changed", "Owner or profile changed during cut");
+                    }
+                  },
+                });
+                backupName = res.backupName;
+                undoId = res.undoId;
+                prepared = true;
+              } catch (err) {
+                postRefusal = err instanceof SafeguardRefusalError ? err.code : "failed";
+                this.logger.warn({ err, name, code: postRefusal }, "Safeguard trim refused after stop; restarting agent unchanged");
+              }
+            },
+          },
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === "Safeguard hold changed") {
+          return { ok: false, code: preRefusal };
+        }
+        return { ok: false, code: "agent_busy" };
+      }
+
+      if (!prepared) return { ok: false, code: postRefusal };
+      const next = this.daemons.get(name);
+      this.logger.info({
+        action: "trim",
+        actor: actor.person,
+        instance: name,
+        removeTurns: stored.inspection.removeTurns,
+        cutMode: stored.inspection.cutMode,
+        backupName,
+      }, "Claude safeguard flagged turn trimmed; restarted on configured model");
+      this.onAttentionChanged(name);
+      this.scheduleDeliveryOutboxPump();
+      if (next && next !== agent) {
+        void next.deliverSafeguardTrimNote(source.sessionId, noteText, "safeguard-trim", () => this.daemons.get(name) === next).catch(() => {});
+      }
+      return {
+        ok: true,
+        backupName,
+        undoId,
+        originalModel: stored.inspection.originalModel,
+        removeTurns: stored.inspection.removeTurns,
+        instance: name,
+      };
+    } finally {
+      this.safeguardActions.delete(name);
+    }
+  }
 
   async resolveClaudeSafeguard(id: string, action: "models" | "switch" | "rewind", model: string, authorized: () => boolean) {
     const item = this.needsYouItems().find(i => i.id === id && i.reason === "claude_safeguard");
@@ -27991,6 +28330,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           return profile ? t("login.profile_label", backend, profile) : backend;
         })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
+        canTrimSafeguard: (() => {
+          const sw = this.modelObservationForInstance(name)?.active ?? null;
+          if (!sw || sw.cause !== "safeguards" || sw.scope !== "session" || this.instanceRunsAcp(name)) return undefined;
+          const src = this.daemons.get(name)?.subagentSource?.();
+          return src && src.backend === "claude-code" && sw.id.startsWith(`${src.sessionId}:notice:`) ? true as const : undefined;
+        })(),
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: (() => {
           if (isQuotaPause(pauseReason)) {
@@ -38189,6 +38534,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.runtimeHub?.close();this.runtimeHub=null;
     if(this.ownerNoticeTimer){clearTimeout(this.ownerNoticeTimer);this.ownerNoticeTimer=null;}
     if (this.secretNoticeTimer) { clearInterval(this.secretNoticeTimer); this.secretNoticeTimer = null; }
+    if (this.safeguardBackupSweepTimer) { clearInterval(this.safeguardBackupSweepTimer); this.safeguardBackupSweepTimer = null; }
     this.localPaneRelay?.stop(); this.localPaneRelay = null;
     // S-339: the MCP servers' processes stop with the Fleet; the next call after a start starts them again.
     const connectors = this.connectorGateway; this.connectorGateway = null;
