@@ -105,7 +105,7 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
   const refused = !!w && !legacy && !paused && chat.state !== "allow" && chat.state !== "unknown";
   const why = chat.state === "deny" && chat.reason === "no-group" ? ["chat-off", t("hubChatAccess.missing")]
-    : noActions ? ["no-actions", `${hg("noActions")} ${hg("contactAdmin")}`] : ["chat-off", reasonText(chat, "contactAdmin")];
+    : noActions ? ["no-actions", [hg("noActions"), hg("contactAdmin")].join(/[。]$/.test(hg("noActions")) ? "" : " ")] : ["chat-off", reasonText(chat, "contactAdmin")];
   // A list of removed chats brings its own card with the room buttons (panel-hub.js), so they aren't drawn twice.
   const ownActions = emptyKind === "removed";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];

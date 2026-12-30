@@ -239,11 +239,13 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
   const WORDS = {
     en: { pause: "Pause: this Fleet gets no new Hub questions and sends no answers until you resume. The connection and what you share are kept.",
       remove: "Remove: ends the connection, stops sharing your agents there, and clears this Hub from this page. It can't be undone: to come back, connect and share your agents again.",
+      clear: "Remove: clears this Hub from this page. To come back, connect and share your agents again.",
       revoke: "Revoke: ends the connection and stops sharing your agents there, but keeps this Hub on this page so you can reconnect. Sharing doesn't come back by itself: share your agents again.",
       button: "Revoke connection", ask: "Revoke the connection to Example Hub? Every agent you share there is withdrawn.",
       held: "The Hub ended this Fleet's connection, for example after it moved the address Fleets connect to. Reconnect signs in again with your organization account. Then share your agents again." },
     "zh-TW": { pause: "暫停：恢復之前，這個 Fleet 不會收到 Hub 的新提問，也不會傳送回答。連接和分享設定都會保留。",
       remove: "移除：結束連接，停止在那裡分享你的 Agent，並從這個頁面清除這個 Hub。無法復原：要再使用，需要重新連接並重新分享 Agent。",
+      clear: "移除：從這個頁面清除這個 Hub。要再使用，需要重新連接並重新分享 Agent。",
       revoke: "撤銷：結束連接，並停止在那裡分享你的 Agent，但這個頁面會保留這個 Hub，方便重新連接。分享不會自動恢復，需要重新分享 Agent。",
       button: "撤銷連接", ask: "要撤銷與 Example Hub 的連接嗎？你在那裡分享的 Agent 都會撤回。",
       held: "Hub 結束了這個 Fleet 的連接，例如它變更了 Fleet 連接位址之後。按「重新連接」以組織帳號再次登入，然後重新分享你的 Agent。" },
@@ -264,6 +266,15 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     await until(() => f.c.disconnect.mock.calls.length);
     expect(f.c.disconnect).toHaveBeenCalledOnce();
   });
+  it("S-1496: the Remove question opens right under its button row, above the lines", async () => {
+    const f = await fixture({ enabled: true, pairing: paired(), display }); await until(() => button(f.p, "Remove this connection"));
+    await click(f.p, "Remove this connection");
+    const kids = [...f.p.root.querySelector("#hub-connection").childNodes].filter((n: any) => n.nodeType === 1) as any[];
+    const at = (cls: string) => kids.findIndex(k => String(k.getAttribute("class")).includes(cls));
+    expect(at("hub-remove-ask")).toBeGreaterThan(-1);
+    expect(at("hub-remove-ask")).toBeLessThan(at("hub-end-line"));
+    expect(kids[at("hub-remove-ask") - 1].getAttribute("class")).toBe("field-row");
+  });
   it("S-1496: paused, the card explains the pause itself: no Pause line, Remove keeps its own", async () => {
     const f = await fixture({ pairing: paired("offline"), display }); await until(() => button(f.p, "Resume connection"));
     expect(lines(f.p)).toEqual({ removeLine: WORDS.en.remove });
@@ -271,7 +282,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
   it.each(["en", "zh-TW"] as const)("S-1496 (%s): a connection the Hub ended says that agents must be shared again after Reconnect, and what Remove does", async language => {
     const f = await fixture({ enabled: true, language, pairing: held("revoked"), display }); await until(() => f.p.root.querySelector(".hub-revoked-hint"));
     expect(f.p.root.querySelector(".hub-revoked-hint").textContent).toBe(WORDS[language].held);
-    expect(lines(f.p)).toEqual({ removeLine: WORDS[language].remove });
+    expect(lines(f.p)).toEqual({ clearLine: WORDS[language].clear });   // it doesn't say Remove ends what has already ended
   });
   it("an older Hub (no owner or Hub name saved): no owner line; the address stands for the name", async () => {
     const f = await fixture({ enabled: true, pairing: paired(), display: { ...display, hubName: null, ownerLabel: null } }); await until(() => f.p.root.querySelector(".hub-connection-summary"));
