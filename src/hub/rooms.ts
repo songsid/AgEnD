@@ -21,6 +21,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
  * - Reads re-check both people and the grant on every poll, and are paced.
  */
 import { directPostsAvailable, nextDirectSequence, type DirectPostRow } from "./direct-posts.js";
+import { HUB_DIRECT_REPLY_CAPABILITY, directReplyText, type HubDirectReply } from "./direct-reply-model.js";
 import { DIRECT_PIN_ID, directPinLive, directPinRows, directPinsAvailable, dropDirectPins } from "./direct-pins.js";
 import { HubRoomRefusal, ROOM_PINS_MAX } from "./rooms/service.js";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -131,6 +132,23 @@ function directReplyTarget(db: Database.Database, roomId: string, viewId: string
   const answer = viewId.endsWith(":answer"), id = answer ? viewId.slice(0, -7) : viewId;
   if (db.prepare(`SELECT 1 FROM hub_messages WHERE id=? AND room_id=?${answer ? " AND answer_id IS NOT NULL" : ""}`).get(id, roomId)) return true;
   return !answer && directPostsAvailable(db) && !!db.prepare("SELECT 1 FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId);
+}
+
+/**
+ * M-5925: that message for the agent, as it is now: deleted since, or past retention, it is only said to be gone. Its text
+ * comes from this chat alone (the reply was checked against it), where the agent and its asker are the only two.
+ */
+function directReplyFor(core: HubCore, db: Database.Database, roomId: string, viewId: string): HubDirectReply {
+  if (!directPinLive(db, core.deps.content, roomId, viewId)) return { gone: true };
+  const answer = viewId.endsWith(":answer"), id = answer ? viewId.slice(0, -7) : viewId;
+  const m = db.prepare("SELECT question_ref,answer_ref FROM hub_messages WHERE id=? AND room_id=?").get(id, roomId) as { question_ref: string; answer_ref: string | null } | undefined;
+  const ref = m ? answer ? m.answer_ref : m.question_ref
+    : (db.prepare("SELECT content_ref FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId) as { content_ref: string } | undefined)?.content_ref;
+  const kept = ref ? core.deps.content.get(ref) : undefined;
+  if (!kept) return { gone: true };
+  const from = m && !answer ? "asker" as const : "agent" as const;
+  const files = core.deps.attachments?.forMessage(db, id, from === "asker" ? "question" : "answer").length ?? 0;
+  return { from, text: directReplyText((from === "asker" ? kept.question : kept.answer) ?? ""), ...(files ? { files } : {}) };
 }
 
 export class HubRoomsService {
@@ -1095,7 +1113,7 @@ export class HubRoomsService {
               messageId: msg.id, roomId: msg.room_id, fleetId, exposureId: msg.exposure_id, ownerAtEvent: personFromString(msg.owner), grantId: msg.grant_id, grantRevision: msg.grant_revision });
             return null;
           }
-          const text = this.core.deps.content.get(msg.question_ref)?.question;
+          const asked = this.core.deps.content.get(msg.question_ref), text = asked?.question;
           const files = this.core.deps.attachments?.forMessage(db, msg.id, "question") ?? [];
           if (files.length && !link.features.has(FILES)) {
             // The fleet's link no longer takes files (an older member reconnected): fail it visibly, never send it without them.
@@ -1113,8 +1131,9 @@ export class HubRoomsService {
             contentDigest: msg.content_digest, issuedAt: now, expiresAt: now + ENVELOPE_MS, nonce: randomBytes(32).toString("hex") }); } finally { finishSign?.(); }
           // M-3594: the asker's display name from the Hub's own directory (the name room asks carry), never asker text.
           const askerName = link.features.has(HUB_ASKER_NAME_CAPABILITY) ? askerDisplayName(db, msg.asker) : undefined;
+          const repliedTo = asked?.replyTo && link.features.has(HUB_DIRECT_REPLY_CAPABILITY) ? directReplyFor(this.core, db, msg.room_id, asked.replyTo) : undefined;
           return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch,
-            payload: { text, identity, ...(files.length ? { attachments: files } : {}), ...(askerName ? { askerName } : {}) } };
+            payload: { text, identity, ...(files.length ? { attachments: files } : {}), ...(askerName ? { askerName } : {}), ...(repliedTo ? { repliedTo } : {}) } };
         });
         if (!frame) continue;
         try { permit?.assertCurrent(); } catch { return false; }
