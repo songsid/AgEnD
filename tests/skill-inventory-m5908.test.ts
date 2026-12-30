@@ -151,7 +151,10 @@ describe("hostile folders", () => {
     symlinkSync(out, join(s, "whole")); symlinkSync(join(out, "SKILL.md"), join(s, "file/SKILL.md"));
     put(join(s, "part/SKILL.md"), md("part")); symlinkSync(join(out, "deep"), join(s, "part/more"));
     const l = await inv.list([agent("a")]);
-    expect(l.skills.map((k) => [k.name, k.versions[0]!.linked])).toEqual([["part", false], ["whole", true]]);
+    expect(l.skills.map((k) => [k.name, k.versions[0]!.linked])).toEqual([["file", false], ["part", false], ["whole", true]]);
+    // Its SKILL.md alone is the link: a tool still loads that skill, so it is listed, and nothing is claimed about the text.
+    expect(row(l, "file")).toMatchObject({ description: "", differs: false, versions: [{ files: ["SKILL.md"], signals: [], withheld: { reason: "link" }, changed: null }] });
+    expect(await inv.text([], row(l, "file").id, row(l, "file").versions[0]!.hash)).toEqual({ ok: false, reason: "withheld" });
     expect(row(l, "whole")).toMatchObject({ description: "", versions: [{ files: [], signals: [], agents: ["a"] }] });
     expect(row(l, "part").versions[0]!.signals).toEqual(["scripts"]);
     expect(await inv.text([], row(l, "whole").id, row(l, "whole").versions[0]!.hash)).toMatchObject({ ok: false });
@@ -160,11 +163,19 @@ describe("hostile folders", () => {
     const two = await inv.list([agent("b", "codex", b), agent("c", "claude-code", c)]);
     expect(two.skills).toEqual([]); expect(two.linkedFolders).toEqual([".agents/skills", ".claude/skills"]);
   });
-  it("a pipe named SKILL.md neither hangs the list nor counts as a skill", async () => {
+  it("a pipe named SKILL.md does not hang the list, and is said to be unread", async () => {
     mkdirSync(join(dir, ".claude/skills/pipe"), { recursive: true }); execFileSync("mkfifo", [join(dir, ".claude/skills/pipe/SKILL.md")]);
     put(join(dir, ".claude/skills/ok/SKILL.md"), md("ok")); execFileSync("mkfifo", [join(dir, ".claude/skills/ok/in")]);
-    expect((await inv.list([agent("a")])).skills.map((k) => [k.name, k.versions[0]!.signals])).toEqual([["ok", ["scripts"]]]);
+    expect((await inv.list([agent("a")])).skills.map((k) => [k.name, k.versions[0]!.signals])).toEqual([["ok", ["scripts"]], ["pipe", ["scripts"]]]);
+    expect(row(await inv.list([agent("a")]), "pipe").versions[0]!.withheld).toEqual({ reason: "unreadable" });
   }, 5000);
+  it("SKILL.md in another case counts, a folder of that name does not", async () => {
+    put(join(dir, ".claude/skills/low/skill.md"), md("low", "allowed-tools: Bash\n")); put(join(dir, ".claude/skills/none/SKILL.md/x.md"), "x"); put(join(dir, ".claude/skills/plain/notes.md"), "x");
+    mkdirSync(join(dir, ".claude/skills/lowlink")); symlinkSync(join(dir, ".claude/skills/low/skill.md"), join(dir, ".claude/skills/lowlink/Skill.md"));
+    const l = await inv.list([agent("a")]), low = row(l, "low");
+    expect(l.skills.map((k) => [k.name, k.versions[0]!.signals, k.versions[0]!.withheld])).toEqual([["low", ["tools"], null], ["lowlink", [], { reason: "link" }]]);
+    expect(await inv.text([], low.id, low.versions[0]!.hash)).toMatchObject({ ok: true, text: expect.stringContaining("name: low") });
+  });
   it("withholds the whole text, the description and the name inside when a line looks like a key", async () => {
     const key = "ghp_" + "a1B2".repeat(9);
     put(join(dir, ".claude/skills/a/SKILL.md"), md("a", "", `Line\nuse ${key}\n`));
@@ -196,10 +207,11 @@ describe("hostile folders", () => {
     const l = await inv.list([agent("a")]);
     expect(l.skills.length).toBe(SKILL_LIMITS.perAgent); expect(l.unread).toEqual([{ agent: "a", reason: "too_many" }]);
     const big = join(top, "big"), b = join(big, ".claude/skills"); mkdirSync(big);
-    put(join(b, "large/SKILL.md"), md("large", "", "x".repeat(SKILL_LIMITS.textBytes))); put(join(b, "many/SKILL.md"), md("many")); for (let i = 0; i < SKILL_LIMITS.files + 1; i++) put(join(b, `many/f${i}.md`), "x");
+    put(join(b, "large/SKILL.md"), md("large", "allowed-tools: Bash\n", "x".repeat(SKILL_LIMITS.textBytes))); put(join(b, "many/SKILL.md"), md("many")); for (let i = 0; i < SKILL_LIMITS.files + 1; i++) put(join(b, `many/f${i}.md`), "x");
     put(join(b, "deep/SKILL.md"), md("deep")); put(join(b, `deep/${"d/".repeat(SKILL_LIMITS.depth + 2)}x.md`), "x");
     const v = (await inv.list([agent("b", "claude-code", big)])).skills.map((k) => [k.name, k.versions[0]!.cut, k.versions[0]!.withheld]);
     expect(v).toEqual([["deep", true, null], ["large", false, { reason: "too_large" }], ["many", true, null]]);
+    expect(row(await inv.list([agent("b", "claude-code", big)]), "large").versions[0]!.signals).toEqual(["tools"]);   // too long to show, not to warn about
   }, 20_000);
 });
 

@@ -39,7 +39,8 @@ export const SKILL_PLACES: Readonly<Record<string, SkillPlaces>> = Object.freeze
 
 export type SkillSource = "builtin" | "agent" | "project" | "computer";
 export type SkillSignal = "onload" | "tools" | "hooks" | "plugin" | "scripts" | "other";
-export type SkillWithheld = { reason: "secret"; line: number } | { reason: "too_large" };
+/** Why a text is not shown. "link": SKILL.md itself is a link. "unreadable": it is there and cannot be read as a plain file. */
+export type SkillWithheld = { reason: "secret"; line: number } | { reason: "too_large" | "link" | "unreadable" };
 export interface SkillAgent {
   name: string; backend: string; folder: string;
   /** Its folder is not on this computer's own system: a Windows computer, or another paired one. */
@@ -90,8 +91,8 @@ export function readHeader(raw: string): Header {
   return { fields, name: said("name").trim() || null, description: said("description").trim() };
 }
 /** Signals of one SKILL.md. `!` before a backtick, and a code block opened with `!`, run as the skill loads (Claude Code). */
-export function textSignals(text: string): Set<SkillSignal> {
-  const out = new Set<SkillSignal>(), { fields } = readHeader(text);
+export function textSignals(text: string, { fields }: Pick<Header, "fields"> = readHeader(text)): Set<SkillSignal> {
+  const out = new Set<SkillSignal>();
   if (/!`/.test(text) || /^[ \t>]*(?:`{3,}|~{3,})[ \t]*!/m.test(text)) out.add("onload");
   for (const f of fields) {
     const flat = f.replace(/[_-]/g, "");
@@ -116,7 +117,7 @@ async function folderKind(base: string, rel: string): Promise<Kind> {
   }
   return "dir";
 }
-type Read = { ok: true; text: string; mtime: Date } | { ok: false; reason: "missing" | "too_large" };
+type Read = { ok: true; text: string; mtime: Date } | { ok: false; reason: "missing" } | { ok: false; reason: "too_large"; text: string; mtime: Date };
 /** One regular file, whose real place is still the one asked for once it is open. */
 async function readRegular(path: string): Promise<Read> {
   const before = await lstat(path).catch(() => null);
@@ -129,7 +130,7 @@ async function readRegular(path: string): Promise<Read> {
     const buf = Buffer.alloc(SKILL_LIMITS.textBytes + 1);
     let n = 0;
     while (n < buf.length) { const { bytesRead } = await fh.read(buf, n, buf.length - n, n); if (!bytesRead) break; n += bytesRead; }
-    if (n > SKILL_LIMITS.textBytes) return { ok: false, reason: "too_large" };
+    if (n > SKILL_LIMITS.textBytes) return { ok: false, reason: "too_large", text: buf.subarray(0, SKILL_LIMITS.textBytes).toString("utf8"), mtime: st.mtime };
     return { ok: true, text: buf.subarray(0, n).toString("utf8"), mtime: st.mtime };
   } finally { await fh.close().catch(() => {}); }
 }
@@ -150,7 +151,7 @@ async function entriesOf(dir: string, max: number): Promise<{ entries: Entry[]; 
 const PLAIN_FILE = /(?:^|\/)(?:license|licence|notice|readme|changelog|authors|copying)$|\.(?:md|markdown|mdx|txt|rst|json|jsonl|ya?ml|toml|csv|tsv|xml|html?|css|svg|png|jpe?g|gif|webp|avif|bmp|ico|pdf|docx|xlsx|pptx|ttf|otf|woff2?)$/i;
 const sha = (...parts: string[]): string => { const h = createHash("sha256"); for (const p of parts) h.update(`${Buffer.byteLength(p)}:`).update(p); return h.digest("hex").slice(0, 32); };
 
-interface Found { name: string; dir: string; linked: boolean; textHash: string; version: string; builtin: boolean; header: Header; files: string[]; hiddenFiles: number; cut: boolean; changed: Date | null; signals: SkillSignal[]; withheld: SkillWithheld | null; safeDescription: string }
+interface Found { name: string; dir: string; main: string; linked: boolean; textHash: string; version: string; builtin: boolean; header: Header; files: string[]; hiddenFiles: number; cut: boolean; changed: Date | null; signals: SkillSignal[]; withheld: SkillWithheld | null; safeDescription: string }
 
 /** The shipped texts by name: a skill is built in only when its text is one AgEnD ships, whatever any file in the agent's folder claims (M-5907). */
 function shippedHashes(dir: string): Map<string, Set<string>> {
@@ -163,10 +164,16 @@ function shippedHashes(dir: string): Map<string, Set<string>> {
   return out;
 }
 
+/** A folder's SKILL.md, in any case (one file on a Mac or on Windows) and whatever it is: one that cannot be read is said, never left out. */
+async function mainOf(dir: string): Promise<{ name: string; link: boolean } | null> {
+  const st = await lstat(join(dir, "SKILL.md")).catch(() => null), named = (await entriesOf(dir, SKILL_LIMITS.files)).entries.filter((e) => !e.dir && e.name.toLowerCase() === "skill.md");
+  return named.find((e) => e.name === "SKILL.md") ?? named[0] ?? (st && !st.isDirectory() ? { name: "SKILL.md", link: st.isSymbolicLink() } : null);
+}
 async function readSkill(dir: string, name: string, shipped: Map<string, Set<string>>): Promise<Found | null> {
-  const main = await readRegular(join(dir, "SKILL.md"));
-  if (!main.ok && main.reason === "missing") return null;
-  const text = main.ok ? main.text : "", signals = textSignals(text), files: string[] = [], shape: string[] = [];
+  const file = await mainOf(dir);
+  if (!file) return null;
+  // Too long to show: its first part still says what the skill can do.
+  const main = await readRegular(join(dir, file.name)), unread = !main.ok && main.reason === "missing", text = "text" in main ? main.text : "", header = readHeader(text), signals = textSignals(text, header), files: string[] = [], shape: string[] = [];
   let hiddenFiles = 0, cut = false, seen = 0;
   const walk = async (at: string, rel: string, depth: number): Promise<void> => {
     const { entries, cut: more } = await entriesOf(at, SKILL_LIMITS.files);
@@ -183,22 +190,22 @@ async function readSkill(dir: string, name: string, shipped: Map<string, Set<str
       }
       const st = e.link ? null : await lstat(abs).catch(() => null), runs = e.link || !st?.isFile() || (st.mode & 0o111) !== 0 || !PLAIN_FILE.test(path);
       shape.push(`${path}\0${st?.size ?? -1}\0${runs ? 1 : 0}`);
-      if (runs) signals.add("scripts");
+      if (runs && !(e.link && path === file.name)) signals.add("scripts");
       // A second skill, or a Codex description that names tools to add, counts as part of this one.
-      if (path !== "SKILL.md" && e.name.toLowerCase() === "skill.md") { const r = await readRegular(abs); if (r.ok) for (const x of textSignals(r.text)) signals.add(x); }
+      if (path !== file.name && e.name.toLowerCase() === "skill.md") { const r = await readRegular(abs); if ("text" in r) for (const x of textSignals(r.text)) signals.add(x); }
       if (/(?:^|\/)agents\/openai\.ya?ml$/i.test(path)) { const r = await readRegular(abs); if (!r.ok || /dependencies/i.test(r.text)) signals.add("other"); }
       if (isHiddenPath(path) || secretLine(path) !== null) hiddenFiles++; else files.push(plainLine(path, SKILL_LIMITS.path));
     }
   };
   await walk(dir, "", 0);
   const textHash = sha(text), builtin = main.ok && shape.length === 1 && !!shipped.get(name)?.has(textHash);
-  const header = readHeader(text), line = builtin ? null : secretLine(text);
-  return { name, dir, linked: false, textHash, version: sha(textHash, [...signals].sort().join(), ...shape), builtin, header, files, hiddenFiles, cut, changed: main.ok ? main.mtime : null, signals: builtin ? [] : [...signals],
-    withheld: !main.ok ? { reason: "too_large" } : line !== null ? { reason: "secret", line } : null,
+  const line = builtin ? null : secretLine(text);
+  return { name, dir, main: file.name, linked: false, textHash, version: sha(textHash, [...signals].sort().join(), ...shape), builtin, header, files, hiddenFiles, cut, changed: "mtime" in main ? main.mtime : null, signals: builtin ? [] : [...signals],
+    withheld: unread ? { reason: file.link ? "link" : "unreadable" } : !main.ok ? { reason: "too_large" } : line !== null ? { reason: "secret", line } : null,
     // A description can fold several lines into one, so it is scanned once more as it will be shown.
     safeDescription: line !== null || secretLine(header.description) !== null ? "" : plainLine(header.description, SKILL_LIMITS.description) };
 }
-const linkedSkill = (dir: string, name: string): Found => ({ name, dir, linked: true, textHash: "", version: sha("linked", dir), builtin: false, header: { fields: new Set(), name: null, description: "" }, files: [], hiddenFiles: 0, cut: false, changed: null, signals: [], withheld: null, safeDescription: "" });
+const linkedSkill = (dir: string, name: string): Found => ({ name, dir, main: "SKILL.md", linked: true, textHash: "", version: sha("linked", dir), builtin: false, header: { fields: new Set(), name: null, description: "" }, files: [], hiddenFiles: 0, cut: false, changed: null, signals: [], withheld: null, safeDescription: "" });
 
 // ── The whole list ──
 
@@ -288,21 +295,21 @@ export class SkillInventory {
           if (source === "agent") {
             let t = tracked.get(at);
             if (!t) tracked.set(at, t = trackedFiles(root, place.rel));
-            if ((await t).has(`${place.rel}/${found.name}/SKILL.md`)) source = "project";
+            if ((await t).has(`${place.rel}/${found.name}/${found.main}`)) source = "project";
           }
           const id = sha(source, found.name);
           mine.push({ key: id, found, computer });
           const shownAt = show(found.dir, computer ? null : root);
           let k = kept.get(id);
           if (!k) kept.set(id, k = { row: { id, name: nameLine(found.name, SKILL_LIMITS.name), description: "", source, differs: false, versions: [], hiddenFor: [], ownFor: [] }, texts: new Map() });
-          if (!found.linked && source !== "builtin" && shipped.has(found.name)) k.row.differs = true;
+          if (!found.linked && found.withheld?.reason !== "link" && found.withheld?.reason !== "unreadable" && source !== "builtin" && shipped.has(found.name)) k.row.differs = true;
           k.row.description ||= found.safeDescription;
           let v = k.row.versions.find((x) => x.hash === found.version);
           if (!v) {
             const inside = found.withheld?.reason === "secret" ? null : found.header.name;
             k.row.versions.push(v = { hash: found.version, linked: found.linked, agents: [], folders: [], header: inside && inside !== found.name ? nameLine(inside, SKILL_LIMITS.name) : null, files: found.files, hiddenFiles: found.hiddenFiles, cut: found.cut,
               changed: source === "computer" ? found.changed?.toISOString() ?? null : null, signals: found.signals, withheld: found.withheld });
-            if (!found.linked) k.texts.set(found.version, { path: join(found.dir, "SKILL.md"), textHash: found.textHash });
+            if (!found.linked) k.texts.set(found.version, { path: join(found.dir, found.main), textHash: found.textHash });
           }
           if (!v.agents.includes(agent.name)) v.agents.push(agent.name);
           if (!v.folders.includes(shownAt)) v.folders.push(shownAt);

@@ -35,6 +35,8 @@ register("skills", {
     none: "No matching skills", noneHint: "Try other words, or another source or agent.", clear: "Clear filters",
     own: "{0} uses its own skill with this name instead.",
     linked: "Linked folder, not read", linkedTip: "This skill is a link to another folder. AgEnD doesn't follow links here, so its content isn't shown.",
+    linkedFile: "Linked SKILL.md, not read", linkedFileTip: "SKILL.md is a link to another file. AgEnD doesn't follow links here, so its text isn't shown.",
+    notRead: "SKILL.md not read", notReadTip: "The text isn't shown because AgEnD couldn't read SKILL.md.",
     linkedRoot: "Skills in {0} aren't listed. It is a link to another folder, and AgEnD doesn't follow links here.",
     secret: "The text isn't shown because line {0} looks like it contains a password or key.", tooLarge: "The text isn't shown because it is larger than 1 MB.",
     stale: "This skill has changed since the list was loaded. Refresh to see the new text.",
@@ -59,6 +61,8 @@ register("skills", {
     none: "沒有符合的 Skill", noneHint: "換個關鍵字，或改選其他來源或 Agent。", clear: "清除篩選",
     own: "{0} 用的是它自己的同名 Skill。",
     linked: "連結的資料夾，未讀取", linkedTip: "這個 Skill 是連到其他資料夾的連結。AgEnD 在這裡不會跟著連結走，所以沒有顯示內容。",
+    linkedFile: "SKILL.md 是連結，未讀取", linkedFileTip: "SKILL.md 是連到其他檔案的連結。AgEnD 在這裡不會跟著連結走，所以沒有顯示內容。",
+    notRead: "SKILL.md 未讀取", notReadTip: "未顯示內容，因為 AgEnD 無法讀取 SKILL.md。",
     linkedRoot: "未列出 {0} 裡的 Skill。它是連到其他資料夾的連結，AgEnD 在這裡不會跟著連結走。",
     secret: "未顯示內容，因為第 {0} 行看起來含有密碼或金鑰。", tooLarge: "未顯示內容，因為超過 1 MB。",
     stale: "這個 Skill 在清單載入後有變更。請重新整理，查看新的內容。",
@@ -69,7 +73,9 @@ register("skills", {
   },
 });
 const s = (key, ...v) => t(`skills.${key}`, ...v);
-const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "scripts", "other"], PLAIN = ["scripts", "other"], UNREAD = { windows: "unread", other: "unreadOther", no_folder: "noFolder", too_many: "tooMany" };
+const SOURCES = ["builtin", "agent", "project", "computer"], SIGNALS = ["onload", "tools", "hooks", "plugin", "scripts", "other"], PLAIN = ["scripts", "other"], UNREAD = { windows: "unread", other: "unreadOther", no_folder: "noFolder", too_many: "tooMany" }, WITHHELD = { link: "linkedFileTip", unreadable: "notReadTip" };
+/** A skill whose text AgEnD never saw says so on its row: its other tags cannot be known. */
+const NOT_READ = [["linked", (v) => v.linked], ["linkedFile", (v) => v.withheld?.reason === "link"], ["notRead", (v) => v.withheld?.reason === "unreadable"]];
 const when = (iso) => dateTimeText(new Date(iso), { dateStyle: "medium", timeStyle: "short" }, []);
 
 /** Not by colour alone: the app's warning icon goes with it. */
@@ -116,7 +122,7 @@ function Detail({ skill, name, lease }) {
         ${v.changed ? html`<dt>${s("changed")}</dt><dd>${when(v.changed)}</dd>` : null}
       </dl>
       ${v.hiddenFiles ? html`<p class="note">${v.hiddenFiles === 1 ? s("privateFile") : s("privateFiles", v.hiddenFiles)}</p>` : null}${v.cut ? html`<p class="note">${s("cut")}</p>` : null}
-      ${v.linked ? html`<p class="note">${s("linkedTip")}</p>` : html`<h4>${s("text")}</h4>${v.withheld ? html`<p class="note skill-withheld">${v.withheld.reason === "secret" ? s("secret", v.withheld.line) : s("tooLarge")}</p>` : html`<${SkillText} key=${v.hash} skill=${skill} version=${v} lease=${lease} />`}`}
+      ${v.linked ? html`<p class="note">${s("linkedTip")}</p>` : html`<h4>${s("text")}</h4>${v.withheld ? html`<p class="note skill-withheld">${v.withheld.reason === "secret" ? s("secret", v.withheld.line) : s(WITHHELD[v.withheld.reason] || "tooLarge")}</p>` : html`<${SkillText} key=${v.hash} skill=${skill} version=${v} lease=${lease} />`}`}
     </section>`)}
   </div>`;
 }
@@ -157,7 +163,7 @@ export function SkillsTab({ lease }) {
       const id = k.id, on = open === id, n = agentsOf(k).length, signals = SIGNALS.filter((x) => k.versions.some((v) => v.signals.includes(x)));
       return html`<li key=${id} class="skill-item" data-skill=${k.name} data-source=${k.source}><button type="button" class="row-item skill-row" aria-expanded=${on ? "true" : "false"} onClick=${() => setOpen(on ? "" : id)}>
         <span class="skill-what"><span class="skill-top"><span class="skill-name">${k.name}</span><span class="skill-count">${n === 1 ? s("agentOne") : s("agents", n)}</span></span><span class="skill-desc">${k.description}</span>
-          <span class="skill-tags"><span class="skill-from">${s(`s_${k.source}`)}</span>${signals.map((x) => PLAIN.includes(x) ? html`<span key=${x} class="tag">${s(x)}</span>` : html`<${Warn} key=${x} text=${s(x)} />`)}${k.versions.some((v) => v.linked) ? html`<span class="tag">${s("linked")}</span>` : null}${k.versions.length > 1 ? html`<span class="tag">${s("versions", k.versions.length)}</span>` : null}</span></span>
+          <span class="skill-tags"><span class="skill-from">${s(`s_${k.source}`)}</span>${signals.map((x) => PLAIN.includes(x) ? html`<span key=${x} class="tag">${s(x)}</span>` : html`<${Warn} key=${x} text=${s(x)} />`)}${NOT_READ.filter(([, is]) => k.versions.some(is)).map(([x]) => html`<span key=${x} class="tag">${s(x)}</span>`)}${k.versions.length > 1 ? html`<span class="tag">${s("versions", k.versions.length)}</span>` : null}</span></span>
         <${Icon} name="chevron" size=${16} cls="skill-chev" /></button>
         ${on ? html`<${Detail} skill=${k} name=${name} lease=${lease} />` : null}</li>`;
     })}</ul>` : !all.length ? html`<${Empty} icon="wand" title=${s("empty")} />` : html`<${Empty} icon="search" title=${s("none")} hint=${s("noneHint")} action=${html`<button type="button" class="btn" onClick=${clear}>${s("clear")}</button>`} />`}

@@ -92,8 +92,9 @@ describe("an open row", () => {
     await v.press("hub"); expect(v.text()).toContain("AgEnD has a built-in skill with this name, but this text is different.");
   });
   it("a withheld or linked text is explained and never asked for", async () => {
-    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [], linked: true })])] } });
-    expect(v.text()).toContain("Linked folder, not read");
+    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [], linked: true })]), skill("mainlink", "agent", [version({ withheld: { reason: "link" } })]), skill("pipe", "agent", [version({ withheld: { reason: "unreadable" } })])] } });
+    for (const x of ["Linked folder, not read", "Linked SKILL.md, not read", "SKILL.md not read"]) expect(v.text()).toContain(x);
+    await v.press("mainlink"); expect(v.text()).toContain("SKILL.md is a link to another file."); await v.press("pipe"); expect(v.text()).toContain("AgEnD couldn't read SKILL.md.");
     await v.press("key"); expect(v.text()).toContain("line 7 looks like it contains a password or key"); expect(v.text()).toContain("1 file isn't listed because of its name.");
     await v.press("big"); for (const x of ["larger than 1 MB", "more files than are listed here", "2 files aren't listed because of their names."]) expect(v.text()).toContain(x);
     await v.press("link"); expect(v.text()).toContain("This skill is a link to another folder."); expect(v.calls.length).toBe(1);
