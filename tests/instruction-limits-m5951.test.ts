@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
@@ -83,4 +83,23 @@ it("keeps one private warning across a restart and re-arms on recovery", () => {
   expect(reopen().instructionWarning("build", true, "loss")).toBeNull();
   reopen().instructionWarning("build", false, "");
   expect(reopen().instructionWarning("build", true, "loss")?.id).toBe(2);
+});
+
+it("counts Grok aliases and overlapping home/project paths once per physical file", () => {
+  for (const name of ["AGENTS", "CLAUDE"]) {
+    put(name + ".md", "abc");
+    const alias = join(cwd, name[0] + name.slice(1).toLowerCase() + ".md");
+    if (!existsSync(alias)) linkSync(join(cwd, name + ".md"), alias);
+  }
+  const report = instructionFileSizes({ working_directory: cwd }, "grok", { home: cwd });
+  expect(report.files.map(f => f.label)).toEqual(["~/AGENTS.md", "CLAUDE.md"]);
+  expect(report.total).toBe(6);
+});
+it("checks only the rule header for inclusion but budgets the full size above 512 KiB", () => {
+  const body = "x".repeat(512 * 1024 + 1);
+  put(".agents/rules/always.md", body);
+  put(".agents/rules/manual.md", "---\ntrigger: manual\n---\n" + body);
+  const report = scan("antigravity");
+  expect(report.files).toMatchObject([{ bytes: body.length, budgets: [{ status: "over", max: 24000 }] }]);
+  expect(confirmedLoss(report)).toBe(true);
 });

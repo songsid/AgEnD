@@ -24,7 +24,7 @@ type Stamp = NonNullable<ReturnType<typeof file>>;
 function file(path: string) {
   try {
     const s = lstatSync(path);
-    if (s.isFile()) return { bytes: s.size, key: [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join("/") };
+    if (s.isFile()) return { identity: s.dev + ":" + s.ino, bytes: s.size, key: [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join("/") };
   } catch { /* absent or unreadable */ }
 }
 
@@ -34,14 +34,16 @@ function measured<T>(metric: string, path: string, stamp: Stamp, read: (text: st
   const cacheKey = metric + ":" + path;
   const hit = memo.get(cacheKey);
   if (hit?.key === stamp.key && hit.result !== undefined) return hit.result as T;
-  if (stamp.bytes > 512 * 1024) return;
+  // Rule discovery needs only front matter. Never count a prefix as the entire file.
+  const length = metric === "always" ? Math.min(stamp.bytes, 16 * 1024) : stamp.bytes;
+  if (length > 512 * 1024) return;
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const s = fstatSync(fd);
     if (!s.isFile() || [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join("/") !== stamp.key) return;
-    const buf = Buffer.alloc(s.size);
-    if (s.size && readSync(fd, buf) !== s.size) return;
+    const buf = Buffer.alloc(length);
+    if (length && readSync(fd, buf) !== length) return;
     const result = read(buf.toString("utf8"));
     if (memo.size >= 2048) memo.delete(memo.keys().next().value!);
     memo.set(cacheKey, { key: stamp.key, result });
@@ -87,6 +89,7 @@ function codexSettings(home?: string) {
 
 export function measureInstructions(cwd: string, backend: string, home?: string, memoryDir?: string) {
   const rows: Measurement[] = [];
+  const seen = new Set<string>();
   const dirs = roots(cwd);
   // Do not follow a project-controlled directory link into another workspace.
   function safeDir(base: string, name: string) {
@@ -104,6 +107,8 @@ export function measureInstructions(cwd: string, backend: string, home?: string,
     const path = join(dir, name);
     const stamp = file(path);
     if (!stamp) return;
+    if (seen.has(stamp.identity)) return null;
+    seen.add(stamp.identity);
     const row: Measurement = { label, bytes: stamp.bytes };
     rows.push(row);
     return { row, path, stamp };
@@ -111,7 +116,8 @@ export function measureInstructions(cwd: string, backend: string, home?: string,
   function first(dir: string, names: string[], global = false) {
     for (const name of names) {
       const hit = add(dir, name, global ? "~/" + name : undefined);
-      if (hit) return hit;
+      // A duplicate still wins filename precedence over lower-priority fallbacks.
+      if (hit !== undefined) return hit;
     }
   }
   function rules(base: string, relativeDir: string, global = false) {
@@ -122,9 +128,13 @@ export function measureInstructions(cwd: string, backend: string, home?: string,
       if (!hit) continue;
       const active = measured("always", hit.path, hit.stamp, text => {
         const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+        if (!front && /^---\r?\n/.test(text) && hit.stamp.bytes > 16 * 1024) return undefined;
         return !front || (!/^paths:/m.test(front[1]) && !/^trigger:(?!\s*always_on\s*$)/m.test(front[1]));
       });
-      if (!active) rows.pop();
+      if (active === false) {
+        rows.pop();
+        seen.delete(hit.stamp.identity);
+      } else if (active === undefined) hit.row.uncertain = true;
     }
   }
   if (backend === "codex") {
@@ -176,7 +186,7 @@ export function measureInstructions(cwd: string, backend: string, home?: string,
         if (front && /^inclusion:\s*(?:auto|manual|fileMatch)/m.test(front[1])) return -1;
         return Array.from(text.slice(front?.[0].length ?? 0)).length;
       });
-      if (chars === -1) { rows.pop(); return; }
+      if (chars === -1) { rows.pop(); seen.delete(hit.stamp.identity); return; }
       if (chars !== undefined) {
         hit.row.budgets = [budget(chars, 40_000, "chars", "guide")];
         total += chars;
