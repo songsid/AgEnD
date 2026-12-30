@@ -187,6 +187,14 @@ describe("its limits", () => {
     const no = () => { throw new Error("no"); }; expect(sweepAuditExports(x.home, null, no)).toBe(1); expect(sweepAuditExports(x.home, done.id, no)).toBe(0);
     x.w.noDelete = false; await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); await x.start(); expect(await x.settled()).toMatchObject({ state: "ready" });
   });
+  it("a finished file that can't be deleted isn't replaced: never two files", async () => {
+    const x = world(3); await x.start(); const done = await x.settled(), notes = x.w.notes.length; x.w.noDelete = true;
+    await expect(x.start()).rejects.toMatchObject({ code: "unavailable" }); expect(x.files()).toEqual([`${done.id}.jsonl`]);
+    expect(x.w.notes.slice(notes).map(note => note.slice(1, 4))).toEqual([["requested", "allowed", "all"], ["cancelled", "completed", "manual"], ["cancelled", "completed", "unavailable"]]);
+    for (let i = 0; i < 3; i++) await expect(x.start()).rejects.toMatchObject({ code: "unavailable" }); expect(x.w.notes).toHaveLength(notes + 3); expect(x.files()).toHaveLength(1);
+    await expect(x.exports.file(x.ctx, done.id)).rejects.toMatchObject({ code: "expired" });
+    x.w.noDelete = false; await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); await x.start(); expect(await x.settled()).toMatchObject({ state: "ready" }); expect(x.files()).toHaveLength(1);
+  });
   it("takes a search's question and nothing else", async () => {
     const x = world(1); for (const bad of [{ to: T0 + 32 * DAY }, { cursor: "a".repeat(32) }, { text: "x" }, { class: "all" }]) await expect(x.start(bad)).rejects.toMatchObject({ code: "invalid" }); expect(x.w.notes).toEqual([]);
   });

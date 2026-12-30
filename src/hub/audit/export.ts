@@ -117,13 +117,14 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
     try { (options.remove ?? remove)(it.path); return true; }
     catch (error) { if (!it.stuck) { it.stuck = true; options.stuck?.(String((error as NodeJS.ErrnoException)?.code ?? "unknown")); } return false; }
   };
-  /** The end of a job without a file, or of its file. */
-  const finish = (it: Job, reason: AuditExportEnd, note = true): void => {
-    if (it.state === "failed") return;
+  /** The end of a job without a file, or of its file. False: its file is still there. */
+  const finish = (it: Job, reason: AuditExportEnd, note = true): boolean => {
+    if (it.state === "failed") return true;
     const ready = it.state === "ready";
     it.state = "failed"; it.reason = reason; it.over.abort();
-    drop(it);
+    const gone = drop(it);
     if (note && !(ready && reason === "expired")) try { options.note(it.ctx, it.person, "cancelled", "completed", reason); } catch { /* the Hub is going; the file is gone */ }
+    return gone;
   };
 
   const make = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
@@ -195,7 +196,11 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       const words = auditFilterWords(ask), arrived = auditArrived(options.recorder, now()), id = randomUUID();
       options.note(ctx, holder.person, "requested", "allowed", words);
       const filter = auditFilterOf(ask, options.recorder.people);
-      if (job) finish(job, "manual");
+      if (job && !finish(job, "manual")) {
+        // Never a second file next to one that can't be deleted.
+        options.note(ctx, holder.person, "cancelled", "completed", "unavailable");
+        throw new HubProtocolError("unavailable");
+      }
       asked.set(holder.key, [...times, t]);
       const it: Job = { ...holder, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false, stuck: false };
       job = it;
