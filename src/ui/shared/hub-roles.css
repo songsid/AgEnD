@@ -111,6 +111,7 @@
 .hub-audit-warn ul { padding-inline-start:var(--s-4); }
 .hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); }
 .hub-audit-export { display:flex; flex-wrap:wrap; gap:var(--s-2) var(--s-3); align-items:center; margin:var(--s-3) 0; }
+.hub-audit-notice > .btn { flex:none; white-space:nowrap; }
 .hub-audit-about { display:block; color:var(--text-2); }
 .hub-role-audit-values { margin-top:var(--s-3); }
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
