@@ -63,6 +63,9 @@
 .runtime-approve-fingerprint { margin: 0; padding: var(--s-3) 0; font-family: var(--font-mono); font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-semibold); letter-spacing: .08em; color: var(--text); overflow-wrap: anywhere; }
 .runtime-pending-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-3); margin: 0 0 var(--s-4); padding: var(--s-2) 0 var(--s-2) var(--s-3); --lbar-color: var(--warn); --lbar-inset: 0; font-size: var(--fs-sm); color: var(--text); }
 .runtime-same-name { --lbar-color: var(--warn); --lbar-inset: 0; padding-left: var(--s-3); color: var(--text-2); }
+/* M-5891: why "Connect a computer" is off, under that button: the button that turns it on has its own place, not the end of a line. */
+.runtime-connect-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.runtime-connect-why > span { flex: 0 1 auto; min-width: 0; }
 @media (max-width: 600px) { .runtime-open-policy { min-height: var(--tap); } }
 /* AGEND-154 (Prism P2-3 on #3552): the Install / Update buttons of a paired computer's CLI list (.btn.btn-sm = 30px) are phone tap targets — 44px high and wide (the house --tap), on the same
    breakpoints as the shared phone rules. Here, not only in app.css, so a tab that kept an older app.css still gets them (this file is linked by panel-runtimes.js itself). Tokens only: no inline style. */

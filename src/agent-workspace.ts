@@ -102,6 +102,11 @@ function git(root: string, args: readonly string[], maxBytes: number): Promise<{
     child.stdin?.end();
   });
 }
+/** M-5908: the files git tracks below `rel` (empty outside a repository), as paths from `root`. */
+export async function trackedFiles(root: string, rel: string): Promise<Set<string>> {
+  const r = await git(root, ["ls-files", "-z", "--", `:(literal)${rel}`], 1024 * 1024);
+  return new Set(r.ok ? r.out.toString("utf8").split("\0").filter(Boolean) : []);
+}
 async function isRepo(root: string): Promise<boolean> {
   const r = await git(root, ["rev-parse", "--is-inside-work-tree"], 4096);
   return r.ok && r.out.toString("utf8").trim() === "true";

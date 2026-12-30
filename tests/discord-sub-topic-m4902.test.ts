@@ -8,7 +8,7 @@ import { DiscordAdapter } from "../src/channel/adapters/discord.js";
 import { SubTopicDiscord } from "../src/sub-topic-discord.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
-import { dispatchAgentOperation } from "../src/agent-endpoint.js";
+import { agentEndpointOps, dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { AdapterWorld } from "../src/adapter-world.js";
 import { t } from "../src/locale.js";
@@ -545,7 +545,13 @@ it("pins a room thread to its registration and follows the live contact mode", a
   expect(route.current()).toBe(true);
   expect(h.starter.startThread).toHaveBeenCalledOnce();
   expect(fm.classicContactRestricted(sub.name)).toBe(true);
+  // M-5914: the live room's mode, for the MCP tools and agend-agent alike.
+  expect(fm.agentRoomHold(sub.name)).toBe("restricted");
+  const refused = fm.checkToolPermission("ipc-outbound", sub.name, "create_schedule");
+  expect(refused.message).toContain("restricted");
+  await expect(dispatchAgentOperation(fm, sub.name, "schedule-create", {})).rejects.toThrow(refused.message);
   room.restrictedMode = false;
+  expect(fm.agentRoomHold(sub.name)).toBeNull();
   expect(fm.classicContactRestricted(sub.name)).toBe(false);
   room.createdAt = "replacement";
   expect(fm.classicContactRestricted(sub.name)).toBe(true);
@@ -638,7 +644,13 @@ it.each(["removed", "replaced"])("isolates a %s room's retained child from Fleet
   expect(await fm.deliverHumanToInstance(child, { type: "fleet_inbound" }, undefined, "Hello")).toBe(false);
   expect(receipt).not.toHaveBeenCalled();
   expect(fm.contactGeneration("worker")).toBe(current);
-  expect(fm.checkToolPermission("ipc-outbound", child, "reply").allowed).toBe(false);
+  // M-5914: the MCP tools and agend-agent give the same answer, for every command, though the child may still be running.
+  for (const op of agentEndpointOps) {
+    expect(fm.checkToolPermission("ipc-outbound", child, toolForAgentOp(op)!), op).toEqual({ allowed: false, message: "Room unavailable" });
+    const call = dispatchAgentOperation(fm, child, op, {});
+    await expect(call, op).rejects.toBeInstanceOf(ToolNotPermittedError);
+    await expect(call, op).rejects.toThrow("Room unavailable");
+  }
   expect(await fm.deliverToInstance(child, { type: "fleet_inbound" })).toBe(false);
 
   const beforeStart = vi.fn();

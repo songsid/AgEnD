@@ -1701,7 +1701,16 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
 const CLAUDE_BASH_PERMISSION_FOOTER = /^[ \t]*(?:[Ee]sc to cancel · [Tt]ab to amend|[Tt]ab to amend · [Ee]sc to cancel)(?: · \S.*)?$/;
 /** Native 2.1.287 four-choice Bash permission, observed but never approved. */
 export function claudeBashPermissionActive(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
+  const frame = claudeRows(pane);
+  // Claude 2.1.358 with --name can leave just the titled composer rule below the hints.
+  // Require physical adjacency before dropping blanks, and match the live Bash card's opening width.
+  const tail = frame.at(-1) ?? "";
+  const named = /^─{4,} \S(?:.*\S)? ─$/.test(tail);
+  if (named) {
+    if (!CLAUDE_BASH_PERMISSION_FOOTER.test(frame.at(-2) ?? "")) return false;
+    frame.pop();
+  }
+  const rows = frame.filter(row => row.trim() !== "");
   let question = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
@@ -1726,7 +1735,7 @@ export function claudeBashPermissionActive(pane: string): boolean {
   if (!auto && options.length !== 3) return false;
   // Three options carry no auto-mode row to mark them as Bash's: the shell title must be the current card's own, below its
   // opening rule, never one borrowed from above it, and the card no MCP/Tool use one (#5031 review).
-  if (!auto && !claudeShellCommandCardProven(pane)) return false;
+  if ((!auto || named) && !claudeShellCommandCardProven(pane, named ? displayWidth(tail) : undefined)) return false;
   return /^[ \t]*[❯›]?[ \t]*1\.[ \t]+Yes$/.test(options[0])
     // M-4285: or a command-prefix rule ("Yes, and don’t ask again for: mv *"), which 2.1.340 shows for every `mv` under
     // acceptEdits (a mode AgEnD keeps from the person's own settings, M-4112).
@@ -2154,7 +2163,7 @@ export function claudeMcpToolCard(pane: string): RemoteQuestionCard | null {
  * and no MCP tool row in it. The two-row Yes/No footer alone is shared with other cards (an MCP tool's, whose header a
  * long argument list or a clipped capture can push out of sight): without that proof the menu is held for a person.
  */
-export function claudeShellCommandCardProven(pane: string): boolean {
+export function claudeShellCommandCardProven(pane: string, expectedWidth?: number): boolean {
   const rows = claudeRows(pane);
   let question = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -2165,7 +2174,7 @@ export function claudeShellCommandCardProven(pane: string): boolean {
   for (let i = question - 1; i >= 0; i--) {
     if (/^[ \t]*─{20,}[ \t]*$/.test(rows[i])) { top = i; break; }
   }
-  if (top < 0) return false;
+  if (top < 0 || (expectedWidth !== undefined && rows[top].trim().length !== expectedWidth)) return false;
   const card = rows.slice(top + 1, question).filter(row => row.trim() !== "");
   // M-4130: the title as Claude builds it, a subagent's "· from the <name> agent" included (selection-card's SHELL_TITLE).
   return card.length > 0 && SHELL_TITLE.test(card[0])
