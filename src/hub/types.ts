@@ -46,6 +46,7 @@ export interface HubQuestion {
   text: string; identity: HubAskerEnvelope;
   attachments?: readonly HubAttachmentRef[]; // attachments-v1 links only
   askerName?: string; // asker-name-v1 links only (M-3594): the Hub directory's display name; not part of any digest
+  repliedTo?: import("./direct-reply-model.js").HubDirectReply; // direct-reply-v1 links only (M-5925): the message this one replies to; not part of any digest
 }
 export type HubReceiptStage =
   | "queued" | "delivered" | "consumed" | "answered"

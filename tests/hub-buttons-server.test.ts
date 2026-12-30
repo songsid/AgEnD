@@ -225,6 +225,17 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     expect(history.json.entries[2]).toMatchObject({ question: prompt });
     expect(history.json.entries[2]).not.toHaveProperty("pollResult");
   });
+  it("M-5925: a reply to a poll's result names it to the agent without the generated prompt; the same words typed are the asker's", async () => {
+    const w = await world({ features: ["buttons-v1", "direct-reply-v1"] }), b = wire({}); await w.answer(b);
+    const vote = await w.click(b, { options: [1] }), prompt = w.questions()[0]!, resultId = vote.json.receipt.messageId; expect(prompt).toContain("[poll results]"); await w.answer(wire(), { messageId: resultId });
+    const send = async (text: string, replyTo?: string) => { const got = await r!.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/messages`, { idempotencyKey: randomUUID(), text, ...(replyTo ? { replyTo } : {}) }); expect(got.status).toBe(200); return got.json.id as string; };
+    const sent = async (id: string) => { const find = () => r!.sent.find(({ frame }: any) => frame.type === "question" && frame.payload.identity.messageId === id) as any; await vi.waitFor(() => expect(find()).toBeTruthy()); return find().frame.payload; };
+    const aboutId = await send("What does that mean?", resultId), about = await sent(aboutId);
+    expect(about.repliedTo).toEqual({ unquoted: true }); expect(JSON.stringify(about)).not.toContain("[poll results]"); await w.answer(wire(), { messageId: aboutId });
+    // Its answer is the agent's own; a person who types the same words wrote them.
+    const answerId = await send("And this?", `${resultId}:answer`); expect((await sent(answerId)).repliedTo).toEqual({ part: "answer", message: resultId, text: "Choose" }); await w.answer(wire(), { messageId: answerId });
+    const typed = await send(prompt); await sent(typed); expect((await sent(await send("And mine?", typed))).repliedTo).toEqual({ part: "question", message: typed, text: prompt });
+  });
   it("multiple-choice retains one current ballot, closes at its deadline, and uses no fabricated human session", async () => {
     vi.useFakeTimers({ now: 1_000_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const w = await world(), b = wire({ multi: true }); await w.answer(b);

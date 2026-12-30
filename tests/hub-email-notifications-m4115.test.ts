@@ -177,6 +177,23 @@ it("merges unread mentions, uses the signed-in language, and cancels mail after 
   expect(f.mail.received[1]).toMatchObject({ to: "<rose@example.test>", text: expect.stringContaining("Mention · Hub Admin · Sample Room") });
 });
 
+it("M-5934: unsubscribing turns off exactly the kinds in the link, each with its own statement; another name in it changes nothing", async () => {
+  const f = await fixture(), person = personKeyString(f.asterKey), all = { enabled: true, mention: true, direct: true, answer: true, lang: "en" };
+  await f.configure();
+  const link = (targets: unknown) => (worker as unknown as { token(person: string, targets: unknown): string }).token(person, targets);
+  const row = () => f.r.db.prepare("SELECT enabled, mention, direct, answer, mention_rev, direct_rev, answer_rev FROM hub_email_prefs WHERE person=?").get(person) as Record<string, number>;
+  const stop = async (targets: unknown) => (await f.r.call(null, "POST", "/hub/v1/email/unsubscribe", { token: link(targets) })).status;
+  for (const kind of ["mention", "direct", "answer"]) {
+    expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", all)).status).toBe(200);
+    const before = row();
+    expect(await stop([[kind, before[`${kind}_rev`]]])).toBe(200);
+    expect(row(), kind).toEqual({ ...before, [kind]: 0, [`${kind}_rev`]: before[`${kind}_rev`]! + 1 });
+  }
+  const before = row();
+  for (const name of ["enabled", "lang", "constructor", "mention=0,enabled"]) expect(await stop([[name, 0]]), name).toBe(400);
+  expect(row()).toEqual(before);
+});
+
 it("sends an admin test to the directory address and reports repeated failures without retaining the relay response", async () => {
   const f = await fixture();
   await f.configure({ ...f.settings, enabled: false });
