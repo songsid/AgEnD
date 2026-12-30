@@ -11,7 +11,7 @@ const base = { ok: true, on: false, available: true, binding: "a".repeat(64), hu
 const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body });
 
 async function mount(start: Record<string, unknown>, o: { lang?: string; get?: number; put?: number } = {}) {
-  const p = page({ storage: { agend_lang: o.lang ?? "en" } }); pages.push(p); words.setLang(o.lang ?? "en"); confirm.confirmStore.set({ queue: [] });
+  const p = page({ storage: { agend_lang: o.lang ?? "en" } }); pages.push(p); words.setLang(o.lang ?? "en"); (globalThis as any).confirm = undefined; confirm.confirmStore.set({ queue: [] });   // the test answers the page's own question
   let st: any = { ...base, ...start }; const writes: any[] = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: any = {}) => {
     if (init.method !== "PUT") return answer(o.get ?? 200, st);

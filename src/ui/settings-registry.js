@@ -30,7 +30,6 @@ const ROWS = [
   ["hub.membership", "hub", "#hubMemberEnabled", null, "hub_member.enabled", ["hub", "team hub", "membership", "connect", "join", "pair", "share agents"], ["Hub", "團隊 Hub", "成員", "連線", "加入", "配對", "分享"], L("Allow this fleet to connect to a Hub", "允許這個 Fleet 連線至 Hub")],
   ["hub.room-history", "hub", "#hubRoomHistory", null, "hub_member.room_history", ["hub", "room history", "earlier messages", "group room", "history"], ["Hub", "房間歷史", "較早訊息", "群組房間", "歷史"], L("Let agents read Hub room history", "允許 Agent 讀取 Hub 房間歷史")],
   ["hub.company-address", "hub", "#hubCompanyAddress", null, null, ["hub", "organization account", "organization link", "company account", "company link", "sign in", "connect", "join"], ["Hub", "組織帳號", "組織連結", "公司帳號", "公司連結", "登入", "連接", "加入"], L("Hub address", "Hub 位址")],
-  ["hub.account-recognition", "hub", "#hubAccountRecognition", null, null, ["hub", "recognize", "my account", "connected account", "who asked"], ["Hub", "辨認", "我的帳號", "連接的帳號", "提問者"], L("Let agents recognize the account that connected this Fleet", "讓 Agent 辨認連接這個 Fleet 的帳號")],
   ["hub.connect", "hub", "#hub-connect", null, null, ["hub", "connect to a hub", "pairing code", "hub address", "fingerprint", "pair", "unpair", "disconnect", "join"], ["Hub", "連線至 Hub", "配對碼", "Hub 位址", "指紋", "配對", "解除配對", "中斷連線", "加入"], L("Connect to a Hub", "連線至 Hub")],
   ["quota.notices", "notifications", "#quota-notices", null, "defaults.quota_notice", ["usage", "quota", "notifications", "remaining", "weekly"], ["用量", "額度", "提醒", "通知", "剩餘"], L("Quota notices", "用量提醒")],
   // You · Preferences
@@ -68,6 +67,8 @@ const ROWS = [
   ["accounts.add", "accounts", ".s-accounts", null, null, ["add account", "new account", "another account", "named account", "credential profile", "second account"], ["新增帳號", "新帳號", "另一個帳號", "命名帳號", "多個帳號"], L("Add an account", "新增帳號")],
   ["accounts.default", "accounts", ".s-accounts", null, "defaults.backend_options", ["default account", "fleet default", "which account", "move agents", "switch account", "default connection"], ["預設帳號", "預設連線", "切換帳號", "移動 Agent", "哪個帳號"], L("Default account", "預設帳號")],
   ["accounts.keepalive", "accounts", ".s-accounts", null, null, ["keep alive", "keep connection alive", "keepalive", "stay signed in", "session expires", "refresh login"], ["保持連線", "保活", "保持登入", "登入過期"], L("Keep connection alive", "保持連線")],
+  // M-5947: after the AI accounts, which "account" has to find first (AGEND-288); equal scores keep this order.
+  ["hub.account-recognition", "hub", "#hubAccountRecognition", null, null, ["hub", "recognize", "my account", "connected account", "who asked"], ["Hub", "辨認", "我的帳號", "連接的帳號", "提問者"], L("Let agents recognize the account that connected this Fleet", "讓 Agent 辨認連接這個 Fleet 的帳號")],
   // Equal keyword scores keep registry order. Show the server setup before the two Agent defaults that mention MCP.
   ["connectors.servers", "connectors", ".agend-connectors-intro", "settings.sec_connectors", null, ["MCP", "MCP server", "MCP servers", "connector", "connectors", "Add a connector"], ["MCP 伺服器", "連接器", "新增連接器"]],
   // M-2255: the two switches (fleet.yaml runtimes.*).
