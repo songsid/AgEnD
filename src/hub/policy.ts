@@ -46,6 +46,8 @@ export interface MessageRow {
   grant_id: string; grant_revision: number; asker: string; owner: string; content_digest: string; question_ref: string;
   stage: string; member_sequence: number; reason_code: string | null; stage_at: number; sent_epoch: number;
   deleted_at?: number | null; deleted_answer?: number; answer_deleted_at?: number | null; answer_id: string | null; answer_digest: string | null; answer_ref: string | null; created_at: number; expires_at: number;
+  /** M-5945: the door it came in by, as proven then; null is not proven. */
+  entry?: string | null;
   /** #5946: a test question (readTestQuestion). */
   test?: true;
 }

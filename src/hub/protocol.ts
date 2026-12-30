@@ -31,6 +31,7 @@ export const HUB_FLEET_UPDATE_CAPABILITY = "fleet-update-v1";
 export const HUB_ASKER_NAME_CAPABILITY = "asker-name-v1";
 import { HUB_ANY_FILE_CAPABILITY } from "./any-file-model.js";
 import { HUB_DIRECT_REPLY_CAPABILITY, directReplySchema } from "./direct-reply-model.js";
+import { HUB_QUESTION_SOURCE_CAPABILITY, questionSourceSchema } from "./question-source.js";
 import type { HubMemberFrame, HubServerFrame, HubAuthorizationRequest, HubAskerEnvelope } from "./types.js";
 import { validHubAnswerButtons } from "./buttons-model.js";
 import { recommendationSchema, recommendationAckSchema } from "./recommendation-model.js";
@@ -57,7 +58,7 @@ export const HUB_HELLO_MAX = 32;
  * sees. A Hub names one in its welcome only to a member that sent it, so an older member's bounded welcome is unchanged.
  * Add a new optional feature HERE, not to the hello lists.
  */
-export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY, "external-addresses-v1", "direct-react-v1", HUB_DIRECT_REPLY_CAPABILITY]);
+export const HUB_HEADER_FEATURES: readonly string[] = Object.freeze([HUB_ANY_FILE_CAPABILITY, HUB_CANNOT_ANSWER_RECEIPT_CAPABILITY, "room-unanswered-v1", HUB_TEST_QUESTION_CAPABILITY, "external-addresses-v1", "direct-react-v1", HUB_DIRECT_REPLY_CAPABILITY, HUB_QUESTION_SOURCE_CAPABILITY]);
 export const HUB_FEATURES_HEADER = "x-agend-features";
 /** At most this many names, one comma between them. */
 export const HUB_HEADER_FEATURES_MAX = 32;
@@ -139,9 +140,10 @@ export const attachmentMime = z.string().regex(/^(?:image|application|text)\/[a-
 export const attachmentRefSchema = z.strictObject({ id: uuid, name: attachmentName, size: z.number().int().min(1).max(HUB_ATTACHMENT_FILE_MAX), mime: attachmentMime, sha256: hash });
 const attachmentList = z.array(attachmentRefSchema).min(1).max(HUB_ATTACHMENTS_PER_MESSAGE).refine(list => new Set(list.map(r => r.id)).size === list.length, "Duplicate attachment");
 /** `attachments` only ever goes to a peer whose link enabled attachments-v1 (an old peer's strict schema refuses it);
- * `askerName` only to one that enabled asker-name-v1 (M-3594), `repliedTo` only to one that enabled direct-reply-v1 (M-5925). */
+ * `askerName` only to one that enabled asker-name-v1 (M-3594), `repliedTo` only to one that enabled direct-reply-v1 (M-5925),
+ * and `source` always and only to one that enabled question-source-v2 (M-5945). */
 export const questionSchema = z.strictObject({ text: plain(HUB_LIMITS.question), identity: askerSchema, attachments: attachmentList.optional(),
-  askerName: plain(256).refine(s => s.trim().length > 0).optional(), repliedTo: directReplySchema.optional() });
+  askerName: plain(256).refine(s => s.trim().length > 0).optional(), repliedTo: directReplySchema.optional(), source: questionSourceSchema.optional() });
 export const receiptSchema = z.strictObject({ messageId: uuid, contentDigest: hash,
   stage: z.enum(["queued", "delivered", "consumed", "answered", "rejected", "cancelled", "failed", "uncertain"]),
   sequence: epoch.min(1), at: epoch, memberDeliveryId: uuid.optional(), reasonCode: z.union([reason,z.enum([FINISHED_WITHOUT_ANSWER,CANNOT_ANSWER,...TEST_END_REASONS])]).optional() })

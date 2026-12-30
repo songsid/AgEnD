@@ -46,6 +46,7 @@ export interface HubQuestion {
   text: string; identity: HubAskerEnvelope;
   attachments?: readonly HubAttachmentRef[]; // attachments-v1 links only
   askerName?: string; // asker-name-v1 links only (M-3594): the Hub directory's display name; not part of any digest
+  source?: import("./question-source.js").HubQuestionSource; // question-source-v2 links only, and always there (M-5945): signed with the identity
   repliedTo?: import("./direct-reply-model.js").HubDirectReply; // direct-reply-v1 links only (M-5925): the message this one replies to; not part of any digest
 }
 export type HubReceiptStage =
@@ -310,6 +311,8 @@ export interface HubRequestContext {
   readonly requestId: string;
   /** Verified company-person app grant, constructed by the Hub OAuth door, never from request JSON. */
   readonly application?: { readonly id: string; readonly name: string };
+  /** M-5945: set only by the door that checks a browser's own Hub sign-in (HubSessions.context); absent means not proven. */
+  readonly door?: "web-session";
   /** Synchronous session/lifetime fence for a permit immediately before its effect; never directory authority. */
   isCurrent?(): boolean;
   /** Exact synchronous identity/session fence, not a directory or permission proof. */

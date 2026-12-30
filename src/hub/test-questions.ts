@@ -23,6 +23,7 @@ import type { HubLinkContext } from "./server.js";
 import type { HubSharingWait } from "./sharing-wait-model.js";
 import { HUB_TEST_INTERVAL_MS, HUB_TEST_QUESTION_CAPABILITY, HUB_TEST_QUESTION_TEXT, HUB_TEST_SLOW_MS,
   TEST_AGENT_STOPPED, TEST_APPROVAL_EXPIRED, TEST_DECLINED, TEST_NO_POLICY, type HubTestReason, type HubTestView } from "./test-question-model.js";
+import { sourceFor } from "./question-source.js";
 import type { HubAnswer, HubReceipt, HubRequestContext, HubServerFrame, HubTx, PersonKey } from "./types.js";
 import { HubProtocolError, validated } from "./validation.js";
 
@@ -227,7 +228,7 @@ export class HubTestQuestions {
           asker: personFromString(t.owner), owner: personFromString(t.owner), destinationFleetId: fleetId, exposureId: t.exposure_id, roomId: t.id,
           grantId: t.id, grantRevision: t.exposure_revision, exposureRevision: t.exposure_revision, revocationVersion: this.core.revocationVersion(),
           contentDigest: t.content_digest, issuedAt: now, expiresAt: now + ENVELOPE_MS, nonce: randomBytes(32).toString("hex") });
-        return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { text: HUB_TEST_QUESTION_TEXT, identity } };
+        return { v: 1, type: "question", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { text: HUB_TEST_QUESTION_TEXT, identity, ...sourceFor(link, this.core.deps.issuer, identity, "unknown") } };
       });
       if (!frame) continue;
       try { permit!.assertCurrent(); if (!link.current()) return false; await this.deps.send(fleetId, frame); } catch { return false; }

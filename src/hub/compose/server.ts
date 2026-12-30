@@ -88,7 +88,7 @@ import { createHubGroupAdminControl } from "../group-policy/admin-control.js";
 import { createHubGroupAdminInventory } from "../group-policy/admin-inventory.js";
 import { hubAllowedListUsesTeam } from "../group-policy/team-subjects.js";
 import { createHubGroupWelcome } from "../group-policy/welcome.js";
-import { signAsker, canonicalArguments, sha256, personKeyString } from "../identity.js";
+import { signAsker, signQuestionSource, canonicalArguments, sha256, personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, targetPreview } from "../log-lines.js";
 import { scheduleEligibilityRefresh } from "../eligibility-refresh.js";
 import { signHubWebOrigin } from "../web-origin.js";
@@ -783,7 +783,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           coexistence: typeof cfg.coexistence === "string" ? cfg.coexistence : null }),
           ...(options.settingsWriter ? { writer: options.settingsWriter } : {}) }),
         ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
-        issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey) },
+        issuer: { keyId: identity.issuerKeyId, sign: (envelope) => signAsker(envelope, issuerKey),signRoomAsker:envelope=>signRoomAsker(envelope,issuerKey), signQuestionSource: (asked, source) => signQuestionSource(asked, source, issuerKey) },
         transport: () => (live() && memberServer ? (memberServer as unknown as Pick<HubServerTransport, "send">) : null),
       });
       // M-5838: a switch that is on is never quietly without its gate.

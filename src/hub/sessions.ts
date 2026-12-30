@@ -383,6 +383,6 @@ export class HubSessions {
         return true;
       } catch { return false; }
     };
-    return {requestId,token,current,isCurrent,isIdentityCurrent,requirePerson,requireAdmin};
+    return {requestId,door:"web-session",token,current,isCurrent,isIdentityCurrent,requirePerson,requireAdmin};
   }
 }

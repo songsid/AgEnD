@@ -1,6 +1,6 @@
 /** Only this adapter admits a signed external question into a restricted outbox. No local human authority. */
 import { createPublicKey } from "node:crypto";
-import { personKeyString, verifyAsker } from "./identity.js";
+import { personKeyString, verifyAsker, verifyQuestionSource } from "./identity.js";
 import { validated, HubProtocolError } from "./validation.js";
 import { revocationSchema } from "./protocol.js";
 import { HubMemberJournal } from "./member-journal.js";
@@ -32,10 +32,12 @@ export class HubMemberAdmissionAdapter implements HubMemberAdmission {
   async admit(question: HubQuestion): Promise<HubReceipt> {
     const b = this.binding();
     try {
+      const key = createPublicKey(b.profile.hub.issuerPublicKey);
       const identity = verifyAsker(question.identity, question.text, { hubId: b.profile.hub.hubId, issuerKeyId: b.profile.issuerKeyId,
-        issuerPublicKey: createPublicKey(b.profile.hub.issuerPublicKey), fleetId: b.profile.fleetId, owner: b.profile.owner,
+        issuerPublicKey: key, fleetId: b.profile.fleetId, owner: b.profile.owner,
         revocationVersion: b.revocationVersion, now: this.options.now?.() ?? Date.now() }, question.attachments);
-      const q = { text: question.text, identity, ...(question.attachments?.length ? { attachments: question.attachments } : {}) };
+      const source = question.source === undefined ? undefined : verifyQuestionSource(question.source, identity, key);
+      const q = { text: question.text, identity, ...(question.attachments?.length ? { attachments: question.attachments } : {}), ...(source ? { source } : {}) };
       if (!this.owns(q, b)) throw new HubProtocolError("denied");
       const prepared = this.options.journal.prepare(q);
       if (prepared.receipt) return prepared.receipt; // exact durable duplicate; never enqueues or executes again
@@ -53,10 +55,11 @@ export class HubMemberAdmissionAdapter implements HubMemberAdmission {
   }
   /** Rejection is durable, but never authorizes input. An expired, authentic question can still receive a refusal. */
   rejectAdmission(question: HubQuestion, stage: "rejected" | "failed"): HubReceipt {
-    const b = this.binding(), identity = question.identity;
+    const b = this.binding(), identity = question.identity, key = createPublicKey(b.profile.hub.issuerPublicKey);
     verifyAsker(identity, question.text, { hubId: b.profile.hub.hubId, issuerKeyId: b.profile.issuerKeyId,
-      issuerPublicKey: createPublicKey(b.profile.hub.issuerPublicKey), fleetId: b.profile.fleetId,
+      issuerPublicKey: key, fleetId: b.profile.fleetId,
       owner: b.profile.owner, revocationVersion: b.revocationVersion, now: identity.issuedAt }, question.attachments);
+    if (question.source !== undefined) verifyQuestionSource(question.source, identity, key);
     // Only the refusal path uses issuance time: the normal admit path still checks the current wall clock.
     this.options.journal.prepare(question);
     return this.options.journal.rejectAdmission(question, stage, () => {

@@ -18,7 +18,7 @@ import { validated, uuid } from "../../src/hub/validation.js";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { HubTransportStore, migrateHubTransportStore } from "../../src/hub/store.js";
 import { HubPairingService } from "../../src/hub/pairing.js";
-import { signAsker, issuerKeyId, personKeyString } from "../../src/hub/identity.js";
+import { signAsker, signQuestionSource, issuerKeyId, personKeyString } from "../../src/hub/identity.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { HUB_ATTACHMENTS_MIGRATION, HubAttachmentStore } from "../../src/hub/attachments/store.js";
 import type { HubAuditRecord, HubDirectory, HubServerFrame, HubTx, PersonKey } from "../../src/hub/types.js";
@@ -123,7 +123,8 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
 
   const hubId = randomUUID();
   const keys = generateKeyPairSync("ed25519");
-  const issuer = { keyId: issuerKeyId(keys.publicKey), sign: (e: Parameters<typeof signAsker>[0]) => signAsker(e, keys.privateKey) };
+  const issuer = { keyId: issuerKeyId(keys.publicKey), sign: (e: Parameters<typeof signAsker>[0]) => signAsker(e, keys.privateKey),
+    signQuestionSource: (e: Parameters<typeof signQuestionSource>[0], source: Parameters<typeof signQuestionSource>[1]) => signQuestionSource(e, source, keys.privateKey) };
   let enabled = true;
   const sent: { fleetId: string; frame: HubServerFrame }[] = [];
   let transportOn = true, sendFails = false, sendHeld: Promise<void> | null = null;

@@ -1,9 +1,10 @@
 /** Durable member outbox boundary (P1: the representative adapter). No ordinary daemon or terminal API is imported here. */
 import { isTestIdentity } from "./test-question-model.js";
 import type Database from "better-sqlite3";
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, type KeyObject } from "node:crypto";
 import { z } from "zod";
-import { messageContentDigest, sha256, verifyLease } from "./identity.js";
+import { messageContentDigest, sha256, verifyLease, verifyQuestionSource } from "./identity.js";
+import { questionSourceSchema, type HubQuestionSource, type HubQuestionSourceKind } from "./question-source.js";
 import { questionSchema, answerSchema, journalAnswerSchema, receiptSchema, HUB_LIMITS } from "./protocol.js";
 import { buttonsDigest } from "./buttons-model.js";
 import { parseStrictJson, validated, HubProtocolError, uuid, hash, epoch, person } from "./validation.js";
@@ -71,6 +72,9 @@ export class HubMemberJournal {
   private nextSweep = 0;
   constructor(private readonly db: Database.Database, private readonly options: HubJournalOptions) {
     validated(uuid, options.hubId); if (options.encryptionKey.length !== 32) throw new HubProtocolError();
+    // M-5945: outside the versioned schema and the encrypted row on purpose. An older build refuses a newer schema version
+    // and any field it doesn't know in that row, so a rollback would lose the whole journal; this table it just ignores.
+    db.exec("CREATE TABLE IF NOT EXISTS hub_member_question_sources(message_id TEXT PRIMARY KEY, statement TEXT NOT NULL)");
   }
   private now(): number { return this.options.now?.() ?? Date.now(); }
   initialize(): void {
@@ -235,12 +239,16 @@ export class HubMemberJournal {
     if (through > cursor) this.db.prepare("UPDATE hub_member_meta SET pruned_through=? WHERE singleton=1").run(through);
   }
   prepare(question: HubQuestion): { operationId: string; receipt: HubReceipt | null } {
-    const q = validated(questionSchema, question); if (q.identity.issuer !== this.options.hubId || q.identity.contentDigest !== messageContentDigest("question", q.text, { attachments: q.attachments })) throw new HubProtocolError("denied");
+    const { source, ...q } = validated(questionSchema, question); if (q.identity.issuer !== this.options.hubId || q.identity.contentDigest !== messageContentDigest("question", q.text, { attachments: q.attachments })) throw new HubProtocolError("denied");
     this.checkPairing(q);
     return this.change(() => {
       const existing = this.row(q.identity.messageId);
       if (existing) {
         if (existing.contentDigest !== q.identity.contentDigest || existing.contextDigest !== questionContextDigest(q)) throw new HubProtocolError("conflict");
+        // M-5945: a question sent again keeps what its first arrival proved. Another source is another question, and one that
+        // first came without a statement stays without: a later link never raises it.
+        const kept = this.sourceStatement(existing.messageId);
+        if (source && kept && kept.source !== source.source) throw new HubProtocolError("conflict");
         this.decrypt(existing); return { operationId: existing.operationId, receipt: this.receipt(existing) };
       }
       if (this.db.prepare(`SELECT 1 FROM hub_member_messages WHERE NOT ${FINISHED} LIMIT 1 OFFSET 4095`).get()) throw new HubProtocolError("backpressure");
@@ -248,12 +256,30 @@ export class HubMemberJournal {
       const now = this.now();
       if (now >= this.nextSweep) {
         this.pruneFinished();
+        this.db.prepare("DELETE FROM hub_member_question_sources WHERE message_id NOT IN (SELECT message_id FROM hub_member_messages)").run();
         this.nextSweep = now + 60 * 60 * 1000;
       }
       const row: Row = { messageId: q.identity.messageId, contentDigest: q.identity.contentDigest, contextDigest: questionContextDigest(q),
         operationId: randomUUID(), payload: "", stage: "preparing", sequence: 0, at: this.now(), deliveryId: null, inputIntent: null, ackedSequence: 0 };
-      row.payload = this.encrypt({ question: q }, row); this.write(row); return { operationId: row.operationId, receipt: null };
+      row.payload = this.encrypt({ question: q }, row); this.write(row);
+      this.db.prepare("DELETE FROM hub_member_question_sources WHERE message_id=?").run(row.messageId);
+      if (source) this.db.prepare("INSERT INTO hub_member_question_sources VALUES(?,?)").run(row.messageId, JSON.stringify(source));
+      return { operationId: row.operationId, receipt: null };
     });
+  }
+  private sourceStatement(messageId: string): HubQuestionSource | undefined {
+    const kept = this.db.prepare("SELECT statement FROM hub_member_question_sources WHERE message_id=?").get(messageId) as { statement: string } | undefined;
+    try { return kept && validated(questionSourceSchema, parseStrictJson(kept.statement)); } catch { return undefined; }
+  }
+  /**
+   * M-5945: how this question entered the Hub. The kept statement is checked again, against the encrypted copy of the
+   * identity it was signed with, so an edited or misplaced one is unknown, as is any question that came without one.
+   */
+  questionSource(messageId: string, issuer: { issuerKeyId: string; issuerPublicKey: KeyObject }): HubQuestionSourceKind {
+    const row = this.row(messageId); if (!row) return "unknown";
+    const { identity } = this.decrypt(row).question;
+    try { return identity.issuerKeyId === issuer.issuerKeyId ? verifyQuestionSource(this.sourceStatement(messageId), identity, issuer.issuerPublicKey).source : "unknown"; }
+    catch { return "unknown"; }
   }
   private receipt(row: Row): HubReceipt | null {
     if (row.stage === "preparing") return null;
