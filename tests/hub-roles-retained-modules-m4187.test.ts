@@ -23,7 +23,7 @@ async function mountWith(lang:string,assignments:any[]=[]){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);
  const words:any=await import("/assets/app-i18n.js");words.setLang(lang,{store:false});
  const ui:any=await import("/ui/js/hub-roles.js");
- const view={policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments,denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[],rootSelfUsed:false};
+ const view={policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments,denies:[]},permissions:ROLE_PERMISSIONS.filter(p=>p!=="audit.export"),root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[],rootSelfUsed:false};
  const client={roleAuditFiltersV1:true,roles:vi.fn(async()=>({ok:true,view})),roleAudit:vi.fn(async()=>({ok:true,rows:[],nextCursor:null})),roleSearch:vi.fn(async()=>({ok:true,candidates:[]})),roleNotices:vi.fn(async()=>({ok:true,notices:[]})),rolePreview:vi.fn(async()=>({ok:true,previewDigest:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",impact:{losingActions:[],suspendedOnSave:[],held:[]}})),roleApply:vi.fn(),onSignedOut:()=>()=>{}};
  const errors:unknown[]=[];vi.spyOn(console,"error").mockImplementation((...a:unknown[])=>{errors.push(a);});
  try{await p.mount(h(ui.HubRoles,{client}));await settle(15);fire(p.document.querySelector('[data-hub-roles-css="1"]')!,"load");await settle(15);}catch(e){errors.push(e);}

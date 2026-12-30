@@ -311,7 +311,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     recorder: deps.auditRecord.recorder, home: deps.auditRecord.home, now: () => core.now(),
     // Both rights: to read the record, and to take it out. Without roles nobody has the second one.
     require: async ctx => { if (!deps.management) throw new HubProtocolError("denied"); return [await core.management(ctx, "audit.view"), await core.management(ctx, "audit.export")]; },
-    note: (ctx, person, step, result, reason) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: `audit.export-${step}`, result, policyVersion: 0, ...(reason ? { reasonCode: reason } : {}) })),
+    note: (ctx, person, step, result, reason) => core.atomic((_db, tx) => deps.audit.append(tx, { id: randomUUID(), sequence: 0, at: core.now(), requestId: ctx.requestId, actor: { kind: "person", person }, action: { requested: "audit.export-requested", completed: "audit.export-completed", downloaded: "audit.export-downloaded", cancelled: "audit.export-cancelled" }[step], result, policyVersion: 0, ...(reason ? { reasonCode: reason } : {}) })),
   }) : null;
   // S-345: the intro comes from hub_agent_intros only (agent-intro-v1); the agent catalog is never reported.
   const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof intros.projection>[1],_state?:unknown)=>intros.projection(e.id,batchDb);

@@ -105,7 +105,7 @@ it("a Hub with an audit record lists exporting it on its own: no built-in role h
   const {p}=await mount("en"),rows=[...p.root.querySelectorAll(".hub-rm-table tbody tr:not(.hub-rm-group)")],row=rows.find((tr:any)=>text(tr.querySelector("th"))==="Export audit log")! as any;
   expect(rows).toHaveLength(12);expect([...row.querySelectorAll("td")].every((td:any)=>td.className==="is-off")).toBe(true);expect(row.querySelector("th").getAttribute("title")).toContain("Only Hub administrators can give");
   expect(ui.permissionTally(builtinRoles()[0],{permissions:ROLE_PERMISSIONS})).toEqual({held:11,total:12});
-  const forms=await import("/ui/js/hub-role-forms.js" as string),picked=vi.fn(),q=page();pages.push(q);words.setLang("en",{store:false});
+  const forms=await import("/ui/js/hub-role-forms.js" as string),picked=vi.fn();await p.unmount();p.restore();pages.length=0;const q=page();pages.push(q);words.setLang("en",{store:false});
   await q.mount(h(forms.PermissionSections,{permissions:[],onChange:picked,exporting:true}));await settle(5);
   expect(text(q.root)).toContain("Export audit log");for(const b of [...q.root.querySelectorAll("button")].filter((b:any)=>/Select all/.test(text(b))))fire(b as any,"click");
   const given=picked.mock.calls.flatMap(call=>call[0]);expect(given).toContain("audit.view");expect(given).not.toContain("audit.export");
