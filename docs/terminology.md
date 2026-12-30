@@ -16,7 +16,8 @@ This guide keeps user-facing text, documentation, and configuration references c
 | Idle | idle | 閒置 | 閒置 | The instance is ready and not actively processing work. |
 | Stuck | stuck | 卡住 | `stuck` | An internal execution state: the CLI is not ready and its pane has remained unchanged past the stuck timeout. |
 | Awaiting input | awaiting input | 等待輸入 | `awaiting_input` | A presentation label for a confirmed, fresh interaction waiting for input; it is not an additional execution state. |
-| Admin | admin | 管理員 | 管理員 | A person who administers the Fleet or the Hub (a fleet admin, a Hub admin, this computer's admin). One word everywhere in zh-TW: 管理員, never 管理者. |
+| Admin | admin | 管理員 | 管理員 | A person who administers the Fleet or the Hub (a fleet admin, a Hub admin, the AgEnD computer's admin). One word everywhere in zh-TW: 管理員, never 管理者. |
+| AgEnD computer | AgEnD computer | AgEnD 電腦 | AgEnD 電腦 | The computer that runs AgEnD and the Fleet; not "host", "this machine" or "this computer". |
 
 ## Writing guidance
 

@@ -4,7 +4,7 @@
  *
  * The rule (evaluateWebAuthority, authorityNow): a session signed in from outside with the authenticator's code
  * (SessionRecord.remote) over the link the switch opened is this computer's admin — the switch is its opt-in, in place of
- * the named/quick link options; "Only this computer can authorize" still refuses it; the switch off, another link, a chat
+ * the named/quick link options; "Only the AgEnD computer can authorize" still refuses it; the switch off, another link, a chat
  * fleet: none. Its receipts hold while the switch is on and read as none at once when it goes off.
  *
  * AGEND-122 (R1, upstream #3486, per admin): who changes what moved. Each admin has their OWN authenticator and their own
@@ -76,7 +76,7 @@ describe("#3008 the rule: signed in from outside with the code is this computer'
   it.each([
     ["the switch off (or no app set up)", { outside: null }, "outside_sign_in"],
     ["another link than the switch's", { outside: { exposureId: "f".repeat(32) } }, "outside_sign_in"],
-    ["\"Only this computer can authorize\" on", { policy: { ...webAuthorityPolicy({ verified_authority: { loopback_only: true } } as never) } }, "loopback_only"],
+    ["\"Only the AgEnD computer can authorize\" on", { policy: { ...webAuthorityPolicy({ verified_authority: { loopback_only: true } } as never) } }, "loopback_only"],
     ["no authorization (ended)", { authorization: null }, "outside_sign_in"],
     ["its authorization run out", { now: NOW + 3_600_001 }, "outside_sign_in"],
     ["off the link (not a gateway request)", { gateway: false, peer: "loopback" as const }, "public_link"],
@@ -289,7 +289,7 @@ describe("#3008 a real fleet: connections from outside", () => {
     expect([(await h.local(admin, "POST", "/ui/outside/enroll", {})).status, (parse(await h.local(admin, "GET", "/ui/outside")) as any).manage]).toEqual([200, true]);
     expect([(await h.local(notAdmin, "POST", "/ui/outside/enroll", {})).status, (parse(await h.local(notAdmin, "GET", "/ui/outside")) as any).manage]).toEqual([403, false]);
     h.fm.fleetConfig = { ...(h.fm.fleetConfig as object), channel: undefined } as never;
-    // "Only this computer can authorize": off this computer nobody; on it, as before.
+    // "Only the AgEnD computer can authorize": off this computer nobody; on it, as before.
     h.fm.fleetConfig = { ...(h.fm.fleetConfig as object), web: { verified_authority: { enabled: true, loopback_only: true } } } as never;
     const lan = { "x-forwarded-for": "10.0.0.5" };
     expect([(await h.local(s, "POST", "/ui/outside/enroll", {}, lan)).status, (parse(await h.local(s, "GET", "/ui/outside", undefined, lan)) as any).manage]).toEqual([403, false]);

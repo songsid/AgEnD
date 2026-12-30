@@ -248,7 +248,7 @@ describe("one next step, by state", () => {
     expect(shown(link)).toContain("A change that opens a public link can't be confirmed over a link.");
     expect(shown(link)).not.toContain("agend settings confirm");
     const hostOnly = await card(view({ confirmation: NOCHAT, totp: "host_only" }));
-    expect(shown(hostOnly)).toContain("Only the computer running AgEnD can confirm changes here");
+    expect(shown(hostOnly)).toContain("Only the AgEnD computer can confirm changes here");
     expect(fold(hostOnly, ADVANCED).querySelector("code").textContent).toBe(`agend settings confirm ${ID}`);
   });
   it("zh-TW: the same steps; the button reads the same as the text that names it", async () => {

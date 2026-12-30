@@ -57,7 +57,7 @@ describe('real Host health UI',()=>{
   const s=disabledHostHealth();s.state='failed';s.reason='history_cleanup_failed';const p=await view(s);expect(p.root.textContent).toContain('history cleanup may still need attention');expect(p.root.textContent).not.toContain('Host monitoring is off');
  });
  it('an unsupported platform has no misleading enable link or collection claim',async()=>{
-  const s=disabledHostHealth();s.platformSupported=false;const p=await view(s);expect(p.root.textContent).toContain('not available on this computer');expect(p.root.querySelectorAll('a[href*=host-monitoring]')).toHaveLength(0);
+  const s=disabledHostHealth();s.platformSupported=false;const p=await view(s);expect(p.root.textContent).toContain('not available on the AgEnD computer');expect(p.root.querySelectorAll('a[href*=host-monitoring]')).toHaveLength(0);
  });
  it('off opens Settings without history requests or a monitoring refresh interval',async()=>{
   const fetcher=vi.fn(async(_url:any)=>reply(disabledHostHealth())),f=await mounted(fetcher);expect(f.p.root.textContent).toContain('Host monitoring is off');expect(fetcher).toHaveBeenCalledTimes(1);expect(fetcher.mock.calls[0][0]).toBe('/ui/host-health');expect(f.interval).not.toHaveBeenCalled();expect(f.p.root.querySelectorAll('.host-chart')).toHaveLength(0);

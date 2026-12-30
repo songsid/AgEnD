@@ -9,7 +9,7 @@
  * - The fleet: who qualifies (an admin cookie session whose account is an admin of the change's connections — authorized in a
  *   DM or not, a General's card possible or not, here or from another device or over an option-on link, and the host's own
  *   owner-less session), who does not (an account that is not an admin of the scope, a guest, a header token, the web
- *   authorization switch off, "Only this computer can authorize" off this computer, a link whose option is off, a local
+ *   authorization switch off, "Only the AgEnD computer can authorize" off this computer, a link whose option is off, a local
  *   cookie replayed over a link, an ordinary owner-less admin session on a chat fleet, expired, another platform's account),
  *   a sign-out / expiry / token rotation / switch / demotion between Apply and execution (stale), General's notice (content and
  *   where it goes), and the Notice a change that opens a link makes when confirmed from another device.
@@ -229,7 +229,7 @@ describe("#2453 / AGEND-122: turning a link option on is confirmed like any othe
     // General's own "confirmed from the web" message is not sent too: what a General may receive is the security Notice (to every General, besides the primary one notifyFleetError mocks).
     for (const a of f.adapters) for (const c of a.sendText.mock.calls) expect(String(c[1]), "no \"confirmed from the web\" notice").not.toMatch(/confirmed from the web/);
   });
-  it("…who still must not: a guest, a header token, the web authorization switch off, \"Only this computer can authorize\" from another device, an admin of nothing here", () => {
+  it("…who still must not: a guest, a header token, the web authorization switch off, \"Only the AgEnD computer can authorize\" from another device, an admin of nothing here", () => {
     const f = fleet(), p = proposeWeb(f, { named_link: true }), ask = (req: any) => f.any.settingsSelfConfirmation(f.store, req, p.view.id);
     expect(ask(f.session({ adapterId: "a", userId: "a-F" }).req), "control: the same admin").not.toBeNull();
     expect([ask(f.session({ adapterId: "a", userId: "a-F" }, { tier: "guest" }).req), ask(f.headerToken),
@@ -404,7 +404,7 @@ describe("the fleet: who may confirm by applying", () => {
     ["every browser signed out (/dashboard revoke)", (f: any) => f.any.revokeWebSessions()],
     ["the web token rotated", (f: any) => writeFileSync(join(f.any.dataDir, "web.token"), "d".repeat(48), { mode: 0o600 })],
     ["the web authorization switch turned off", (f: any) => { f.fm.fleetConfig.web.verified_authority.enabled = false; }],
-    ["\"Only this computer can authorize\" turned on, for a browser on another device", (f: any) => { f.fm.fleetConfig.web.verified_authority.loopback_only = true; }, true],
+    ["\"Only the AgEnD computer can authorize\" turned on, for a browser on another device", (f: any) => { f.fm.fleetConfig.web.verified_authority.loopback_only = true; }, true],
   ] as Array<[string, (f: any, s: any) => void, boolean?]>)("its role asked again when it executes: %s after Apply — stale, nothing written", async (_n, end, lan) => {
     let release!: () => void;
     const f = fleet(), s = f.session({ adapterId: "a", userId: "a-F" }, { lan: !!lan });

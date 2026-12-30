@@ -175,7 +175,7 @@ describe("S-246: watchServiceInstall", () => {
   });
   it("the cause: the user's service manager (either language, systemd's or agend install's words), else other (#4564 look)", () => {
     for (const r of ["The user's service manager can't be reached (Failed to connect to bus: No medium found).", "Failed to connect to bus: No such file or directory",
-      "user@1000.service is not running", "/run/user/1000/bus is missing", "這台電腦的使用者服務管理員無法連線"]) expect(serviceInstallCause(r), r).toBe("user-manager");
+      "user@1000.service is not running", "/run/user/1000/bus is missing", "AgEnD 電腦的使用者服務管理員無法連線"]) expect(serviceInstallCause(r), r).toBe("user-manager");
     for (const r of ["agend install failed", "the user's service manager isn't running", "Permission denied"]) expect(serviceInstallCause(r), r).toBe("other");
   });
   it("the reason: the ✗/❌ lines, else the last line; never empty", () => {

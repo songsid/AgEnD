@@ -67,7 +67,7 @@ agend secret exec --env CLOUDFLARE_API_TOKEN=cloudflare.api_token -- npx wrangle
 - `--env VAR=name.field` may be repeated. `--all cloudflare` sets every field, here as `CLOUDFLARE_ACCOUNT_ID` and
   `CLOUDFLARE_API_TOKEN`.
 - **Prefer a program that reads the variable itself.** A value in a command's arguments can be seen by other programs on
-  this computer. If the program only takes a header, pass it through standard input:
+  the AgEnD computer. If the program only takes a header, pass it through standard input:
 
 ```
 agend secret exec --env TOKEN=cloudflare.api_token -- sh -c 'printf "Authorization: Bearer %s\n" "$TOKEN" | curl -sS -H @- https://api.example.com/v1/me'
@@ -85,7 +85,7 @@ agend secret exec --env TOKEN=cloudflare.api_token -- sh -c 'printf "Authorizati
 - Another agent needs it? Don't pass it on. That agent asks for its own.
 
 AgEnD keeps secrets encrypted, outside your working folder. Other agents and programs that run under the same account on
-this computer could still reach them, so ask only for what the task needs, with as few rights as possible.
+the AgEnD computer could still reach them, so ask only for what the task needs, with as few rights as possible.
 
 ## When it is refused
 

@@ -1,5 +1,5 @@
 /**
- * M-4267: this computer's clock, for Settings' "This computer's clock" row — whether automatic time sync is on, how far
+ * M-4267: this computer's clock, for Settings' "The AgEnD computer's clock" row — whether automatic time sync is on, how far
  * the clock is from the Hub (the member link's measurement) and, on WSL, from Windows, and Sync time now.
  *
  * Sync time now runs one fixed command, chosen here and never from the request: on WSL `hwclock -s` (WSL's hardware

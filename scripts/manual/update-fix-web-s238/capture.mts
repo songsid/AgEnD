@@ -87,7 +87,7 @@ async function walk(c: any) {
     let m = await machine(page), b = await fixButtons(page);
     check(`${tag} 1: lingering off: the line names the user, with its command as code`, m.includes("◐") && m.includes("example") && (await cmds(page)).join("|") === "sudo loginctl enable-linger example", m);
     check(`${tag} 1: one fix button, Keep AgEnD running after sign-out`, b.length === 1 && b[0]!.t === FIX, b);
-    check(`${tag} 1: the button's line says what it does`, m.includes(W(zh, "AgEnD turns it on for you; nothing restarts and your agents keep working. If this computer doesn't allow it, run the command yourself.", "AgEnD 會替你開啟；不會重新啟動，Agent 照常工作。若這台電腦不允許，請自己執行上面的指令。")), m);
+    check(`${tag} 1: the button's line says what it does`, m.includes(W(zh, "AgEnD turns it on for you; nothing restarts and your agents keep working. If the AgEnD computer doesn't allow it, run the command yourself.", "AgEnD 會替你開啟；不會重新啟動，Agent 照常工作。若 AgEnD 電腦不允許，請自己執行上面的指令。")), m);
     if (phone) check(`${tag} 1: the button is 44 px`, b.every((x) => x.h >= 44), b);
     check(`${tag} 1: the command on one line`, (await oneLine(page)).every((n) => n === 1), await oneLine(page));
     const sc = await scroll(page);

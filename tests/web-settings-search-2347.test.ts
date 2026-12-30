@@ -187,6 +187,11 @@ describe("#2347 §6: what a search finds", () => {
       固定網址: ["access.hostname", "access.origin-port", "access.cloudflare-token"] };
     for (const [q, found] of Object.entries(want)) expect(ids(q), q).toEqual(expect.arrayContaining(found));
   });
+  it("a setting renamed to say \"the AgEnD computer\" is found by its old name and its new one, both languages (M-5922)", () => {
+    const ids = (q: string) => reg.searchSettings(q).map((e: any) => e.id);
+    for (const q of ["Only this computer can authorize", "只有這台電腦可以授權", "只有這台電腦", "Only the AgEnD computer can authorize", "只有 AgEnD 電腦可以授權"]) expect(ids(q), q).toContain("access.authority-loopback");
+    for (const q of ["Use this PC's Windows CLIs", "使用這台電腦 Windows 上的 CLI", "這台電腦", "Use the AgEnD computer's Windows CLIs", "使用 AgEnD 電腦 Windows 上的 CLI"]) expect(ids(q), q).toContain("runtimes.windows-cli");
+  });
   it("main's newer settings are found too (the sync after #2391, #2450, #2453): by name, key and words, both languages", () => {
     const ids = (q: string) => reg.searchSettings(q).map((e: any) => e.id);
     expect(ids("dashboard access")).toContain("defaults.dashboard");

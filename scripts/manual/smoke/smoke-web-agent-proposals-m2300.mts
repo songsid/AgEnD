@@ -4,7 +4,7 @@
 // - The owner signs in with the host's own code (POST /auth/issue-code with the web token: what `agend web --code` does)
 //   in a real browser on this computer: decision 28c2d3a3's verified owner.
 // - The agent's request is the real #2973 path: FleetManager.requestWindowsCreate (what the MCP create_instance handler
-//   calls for runtime "windows"), with "Use this PC's Windows CLIs" on (AGEND_WINDOWS_CLI=1). Creating a Windows agent
+//   calls for runtime "windows"), with "Use the AgEnD computer's Windows CLIs" on (AGEND_WINDOWS_CLI=1). Creating a Windows agent
 //   writes its profile and fleet.yaml entry only (no CLI runs until it is sent a message), in the scratch home.
 // - Judged: before, nothing waits; the request appears in Needs you by the stream's ping (no reload) with what it would do
 //   and the Needs you count; no agent exists yet; Approve → applied, one new Windows agent (fleet.yaml and its profile

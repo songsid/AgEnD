@@ -1,6 +1,6 @@
 /**
  * #1939 S2a: Settings → Web → Web authority, as rendered (the panel in the mini DOM, a fake fetch for the server).
- * - The switch, "Only this computer can authorize" and the hours are staged as ONE PUT /api/settings/fleet/web
+ * - The switch, "Only the AgEnD computer can authorize" and the hours are staged as ONE PUT /api/settings/fleet/web
  *   { verified_authority } with only what changed (off / not only-this-computer / 48 h = the key removed: null); the
  *   server judges what waits for a confirmation.
  * - The sessions authorized now are listed (device, account, until when).

@@ -222,9 +222,9 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
     const { setupError } = await import("/ui/js/settings-hub-setup-strings.js");
     for (const code of ["denied", "host_session_required"]) {
       i18n.setLang("en", { store: false });
-      expect(setupError(code)).toBe("Only this computer's own sign-in can set up a Hub. On the computer running AgEnD, run agend web in a terminal and set it up on the page it opens.");
+      expect(setupError(code)).toBe("Only the AgEnD computer's own sign-in can set up a Hub. On that computer, run agend web in a terminal and set it up on the page it opens.");
       i18n.setLang("zh-TW", { store: false });
-      expect(setupError(code)).toBe("只有這台電腦自己的登入能設定 Hub。請到執行 AgEnD 的那台電腦，在終端機執行 agend web，再用它開啟的頁面設定。");
+      expect(setupError(code)).toBe("只有 AgEnD 電腦自己的登入能設定 Hub。請在那台電腦的終端機執行 agend web，再用它開啟的頁面設定。");
     }
   });
   it("#17: the ask page says the owner sees who asked and the agent answers within the owner's allowance", () => {

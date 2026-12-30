@@ -350,7 +350,7 @@ describe("#3061 P2b: ending another device — only the verified owner, on every
     expect((await signOut(h, fresh, handleOf(h, other))).status).toBe(200);
   }, 60_000);
 
-  it("a session that LOSES owner authority loses the right at once: 'Only this computer can authorize' turns the owner from outside into a non-owner", async () => {
+  it("a session that LOSES owner authority loses the right at once: 'Only the AgEnD computer can authorize' turns the owner from outside into a non-owner", async () => {
     const h = await startFleet();
     const host = await h.hostSignIn();
     const remote = await h.outsideOwner(host);

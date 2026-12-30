@@ -31,7 +31,7 @@ describe("the owner's switch", () => {
   it("off by default, with what it does in words naming the Hub", async () => {
     const { box, note } = await mount(client());
     expect([box().checked, box().disabled, note()]).toEqual([false, false,
-      "When this is on, an administrator of Team Hub can start an AgEnD update on this computer. It installs only versions published by AgEnD, waits until your agents are idle, tells you before and after, and goes back to the previous version if the update fails. You can turn this off at any time."]);
+      "When this is on, an administrator of Team Hub can start an update on the AgEnD computer. It installs only versions published by AgEnD, waits until your agents are idle, tells you before and after, and goes back to the previous version if the update fails. You can turn this off at any time."]);
   });
 
   it("turning it on asks once — Cancel leaves it off; Allow turns it on; off needs no question", async () => {

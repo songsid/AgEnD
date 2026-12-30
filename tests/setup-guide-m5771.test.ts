@@ -200,7 +200,7 @@ describe("SetupFinishCard & FirstAgentDialog UI (M-5771)", () => {
 
     const inputs = [...p.root.querySelectorAll("input")] as any[];
     expect(inputs[0].value).toBe("general");
-    expect(p.root.textContent).toContain("Claude Code · Runs on this computer");
+    expect(p.root.textContent).toContain("Claude Code · Runs on the AgEnD computer");
 
     // Clicking More settings closes short dialog and delegates to full wizard.
     const moreBtn = p.root.querySelector(".first-agent-defaults button");
