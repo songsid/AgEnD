@@ -69,6 +69,11 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, blocking viewport-driven dismissal while interactive controls still wait for `click`. |
 | `close-start-alignment` | M-5923 | Starting `drop()` on `focusout` while a touch tap was still in flight ran ahead of iOS's keyboard dismiss and tucked the box behind the keyboard; aligning to the first `visualViewport` movement or tap release keeps it above the keyboard. |
 | `close-gentle-curve` | M-5923 | Running the steep opening spring `way()` over 200 ms dropped over half the distance in the first quarter and slipped behind the falling keyboard; `closeWay()` uses a smooth S-curve over `CLOSE_MS` (170 ms). |
+| `follow-memoized-writes` | M-5923 | The 800 ms `follow()` loop rewrote shell height, `--view-h`, and `data-kb-*` attributes on every frame even when unchanged, dirtying styles per tick. |
+| `raise-read-before-write` | M-5923 | `raise()` interleaved DOM writes with `getBoundingClientRect()` reads and polled `refit()` on every `follow()` tick even while `ResizeObserver` was already watching. |
+| `steady-kb-layers` | M-5923 | Without steady `data-kb-move` layer hints on phones, WebKit promoted `.dock`/`.scroller`/`.composer-box` cold and toggled `.chat-main` `overflow: clip` mid-tap. |
+| `no-first-frame-flash` | M-5923 | Deferring `fill: "backwards"` animation attachment to `requestAnimationFrame` without holding `translateY(0px)` via `data-kb-wait` left a 1-frame window where `--kb-lift` flashed the box ahead of the keyboard. |
+| `dense-motion-keyframes` | M-5923 | 24 keyframes over 350 ms (14.6 ms/step) was coarser than a 120 Hz display's 8.33 ms frame; 60 steps keeps every segment sub-frame. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

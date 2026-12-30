@@ -1516,6 +1516,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
     // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
     let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
+    let appliedEl = null, appliedH = -1, appliedLeft = null, appliedClosing = false, appliedStill = false;
+    const resetApplied = () => { appliedEl = null; appliedH = -1; appliedLeft = null; appliedClosing = false; appliedStill = false; };
     // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
     // to the first real dismiss signal (visualViewport resize/scroll movement, or tap release/click) instead of a fixed delay.
     let dropWait = false, dropOnUp = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false, tapDown = false;
@@ -1548,7 +1550,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); clearPan(); clearDropWait(); dropped = false; lift.drop(); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1623,18 +1625,33 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (gone && !still && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
-      closing(el, now() < closingUntil);
-      kbLeft(el, left);
+      // M-5923 PR 2: memoize shell DOM/style writes so the 800 ms follow() rAF loop never dirties style on unchanged frames.
+      const sameEl = appliedEl === el;
+      const wantClosing = now() < closingUntil;
+      if (!sameEl || appliedClosing !== wantClosing) { closing(el, wantClosing); appliedClosing = wantClosing; }
       // M-5688: the page may be short all the same (iOS), so what data-kb-left says for the sidebar holds there too.
-      if (still) el.setAttribute?.("data-kb-left", tallest > 500 ? "tall" : "");
+      const wantLeft = still ? (tallest > 500 ? "tall" : "") : left ? (fitH > 500 ? "tall" : "") : null;
+      if (!sameEl || appliedLeft !== wantLeft) {
+        if (still) el.setAttribute?.("data-kb-left", wantLeft);
+        else kbLeft(el, left);
+        appliedLeft = wantLeft;
+      }
       // M-5152: a keyboard's gap with no text field focused should never be: noted (numbers only) for a later diagnosis.
       if (!typingNow && !composingNow && tallest - fitH > KEYBOARD_MIN_PX) kbDiag("gap-without-field");
       const shellH = still ? tallest : fitH;
-      el.style.setProperty("height", `${shellH}px`);
-      el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
-      el.style.removeProperty("transform");
+      if (!sameEl || appliedH !== shellH) {
+        el.style.setProperty("height", `${shellH}px`);
+        el.style.setProperty("--view-h", `${shellH}px`);   // M-4055: the composer's box keeps to this view (app.css)
+        appliedH = shellH;
+      }
+      if (!sameEl || el.style.transform) el.style.removeProperty("transform");
       const covered = typingNow && tallest - fitH > KEYBOARD_MIN_PX;       // a keyboard is there, or on its way
-      if (still && covered) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
+      const wantStill = still && covered;
+      if (!sameEl || appliedStill !== wantStill) {
+        if (wantStill) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
+        appliedStill = wantStill;
+      }
+      appliedEl = el;
       if (up && covered) { dropped = false; clearDropWait(); lift.raise(up, fitH, tallest - fitH, now() < coming); }
       else if (dropWait) {
         const vh = Math.round(viewHeight(false));
