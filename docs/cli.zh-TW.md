@@ -68,6 +68,8 @@ agend fleet stop <name>
 agend stop
 ```
 
+沒有背景服務時，`agend stop` 和 `agend fleet stop` 會等待最多 5 分鐘直到 AgEnD 關完並釋放鎖定，如果仍在執行則回報錯誤。
+
 重啟 AgEnD — 有 systemd 或 launchd 在管時就透過它們重啟，所以也會載入新版的 AgEnD 本身：
 
 ```bash
