@@ -29,7 +29,7 @@ register("hubAudit",{
   roleList:"角色變更明細",back:"回到完整稽核紀錄",
   period:"期間",day:"最近 24 小時",week:"最近 7 天",month:"最近 31 天",own:"自訂日期",from:"開始",to:"結束",kind:"類別",result:"結果",person:"人員",all:"全部",apply:"搜尋",
   about:"時間以瀏覽器的時區顯示：%s。「人員」只列出目前找到的事件裡的人。",
-  admin:"權限與設定",access:"登入與電腦",activity:"Agent 與房間",refused:"遭拒的連線與登入",
+  admin:"權限與設定",access:"登入與電腦",activity:"Agent 與房間",refused:"遭拒的連接與登入",
   completed:"完成",allowed:"允許",denied:"拒絕",held:"等待中",
   when:"時間",what:"事件",who:"誰",
   aboutWho:"對象：%s",host:"Hub 主機",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",

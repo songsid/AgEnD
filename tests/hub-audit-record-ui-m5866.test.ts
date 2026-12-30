@@ -4,6 +4,7 @@ import {readdirSync,readFileSync} from "node:fs";
 import {join} from "node:path";
 import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
 import {fire} from "./helpers/mini-dom.js";
+import {offences} from "./helpers/hub-vocabulary.js";
 import {DENIAL_CHANNELS} from "../src/hub/audit/denials.js";
 import {HUB_PENDING_EVENTS} from "../src/hub/audit/pending.js";
 import {HUB_REMOVAL_ACTIONS} from "../src/hub/audit/removals.js";
@@ -127,6 +128,12 @@ describe("words",()=>{
   const missing=all.filter(a=>!Object.hasOwn(words.AUDIT_ACTIONS,a)&&!(a.endsWith("${")&&Object.hasOwn(words.AUDIT_FAMILIES,a.split(".")[0]!)));expect([...new Set(missing)]).toEqual([]);
   for(const language of [0,1]){const said=(Object.values(words.AUDIT_ACTIONS) as string[][]).map(pair=>pair[language]!);expect(said.filter((text,i)=>said.indexOf(text)!==i)).toEqual([]);}
   for(const [action,pair] of Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][]){expect(pair,action).toHaveLength(2);expect(pair[0],action).toMatch(/^[A-Z][^—;]{3,60}$/);expect(pair[1],action).toMatch(/[\u4e00-\u9fff]/);expect(pair[1],action).not.toMatch(/；|公司|代理/);}
+ });
+ it("uses the Hub's own words: the vocabulary gate reads dictionaries only, and these are lists",()=>{
+  // The pairing code is the older way in, and keeps its name.
+  const bad=(entries:[string,string[]][])=>entries.flatMap(([key,pair])=>(["en","zh-TW"] as const).flatMap((lang,i)=>offences({file:"src/ui/hub-audit-words.js",ns:"hubAudit",lang,key,text:pair[i]!}).filter(o=>!(/^(pairing\.|refused\.pairing$)/.test(key)&&/^(pair|配對)/i.test(o))).map(o=>`${key} [${lang}] "${o}": ${pair[i]}`)));
+  expect(bad(Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][])).toEqual([]);
+  expect(bad([["member.connected",["Fleet paired","Fleet 已連線"]]])).toHaveLength(2);
  });
  it("a name nobody has listed says so and shows nothing of it",()=>{
   i18n.setLang("en",{store:false});for(const action of ["brand-new.thing","unlisted","constructor.x","toString"])expect(words.auditWords(action)).toBe("Another event");expect(words.auditWords("settings.brand-new")).toBe("Hub settings changed");
