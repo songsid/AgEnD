@@ -73,7 +73,7 @@ export class HubDenials {
   constructor(private readonly ready: () => void, private readonly now: () => number = Date.now) {}
 
   readonly note: HubDenied = denial => {
-    if (this.closed || !(DENIAL_REASONS[denial.channel] as readonly string[] | undefined)?.includes(denial.reason)) return;
+    if (this.closed || !Object.hasOwn(DENIAL_REASONS, denial.channel) || !(DENIAL_REASONS[denial.channel] as readonly string[]).includes(denial.reason)) return;
     const person = denial.person ? personKeyString(denial.person) : null;
     this.add(denial.channel, denial.reason, AUDIT_NETWORKS.includes(denial.network) ? denial.network : "unknown", person);
   };
