@@ -1664,7 +1664,7 @@
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
     },
     {
-     "text": "this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers.",
+     "text": "the AgEnD computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers.",
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
