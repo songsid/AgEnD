@@ -190,35 +190,35 @@ can still message each other from the dashboard.
 ## host owner / operator
 
 The person on the AgEnD computer. On a web-only fleet, the `agend web --code`
-session on this computer (`HOST_OPERATOR`): it confirms its own authority and
+session on the AgEnD computer (`HOST_OPERATOR`): it confirms its own authority and
 answers its own prompts. The browser signed in from outside with the
 authenticator's TOTP code (see "connections from outside") is the verified
 owner too, with the same authority, checked on every request.
 
 - Can: confirm web authority, sign in, approve what asks for the host operator.
-  On a web-only fleet the verified owner — on this computer, or signed in from
+  On a web-only fleet the verified owner — on the AgEnD computer, or signed in from
   outside with the authenticator — can also approve a new device
   (device-code sign-in) and sign other devices out.
 - Can't: act as operator from another machine, except the owner signed in from
   outside with the authenticator; or after the session was revoked or ran out.
-  Setting up, re-binding or removing the authenticator is each signed-in admin's own (never another's), over a direct connection (never a link); while their own switch is on, off this computer it needs their current code. Connections from outside and their switch stay this computer's, on a web-only fleet.
+  Setting up, re-binding or removing the authenticator is each signed-in admin's own (never another's), over a direct connection (never a link); while their own switch is on, off the AgEnD computer it needs their current code. Connections from outside and their switch stay with the AgEnD computer, on a web-only fleet.
 - Threat model (64a289a0): a process running as the fleet's OS user is
   treated as the owner. It can read `web.token` and mint this session, and it
   can edit `fleet.yaml` anyway. AgEnD defends against remote parties, other OS
   users, links, guests and CSRF; see `docs/SECURITY.md#threat-model`.
 - Confirming a held Settings change (AGEND-122, upstream #3486 R1): a role, not
   a per-browser proof. A signed-in human fleet admin on a web cookie session
-  presses Apply now from wherever the dashboard is reached (this computer, a
+  presses Apply now from wherever the dashboard is reached (the AgEnD computer, a
   direct LAN or tailnet connection, a link whose option is on), for every class
   of change, on a chat fleet and a web-only fleet alike. An agent, a guest, a
   header token and a paired Windows PC never confirm. Each admin may ask for more of THEIR OWN
   confirmations: their own authenticator and their own "ask for my code" switch (per
-  admin, kept with the app, never in fleet.yaml): then off this computer each of their
+  admin, kept with the app, never in fleet.yaml): then off the AgEnD computer each of their
   changes takes a fresh code of their own app, bound to that one change, used once, under
   the same wrong-code limit as signing in from outside, audited as "Authenticator code",
   and never over a link for a change that opens a link. Nobody can set up, change or
   switch off another admin's app; every set-up and switch posts a Notice to the fleet.
-  "Only this computer can authorize" still means only the AgEnD computer's own browser,
+  "Only the AgEnD computer can authorize" still means only that computer's own browser,
   fleet-wide. A remote confirmation of a link-opening or secret change posts a Notice.
   See `docs/SECURITY.md#sensitive-settings-need-a-second-confirmation`.
 - Code: `src/authority/web-authority.ts` (`HOST_OPERATOR`, `hostSessionHere`);
@@ -575,7 +575,7 @@ too, but they are connected only from the dashboard (Settings → AI accounts & 
 
 **Managed Claude credentials (M-3419)** — Accounts → Connect (also Needs you → Connect account) offers the existing subscription login, a token obtained with setup-token, or an Anthropic API key. Pasting and removing saved credentials require the local dashboard and a current verified administrator, even though ordinary subscription login can run over a public link. Never put a key/token in chat, an agent tool call or a proposal. Values are encrypted; Save makes no model request and reports saved-unverified. Source-class checks are not provider validation. A fresh normal successful request bound to the current launch/profile/credential revision marks it Verified with a timestamp. A 401/403 shows Needs replacement; network/unconfirmed errors stay Unknown and do not mean the credential is invalid. No extra model request is sent. Replacing, removing or changing source clears the stamp. A saved credential hides the previous subscription identity and meters. On Linux and Windows, a setup-token connection, including Default, can have a separate Usage sign-in for subscription limits. Agents always use the setup-token. Replacing or removing the Default token disconnects its usage binding. If the usage sign-in expires, sign in again in AI accounts. Automatic checks send no model requests. Used-profile changes list affected users, require idle local panes and positive old-pane retirement before commit; busy/paused/unknown consumers refuse, and failed restarts are listed. Removing the saved value leaves the profile disconnected; explicitly choosing Subscription switches back to its native login. Profile/conversation assignments stay. A managed secret must be removed before deleting its profile. Removing AgEnD's copy does not revoke it at Anthropic. The launcher clears ambient credentials and uses a private API-key helper or child-only setup-token environment. Organization-managed Claude settings are unsupported. Same-OS-user agents are not isolated from runtime secrets.
 
-For the token method, **Get a token for me** opens a private browser sign-in on the local host. On this computer, an administrator signed in with `agend web` can also use **Get a token for me**. It uses a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
+For the token method, **Get a token for me** opens a private browser sign-in on the local host. On the AgEnD computer, an administrator signed in with `agend web` can also use **Get a token for me**. It uses a 10-minute Connect-account deadline and an owned cleanup; only safe sign-in controls reach the page, and the printed token goes directly to encrypted storage after cleanup. Cancel or expiry never changes the selected source; if saving is uncertain, read account status before retrying. No model request is made by this flow.
 
 On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
 
@@ -585,7 +585,7 @@ AgEnD runs on Linux and macOS (on Windows: under WSL, with desktop
 shortcuts from `agend shortcuts`). Windows agents and paired PCs are in the
 stable release since 2.4.0 (adapting the external #2934 — decision 72353fdf).
 
-- A native Windows agent uses this PC's Windows-side CLI: AgEnD in WSL
+- A native Windows agent uses the AgEnD computer's Windows-side CLI: AgEnD in WSL
   discovers native Windows CLIs and runs Windows agents in the same fleet
   registry as Linux agents (`runtimes.windows_cli`, off by default).
 - A paired PC is another Windows computer connected over HTTPS: it runs the
@@ -624,14 +624,14 @@ with authority.
 In the stable release since 2.4.0: a web-only fleet may open itself to the
 internet — "Allow connections from outside" — and sign the outside browser in
 with an authenticator-app TOTP code (#3008; fleet decision 0471da59). While
-that switch is on and "Only this computer can authorize" is off, the browser
+that switch is on and "Only the AgEnD computer can authorize" is off, the browser
 signed in this way is the verified owner, the same as the host operator.
 
 - Can: reach the dashboard from outside without a tunnel the operator
   builds; sign in with the authenticator app's code and, as the verified owner,
   approve a new device and sign other devices out (maintainer ruling, #3165).
 - Can't: set up, re-bind or remove the
-  authenticator over the link (each signed-in admin's own, over a direct connection; connections from outside stay this computer's).
+  authenticator over the link (each signed-in admin's own, over a direct connection; connections from outside stay with the AgEnD computer).
 - Also (#3486): a browser that is not signed in yet can sign in as one admin with that admin's own app (`/auth/totp` with the 6-digit code alone — the server works out whose it is; `TOTP_SIGNIN_OVER_PUBLIC_LINK`); see SECURITY.md.
 - Code: `src/auth-api.ts` (`/auth/totp`);
   `src/authority/web-authority.ts`; `src/fleet-manager.ts` (`deviceApprovalOwner`).
