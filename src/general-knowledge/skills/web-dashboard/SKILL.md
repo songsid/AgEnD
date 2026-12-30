@@ -422,7 +422,7 @@ preserved. Closing is final: the same message cannot be retried, but the asker m
 the item in place and explain what to do. **Try again** remains a separate action that can deliver the question.
 
 **Notices**: on a fleet with no chat connection, what General would have posted (a version's new features, a
-restart, a sign-in) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
+restart, a sign-in) is listed on the **Notices** page in the sidebar ("News from this Fleet and its agents"; **New**, **Open
 chat**).
 
 ## Search

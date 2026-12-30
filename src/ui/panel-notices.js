@@ -15,15 +15,15 @@ import { dateTimeText } from "/assets/clock-text.js";
 
 register("notices", {
   en: {
-    title: "Notices", sub: "What General would have said", empty: "No notices yet",
-    emptyHint: "This fleet has no Discord or Telegram connection, so what its General would say — errors, an agent that crashed or ran out of quota, a sign-in, an available update — is kept here.",
+    title: "Notices", sub: "News from this Fleet and its agents", empty: "No notices yet",
+    emptyHint: "This Fleet has no Discord or Telegram connection, so its news is kept here: errors, an agent that crashed or ran out of quota, a sign-in, or an available update.",
     unread: "New", open: "Open chat", openCard: "Open the card",
     kind_fleet: "Fleet", kind_instance: "Agent", kind_update: "Update", kind_schedule: "Schedule", kind_summary: "Daily summary", kind_task: "Task",
     ageNow: "just now", ageMin: "{0} min ago", ageHour: "{0} h ago", ageDay: "{0} d ago",
   },
   "zh-TW": {
-    title: "通知", sub: "原本會發到 General 的訊息", empty: "還沒有通知",
-    emptyHint: "這個 Fleet 沒有 Discord 或 Telegram 連線，所以原本會由 General 說的事——錯誤、Agent 當掉或額度用完、登入、新版本——都會留在這裡。",
+    title: "通知", sub: "這個 Fleet 和其中 Agent 的消息", empty: "還沒有通知",
+    emptyHint: "這個 Fleet 沒有連接 Discord 或 Telegram，所以消息會留在這裡：錯誤、Agent 當掉或額度用完、登入，以及新版本。",
     unread: "新", open: "開啟聊天", openCard: "打開卡片",
     kind_fleet: "Fleet", kind_instance: "Agent", kind_update: "更新", kind_schedule: "排程", kind_summary: "每日摘要", kind_task: "任務",
     ageNow: "剛剛", ageMin: "{0} 分鐘前", ageHour: "{0} 小時前", ageDay: "{0} 天前",
