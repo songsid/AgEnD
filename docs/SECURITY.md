@@ -111,7 +111,7 @@ Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway r
 
 **Web authority from a private /web code (#1939 §0.4, decision 7933bf90).**
 - **Verified at sign-in.** A `/web` code AgEnD delivered privately to a fleet admin's own Discord or Telegram account is proof of identity: a DM, a Discord ephemeral answer, or Telegram's `/start web` DM. The session it makes starts verified, with no Confirm card. The card would go to the same DM, so it adds nothing a person reading that DM couldn't already do.
-- **The checks still apply.** The sign-in is judged by the same checks as a Confirm: the switch, **Only the AgEnD computer**, the link options, still an admin, the namespace. A refusal leaves the session signed in and unverified.
+- **The checks still apply.** The sign-in is judged by the same checks as a Confirm: the switch, **Only the AgEnD computer can authorize**, the link options, still an admin, the namespace. A refusal leaves the session signed in and unverified.
 - **The notice.** The account's DM gets a "signed in" notice with **Not me**, which signs that browser out at once. If no DM can be sent, General gets one line with no details, pointing to `/web revoke`.
 - **What doesn't count.** Codes not sent privately, guest codes, and `agend web --code` on a chat fleet are not verified this way.
 - **Re-verifying.** Once the authorization runs out on a still-live session, re-verifying still takes the card (or a new sign-in with `/web`).

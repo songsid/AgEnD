@@ -112,7 +112,7 @@ async function walk(c: any) {
     await waitFor(page, `!!document.querySelector("#settings-update .uc-fix-refused")`);
     await page.waitForTimeout(300);
     m = await machine(page); b = await fixButtons(page);
-    check(`${tag} 3: the block says AgEnD couldn't, and to run the command`, m.includes(W(zh, "AgEnD couldn't turn it on by itself. Run the command above in a terminal on the computer AgEnD runs on.", "AgEnD 無法自行開啟。請在執行 AgEnD 的那台電腦上，用終端機執行上面的指令。")), m);
+    check(`${tag} 3: the block says AgEnD couldn't, and to run the command`, m.includes(W(zh, "AgEnD couldn't turn it on by itself. Run the command above in a terminal on the AgEnD computer.", "AgEnD 無法自行開啟。請在 AgEnD 電腦上，用終端機執行上面的指令。")), m);
     const errToasts = await page.evaluate(`document.querySelectorAll(".toasts .toast.err").length`) as number;
     check(`${tag} 3: no error toast over the page`, errToasts === 0, await toasts(page));
     check(`${tag} 3: the line and its command stay; the button and its hint are gone`, m.includes("example") && (await cmds(page)).join("|") === "sudo loginctl enable-linger example" && b.length === 0 && !m.includes(W(zh, "nothing restarts", "不會重新啟動")), { m, b });

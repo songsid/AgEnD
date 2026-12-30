@@ -12,7 +12,7 @@
  *    switch turns it on (POST /ui/outside/switch) and the status says where it is open, a quick link's note included;
  *  - a wait in force says how long, as words;
  *  - from another device (`here: false`, `manage: true`): the buttons are there, the switch is read-only and says it is the
- *    AgEnD computer's; a session that cannot manage (`manage: false`): "This can only be changed on the computer running AgEnD.",
+ *    AgEnD computer's; a session that cannot manage (`manage: false`): "This can only be changed on the AgEnD computer.",
  *    no buttons; `codeNeeded`: Set up again / Remove ask for the current code first (the dialog, wrong / paused answers, its words).
  *  - the caller's OWN switch `#outStrict` ("Ask for my authenticator code to confirm changes from other devices", per admin — no
  *    fleet.yaml key): shown when `manage` and an app is set up; turning it on posts `{ on: true }` to /ui/outside/strict and asks
@@ -102,7 +102,7 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
     expect(none.$("#outsideCard")).toBeNull();
     const set = await open({ webOnly: false, here: false, manage: false, enrolled: true, enrolledAt: 1 });
     expect([set.$("#outState").textContent, set.$("#outHereOnly").textContent, set.$("#outSetUp"), set.$("#outAgain"), set.$("#outRemove"), set.$("#outSwitch")])
-      .toEqual(["Authenticator set up", "This can only be changed on the computer running AgEnD.", null, null, null, null]);
+      .toEqual(["Authenticator set up", "This can only be changed on the AgEnD computer.", null, null, null, null]);
   });
   it("an older server (no `manage`): read as before — only this computer's admin manages", async () => {
     const away = await open({ manage: undefined, codeNeeded: undefined, strict: undefined, here: false });
@@ -202,14 +202,14 @@ describe("#3008 ② Settings → Access & security → Owner verification (Conne
   it("from another device (here: false, manage: true): the admin sets up again or removes; the switch stays read-only and says whose it is", async () => {
     const w = await open({ here: false, enrolled: true, enrolledAt: 1, outside: true, link: { state: "open", quick: true } });
     expect([w.$("#outHereOnly"), w.$("#outSwitch").disabled, w.$("#outSwitch").checked, w.$("#outSwitchHere").textContent, !!w.$("#outAgain"), !!w.$("#outRemove"), w.$("#outOpenAt")])
-      .toEqual([null, true, true, "Connections from outside are turned on and off on the computer running AgEnD.", true, true, null]);   // the link's address is this computer's only
+      .toEqual([null, true, true, "Connections from outside are turned on and off on the AgEnD computer.", true, true, null]);   // the link's address is this computer's only
     const none = await open({ here: false });
     expect([none.$("#outSwitch").disabled, !!none.$("#outSetUp")]).toEqual([true, true]);
   });
   it("a session that cannot manage it (manage: false — over a link, a guest, not an admin): the state only, no buttons, the switch read-only", async () => {
     const w = await open({ here: false, manage: false, enrolled: true, enrolledAt: 1, outside: true, link: { state: "open", quick: true } });
     expect([w.$("#outHereOnly").textContent, w.$("#outSwitch").disabled, w.$("#outSwitch").checked, w.$("#outAgain"), w.$("#outRemove"), w.$("#outSetUp"), w.$("#outSwitchHere"), w.$("#outOpenAt")])
-      .toEqual(["This can only be changed on the computer running AgEnD.", true, true, null, null, null, null, null]);
+      .toEqual(["This can only be changed on the AgEnD computer.", true, true, null, null, null, null, null]);
     const unset = await open({ here: false, manage: false });
     expect([unset.$("#outHereOnly") !== null, unset.$("#outSetUp")]).toEqual([true, null]);
   });
@@ -314,7 +314,7 @@ describe("#outStrict: the caller's own switch", () => {
     const w = await open({ ...mine });
     const box = w.$("#outStrict");
     expect([box.checked, box.disabled, box.getAttribute("role"), text(box.parentNode)]).toEqual([false, false, "switch", "Ask for my authenticator code to confirm changes from other devices"]);
-    expect(text(w.$("#outStrict-hint"))).toContain("Off (the default): you apply a change from any device with Apply now. On: off the computer running AgEnD, each of YOUR confirmations takes the code for that change.");
+    expect(text(w.$("#outStrict-hint"))).toContain("Off (the default): you apply a change from any device with Apply now. On: off the AgEnD computer, each of YOUR confirmations takes the code for that change.");
     expect(text(w.$("#outStrict-hint"))).toContain("It never applies to other admins");
     expect((await open()).$("#outStrict")).toBeNull();                                          // no app: nothing to ask the code of
     expect((await open({ ...mine, manage: false, here: false })).$("#outStrict")).toBeNull();     // read-only session: not its switch to flip
@@ -387,7 +387,7 @@ describe("#outStrict: the caller's own switch", () => {
     i18n.setLang("zh-TW");
     try {
       const w = await open({ ...mine, here: false, strict: true, codeNeeded: true });
-      expect([text(w.$("#outStrict").parentNode), text(w.$("#outStrict-hint")).startsWith("關閉（預設）：你可以在任何裝置按「直接套用」完成變更。開啟：在執行 AgEnD 的那台電腦以外，「你自己」的每次確認都要輸入該項變更的驗證碼。只約束你自己，不影響其他管理員")])
+      expect([text(w.$("#outStrict").parentNode), text(w.$("#outStrict-hint")).startsWith("關閉（預設）：你可以在任何裝置按「直接套用」完成變更。開啟：在 AgEnD 電腦以外，「你自己」的每次確認都要輸入該項變更的驗證碼。只約束你自己，不影響其他管理員")])
         .toEqual(["從其他裝置確認變更時要我的驗證碼", true]);
       await w.check(w.$("#outStrict"), false);
       expect([w.$("dialog .dlg-title").textContent, text(w.$("#outAsk")).includes("關閉需要你目前的驗證碼。"), w.posts()]).toEqual(["請輸入目前的驗證碼", true, []]);
@@ -460,9 +460,9 @@ describe("Owner verification and Web authorization: the reference page's words",
       await setup.click(setup.$("#outSetUp"));
       expect([text(setup.$("#outStep1")), text(setup.$("#outStep2")), text(setup.$("#outConfirm"))]).toEqual(["1. 在驗證器中新增 AgEnD", "2. 輸入 6 位數驗證碼以完成綁定", "驗證並啟用"]);
       const away = await open({ here: false, manage: false });
-      expect(text(away.$("#outHereOnly"))).toBe("只能在執行 AgEnD 的那台電腦上變更。");
+      expect(text(away.$("#outHereOnly"))).toBe("只能在 AgEnD 電腦上變更。");
       const other = await open({ here: false });
-      expect(text(other.$("#outSwitchHere"))).toBe("從外面連線的開關，要在執行 AgEnD 的那台電腦上操作。");
+      expect(text(other.$("#outSwitchHere"))).toBe("從外面連線的開關，要在 AgEnD 電腦上操作。");
     } finally { i18n.setLang("en"); }
   });
   it("the Remove question has its own title and button, in both languages", async () => {

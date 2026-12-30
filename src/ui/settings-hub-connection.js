@@ -36,7 +36,7 @@ register("hubConnection", {
     external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入寄到組織信箱的驗證碼。",
     externalHint: "不在組織內部網路時，請用這裡的位址開啟 Hub。",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
-    companySignInOnHost: "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。",
+    companySignInOnHost: "要用組織帳號登入，請到 AgEnD 電腦上開啟「設定 › Hub」。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
     pausedHint: "已停止新的 Hub 工作與回答傳送；連接資料和既有對話仍保留。",
     connectingHint: "連接資料已儲存，正在等待與 Hub 的網路連線；尚未顯示為已連接。",
