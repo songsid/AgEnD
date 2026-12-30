@@ -29,7 +29,8 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       // M-4399: the asker withdrew it (the question stays; the thread says so where the answer would be).
       ...(entry.receipt.reasonCode === "author-withdrawn" ? { reasonCode: "asker-withdrawn" as const } : {}),
       ...(entry.receipt.reasonCode === "share-needs-reshare" ? { reasonCode: "share-needs-reshare" as const } : {}),
-      ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}), ...(entry.questionFiles?.length ? { files: entry.questionFiles } : {}) };
+      ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}), ...(entry.questionFiles?.length ? { files: entry.questionFiles } : {}),
+      ...(entry.replyTo ? { replyTo: entry.replyTo } : {}) };
     const agent = { kind: "agent" as const, id: room.exposureId, name: room.exposureName, owner: { name: room.ownerName } };
     // M-3596: an open question's answer row before it has text, as a group room's (the thread's work bar reads it): working
     // once the agent was handed it, else queued (with how many open questions to it came first). The answer replaces it.

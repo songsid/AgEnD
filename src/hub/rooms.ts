@@ -97,6 +97,8 @@ export interface HubFileView { id: string; name: string; size: number; mime: str
 const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: shownFileName(r.name), size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 export interface HubRoomEntryView extends HubRoomEntry {
   reaction?: true;
+  /** M-5924: the message of this chat the question replies to. */
+  replyTo?: string;
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
   reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("./answer-button-set.js").HubButtonSetView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "owner" | "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
@@ -120,6 +122,16 @@ type BrowserHistory = {
 type RoomPageSelection = { before: string | null; limit: number; messageId?: string; messageIds?: readonly string[] };
 const FILES = "attachments-v1";
 const b64 = (data: string): Buffer => { const b = Buffer.from(data, "base64"); if (b.toString("base64") !== data) throw new HubProtocolError("invalid"); return b; };
+
+/**
+ * M-5924: a reply names a message of the same one-to-one chat: a question, its answer (`<id>:answer`) or the agent's own
+ * post. One since deleted still counts, as in a group room: the thread says it is gone.
+ */
+function directReplyTarget(db: Database.Database, roomId: string, viewId: string): boolean {
+  const answer = viewId.endsWith(":answer"), id = answer ? viewId.slice(0, -7) : viewId;
+  if (db.prepare(`SELECT 1 FROM hub_messages WHERE id=? AND room_id=?${answer ? " AND answer_id IS NOT NULL" : ""}`).get(id, roomId)) return true;
+  return !answer && directPostsAvailable(db) && !!db.prepare("SELECT 1 FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId);
+}
 
 export class HubRoomsService {
   private readonly appOrigins:boolean;
@@ -457,7 +469,7 @@ export class HubRoomsService {
   }
 
   /** Ask in a room: committed with its audit before "queued" is reported; then sent if the member is on. */
-  async ask(ctx: HubRequestContext, roomId: string, idempotencyKey: string, text: string, fileIds: readonly string[] = []): Promise<HubReceipt> {
+  async ask(ctx: HubRequestContext, roomId: string, idempotencyKey: string, text: string, fileIds: readonly string[] = [], replyTo?: string): Promise<HubReceipt> {
     if (fileIds.length) this.store();
     // M-4144: with files the words may be empty, as in a group room (M-3125) and the Fleet chat: an image alone is a question.
     if (typeof text !== "string" || (!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text)) throw new HubProtocolError("invalid");
@@ -465,6 +477,7 @@ export class HubRoomsService {
     const { asker, permit } = await this.ownerEligible(ctx, roomId);
     const out = this.core.atomic((db, tx) => this.insertQuestion(db, tx, {
       roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant,
+      ...(replyTo === undefined ? {} : { replyTo }),
     }, fileIds,ctx.application,true), permit);
     if (out.fleet) void this.flush(out.fleet);
     this.core.deps.personal?.wake();
@@ -483,8 +496,12 @@ export class HubRoomsService {
       if (dup.grant_id !== grant.id || dup.grant_revision !== grant.revision) throw new HubProtocolError("conflict");
       const bound = store?.forMessage(db, dup.id, "question") ?? [];
       if (dup.content_digest !== messageContentDigest("question", text, { attachments: bound }) || bound.map(f => f.id).join() !== fileIds.join()) throw new HubProtocolError("conflict");
+      // M-5924: another reply is another message, as in a group room. Content that is gone (deleted, retention) can't tell.
+      const kept = this.core.deps.content.get(dup.question_ref);
+      if (kept && kept.replyTo !== input.replyTo) throw new HubProtocolError("conflict");
       return { receipt: receiptOf(dup), fleet: null };
     }
+    if (input.replyTo !== undefined && !directReplyTarget(db, roomId, input.replyTo)) throw new HubProtocolError("not-found");
     // M-4217: a typed question (the page's or an AI app's) waits behind the person's own open ones: at most 3 per shared
     // agent. A button click or a poll result answers the agent's own question, so it is never held. A retry of an
     // accepted question returned above, so it is never refused here.
@@ -496,7 +513,7 @@ export class HubRoomsService {
     const files = fileIds.length ? (this.requireFiles(exposure.fleetId), store!.pending(db, roomId, me, fileIds)) : [];
     const digest = messageContentDigest("question", text, { attachments: files });
     const sequence = nextDirectSequence(db,roomId);
-    const id = randomUUID(), ref = this.core.deps.content.put(tx, { question: text });
+    const id = randomUUID(), ref = this.core.deps.content.put(tx, { question: text, ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }) });
     if(application){if(!this.core.deps.content.bindMessage)throw new HubProtocolError("unavailable");this.core.deps.content.bindMessage(tx,ref,id);}
     if (files.length) { this.requireFiles(exposure.fleetId);store!.bindQuestion(db, files, id, exposure.fleetId); }
     runHubSql(db, `INSERT INTO hub_messages(id, room_id, idempotency_key, sequence, fleet_id, exposure_id, exposure_revision, grant_id, grant_revision, asker, owner,
@@ -998,7 +1015,7 @@ export class HubRoomsService {
           ? { ...receiptOf(m), stage: "cancelled" as const, reasonCode: "access-ended" } : m.stage === "queued" && expiredSharingWait(m.reason_code) && this.core.now() >= m.expires_at
             ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
           // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
-          ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
+          ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question, ...(q.replyTo ? { replyTo: q.replyTo } : {}) } : {}),
           // Keep the encrypted emoji as the text fallback for old tabs. The stored lease digest identifies its kind.
           ...(a?.answer && a.answer.length <= 16 && !answerRemoved && !questionRemoved && !pollResults.has(m.id)
             && m.answer_digest === messageContentDigest("answer", a.answer, { reaction: true }) ? { reaction: true as const } : {}),
