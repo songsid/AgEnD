@@ -72,6 +72,12 @@ export type HubSelfUseDecision = HubGroupDecision | RoleDecision;
 const decisionFences = new WeakMap<object, () => void>();
 /** Full canonical metadata, with the mandatory role clock fence; old injected stores remain legacy-only. */
 export const readHubOperationalPolicy = (store: HubGroupPolicyStore): HubOperationalPolicy => store.authorizationPolicy?.().policy ?? store.read();
+/**
+ * What an operation relies on from its start to its end, however long it waits in between (for the directory, say): the policy
+ * document and, with roles, that the clock hasn't stepped back since (M-5955), also if it has caught up by then.
+ */
+export const hubOperationalPolicyImage = (store: HubGroupPolicyStore, policy = readHubOperationalPolicy(store)): string => imageOf(policy, store.clockSteps?.() ?? 0);
+const imageOf = (policy: HubOperationalPolicy, steps: number): string => JSON.stringify("rolesActive" in policy ? [policy, steps] : [policy]);
 export function assertHubSelfUseDecisionCurrent(decision: HubSelfUseDecision | undefined, at: number): void {
   if (decision) decisionFences.get(decision)?.();
   if (decision && "nextExpiry" in decision && decision.nextExpiry !== null && at >= decision.nextExpiry) throw new HubGroupPolicyError("conflict");
@@ -86,6 +92,8 @@ export interface HubGroupPolicyStore {
   canonical?(): HubCanonicalPolicy;
   /** Unlike canonical(), this refuses role authority unless the real persistent clock fence is supplied. */
   authorizationPolicy?(): HubCanonicalPolicy;
+  /** M-5955: how often the clock has stepped back, as role checks saw it (hubOperationalPolicyImage). */
+  clockSteps?(): number;
   resolveEnrolmentGroup?(subject: PersonKey, group: PersonKey, dn: string, context: GroupCheckContext): Promise<boolean>;
   checkEnrolmentGroup?(subject: PersonKey, group: PersonKey, context: GroupCheckContext): Promise<boolean>;
   /** Admission only, never an allowance. Shares membership/welcome limits until the physical read settles. */
@@ -159,6 +167,7 @@ export function createHubGroupPolicyStore(options: {
     return selected;
   };
   const operational = () => authorizationPolicy().policy;
+  const image = (p: HubOperationalPolicy) => imageOf(p, clockFence.steps);
   const evaluate = (p: HubOperationalPolicy, who: PersonKey, cap: GroupCapability, facts: RolePersonFacts): HubSelfUseDecision => {
     const teams = readAllowedListTeams(db, p), memberships = teams.memberships(who);
     const evaluated = "rolesActive" in p ? evaluateRolePolicy(p,who,cap,null,{subject:facts,teams:memberships},now(),root!)
@@ -234,26 +243,26 @@ export function createHubGroupPolicyStore(options: {
     db.prepare("INSERT INTO hub_group_events VALUES(?, ?, ?)").run(id, body, at);
   };
   canonical(); // Missing/corrupt state is not an excuse to restore permissive legacy behavior.
-  return { read, canonical, authorizationPolicy, async withDirectoryRead<T>(subject: PersonKey, read: () => Promise<T>): Promise<T> {
+  return { read, canonical, authorizationPolicy, clockSteps: () => clockFence.steps, async withDirectoryRead<T>(subject: PersonKey, read: () => Promise<T>): Promise<T> {
     const who = validated(person, subject); assert();
     return reads.withDirectoryRead(who, read);
   }, async resolveEnrolmentGroup(subject, group, dn, incoming) {
-    const target = validated(person, group), who = validated(person, subject), ctx = context(incoming), before = operational(); assert(ctx.current);
+    const target = validated(person, group), who = validated(person, subject), ctx = context(incoming), before = image(operational()); assert(ctx.current);
     if (target.realm !== binding.realm || directory.groupPolicy !== "ad-direct-guid" || !directory.resolvePolicyGroup) return false;
     return this.withDirectoryRead(who, async () => {
       let result; try { result = await directory.resolvePolicyGroup!(dn); } catch { return false; }
-      assert(ctx.current); if (JSON.stringify(operational()) !== JSON.stringify(before)) throw new HubGroupPolicyError("conflict");
+      assert(ctx.current); if (image(operational()) !== before) throw new HubGroupPolicyError("conflict");
       return result.ok && result.group.key.realm === target.realm && result.group.key.objectId === target.objectId && result.group.dn.toLowerCase() === dn.toLowerCase();
     });
   }, async checkEnrolmentGroup(subject, group, incoming) {
-    const who = validated(person, subject), target = validated(person, group), ctx = context(incoming), before = operational();
+    const who = validated(person, subject), target = validated(person, group), ctx = context(incoming), before = image(operational());
     assert(ctx.current);
     if (who.realm !== binding.realm || target.realm !== binding.realm || directory.groupPolicy !== "ad-direct-guid") return false;
     // withDirectoryRead owns physical admission. An overload remains retryable, not an authoritative scope refusal.
     return this.withDirectoryRead(who, async () => {
       const started = now(); let facts: PolicyGroupFacts;
       try { facts = await directory.readPolicyGroups?.(Object.freeze({ ...who })) ?? { kind: "unknown" }; } catch { facts = { kind: "unknown" }; }
-      assert(ctx.current); if (JSON.stringify(operational()) !== JSON.stringify(before)) throw new HubGroupPolicyError("conflict");
+      assert(ctx.current); if (image(operational()) !== before) throw new HubGroupPolicyError("conflict");
       return facts.kind === "complete" && facts.person.realm === who.realm && facts.person.objectId === who.objectId
         && Number.isSafeInteger(facts.observedAt) && facts.observedAt >= started && facts.observedAt <= now()
         && Array.isArray(facts.groups) && facts.groups.length <= 256 && facts.groups.every(id => uuid.safeParse(id).success)
@@ -280,14 +289,14 @@ export function createHubGroupPolicyStore(options: {
     }).immediate();
   }, async check(subject, capability, incoming, omitAllowedAudit) {
     const who = validated(person, subject), cap = parseGroupCapability(capability), ctx = context(incoming);
-    assert(ctx.current); const before = operational(), image = JSON.stringify(before);
+    assert(ctx.current); const before = operational(), started = image(before);
     if (before.state === "never-enabled") return evaluate(before, who, cap, { kind: "unknown" });
     const at = now(), observed = (work: () => Promise<HubSelfUseDecision>) => readsLive(before, [cap], at, ctx.fresh) ? this.withDirectoryRead(who, work) : work();
     return observed(async () => {
       const facts = await observe(before, who, [cap], at, ctx.fresh); assert(ctx.current);
       return db.transaction(() => {
         assert(ctx.current); const p = operational();
-        if (JSON.stringify(p) !== image) throw new HubGroupPolicyError("conflict");
+        if (image(p) !== started) throw new HubGroupPolicyError("conflict");
         const decision = evaluate(p, who, cap, facts);
         if (decision.outcome === "allow" && !ctx.fresh && omitAllowedAudit?.() === true) {
           assert(ctx.current);
@@ -295,7 +304,7 @@ export function createHubGroupPolicyStore(options: {
           record({ kind: "person", person: who }, `group-policy.${cap.replaceAll("_", "-")}`, decision.outcome === "allow" ? "allowed" : decision.outcome === "unknown" ? "held" : "denied", p, ctx,
             { person: who, capability: cap, ...decision });
         }
-        if (JSON.stringify(operational()) !== image) throw new HubGroupPolicyError("conflict");
+        if (image(operational()) !== started) throw new HubGroupPolicyError("conflict");
         assertHubSelfUseDecisionCurrent(decision, now()); return decision;
       }).immediate();
     });
@@ -318,14 +327,14 @@ export function createHubGroupPolicyStore(options: {
     return Object.freeze({ policy: p, decisions, teams: Object.freeze([...memberships]), facts: snapshot.kind });
   }, async describe(subject, incoming) {
     const who = validated(person, subject), ctx = context(incoming);
-    assert(ctx.current); const before = operational();
+    assert(ctx.current); const before = operational(), started = image(before);
     const all = (p: HubOperationalPolicy, facts: RolePersonFacts) => Object.freeze(Object.fromEntries(GROUP_CAPABILITIES.map(cap => [cap, evaluate(p, who, cap, facts)]))) as Readonly<Record<GroupCapability, HubSelfUseDecision>>;
     if (before.state === "never-enabled") return Object.freeze({ policy: before, decisions: all(before, { kind: "unknown" }) });
     const at = now(), observed = <T>(work: () => Promise<T>) => readsLive(before, GROUP_CAPABILITIES, at) ? this.withDirectoryRead(who, work) : work();
     return observed(async () => {
       const facts = await observe(before, who, GROUP_CAPABILITIES, at); assert(ctx.current);
       const p = operational();
-      return Object.freeze({ policy: p, decisions: all(p, JSON.stringify(p) === JSON.stringify(before) ? facts : { kind: "unknown" }) });
+      return Object.freeze({ policy: p, decisions: all(p, image(p) === started ? facts : { kind: "unknown" }) });
     });
   } };
 }

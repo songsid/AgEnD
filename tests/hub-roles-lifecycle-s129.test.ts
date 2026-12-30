@@ -71,6 +71,26 @@ describe("S129 canonical self-use and retained resource consumers", () => {
     const next = await w.policy.check(w.owner, "ask_agents", w.ctx);
     expect(next).toMatchObject({ outcome: "allow" }); expect(() => assertHubSelfUseDecisionCurrent(next, 100)).not.toThrow();
   });
+  it.each(["check", "welcome", "enrolment group", "code group", "owner permit", "resource check"] as const)("M-5955: a %s that waits for the directory while the clock steps back doesn't finish, also once it has caught up (Prism's review)", async kind => {
+    const w = fixture(); w.body.assignments[0]!.expiresAt = null; w.save();
+    const group = { realm: "corp", objectId: randomUUID() }, dn = "CN=Synthetic,DC=example,DC=test";
+    const wait = () => { let go!: () => void, begun!: () => void; const open = new Promise<void>(r => { go = r; }), began = new Promise<void>(r => { begun = r; }); return { go, began, held: async () => { begun(); await open; } }; };
+    const held = wait(), person = { key: w.owner, login: "synthetic", dn: "CN=Synthetic", groups: [] };
+    if (kind === "resource check") { const fleet = { ...w.resource, kind: "fleet" as const, id: "fleet1" }; await w.actions.enroll(fleet, w.ctx); w.db.prepare("UPDATE hub_group_resources SET source='manual'").run(); }
+    w.eligibility.mockImplementationOnce(async () => { await held.held(); return { eligible: true, person }; });
+    w.groups.mockImplementationOnce(async who => { await held.held(); return { kind: "complete", person: who, observedAt: 100, groups: [group.objectId] }; });
+    w.directory.resolvePolicyGroup = async () => { await held.held(); return { ok: true as const, group: { key: group, dn } }; };
+    const run = { check: () => w.policy.check(w.owner, "ask_agents", w.ctx), welcome: () => w.policy.describe(w.owner, w.ctx),
+      "enrolment group": () => w.policy.checkEnrolmentGroup!(w.owner, group, w.ctx), "code group": () => w.actions.validateCodeScope({ kind: "group", ...group, dn }, w.ctx),
+      "owner permit": () => w.actions.prepareOwnerEligibility(w.owner, w.ctx),
+      "resource check": () => w.resources.check({ ...w.resource, kind: "fleet", id: "fleet1" }, w.ctx) }[kind];
+    const waiting = (run() as Promise<unknown>).then(value => ({ value }), error => ({ error })); await held.began;
+    w.time(-1); await expect(w.policy.check(w.owner, "ask_agents", w.ctx)).rejects.toMatchObject({ code: "unavailable" }); w.time(1); held.go();
+    const end = await waiting as { value?: { decisions: Record<string, { outcome: string }> }; error?: unknown };
+    if (kind === "welcome") expect(end.value!.decisions.ask_agents!.outcome).toBe("unknown");   // display only: it says it doesn't know
+    else expect(end.error, JSON.stringify(end)).toBeTruthy();
+    expect(await w.policy.check(w.owner, "ask_agents", w.ctx)).toMatchObject({ outcome: "allow" });
+  });
   it("refuses role authorization without its mandatory persistent clock fence", async () => {
     const w = fixture();
     const { roles: _roles, ...without } = w.options, unguarded = createHubGroupPolicyStore(without);
