@@ -125,6 +125,11 @@ describe("its limits", () => {
     await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); expect(x.w.notes.map(note => note[1])).toEqual(["requested", "completed"]);   // its normal end is no news
     const y = world(); y.w.onFind = () => { y.w.now += AUDIT_EXPORT_LIMITS.lifeMs; }; await y.start(); expect(await y.settled()).toMatchObject({ state: "failed", reason: "expired" }); expect(y.files()).toEqual([]);
   });
+  it("gone after that time also when the clock is set back", async () => {
+    const x = world(3, { lifeMs: 400 }); await x.start(); const done = await x.settled(); expect(done).toMatchObject({ state: "ready" }); expect(x.files()).toHaveLength(1); x.w.now -= 3_600_000;
+    await vi.waitFor(() => expect(x.files()).toEqual([]), { timeout: 5_000 }); await expect(x.exports.file(x.ctx, done.id)).rejects.toMatchObject({ code: "expired" });
+    expect(x.w.notes.map(note => note[1])).toEqual(["requested", "completed"]);
+  });
   it("says how far the record was when it started: what arrives meanwhile isn't in it", async () => {
     const x = world(); x.w.behind = T0 + 400; x.w.onFind = () => { x.w.behind = null; x.w.now += 1_000; };
     await x.start(); const done = await x.settled(); expect(done).toMatchObject({ state: "ready", rows: 120 });
