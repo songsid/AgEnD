@@ -120,7 +120,7 @@ type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "stopWithdrawnHubTurn" | "hasQueuedPaste" | "seedActivityNow"
   | "registerHumanReceiptPreparation" | "hostFootprintRoot" | "setHostFootprintEnabled" | "requestContextCallsRequired"
   | "registerHubReplyInput" | "captureHubReplyCompletion" | "adoptFleetDeliveryEpoch" | "launchedModel" | "dismissMcpMissing"
-  | "connectorSignin" | "claudeSafeguardIssue" | "finishSafeguardRecovery" | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"
+  | "connectorSignin" | "claudeSafeguardIssue" | "finishSafeguardRecovery" | "safeguardTrimIdle" | "safeguardTrimStillIdle" | "deliverSafeguardTrimNote" | "claudeSessionIssue" | "currentRemoteCardIdentity" | "staleAuthIssue" | "codexModelIssue" | "mcpMissing"
   | "usagePauseInfo" | "heldDeliveries"
   | "claudeSignInLostIssue" | "signInNeeded" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
   // M-4350: the agent's own process group, ended before its worktree is removed (none: nothing to wait for).
