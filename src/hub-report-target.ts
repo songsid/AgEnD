@@ -5,6 +5,10 @@
 import { parseReplyButtons } from "./reply-buttons.js";
 import { parsePoll } from "./reply-polls.js";
 
+/** Routing only. The owning adapter must still match the agent, question and request scope. */
+export const isDirectHubQuestion = (id: string): boolean => /^hub-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+export const isHubReactionTarget = (id: string): boolean => isDirectHubQuestion(id) || /^hub-room-[a-f0-9-]{36}$/.test(id);
+
 export const HUB_REPORT_TARGET = "agend-hub";
 export type HubReportOutcome = { ok: true; message: string; confirmed?:Readonly<{messageId:string;correlationId:string}> } | { ok: false; message: string };
 /** M-3637: what an agent is told when it answers a Hub question that no longer takes an answer. */

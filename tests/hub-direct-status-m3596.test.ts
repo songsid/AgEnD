@@ -11,7 +11,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
-import { personKeyString } from "../src/hub/identity.js";
+import { messageContentDigest, personKeyString } from "../src/hub/identity.js";
 import type { HubExposure } from "../src/hub/types.js";
 import { LEASE_MS } from "../src/hub/policy.js";
 import { setLang } from "/assets/app-i18n.js";
@@ -22,11 +22,11 @@ afterEach(async () => { await r?.close(); r = undefined; setLang("en", { store: 
 beforeAll(async () => { await import("/ui/js/hub-room-strings.js"); });
 const caps = ["welcome-caps-v1", "room-ask-v1"];
 
-async function world() {
+async function world(features = caps) {
   let at = Date.now(); r = await s3bRig({ now: () => at, realAudit: true });
   r.addPerson("alex", "Alex"); r.addPerson("bea", "Bea");
   const owner = await r.signIn("admin"), a = await r.signIn("alex"), b = await r.signIn("bea");
-  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, caps);
+  const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, features);
   const e: HubExposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
   const room = async (who: typeof a, login: string) => {
@@ -62,6 +62,27 @@ describe("the 1:1 projection", () => {
     w.advance(86_400_000);
     w.a = await r!.signIn("alex");
     expect(await projected()).toMatchObject({reasonCode:"sharing-policy-expired", stage:"not-answered"});
+  });
+  it.each([true, false])("keeps a direct reaction distinct from a plain emoji on replay and reload (reaction=%s)", async reaction => {
+    const w = await world([...caps, "direct-react-v1"]);
+    const messageId = await ask(w.a, w.ra, "All set");
+    await begin(w.link, messageId);
+    const text = "👍", answerId = randomUUID();
+    const marker = reaction ? { reaction: true as const } : {};
+    const contentDigest = messageContentDigest("answer", text, marker);
+    const release = await r!.http.receive(r!.frame("authorize.request", {
+      messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer", answer: { answerId, contentDigest },
+    }, w.link) as never, w.link) as any;
+    const payload = { messageId, answerId, text, contentDigest, releaseLease: release.payload.lease };
+    const send = (fields: object) => r!.http.receive(r!.frame("answer", { ...payload, ...fields }, w.link) as never, w.link);
+    await expect(send(reaction ? {} : { reaction: true })).rejects.toThrow();
+    await send(marker);
+    await send(marker);
+    const rows = (await page(w.a, w.ra)).messages.filter((m: any) => m.id === messageId + ":answer");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ text, replyTo: messageId });
+    expect(rows[0].directReaction).toBe(reaction || undefined);
+    expect(JSON.stringify(await page(w.b, w.rb))).not.toContain(messageId);
   });
   it("an open question's answer row: queued with how many came first (a count, never whose); working once handed; the answer replaces it", async () => {
     const w = await world();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createDecipheriv, createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,8 @@ import { HubMemberJournal, HUB_MEMBER_JOURNAL_MIGRATION, migrateHubMemberJournal
 import { migrateHubExecution } from "../src/hub/execution/store.js";
 import { migrateHubRepresentative } from "../src/hub/representative.js";
 import { HubMemberAdmissionAdapter } from "../src/hub/admission.js";
-import { signAsker, sha256, issuerKeyId, operationDigest } from "../src/hub/identity.js";
+import { journalAnswerSchema } from "../src/hub/protocol.js";
+import { signAsker, sha256, issuerKeyId, operationDigest, messageContentDigest } from "../src/hub/identity.js";
 import type { HubAuthorizationRequest, HubExposure, HubMemberTransport, HubQuestion } from "../src/hub/types.js";
 import type { HubMemberProfile } from "../src/hub/profile.js";
 const dbs: Database.Database[] = []; afterEach(() => dbs.splice(0).forEach(db => db.close()));
@@ -195,6 +196,40 @@ it("never releases an answer with a pre-revocation proof and never increments a 
   expect(f.journal.saveAnswer(answer, request, f.fence)).toEqual(first);
   await f.admission.fence({ revocationVersion: 2, scope: { kind: "grant", grantId: f.q.identity.grantId }, reasonCode: "revoked" });
   expect(() => f.journal.saveAnswer(answer, request, f.fence)).toThrow();
+});
+
+it("reopens a saved reaction with the pre-reaction strict answer schema and keeps its exact lease", async () => {
+  const f = fixture(), { messageId } = f.q.identity;
+  await f.admission.admit(f.q);
+  const begin = f.begin();
+  f.journal.markInputIntent(messageId, begin, f.lease(begin), f.fence);
+  f.journal.recordEvidence(messageId, "delivered");
+  f.journal.recordEvidence(messageId, "consumed");
+  const text = "👍", answerId = randomUUID(), contentDigest = messageContentDigest("answer", text, { reaction: true });
+  const request: HubAuthorizationRequest = { ...begin, operationId: randomUUID(), phase: "release-answer", answer: { answerId, contentDigest } };
+  const answer = { messageId, answerId, text, contentDigest, reaction: true as const, releaseLease: f.lease(request) };
+  const receipt = f.journal.saveAnswer(answer, request, f.fence);
+  expect(answer.reaction).toBe(true);
+  // Pin the old reader's fields. Reopening must decrypt the real stored row through this strict schema.
+  expect(Object.keys(journalAnswerSchema.shape).sort()).toEqual(["answerId", "attachments", "buttons", "contentDigest", "messageId", "releaseLease", "text"]);
+  expect(journalAnswerSchema.safeParse(answer).success).toBe(false);
+  // Read the v1 envelope independently so a newer reader cannot silently strip an incompatible field.
+  const record = f.db.prepare("SELECT value FROM hub_member_messages WHERE message_id=?").get(messageId) as { value: string };
+  const row = JSON.parse(record.value);
+  const [iv, tag, bytes] = row.payload.split(".").map((part: string) => Buffer.from(part, "base64url"));
+  const reader = createDecipheriv("aes-256-gcm", f.options.encryptionKey, iv);
+  reader.setAAD(Buffer.from(JSON.stringify(["agend-hub-local-payload-v1", f.options.hubId, messageId, row.contentDigest, row.contextDigest])));
+  reader.setAuthTag(tag);
+  const stored = JSON.parse(Buffer.concat([reader.update(bytes), reader.final()]).toString("utf8"));
+  expect(journalAnswerSchema.safeParse(stored.answer)).toEqual({
+    success: true, data: { messageId, answerId, text, contentDigest, releaseLease: answer.releaseLease },
+  });
+  const reopened = new HubMemberJournal(f.db, f.options);
+  expect(reopened.bindPairing(f.profile, [])).toBe(true);
+  expect(reopened.recoverInterruptedInputs()).toEqual([]);
+  expect(reopened.reconcile(0, [f.q.identity])).toEqual([receipt]);
+  expect(reopened.saveAnswer(answer, request, f.fence)).toEqual(receipt);
+  expect(() => reopened.saveAnswer({ ...answer, reaction: undefined }, request, f.fence)).toThrow();
 });
 
 it("retains a question and escaped answer that each fit a real protocol frame, including after reopening", async () => {

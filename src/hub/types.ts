@@ -56,6 +56,7 @@ export interface HubReceipt {
   reasonCode?: string; // closed, bounded public error codes; no raw exceptions
 }
 export interface HubAnswer {
+  reaction?: true; // direct-react-v1: text holds one canonical reaction
   messageId: MessageId; answerId: string; text: string; contentDigest: Sha256;
   releaseLease: HubAuthorizationLease; // binds this exact answer, not another answer in the room
   attachments?: readonly HubAttachmentRef[]; // attachments-v1 links only; bound through contentDigest

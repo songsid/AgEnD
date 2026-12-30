@@ -45,7 +45,7 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
         stage: entry.startedAt !== undefined ? "working" : "queued", ...(entry.startedAt !== undefined ? { startedAt: entry.startedAt } : { ahead: entry.ahead }) }]
       : [];
     return [question, ...pending, ...(entry.answer === undefined && !entry.answerRemoved ? [] : [{ ...base, id: `${entry.messageId}:answer`, at: entry.receipt.at,
-      author: agent, text: entry.answer ?? "", ...(entry.answerRemoved ? { removed: entry.answerRemoved, retentionDays: entry.retentionDays } : {}),
+      author: agent, text: entry.answer ?? "", ...(entry.reaction ? { directReaction: true as const } : {}), ...(entry.answerRemoved ? { removed: entry.answerRemoved, retentionDays: entry.retentionDays } : {}),
       replyTo: entry.messageId, ...(entry.answerFiles?.length ? { files: entry.answerFiles } : {}),
       ...(entry.buttons ? { buttons: { ...entry.buttons, asker: { id: personKeyString(room.asker), name: askerName } } } : {}) }])];
   });

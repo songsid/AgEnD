@@ -22,6 +22,11 @@ beforeAll(async () => { S = await import("../src/ui/hub-chat-store.js"); });
 describe("hubEntryToMessages", () => {
   const room = { id: "r", exposureName: "Sales numbers", ownerName: "Olivia", features: [] };
   const reason = (code: string, stage: string) => `${stage}:${code ?? ""}`;
+  it("keeps a reaction on the question, while a plain emoji still has its own row", () => {
+    const entry = { messageId: "m", sequence: 1, receipt: { stage: "answered", at: 1 }, question: "Thanks", answer: "👍" };
+    expect(S.hubEntryToMessages({ ...entry, reaction: true }, room)).toMatchObject([{ reactions: ["👍"], instance: room.exposureName }]);
+    expect(S.hubEntryToMessages(entry, room)).toHaveLength(2);
+  });
   it("a question and its answer: the asker's own (with its stage), then the agent's under the exposure's name", () => {
     const m = S.hubEntryToMessages({ messageId: "m", sequence: 3, askedAt: Date.UTC(2026, 10, 6, 9), receipt: { stage: "answered", at: Date.UTC(2026, 10, 6, 10) }, question: "Q?", answer: "A." }, room, { me: "Alex", reason });
     expect(m).toEqual([

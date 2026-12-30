@@ -260,10 +260,15 @@ function directDeliveryFromAnswer(m, answer) {
   if (stage === "cancelled" || stage === "uncertain") return "cancelled";
   return "failed";
 }
+// The final row replaces the working row (answerTo) with a reply (replyTo).
+// Its event can arrive before the refreshed question receipt. Keep ✓✓ in that gap.
+function completedDirectAnswer(m, row) {
+  return row?.author?.kind === "agent" && row.id === m.id + ":answer" && row.replyTo === m.id && !row.removed;
+}
 export function directDelivery(m, messages) {
   const stage = m && m.receiptStage;
   if (typeof stage !== "string") return null;
-  const answer = Array.isArray(messages) ? messages.find((x) => x && x.answerTo === m.id && x.author?.kind === "agent") : null;
+  const answer = Array.isArray(messages) ? messages.find((x) => x && ((x.answerTo === m.id && x.author?.kind === "agent") || completedDirectAnswer(m, x))) : null;
   return directDeliveryFromAnswer(m, answer);
 }
 /** M-4522: an answer that ended because its asker withdrew the question (an agent's or the assistant's; no text). */
@@ -446,6 +451,7 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
   for (const m of ordered) {
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
+    if (direct && m.directReaction && !m.removed && byId.has(m.replyTo) && !byId.get(m.replyTo).removed) continue;
     const author = m.author || {}, kind = author.kind;
     if (m.answerTo && m.answeredTogether && !m.removed) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: "", bare: true, progressOf: m.answerTo,
@@ -507,7 +513,9 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
       if (senders.get(nameKey(author))) sourceBadge.shortName = String(author.name);
     }
     const neutralNoReply=direct&&state?.reason==="finished-without-answer";
-    const child=direct&&mine?parentInfo?.firstAgentAnswer ?? null:null;
+    const reply = direct && kind === "person" && !m.removed ? byId.get(m.id + ":answer") : null;
+    const completed = completedDirectAnswer(m, reply) ? reply : null;
+    const child = direct && mine ? completed ?? parentInfo?.firstAgentAnswer : null;
     const directDel = direct && mine ? directDeliveryFromAnswer(m, child) : null;
     const uncertain = direct && kind === "person" && m.receiptStage === "uncertain" && m.stage === "not-answered";
     const deliveredLine=direct&&mine&&state?.delivery==="processing"&&child?.author?.name?hroom("directDelivered",child.author.name):null;
@@ -538,6 +546,8 @@ export function toThreadMessages(messages, { meId, ids, roomId, direct = false, 
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
+      ...(completed?.directReaction
+        ? { reactions: [completed.text], instance: completed.author.name } : {}),
       ...(!direct && Array.isArray(m.reactions) && m.reactions.length ? { reactionBar: reactionBar(m.reactions, { meId, names }) } : {}),
       ...(kind !== "person" && m.buttons ? { buttons: roomButtons(m.buttons, meId) } : {}),
       ...(quotedId && !followsQuestion ? { replyTo: { boot: BOOT, id: num(quotedId), sender: quoted ? authorLine(quoted.author, isMine(quoted.author, meId), direct) : "", ...quoteWords(quoted) } } : {}),
