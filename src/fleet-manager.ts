@@ -28354,20 +28354,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         canTrimSafeguard: (() => {
-          const sw = this.modelObservationForInstance(name)?.active ?? null;
-          if (!sw || sw.cause !== "safeguards" || sw.scope !== "session" || this.instanceRunsAcp(name)) return undefined;
-          const src = this.daemons.get(name)?.subagentSource?.();
-          return src && src.backend === "claude-code" && sw.id.startsWith(`${src.sessionId}:notice:`) ? true as const : undefined;
+          try {
+            const sw = this.modelObservationForInstance(name)?.active ?? null;
+            if (!sw || sw.cause !== "safeguards" || sw.scope !== "session") return undefined;
+            const src = this.daemons?.get(name)?.subagentSource?.();
+            if (!src || src.backend !== "claude-code" || !sw.id.startsWith(`${src.sessionId}:notice:`)) return undefined;
+            return this.instanceRunsAcp(name) ? undefined : true as const;
+          } catch { return undefined; }
         })(),
         safeguardTrimUndo: (() => {
-          const sw = this.modelObservationForInstance(name)?.active ?? null;
-          if (sw || this.instanceRunsAcp(name)) return null;
-          const d = this.daemons.get(name);
-          const src = d?.subagentSource?.();
-          if (!d || !src || src.backend !== "claude-code") return null;
-          const prof = instanceCredentialProfile(d.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
-          const trim = checkSafeguardUndoAvailable(this.getInstanceDir(name), src.root, src.path, src.sessionId, prof, this.safeguardUndoCache, name);
-          return trim ? { undoId: trim.undoId, originalModel: trim.originalModel, since: trim.createdAt } : null;
+          try {
+            const d = this.daemons?.get(name);
+            const src = d?.subagentSource?.();
+            if (!d || !src || src.backend !== "claude-code") return null;
+            const sw = this.modelObservationForInstance(name)?.active ?? null;
+            if (sw || this.instanceRunsAcp(name)) return null;
+            const prof = instanceCredentialProfile(d.getConfigSnapshot(), this.fleetConfig?.defaults, "claude-code");
+            const trim = checkSafeguardUndoAvailable(this.getInstanceDir(name), src.root, src.path, src.sessionId, prof, this.safeguardUndoCache, name);
+            return trim ? { undoId: trim.undoId, originalModel: trim.originalModel, since: trim.createdAt } : null;
+          } catch { return null; }
         })(),
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: (() => {
@@ -36113,7 +36118,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * answered for it instead of being sent, because an ACP agent reads whatever arrives as a prompt.
    */
   instanceRunsAcp(instanceName: string): boolean {
-    const runner = this.lifecycle?.daemons.get(instanceName);
+    const runner = this.lifecycle?.daemons?.get(instanceName);
     if (runner) return adapterOf(runner)?.id === "acp";
     const inst = this.fleetConfig?.instances[instanceName];
     return (inst?.cli_adapter ?? this.fleetConfig?.defaults?.cli_adapter) === "acp";
