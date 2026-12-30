@@ -1677,16 +1677,23 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     // M-5877 (iPhone, 注音): iOS can drop a composition with no compositionend, the field still focused; the shell then waited
     // for ever, blank where the keyboard was. A keyboard's worth of room back, held DOWN_HOLD_MS, is the keyboard gone.
-    let roomSince = 0, roomTimer = 0, roomBack = false, composingAt = -Infinity;
+    let roomSince = 0, roomTimer = 0, roomBack = false, composingAt = -Infinity, implicitComposing = false;
+    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
     const imeOpen = () => {
       roomBack = false;
-      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; implicitComposing = false; return false; }
       // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
       // reading at all the stand-in is what the shell shows, and that is no room back.
       if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
-      // M-5944: active composition updates/inputs keep imeOpen alive so a transient viewport glitch never drops composing or .kb-open.
-      if (now() - composingAt < DOWN_HOLD_MS) { roomSince = 0; return true; }
       if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      // M-5944: active composition updates/inputs keep imeOpen alive across transient viewport glitches,
+      // while still scheduling a recheck for the grace deadline so a dismissed keyboard with no further events never sticks.
+      const grace = composingAt + DOWN_HOLD_MS - now();
+      if (grace > 0) {
+        roomSince = 0;
+        if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, grace + 20);
+        return true;
+      }
       if (!roomSince) roomSince = now();
       if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
       if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
@@ -1855,7 +1862,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
       clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
-      composing = null; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
+      composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
       check();
@@ -1863,9 +1870,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
     const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; composingAt = now(); roomSince = 0; };
-    const beat = (e) => { if (composing && (e.type === "compositionupdate" || e.isComposing)) { composingAt = now(); roomSince = 0; } };
-    const end = () => { composing = null; composingAt = -Infinity; composedAt = now(); check(); };
+    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
+    const beat = (e) => {
+      if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
+        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; }
+        if (composing) { composingAt = now(); roomSince = 0; }
+      } else if (e.type === "input" && implicitComposing && e.target === composing) {
+        implicitComposing = false; composing = null; composingAt = -Infinity; composedAt = now(); lift.flush(); check();
+      }
+    };
+    const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); lift.flush(); check(); };
     check();
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);

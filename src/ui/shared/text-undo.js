@@ -128,15 +128,21 @@ export function installTextUndo({ doc = document, win = typeof window !== "undef
   const field = (e) => (isTextField(e.target) ? e.target : null);
   // M-5877: a lost focus ends a composition (its compositionend may never come, and the keys waited for it). From then to the
   // next start or end (`cut`), each edit says whether the IME still composes, as in the message boxes (chat-composer.js).
-  const again = (h, e) => {
+  const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+  const again = (h, e, clearImplicit = false) => {
     if (!h) return;
-    if (h.cut) h.composing = !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
-    else if (!h.composing && e.isComposing && e.inputType !== "insertFromComposition") h.composing = true;
+    if (h.cut || h.implicit) {
+      h.composing = composingInput(e);
+      if (clearImplicit && !h.composing) h.implicit = false;
+    } else if (!h.composing && composingInput(e)) {
+      push(h.undo, h.last); h.redo = []; h.kind = null;
+      h.implicit = true; h.composing = true;
+    }
   };
   const onLeave = (e) => {
     const el = field(e), h = el && histories.get(el);
     if (!h?.composing) return;
-    h.composing = false; h.cut = true;
+    h.composing = false; h.cut = true; h.implicit = false;
     h.last = { v: String(el.value ?? ""), s: null, e: null };   // no caret read: the IME may go on (M-3356)
   };
   const onBefore = (e) => {
@@ -173,8 +179,9 @@ export function installTextUndo({ doc = document, win = typeof window !== "undef
     // M-3356 (the user, iPhone, 注音: the candidate bar blanked on every key): never read the field's selection while an
     // IME composes — iOS redraws its candidate bar when the page asks. compositionend (and WebKit's input after it) take
     // the value the next edit starts from.
-    again(h, e);
-    if (h.composing || (e.isComposing && !h.cut)) return;
+    const wasImplicit = !!h.implicit;
+    again(h, e, true);
+    if (h.composing || (e.isComposing && !h.cut && !wasImplicit)) return;
     h.last = snap(el);
   };
   const onCompStart = (e) => {
@@ -188,13 +195,13 @@ export function installTextUndo({ doc = document, win = typeof window !== "undef
     if (String(el.value ?? "") === h.last.v) { h.marked = null; push(h.undo, h.last); }
     else { sync(el, h); push(h.undo, snap(el)); }
     h.redo = [];
-    h.composing = true; h.cut = false; h.kind = null;
+    h.composing = true; h.cut = false; h.implicit = false; h.kind = null;
   };
   const onCompEnd = (e) => {
     const el = field(e);
     if (!el) return;
     const h = historyFor(el);
-    h.composing = false; h.cut = false;
+    h.composing = false; h.cut = false; h.implicit = false;
     h.last = snap(el);                              // WebKit's last input comes after compositionend: onInput updates it again
   };
   // M-3356: a field's history starts when it takes the focus — its first read is never inside a composition (a first key

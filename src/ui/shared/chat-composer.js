@@ -137,21 +137,27 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // from then to the next start or end each input says itself whether the IME still composes. Only a composing key does: the
   // box is the IME's again (else the next redraw wrote the older draft over its text). Any other input, the IME's own commit
   // too, still flagged as composing and perhaps with no compositionend after it, is final: what the box holds is the draft.
-  const cut = useRef(false);
+  const cut = useRef(false), implicit = useRef(false);
   const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
   const onInput = (e) => {
-    if (cut.current) composing.current = composingInput(e);
-    else if (!composing.current && e.isComposing && e.inputType !== "insertFromComposition") composing.current = true;
-    if (composing.current || (e.isComposing && !cut.current)) return;
+    const wasImplicit = implicit.current;
+    if (cut.current || implicit.current) {
+      composing.current = composingInput(e);
+      if (!composing.current) implicit.current = false;
+    } else if (!composing.current && composingInput(e)) {
+      implicit.current = true; composing.current = true;
+    }
+    if (composing.current || (e.isComposing && !cut.current && !wasImplicit)) return;
     if (remeasure.current) refit();
     onValue(e.target.value);
   };
-  const onCompositionStart = () => { composing.current = true; cut.current = false; };
+  const onCompositionStart = () => { composing.current = true; cut.current = false; implicit.current = false; };
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
   const onCompositionEnd = (e) => {
     const blur = e.type === "blur", open = composing.current || (cut.current && !blur);
     cut.current = blur && (composing.current || cut.current);
+    implicit.current = false;
     if (!open) return;
     composing.current = false; if (remeasure.current) refit(); onValue(e.target.value);
   };

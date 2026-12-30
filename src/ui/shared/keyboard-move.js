@@ -206,6 +206,8 @@ export function createLift({ isComposing = () => false } = {}) {
   };
   return {
     raise,
+    /** M-5944: flush any thread refit deferred while an IME was composing, even when the viewport did not change. */
+    flush() { if (deferredRefit && !isComposing()) refit(); },
     /** Back to its own place, with the keyboard; `now`: at once (the page is going, or came back). */
     drop(now = false) {
       if (!on) return;

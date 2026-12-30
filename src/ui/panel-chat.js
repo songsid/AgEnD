@@ -865,11 +865,16 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const ids = pane ? Object.fromEntries(["msgIn", "attachBtn", "stopBtn", "sendBtn", "cmdPalette"].map(key => [key, `pane-${pane.id}-${key}`])) : {};
   useLayoutEffect(() => {
     composers.set(name, bindings);
-    let cut = false;                                 // M-5877: a blur ended the mark mid-composition; from then on each input says whether the IME still composes (as ComposerInput)
-    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; };
+    let cut = false, implicit = false;               // M-5877 / M-5944: blur-cut or implicit composition; each input says whether the IME still composes
+    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; implicit = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; implicit = false; };
     const again = (e) => {
-      if (cut) bindings.composing = !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
-      else if (!bindings.composing && e.isComposing && e.inputType !== "insertFromComposition") bindings.composing = true;
+      if (cut || implicit) {
+        bindings.composing = composingInput(e);
+        if (!bindings.composing) implicit = false;
+      } else if (!bindings.composing && composingInput(e)) {
+        implicit = true; bindings.composing = true;
+      }
     };
     field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end); field?.addEventListener("input", again);
     return () => {
@@ -2081,10 +2086,12 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
     };
     field?.addEventListener?.("compositionend", onEnd);
     field?.addEventListener?.("blur", onEnd);
+    field?.addEventListener?.("input", onEnd);
     return () => {
       cancelAnimationFrame(frame); room.disconnect(); stop.disconnect(); words.disconnect();
       field?.removeEventListener?.("compositionend", onEnd);
       field?.removeEventListener?.("blur", onEnd);
+      field?.removeEventListener?.("input", onEnd);
     };
   }, [name, bindings?.input?.current]);
   useEffect(() => {
@@ -2143,7 +2150,8 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids,
     const onEnd = () => { queueMicrotask(() => { if (!bindings?.composing && missedTick.current) { missedTick.current = false; tick(n => n + 1); } }); };
     field?.addEventListener?.("compositionend", onEnd);
     field?.addEventListener?.("blur", onEnd);
-    return () => { lease.clear(h); field?.removeEventListener?.("compositionend", onEnd); field?.removeEventListener?.("blur", onEnd); };
+    field?.addEventListener?.("input", onEnd);
+    return () => { lease.clear(h); field?.removeEventListener?.("compositionend", onEnd); field?.removeEventListener?.("blur", onEnd); field?.removeEventListener?.("input", onEnd); };
   }, [kind, lease, bindings?.input?.current]);
   // M-5473: a paused agent that a message is waking: said here, not in a line of its own.
   if (!kind && s.waking[name]) return html`<${WorkBarView} barRef=${bar} ids=${ids} kind="working" label=${t("chat.waking", shown)} elapsed="" elapsedTitle="" />`;
@@ -2165,6 +2173,8 @@ function replySnippet(r) {
   return text || (r.media === "photo" ? t("chat.replyPhoto") : r.media === "document" ? t("chat.replyFile") : "");
 }
 
+const EMPTY_LIST = [];
+
 function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true, status = null, early = false }) {
   const s = store.state;
   const input = bindings.input;
@@ -2185,7 +2195,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
   const guest = guestPage();
-  const guestAllowed = useStore(appStore, (s) => (guest ? (s.instances.find((i) => i.name === name)?.commands ?? null) : null));
+  const guestAllowed = useStore(appStore, (s) => (guest ? (s.instances.find((i) => i.name === name)?.commands ?? EMPTY_LIST) : EMPTY_LIST));
   // M-5944: only subscribe to the fleet roster when the @-mention menu could open (never on plain typing or mid-composition).
   const menInstances = useStore(appStore, (s) => (!bindings.composing && !/^\s*\//.test(value) && value.includes("@") ? s.instances : null));
   const attachmentsSupported = supportsInstanceFeature(inst,"attachments"), commandsSupported = supportsInstanceFeature(inst,"commands");
@@ -2356,7 +2366,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     const cmd = files.length ? null : parseCommandLine(value);
     // #1920/#2855: a guest's "/…" that is not one it may run here is refused here, why said, the draft kept to edit — a
     // known command: only the channel's admins run it; anything else: it would not go as a message either.
-    if (guest && /^\s*\//.test(value) && !(cmd && guestAllowed.includes(cmd.command))) {
+    if (guest && /^\s*\//.test(value) && !(cmd && guestAllowed?.includes(cmd.command))) {
       toast(cmd ? t("chat.guestCommandNotAllowed", `/${cmd.command}`) : t("chat.guestNoCommands"), false); return;
     }
     if (cmd && needsArgument(cmd.command) && !cmd.args) { recordEdit(input.current); setValue(`/${cmd.command} `); return; }
@@ -2366,15 +2376,16 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     store.send(name, o.steer ? { steer: true } : undefined);
   };
   const onKeyDown = (e) => {
-    // M-4159: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates and Enter
-    // commits one; some engines report that Enter as keyCode 229 with isComposing already false (the Hub menu's M-4037 rule).
-    if (menLive && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
+    // M-4159 / M-5944: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates
+    // and Enter commits one; some engines report that Enter as keyCode 229 or unflagged while bindings.composing is still true.
+    if (e.isComposing || e.keyCode === 229 || bindings.composing) return;
+    if (menLive) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMenSel((n) => (Math.min(n, menRows.length - 1) + (e.key === "ArrowDown" ? 1 : menRows.length - 1)) % menRows.length); return; }
       // On a touch screen Enter is a new line (the row is tapped); anywhere else it, and Tab, put the highlighted row in.
       if (((e.key === "Enter" && !touchScreen()) || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); chooseMention(menRows[menPick]); return; }
       if (e.key === "Escape") { e.preventDefault(); setMenClosed(value); return; }
     }
-    if (refOpen && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
+    if (refOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setRefSel((n) => (Math.min(n, refItems.length - 1) + (e.key === "ArrowDown" ? 1 : refItems.length - 1)) % refItems.length); return; }
       // On a touch screen Enter is a new line (the list is tapped); anywhere else it, and Tab, put the highlighted card in.
       if (((e.key === "Enter" && !touchScreen()) || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing) { e.preventDefault(); chooseRef(refItems[refPick]); return; }
