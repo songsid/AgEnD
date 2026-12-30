@@ -708,10 +708,10 @@ right after the agent's Role, with a fixed preface.
 - Can't: approve any of the five kinds — those keep their checks even when
   listed there. No code reads it to grant or skip anything. Template export
   leaves it out unless the person ticks it (it names people and systems).
-- Also: Details → "Loaded every session" lists the files the agent's CLI reads
-  each session with their sizes, and warns over 50 KB per file (Codex: over its
-  32 KiB project-doc cut-off; Antigravity: over its 24,000-byte per-file rules
-  cut-off, past which the CLI never sees the rest).
+- Also: Details → "Loaded every session" lists each file's size and its known limit.
+  At 80% of a limit the file is flagged as near. A private notice warns when
+  instructions won't load. Kiro's thresholds are advisory. soul.md is read on
+  request and not counted in the total.
 - Code: `src/instructions.ts` (`GO_AHEAD_SCOPE_RULE`, `OPERATIONS_PREFACE`);
   `src/instruction-file-sizes.ts`.
 
