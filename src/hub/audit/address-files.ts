@@ -7,8 +7,8 @@ import { join } from "node:path";
 
 const FOLDER = "hub/audit";
 const NAME = /^addresses-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.sqlite(?:-journal|-wal|-shm)?$/;
-/** Says that the switch was turned off (address-off.ts). */
-export const ADDRESS_OFF_FILE = `${FOLDER}/address-switch-off.json`;
+/** Says whether the switch is on (address-switch.ts). */
+export const ADDRESS_SWITCH_FILE = `${FOLDER}/address-switch.json`;
 export const addressFileOf = (epoch: string): string => `${FOLDER}/addresses-${epoch}.sqlite`;
 /** Of a path relative to the home. */
 export const isAuditAddressFile = (rel: string): boolean => rel.startsWith(`${FOLDER}/`) && NAME.test(rel.slice(FOLDER.length + 1));
@@ -30,6 +30,10 @@ function sweep(home: string, keep: string | null): string[] | null {
   }
   return left;
 }
+/** Whether there may be any. */
+export function hasAuditAddresses(home: string): boolean {
+  try { return readdirSync(join(home, FOLDER)).some(name => NAME.test(name)); } catch (error) { return !missing(error); }
+}
 /** Delete every address file but `keep`'s. Whether none is left. */
 export const sweepAuditAddresses = (home: string, keep: string | null): boolean => sweep(home, keep)?.length === 0;
 
@@ -40,7 +44,7 @@ export const sweepAuditAddresses = (home: string, keep: string | null): boolean 
 export function deleteAuditAddresses(home: string): string | null {
   const left = sweep(home, null);
   if (left?.length) return `stored IP addresses in ${left[0]} can't be deleted. Remove that file by hand.`;
-  const unsure = `stored IP addresses in ${FOLDER} can't be deleted.`;
+  const unsure = `stored IP addresses in ${FOLDER} can't be deleted. Check that the folder can be read and the disk isn't full.`;
   if (!left) return unsure;
   try { const fd = openSync(join(home, FOLDER), "r"); try { fsyncSync(fd); } finally { closeSync(fd); } }
   catch (error) { return missing(error) ? null : unsure; }

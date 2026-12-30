@@ -17,6 +17,8 @@ import { isRecorderBatch, type AuditEvent, type EventAddress, type RecorderBatch
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
 import { auditFromOf, createHubAuditSearch } from "../src/hub/audit/search.js";
 import { HubProtocolError } from "../src/hub/validation.js";
+import * as atomic from "../src/atomic-write.js";
+import { takeHubOwnerLease } from "../src/hub/owner-lease.js";
 import { restoreHome } from "../src/update-restore.js";
 import { takeSnapshot } from "../src/update-snapshot.js";
 
@@ -173,7 +175,8 @@ describe("the switch", () => {
 });
 
 describe("the switch, after AgEnD went back to an earlier version (#6201 review)", () => {
-  const MARK = "hub/audit/address-switch-off.json", gone = { proveWritersGone: () => ({ ok: true as const }) };
+  const LINE = "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.";
+  const FILE = "hub/audit/address-switch.json", gone = { proveWritersGone: () => ({ ok: true as const }) };
   /** The home of a Hub without a recorder process; `run` starts it, does something, and ends it. */
   function world() {
     const root = folder(), home = join(root, "home"), attempt = join(root, "attempt"); mkdirSync(home, { mode: 0o700 }); mkdirSync(attempt);
@@ -194,8 +197,8 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     expect(await x.read()).toEqual({ on: false, revision: 4, changedAt: OFF_AT, deleting: false }); expect(files(x.home)).toEqual([]);
     expect(x.notes).toEqual([[false, { kind: "local-host", via: "link", who: "phone" }, OFF_AT]]);
     expect(await x.read(), "and the next time").toMatchObject({ on: false, revision: 4 }); expect(x.notes).toHaveLength(1);
-    expect(await x.turn(true), "it can be turned on again").toMatchObject({ on: true, revision: 5 }); expect(existsSync(join(x.home, MARK))).toBe(false); expect(await x.read()).toMatchObject({ on: true, revision: 5 });
-    expect(x.logs.filter(m => m === "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.")).toEqual([]);
+    expect(await x.turn(true), "it can be turned on again").toMatchObject({ on: true, revision: 5 }); expect(await x.read()).toMatchObject({ on: true, revision: 5 });
+    expect(x.logs.filter(m => m === LINE)).toEqual([]);
   });
   it("in every other order it is as it was at the update", async () => {
     const on = world(); await on.turn(true); on.update(); on.back(); expect(await on.read()).toMatchObject({ on: true });
@@ -203,18 +206,61 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     const later = world(); await later.turn(true); await later.turn(false); later.update(); await later.turn(true); later.back(); expect(await later.read()).toMatchObject({ on: false });
     const never = world(); await never.read(); never.update(); await never.turn(true); never.back(); expect(await never.read()).toMatchObject({ on: false, changedAt: null });
   });
-  it("a mark nobody can read says off; one left from before it was turned on again says nothing", async () => {
-    const x = world(); await x.turn(true); await x.turn(false); const mark = readFileSync(join(x.home, MARK), "utf8"); expect(statSync(join(x.home, MARK)).mode & 0o777).toBe(0o600);
-    await x.turn(true); writeFileSync(join(x.home, MARK), mark); expect(await x.read()).toMatchObject({ on: true, revision: 4 }); expect(existsSync(join(x.home, MARK))).toBe(false);
-    writeFileSync(join(x.home, MARK), "{"); expect(await x.read()).toMatchObject({ on: false, revision: 5, changedAt: T0 }); expect(JSON.parse(readFileSync(join(x.home, MARK), "utf8"))).toMatchObject({ revision: 5 });
+  it("without a file that says on, it is off: gone, not readable, a link, a folder, or a number that can't be", async () => {
+    const x = world(), path = join(x.home, FILE), other = join(x.home, "other"); let revision = 1;
+    await x.turn(true); expect(statSync(path).mode & 0o777).toBe(0o600); const says = JSON.parse(readFileSync(path, "utf8")) as { on: boolean; revision: number }; expect(says).toMatchObject({ on: true, revision: 1 });
+    for (const break_ of [() => undefined, () => writeFileSync(path, "{"), () => writeFileSync(path, ""), () => { writeFileSync(other, JSON.stringify({ ...says, revision: 99 })); symlinkSync(other, path); }, () => mkdirSync(path),
+      () => writeFileSync(path, JSON.stringify({ ...says, revision: Number.MAX_SAFE_INTEGER }))]) {
+      rmSync(path, { recursive: true }); break_();
+      expect(await x.read(), String(break_)).toMatchObject({ on: false, revision: ++revision }); expect(files(x.home)).toEqual([]);
+      rmSync(path, { recursive: true, force: true }); expect(await x.turn(true)).toMatchObject({ on: true, revision: ++revision });
+    }
+    expect(JSON.parse(readFileSync(other, "utf8")), "what a link points to stays as it is").toMatchObject({ revision: 99 });
   });
-  it("turning it off never waits for the mark: it is said, and made later", async () => {
-    vi.useFakeTimers({ now: T0 }); const x = world(); await x.turn(true);
+  it("whoever the file names gets into the audit only as the audit takes it", async () => {
+    const x = world(); await x.turn(true); x.update(); await x.turn(false, { who: "phone" }); const path = join(x.home, FILE), says = JSON.parse(readFileSync(path, "utf8")) as object;
+    writeFileSync(path, JSON.stringify({ ...says, actor: JSON.stringify({ kind: "local-host", who: "x".repeat(500), more: 1 }) })); x.notes.length = 0; x.back(); await x.read();
+    const [note] = x.notes as [[boolean, { who?: string; more?: unknown }, number]]; expect(note[0]).toBe(false); expect(note[1].who?.length ?? 0).toBeLessThanOrEqual(128); expect(note[1]).not.toHaveProperty("more");
+  });
+  it.runIf(process.getuid?.() !== 0)("turned off when no new file can be written, and gone back at once: off, before any later try", async () => {
+    const x = world(), folder = join(x.home, "hub", "audit"); await x.turn(true); x.update();
+    // As on a full disk: the new file can't be made, the old one can go.
+    const blocked = vi.spyOn(atomic, "atomicWriteFileSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+    try { await x.run(async r => { expect(await r.addresses.turn(false, 1, null)).toMatchObject({ on: false }); expect(existsSync(join(x.home, FILE))).toBe(false); }); } finally { blocked.mockRestore(); }
+    x.back(); expect(await x.read()).toMatchObject({ on: false }); expect(x.logs.filter(m => m === LINE)).toEqual([]);
+    // Nor can the old one be deleted: it is emptied.
+    await x.run(async r => { await r.addresses.turn(true, r.addresses.read().revision, null); }); rmSync(join(x.home, "..", "attempt"), { recursive: true }); mkdirSync(join(x.home, "..", "attempt")); x.update();
     await x.run(async r => {
-      mkdirSync(join(x.home, MARK));
-      expect(await r.addresses.turn(false, 2, null)).toMatchObject({ on: false, revision: 3 }); expect(x.logs.filter(m => m === "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.")).toHaveLength(1);
-      rmSync(join(x.home, MARK), { recursive: true }); await vi.advanceTimersByTimeAsync(600_000); expect(JSON.parse(readFileSync(join(x.home, MARK), "utf8"))).toMatchObject({ revision: 3 });
+      chmodSync(folder, 0o500);
+      try { await r.addresses.turn(false, r.addresses.read().revision, null).catch(() => undefined); expect(readFileSync(join(x.home, FILE), "utf8")).toBe(""); } finally { chmodSync(folder, 0o700); }
     });
+    x.back(); expect(await x.read()).toMatchObject({ on: false });
+  });
+  it("on needs its file: when that can't be written, it stays off", async () => {
+    const x = world(); await x.run(async r => {
+      const blocked = vi.spyOn(atomic, "atomicWriteFileSync").mockImplementation(() => { throw new Error("ENOSPC"); });
+      try { await expect(r.addresses.turn(true, 0, null)).rejects.toThrow("unavailable"); } finally { blocked.mockRestore(); }
+      expect(r.addresses.read()).toMatchObject({ on: false, revision: 0 });
+    });
+    expect(x.notes).toEqual([]); expect(await x.read()).toMatchObject({ on: false });
+  });
+  it("a file that still says on is said in the log and tried again", async () => {
+    vi.useFakeTimers({ now: T0 }); const x = world(), path = join(x.home, FILE); await x.turn(true);
+    await x.run(async r => {
+      rmSync(path); mkdirSync(path);
+      expect(await r.addresses.turn(false, 1, null)).toMatchObject({ on: false, revision: 2 }); expect(x.logs.filter(m => m === LINE)).toHaveLength(1);
+      rmSync(path, { recursive: true }); await vi.advanceTimersByTimeAsync(600_000); expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ on: false, revision: 2 });
+    });
+  });
+  it("a Hub that still runs keeps its lease: going back touches nothing of an open file, and completes once the Hub has ended", async () => {
+    const x = world(); await x.turn(true); writeFileSync(join(x.home, "hub", "hub.sqlite"), "hub"); x.update();
+    const epoch = "00000000-0000-4000-8000-0000000000e1", path = join(x.home, `hub/audit/addresses-${epoch}.sqlite`), attempt = join(x.home, "..", "attempt"), lease = takeHubOwnerLease(x.home);
+    const db = new Database(path); db.exec("CREATE TABLE addresses (seen TEXT); INSERT INTO addresses VALUES ('203.0.113.9')");
+    expect(restoreHome(x.home, attempt, { ...gone, takeHubRestoreLease: takeHubOwnerLease })).toMatchObject({ ok: false, manual: false, reason: expect.stringContaining("already in use") });
+    db.exec("INSERT INTO addresses VALUES ('203.0.113.10')"); expect(db.prepare("SELECT count(*) FROM addresses").pluck().get()).toBe(2); expect(files(x.home)).toHaveLength(1);
+    const reader = new Database(path, { readonly: true }); expect(reader.prepare("SELECT count(*) FROM addresses").pluck().get(), "it is still the file in the folder").toBe(2); reader.close();
+    db.close(); lease.release();
+    expect(restoreHome(x.home, attempt, { ...gone, takeHubRestoreLease: takeHubOwnerLease })).toEqual({ ok: true }); expect(files(x.home)).toEqual([]);
   });
 });
 

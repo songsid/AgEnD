@@ -90,7 +90,7 @@ export class HubAuditAddresses {
   unnoted(): { actor: string; at: number } | null { const s = this.current; return s.unnoted === null ? null : { actor: s.unnoted, at: s.changed_at ?? this.now() }; }
   noted(): void { this.db.prepare("UPDATE audit_addresses SET unnoted=NULL").run(); this.load(); }
 
-  /** The switch was put back from before it was turned off (address-off.ts): off, as it was, and the audit gets to know again. */
+  /** The switch was put back from before it was turned off (address-switch.ts): off, as it was, and the audit gets to know again. */
   stayOff(revision: number, at: number, actor: string): void {
     this.db.prepare("UPDATE audit_addresses SET epoch=NULL, revision=?, changed_at=?, unnoted=?").run(revision, at, actor);
     this.load(); this.signIns.clear();

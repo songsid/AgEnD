@@ -189,17 +189,22 @@ describe("M-3770 §5.5: the restore", () => {
     expect(readFileSync(record, "utf8")).toBe("events"); expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe(before);
   });
 
-  it("however the restore ends, no address is left: manual recovery, a damaged snapshot, no lease for the Hub (M-5866)", () => {
+  it("a restore that ends in manual recovery leaves no address; one whose Hub or writers may still run touches nothing (M-5866)", () => {
     const { home, attempt } = scenario(), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite"), log = join(attempt, RESTORE_LOG);
-    mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events"); writeFileSync(join(folder, "address-switch-off.json"), "{}");
-    const ends = (reason: RegExp, manual: boolean, deps = {}) => {
-      writeFileSync(file, "203.0.113.9"); expect(restoreHome(home, attempt, { ...gone, ...deps })).toMatchObject({ ok: false, manual, reason: expect.stringMatching(reason) });
-      expect(readdirSync(folder).sort(), String(reason)).toEqual(["address-switch-off.json", "record.sqlite"]);
+    mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events"); writeFileSync(join(folder, "address-switch.json"), "{}");
+    const ends = (reason: RegExp, manual: boolean, kept: boolean, deps = {}) => {
+      writeFileSync(file, "203.0.113.9"); const before = state(home);
+      expect(restoreHome(home, attempt, { ...gone, ...deps })).toMatchObject({ ok: false, manual, reason: expect.stringMatching(reason) });
+      expect(existsSync(file), String(reason)).toBe(kept); if (kept) expect(state(home)).toEqual(before);
+      expect(readdirSync(folder)).toEqual(expect.arrayContaining(["address-switch.json", "record.sqlite"]));
     };
-    writeFileSync(log, "damaged\n"); ends(/header can't be read/, true); rmSync(log);
-    writeFileSync(join(home, "hub", "hub.sqlite"), "hub"); ends(/needs an owner lease/, true); ends(/in use/, false, { takeHubRestoreLease: () => { throw new Error("in use"); } });
-    writeFileSync(join(attempt, "snapshot", "fleet.yaml"), "changed"); ends(/doesn't verify/, true);
-    rmSync(join(attempt, "snapshot.json")); ends(/manifest can't be read/, true);
+    writeFileSync(log, "damaged\n"); ends(/header can't be read/, true, false); rmSync(log);
+    ends(/a writer appeared/, false, true, { proveWritersGone: () => ({ ok: false, reason: "pid 7" }) });
+    writeFileSync(join(home, "hub", "hub.sqlite"), "hub"); ends(/needs an owner lease/, true, true); ends(/in use/, false, true, { takeHubRestoreLease: () => { throw new Error("in use"); } });
+    const lease = { takeHubRestoreLease: () => ({ release: () => undefined }) };
+    ends(/a writer appeared/, false, true, { ...lease, proveWritersGone: () => ({ ok: false, reason: "pid 7" }) });
+    writeFileSync(join(attempt, "snapshot", "fleet.yaml"), "changed"); ends(/doesn't verify/, true, false, lease);
+    rmSync(join(attempt, "snapshot.json")); ends(/manifest can't be read/, true, false, lease);
   });
 
   it("the snapshot itself is never modified", () => {

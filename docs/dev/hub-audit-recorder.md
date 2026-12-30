@@ -169,13 +169,14 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
   the recorder deletes all of them. When none could be deleted for a day, because the recorder was down or the file couldn't be
   used, all of them go once one may be too old; that day starts over when the Hub restarts.
 - **Updates:** the copy that an AgEnD update keeps for Go back has no addresses. Going back, also after a failed update, deletes
-  them before anything else, so that they are gone however it ends: the version it goes back to may not know the file and would keep
-  it for good. If they can't be deleted, nothing is changed: the message names the file to remove by hand, and it can be run again.
-  The events stay. When it ends with nothing else changed, the newer version goes on with the switch as it was and an empty file; the
-  card still says since when it is on.
-- **Off stays off:** turning it off also writes `hub/audit/address-switch-off.json`, which isn't in that copy. When the switch that
-  was put back says on, but this file is newer, it is off, and the audit notes again who turned it off and when. Turning it on
-  removes the file.
+  them before anything else, so that they are gone also when it ends in manual recovery: the version it goes back to may not know
+  the file and would keep it for good. While the Hub may still run, nothing is touched, and going back can be run again. If they
+  can't be deleted, nothing is changed: the message names the file to remove by hand. The events stay. When it ends with nothing
+  else changed, the newer version goes on with the switch as it was and an empty file; the card still says since when it is on.
+- **Off stays off:** `hub/audit/address-switch.json` says whether the switch is on, and isn't in that copy. The switch is on after a
+  start only when this file says so too. So if somebody turned it off after the update, it is off after going back, and the audit
+  notes again who did it and when. When a new file can't be written at turning off, the old one is deleted or emptied, which also
+  means off. Turning on fails when it can't be written.
 - **Out of reach:** exported files that were downloaded, and backups or snapshots of the disk.
 - **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
   that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is
