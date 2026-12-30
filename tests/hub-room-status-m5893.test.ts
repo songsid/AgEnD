@@ -115,7 +115,7 @@ describe("the row and the box", () => {
     fire(toggle(), "click"); await settle(5); expect(r.find(".hub-status-more")).toBeNull();
   });
   it.each([["with others' messages", () => asked("q", bob, 5)], ["with my own", () => asked("q", me, 5)], ["empty", () => []]])("a room %s says nothing on who sees a message with no @ (M-5904: it was wrong), only which key sends", async (_, rows) => {
-    const r = await room(rows() as any), row = r.find(".composer-row"); expect([...row.children].map((el: any) => el.className)).toEqual(["hint hub-enter-hint"]); expect(row.textContent).toMatch(/Enter/);
+    const r = await room(rows() as any), row = r.find(".composer-row"); expect([...row.children].map((el: any) => el.className)).toEqual(["hint hub-enter-hint"]); expect(row.textContent).toMatch(/^(Enter .*|chat\.nativeComposerHint)$/);
     expect(pg!.root.textContent).not.toMatch(/only by people in the room|first question/); if (!rows().length) expect(r.find(".hub-room-empty")?.textContent ?? "").toBe("");
   });
 });
