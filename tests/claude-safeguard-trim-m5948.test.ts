@@ -531,15 +531,38 @@ describe("M-5948 safety invariants & Fable conditions", () => {
     expect(isAllowedSafeguardExitRecord({ type: "cost-state", sessionId: "other", totalDuration: 10 }, sid)).toBe(false);
 
     const noteHash = promptDigest("note");
+    const noteUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
     expect(isAllowedUndoTrailingLines([
       JSON.stringify({ type: "mode", mode: "normal", sessionId: sid }),
-      JSON.stringify({ type: "file-history-snapshot", messageId: "m1", snapshot: {} }),
-      JSON.stringify({ type: "user", isSidechain: false, sessionId: sid, message: { role: "user", content: "note" } }),
-      JSON.stringify({ type: "assistant", isSidechain: false, sessionId: sid, message: { role: "assistant", content: [{ type: "text", text: "ack" }] } }),
+      JSON.stringify({ type: "file-history-snapshot", messageId: noteUuid, snapshot: {} }),
+      JSON.stringify({ type: "user", isSidechain: false, uuid: noteUuid, sessionId: sid, message: { role: "user", content: "note" } }),
+      JSON.stringify({ type: "api-request", sessionId: sid, id: "r1" }),
+      JSON.stringify({ type: "assistant", isSidechain: false, uuid: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", sessionId: sid, message: { role: "assistant", content: [{ type: "text", text: "ack" }] } }),
       JSON.stringify({ type: "system", subtype: "turn_duration", isSidechain: false, sessionId: sid, durationMs: 5 }),
     ], sid, noteHash)).toBe(true);
+    // Wrong snapshot messageId -> rejected
     expect(isAllowedUndoTrailingLines([
-      JSON.stringify({ type: "user", isSidechain: false, sessionId: sid, message: { role: "user", content: "wrong" } }),
+      JSON.stringify({ type: "file-history-snapshot", messageId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9", snapshot: {} }),
+      JSON.stringify({ type: "user", isSidechain: false, uuid: noteUuid, sessionId: sid, message: { role: "user", content: "note" } }),
+    ], sid, noteHash)).toBe(false);
+    // Unknown type (e.g. ai-title) -> rejected
+    expect(isAllowedUndoTrailingLines([
+      JSON.stringify({ type: "ai-title", sessionId: sid, title: "x" }),
+    ], sid, noteHash)).toBe(false);
+    // >8 api-request lines -> rejected
+    expect(isAllowedUndoTrailingLines(
+      Array.from({ length: 9 }, (_, i) => JSON.stringify({ type: "api-request", sessionId: sid, id: `r${i}` })),
+      sid, noteHash,
+    )).toBe(false);
+    // >2 file-history-snapshot lines -> rejected
+    expect(isAllowedUndoTrailingLines([
+      JSON.stringify({ type: "file-history-snapshot", messageId: noteUuid, snapshot: {} }),
+      JSON.stringify({ type: "file-history-snapshot", messageId: noteUuid, snapshot: {} }),
+      JSON.stringify({ type: "file-history-snapshot", messageId: noteUuid, snapshot: {} }),
+      JSON.stringify({ type: "user", isSidechain: false, uuid: noteUuid, sessionId: sid, message: { role: "user", content: "note" } }),
+    ], sid, noteHash)).toBe(false);
+    expect(isAllowedUndoTrailingLines([
+      JSON.stringify({ type: "user", isSidechain: false, uuid: noteUuid, sessionId: sid, message: { role: "user", content: "wrong" } }),
     ], sid, noteHash)).toBe(false);
   });
 });

@@ -51,7 +51,9 @@ export const SAFEGUARD_MAX_LINE_BYTES = 16 * 1024 * 1024;
 export const SAFEGUARD_EXIT_APPEND_MAX_BYTES = 64 * 1024;
 export const SAFEGUARD_EXIT_APPEND_MAX_LINES = 32;
 export const SAFEGUARD_UNDO_TRAILING_MAX_BYTES = 256 * 1024;
-export const SAFEGUARD_UNDO_TRAILING_MAX_LINES = 128;
+export const SAFEGUARD_UNDO_TRAILING_MAX_LINES = 64;
+export const SAFEGUARD_UNDO_MAX_SNAPSHOTS = 2;
+export const SAFEGUARD_UNDO_MAX_API_REQUESTS = 8;
 export const SAFEGUARD_STOPPED_TIMEOUT_MS = 15_000;
 const STREAM_CHUNK_BYTES = 256 * 1024;
 const STREAM_YIELD_MS = 4;
@@ -79,15 +81,6 @@ const ALLOWED_EXIT_TYPES = new Set([
   "permission-mode",
   "api-request-route",
   "atis-latch",
-]);
-
-const ALLOWED_NOTE_META_TYPES = new Set([
-  ...ALLOWED_EXIT_TYPES,
-  "file-history-snapshot",
-  "api-request",
-  "api-request-shape",
-  "api-request-blob",
-  "attachment",
 ]);
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -1024,24 +1017,47 @@ export async function cutSafeguardTrim(
 }
 
 /**
- * Validate trailing lines after cutSize for Undo (Fable Condition #8 — exact record types
- * from real interactive START #1e note-turn recording).
+ * Validate trailing lines after cutSize for Undo (Fable Condition #8 + allowlist delta jknzkv):
+ *  - Whole tail: <= 64 lines, <= 256 KiB
+ *  - Exit/lifecycle types (ALLOWED_EXIT_TYPES): same session, no message, no uuid
+ *  - file-history-snapshot: <= 2, messageId === note user record uuid, no message
+ *  - api-request: same session, no message, <= 8
+ *  - queue-operation: same session, enqueue matches noteHash (or dequeue/remove)
+ *  - At most 1 user prompt (matched by noteHash), zero tool_use in assistant reply, turn_duration after note user
+ *  - Any type not on this list refuses undo with 409.
  */
 export function isAllowedUndoTrailingLines(lines: readonly string[], sessionId: string, noteHash: string): boolean {
   if (lines.length > SAFEGUARD_UNDO_TRAILING_MAX_LINES) return false;
-  let sawNoteUser = false;
+  let noteUserUuid: string | null = null;
+  let apiRequestCount = 0;
+  const snapshotMessageIds: string[] = [];
+
   for (const line of lines) {
     let row: any;
     try { row = JSON.parse(line); } catch { return false; }
     if (!row || typeof row !== "object" || Array.isArray(row)) return false;
-    if (row.sessionId !== undefined && row.sessionId !== sessionId) return false;
-    if (row.session_id !== undefined && row.session_id !== sessionId) return false;
     const type = typeof row.type === "string" ? row.type : "";
 
-    if (ALLOWED_NOTE_META_TYPES.has(type)) {
-      if (row.message !== undefined) return false;
+    if (ALLOWED_EXIT_TYPES.has(type)) {
+      if (!isAllowedSafeguardExitRecord(row, sessionId)) return false;
       continue;
     }
+    if (type === "file-history-snapshot") {
+      if (row.message !== undefined) return false;
+      if (row.sessionId !== undefined && row.sessionId !== sessionId) return false;
+      if (typeof row.messageId !== "string" || !uuid.test(row.messageId)) return false;
+      snapshotMessageIds.push(row.messageId);
+      if (snapshotMessageIds.length > SAFEGUARD_UNDO_MAX_SNAPSHOTS) return false;
+      continue;
+    }
+    if (type === "api-request") {
+      if (row.message !== undefined || row.sessionId !== sessionId) return false;
+      if (row.session_id !== undefined && row.session_id !== sessionId) return false;
+      apiRequestCount++;
+      if (apiRequestCount > SAFEGUARD_UNDO_MAX_API_REQUESTS) return false;
+      continue;
+    }
+    if (row.sessionId !== sessionId || (row.session_id !== undefined && row.session_id !== sessionId)) return false;
     if (type === "queue-operation") {
       if (row.operation === "enqueue") {
         if (typeof row.content !== "string" || promptDigest(row.content) !== noteHash) return false;
@@ -1051,18 +1067,19 @@ export function isAllowedUndoTrailingLines(lines: readonly string[], sessionId: 
       continue;
     }
     if (type === "system" && row.subtype === "turn_duration" && isClaudeMainRecord(row)) {
-      if (!sawNoteUser) return false;
+      if (!noteUserUuid) return false;
       continue;
     }
     if (type === "user" && isClaudeMainRecord(row)) {
-      if (sawNoteUser) return false; // At most ONE user prompt: AgEnD's own post-restart note
+      if (noteUserUuid) return false; // At most ONE user prompt: AgEnD's own post-restart note
+      if (typeof row.uuid !== "string" || !uuid.test(row.uuid)) return false;
       const txt = extractUserText(row.message);
       if (txt === null || promptDigest(txt) !== noteHash) return false;
-      sawNoteUser = true;
+      noteUserUuid = row.uuid;
       continue;
     }
     if (type === "assistant" && isClaudeMainRecord(row)) {
-      if (!sawNoteUser) return false;
+      if (!noteUserUuid) return false;
       const content = row.message?.content;
       if (Array.isArray(content) && content.some((b: any) => b?.type === "tool_use" || b?.type === "server_tool_use")) {
         return false; // Refuse if the agent ran any tool after the cut
@@ -1070,6 +1087,10 @@ export function isAllowedUndoTrailingLines(lines: readonly string[], sessionId: 
       continue;
     }
     return false;
+  }
+
+  for (const mid of snapshotMessageIds) {
+    if (!noteUserUuid || mid !== noteUserUuid) return false;
   }
   return true;
 }
