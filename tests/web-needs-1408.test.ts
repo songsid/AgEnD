@@ -33,7 +33,7 @@ const ITEMS = [
 ];
 
 let p: AppPage;
-let N: any, app: any, chat: any, shell: any, nav: any, ctx: any, notifier: any;
+let N: any, app: any, chat: any, shell: any, nav: any, ctx: any, notifier: any, i18nMod: any, confirmMod: any;
 let staleReasons: string[] = [];
 beforeAll(async () => {
   p = page({ url: "http://127.0.0.1:19280/ui/needs", storage: { agend_tour_done: "1" } });
@@ -49,6 +49,8 @@ beforeAll(async () => {
   // As the entry does: the booted chat store is published as the page's prompt owner.
   app.appStore.set({ chatOwner: chat.boot({ stream: { on() { return () => {}; } }, boot: null, deps: { fetch: fetchFake } }) });
   const i18n = await import("/assets/app-i18n.js");
+  i18nMod = i18n;
+  confirmMod = await import("/assets/ui-confirm.js");
   // The pre-S4 module falls back to these raw keys. The newly loaded panel must supply its own words.
   i18n.register("app", Object.fromEntries(["en", "zh-TW"].map(lang => [lang, {
     needs_reason_hub_proposal: "app.needs_reason_hub_proposal", needs_reason_hub_execution_hold: "app.needs_reason_hub_execution_hold",
@@ -648,8 +650,7 @@ describe("#3047 Kiro compatibility attention", () => {
 
 describe("S-1464: safeguard trim busy label appears only after confirm", () => {
   it.each(["en", "zh-TW"] as const)("keeps normal label while inspecting/confirming and shows busy label only after confirm (%s)", async lang => {
-    const i18n = await import("/assets/app-i18n.js");
-    const confirmMod = await import("/assets/ui-confirm.js");
+    const i18n = i18nMod;
     const normalLabel = lang === "zh-TW" ? "移除被擋下的那一輪" : "Remove flagged turn";
     const busyLabel = lang === "zh-TW" ? "移除中…" : "Removing…";
     const item = {
