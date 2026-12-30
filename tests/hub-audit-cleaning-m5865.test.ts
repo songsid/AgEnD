@@ -3,21 +3,22 @@ import Database from "better-sqlite3";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { HubAuditNotices } from "../src/hub/audit/recorder/notices.js";
 import { HubAuditPeople } from "../src/hub/audit/recorder/people.js";
 import { encodeFrame, readRecorderAnswer, type AuditEvent, type RecorderBatch, type RecorderKept } from "../src/hub/audit/recorder/protocol.js";
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
-import { auditDay, HubAuditRecord, RECORDER_CLEANING } from "../src/hub/audit/recorder/store.js";
+import { auditDay, HubAuditRecord, RECORDER_CLEANING, RECORDER_ROOM, type RecorderRoom } from "../src/hub/audit/recorder/store.js";
 
 const undo: (() => unknown)[] = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 const HOUR = 3_600_000, DAY = 24 * HOUR, START = Date.UTC(2027, 0, 1);
 const GEN = "00000000-0000-4000-8000-0000000000aa";
 const event = (sequence: number, kind: AuditEvent["class"] = "admin"): AuditEvent => ({ sequence, at: 1, class: kind, action: "a.b", result: "completed", reason: null, actorKind: "local-host", actor: null, targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null });
-function world(at = START) {
+function world(at = START, options: { room?: RecorderRoom; free?: () => number } = {}) {
   mkdirSync(".artifacts", { recursive: true });
   const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-cleaning-")); undo.push(() => rmSync(home, { recursive: true, force: true }));
   const path = join(home, "record.sqlite"); new Database(path).close(); chmodSync(path, 0o600);
-  const clock = { now: at }, open = () => new HubAuditRecord(path, () => clock.now, { free: () => Number.MAX_SAFE_INTEGER });
+  const clock = { now: at }, open = () => new HubAuditRecord(path, () => clock.now, { free: () => Number.MAX_SAFE_INTEGER, ...options });
   let store = open(), sequence = 0, n = 0; undo.push(() => store.close());
   const look = new Database(path); undo.push(() => look.close());
   const w = {
@@ -116,9 +117,43 @@ describe("a step", () => {
     expect(w.store.cursors()).toMatchObject([{ source: "pending", generation: "00000000-0000-4000-8000-0000000000b2", sequence: 2 }]);
   });
   it("answers in a closed shape", () => {
-    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false };
+    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, daysLeft: null, tight: [] };
     expect(readRecorderAnswer(kept)).toEqual(kept); expect(encodeFrame(kept as RecorderKept).length).toBeGreaterThan(4);
-    for (const bad of [{ since: -1 }, { unused: null }, { held: 1 }, { more: "no" }, { out: ["admin"] }, { extra: 1 }]) expect(readRecorderAnswer({ ...kept, ...bad }), JSON.stringify(bad)).toBeNull();
+    for (const bad of [{ since: -1 }, { unused: null }, { held: 1 }, { more: "no" }, { out: ["admin"] }, { daysLeft: -1 }, { tight: ["admin"] }, { extra: 1 }]) expect(readRecorderAnswer({ ...kept, ...bad }), JSON.stringify(bad)).toBeNull();
+  });
+});
+
+describe("room ahead", () => {
+  it("says in how many days the disk is full, unless old events make room before that", () => {
+    let free = 0; const w = world(START, { free: () => free, room: { ...RECORDER_ROOM, keepFree: 0, free: { refused: 0, activity: 0, access: 0 } } });
+    w.put(100); expect(w.keep().daysLeft).toBeNull();               // too early to tell
+    for (let day = 1; day < 10; day++) { w.until(START + day * DAY); w.put(100); }
+    free = 530 * 100 * 20; w.clock.now += HOUR;
+    const soon = w.round().daysLeft!; expect(soon).toBeGreaterThanOrEqual(17); expect(soon).toBeLessThanOrEqual(20);
+    free = 530 * 100 * 90; expect(w.round().daysLeft).toBeNull();
+  });
+  it("names a kind that has used most of its rows", () => {
+    const w = world(START, { room: { ...RECORDER_ROOM, rows: { ...RECORDER_ROOM.rows, activity: 100 } } });
+    w.put(79, "activity"); expect(w.round().tight).toEqual([]); w.put(1, "activity"); expect(w.round().tight).toEqual(["activity"]);
+  });
+});
+
+describe("what administrators are told", () => {
+  it("that events stay longer than the Hub's setting, and that later ones stay for a shorter time, once each and to everybody", () => {
+    const db = new Database(":memory:"), clock = { now: START }, open = () => new HubAuditNotices(db, () => clock.now); undo.push(() => db.close());
+    let notices = open();
+    expect([notices.setting(30), notices.setting(30)]).toEqual([90, 90]); notices = open(); expect(notices.setting(45)).toBe(90);
+    expect(notices.open("corp/anna")).toEqual([{ id: 1, kind: "longer", before: 30, days: 90, at: START }]);
+    expect(notices.setting(200)).toBe(200); expect(notices.setting(120)).toBe(120);
+    expect(notices.open("corp/anna").map(n => [n.kind, n.before, n.days])).toEqual([["shorter", 200, 120], ["longer", 30, 90]]);
+    expect([notices.seen(2, "corp/anna"), notices.seen(2, "corp/anna"), notices.seen(9, "corp/anna")]).toEqual([true, false, false]);
+    expect(notices.open("corp/anna")).toHaveLength(1); expect(notices.open("corp/ben")).toHaveLength(2);
+    expect(notices.setting(30)).toBe(90); expect(notices.open("corp/ben").map(n => n.kind)).toEqual(["longer", "shorter", "shorter", "longer"]);
+    clock.now += 401 * DAY; notices.prune(); expect(notices.open("corp/ben")).toEqual([]); expect(db.prepare("SELECT COUNT(*) FROM audit_keep_seen").pluck().get()).toBe(0);
+  });
+  it("says nothing when the Hub's own setting is long enough", () => {
+    const db = new Database(":memory:"), notices = new HubAuditNotices(db); undo.push(() => db.close());
+    expect(notices.setting(180)).toBe(180); expect(notices.open("corp/anna")).toEqual([]);
   });
 });
 

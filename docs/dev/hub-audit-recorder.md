@@ -79,9 +79,22 @@ setting, as before.
   events go up to that much too early.
 - Events go in the order they were stored. One that was stored while the clock was behind waits for those before it. One that
   was stored while the clock was ahead holds back what came after it until its own date has passed. In doubt, events stay longer.
+- **Not recorded yet.** The Hub's own audit rows that the recorder doesn't have wait 30 days longer than the Hub's setting, and
+  no longer. Questions, answers and files aren't kept longer because of it. After that the record shows them as `purged`.
+- **Told to every administrator:** that events stay longer than the Hub's setting says, and that later events will stay for a
+  shorter time. They are stored in `people.sqlite` until the audit page (M-5866) shows them.
+- `status().daysLeft` says when the disk will be full, going by the last week; the log warns 14 days ahead. `status().tight`
+  names the classes that have used 80 % of their room.
 - `status().since` is the first time the record can speak for. Before it nothing is claimed.
 - **People.** `people.sqlite` notes the day a person's code was last used. When every event of that day is gone, so is the
   line, and nobody can tell any more who it was. Somebody who comes back gets a new code.
+
+### Turning it off again
+
+Switch the recorder off and start the Hub again. Both files stay as they are and nothing is deleted from them; the Hub's own
+audit goes back to its setting. Switched on again, the recorder goes on where it was, deletes nothing for a day, and records a
+gap for what the Hub has deleted meanwhile. An older AgEnD leaves a record of a newer version alone and runs without one.
+After either file was put back from a backup, the same rules apply to what is in it.
 
 ## When something goes wrong
 

@@ -977,9 +977,10 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               if (!live() || retentionRun) return;
               retentionRun = (async () => {
                 try {
-                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
+                  const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live,
+                    // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
+                    ...(options.auditRecorder ? { recordedTo: () => recorder?.recordedTo("chain") ?? 0 } : {}) });
                   if (res.stopped || !live()) return;
-                  // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
                   purgeHubPendingEvents(db, retention.read().eventDays, now(), 500, options.auditRecorder ? recorder?.recordedTo("pending") ?? 0 : undefined);
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);

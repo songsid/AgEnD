@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { onHubAuditSignal } from "../signal.js";
 import { HubDenials, type HubDenied } from "../denials.js";
 import { HubAuditHandover } from "./handover.js";
+import { HubAuditNotices } from "./notices.js";
 import { HubAuditPeople } from "./people.js";
 import { auditCodeOf } from "./projection.js";
 import type { AuditSource } from "./protocol.js";
@@ -13,6 +14,8 @@ export interface HubAuditRecorder {
   recordedTo(source: AuditSource): number;
   /** Note a refused attempt by a stranger. */
   readonly denied: HubDenied;
+  /** What every administrator has to be told about how long events stay (for the audit page, M-5866). */
+  readonly notices: Pick<HubAuditNotices, "open" | "seen">;
   status(): HubAuditRecorderStatus;
   close(): Promise<void>;
 }
@@ -23,12 +26,13 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const opened = people = HubAuditPeople.open(options.home, options.now);
     const denials = new HubDenials(() => supervisor.wake(), options.now);
     const handover = new HubAuditHandover(options.db, opened, auditCodeOf(options.contentKey), options.now, denials);
-    const supervisor = new HubAuditSupervisor({ ...options, handover, unused: day => { opened.forget(day); } });
+    const notices = new HubAuditNotices(opened.db, options.now), days = options.days;
+    const supervisor = new HubAuditSupervisor({ ...options, handover, ...(days ? { days: () => notices.setting(days()) } : {}), unused: day => { opened.forget(day); notices.prune(); } });
     const quiet = onHubAuditSignal(options.db, () => supervisor.wake());
     supervisor.start();
     return {
       recordedTo: source => handover.recordedTo(source) ?? 0,
-      denied: denials.note,
+      denied: denials.note, notices,
       status: () => supervisor.status(),
       close: async () => { quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
     };

@@ -1,0 +1,47 @@
+/**
+ * M-5865: what every administrator has to be told about how long the audit record keeps events. In the same file as the
+ * people's codes: the Hub's main database would refuse to open in an older AgEnD with a table that one doesn't know.
+ */
+import type Database from "better-sqlite3";
+import { RECORDER_KEEP_DAYS } from "./protocol.js";
+
+/** `longer`: the record keeps events longer than the Hub's own setting says. `shorter`: later events stay for a shorter time than before. */
+export interface HubAuditKeepNotice { readonly id: number; readonly kind: "longer" | "shorter"; readonly before: number; readonly days: number; readonly at: number }
+export class HubAuditNotices {
+  private last: number | null = null;
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+    db.exec(`CREATE TABLE IF NOT EXISTS audit_keep_state (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), days INTEGER NOT NULL, told_longer INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS audit_keep_notices (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, before INTEGER NOT NULL, days INTEGER NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS audit_keep_seen (notice INTEGER NOT NULL REFERENCES audit_keep_notices(id), person TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(notice, person));`);
+  }
+  /** The Hub's setting, as it is now. Returns how many days the record keeps. */
+  setting(hubDays: number): number {
+    const days = Math.min(RECORDER_KEEP_DAYS.most, Math.max(RECORDER_KEEP_DAYS.least, hubDays));
+    if (this.last === hubDays) return days;
+    this.db.transaction(() => {
+      const state = this.db.prepare("SELECT days, told_longer AS told FROM audit_keep_state").get() as { days: number; told: number } | undefined;
+      const add = (kind: HubAuditKeepNotice["kind"], before: number) => this.db.prepare("INSERT INTO audit_keep_notices(kind, before, days, at) VALUES(?,?,?,?)").run(kind, before, days, this.now());
+      if (state && days < state.days) add("shorter", state.days);
+      const longer = hubDays < days;
+      if (longer && !state?.told) add("longer", hubDays);
+      this.db.prepare("INSERT INTO audit_keep_state(singleton, days, told_longer) VALUES(1,?,?) ON CONFLICT(singleton) DO UPDATE SET days=excluded.days, told_longer=excluded.told_longer").run(days, longer ? 1 : 0);
+    }).immediate();
+    this.last = hubDays;
+    return days;
+  }
+  /** What this administrator hasn't put away yet. Whoever asks has checked that it is one. */
+  open(person: string): HubAuditKeepNotice[] {
+    return this.db.prepare("SELECT id, kind, before, days, at FROM audit_keep_notices n WHERE NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id AND s.person=?) ORDER BY id DESC LIMIT 20").all(person) as HubAuditKeepNotice[];
+  }
+  /** Old ones go, and with them who had read them. */
+  prune(): void {
+    const before = this.now() - 400 * 86_400_000;
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM audit_keep_seen WHERE notice IN (SELECT id FROM audit_keep_notices WHERE at<?)").run(before);
+      this.db.prepare("DELETE FROM audit_keep_notices WHERE at<?").run(before);
+    }).immediate();
+  }
+  seen(id: number, person: string): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO audit_keep_seen(notice, person, at) SELECT id, ?, ? FROM audit_keep_notices WHERE id=?").run(person, this.now(), id).changes === 1;
+  }
+}

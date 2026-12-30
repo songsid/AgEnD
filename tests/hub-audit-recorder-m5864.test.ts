@@ -438,7 +438,7 @@ describe("the recorder's process, supervised", () => {
 });
 
 describe("cleaning up (M-5865)", () => {
-  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, ...over }) : good(c, m);
+  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, daysLeft: null, tight: [], ...over }) : good(c, m);
   const keeps = (s: ReturnType<typeof supervised>) => s.sent().filter(m => m.t === "keep");
   it("comes after the events, goes on while there is more, and then once an hour", async () => {
     vi.useFakeTimers();
@@ -466,6 +466,15 @@ describe("cleaning up (M-5865)", () => {
     s.supervisor.start(); await vi.advanceTimersByTimeAsync(3 * 3_600_000);
     expect(s.log.mock.calls.filter(([level, message]) => level === "warn" && /clock jumped/.test(message))).toHaveLength(1);
     expect(s.supervisor.status().cleaningHeld).toBe(true);
+  });
+  it("warns once before the disk is full, and about each kind that is short of room", async () => {
+    vi.useFakeTimers();
+    let answer: Partial<RecorderKept> = { daysLeft: 30 };
+    const s = supervised((c, m) => kept(answer)(c, m), { days: () => 90 }), warned = () => s.log.mock.calls.filter(([level]) => level === "warn").map(([, message, meta]) => [message.includes("disk") ? "disk" : "room", meta]);
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(2 * 3_700_000); expect(warned()).toEqual([]);
+    answer = { daysLeft: 14 }; await vi.advanceTimersByTimeAsync(3_700_000); answer = { daysLeft: 13 }; await vi.advanceTimersByTimeAsync(3_700_000);
+    expect(warned()).toEqual([["disk", { days: 14 }]]); expect(s.supervisor.status()).toMatchObject({ daysLeft: 13, tight: [] });
+    answer = { tight: ["activity"] }; await vi.advanceTimersByTimeAsync(3_700_000); expect(warned().slice(1)).toEqual([["room", { kinds: "activity" }]]);
   });
   it("takes no answer to something else for an answer", async () => {
     vi.useFakeTimers();

@@ -40,7 +40,13 @@ export interface HubAuditRecorderStatus {
   readonly since: number | null;
   /** Nothing is cleaned up for a day: the Hub was off for longer than one, or the computer's clock jumped. */
   readonly cleaningHeld: boolean;
+  /** The disk is full in so many days if nothing changes; null when it lasts or nobody can tell yet. */
+  readonly daysLeft: number | null;
+  /** The classes that have used 80 % of their room. */
+  readonly tight: readonly AuditClass[];
 }
+/** From so many days on, the log says so. */
+const WARN_DAYS = 14;
 
 /** The recorder's process. An empty environment: it needs nothing of the Hub's, and gets nothing. */
 export function spawnRecorder(): ChildProcessWithoutNullStreams {
@@ -84,6 +90,9 @@ export class HubAuditSupervisor {
   private keepAt = 0;
   private since: number | null = null;
   private held = false;
+  private daysLeft: number | null = null;
+  private tight: readonly AuditClass[] = [];
+  private short = "";
   /** What the last batch was from: with both due, the other one is next, so neither can keep the other waiting. */
   private last: "chain" | "pending" = "chain";
   private failures = 0;
@@ -107,7 +116,7 @@ export class HubAuditSupervisor {
   }
   status(): HubAuditRecorderStatus {
     return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, waiting: this.options.handover.waiting(), leftOut: this.leftOut, dropped: this.options.handover.droppedFields(),
-      since: this.since, cleaningHeld: this.held };
+      since: this.since, cleaningHeld: this.held, daysLeft: this.daysLeft, tight: this.tight };
   }
   /** What is on its way is either recorded or sent again after the next start. */
   async close(): Promise<void> {
@@ -213,7 +222,15 @@ export class HubAuditSupervisor {
       // A record that has just begun has nothing to clean up either; that is no news.
       if (answer.held && answer.since !== null && this.now() - answer.since > 86_400_000) this.tell("warn", "The Hub was off for more than a day, or this computer's clock jumped; its audit record deletes nothing for the next day");
     }
-    if (!answer.more) try { this.options.unused?.(answer.unused); } catch { /* the next round tries again */ }
+    if (answer.more) return;
+    this.daysLeft = answer.daysLeft; this.tight = answer.tight;
+    const soon = answer.daysLeft !== null && answer.daysLeft <= WARN_DAYS, short = [soon ? "disk" : "", ...answer.tight].join();
+    if (short !== this.short) {
+      this.short = short;
+      if (soon) this.tell("warn", "The disk of the Hub's audit record will soon be full", { days: answer.daysLeft });
+      if (answer.tight.length) this.tell("warn", "The Hub's audit record has used most of the room for some events", { kinds: answer.tight.join() });
+    }
+    try { this.options.unused?.(answer.unused); } catch { /* the next round tries again */ }
   }
   private answered(answer: RecorderToHub): void {
     if (answer.t === "failed") return this.abandon(answer.reason === "newer" ? "newer-record" : answer.reason);

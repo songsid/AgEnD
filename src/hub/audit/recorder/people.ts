@@ -15,7 +15,7 @@ const today = (now: () => number): number => Math.floor(now() / 86_400_000);
 
 export class HubAuditPeople {
   private readonly known = new Map<string, { code: string; day: number }>();
-  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+  constructor(readonly db: Database.Database, private readonly now: () => number = Date.now) {
     db.exec("CREATE TABLE IF NOT EXISTS audit_people (person TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, made_at INTEGER NOT NULL)");
     if (!(db.pragma("table_info(audit_people)") as { name: string }[]).some(column => column.name === "used_day"))
       db.exec("ALTER TABLE audit_people ADD COLUMN used_day INTEGER NOT NULL DEFAULT 0; UPDATE audit_people SET used_day = made_at / 86400000; CREATE INDEX audit_people_used ON audit_people(used_day)");

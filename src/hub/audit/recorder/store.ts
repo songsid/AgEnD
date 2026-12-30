@@ -6,7 +6,7 @@
 import Database from "better-sqlite3";
 import { statfsSync } from "node:fs";
 import { dirname } from "node:path";
-import { AUDIT_CLASSES, RECORDER_KEEP_DAYS, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type RecorderBatch, type RecorderCursor, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
+import { AUDIT_CLASSES, RECORDER_KEEP_DAYS, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type RecorderBatch, type RecorderCursor, type RecorderKept, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
 
 export const RECORDER_SCHEMA = 3;
 const MIB = 1024 * 1024, HOUR_MS = 3_600_000, DAY_MS = 24 * HOUR_MS;
@@ -18,6 +18,8 @@ export const auditDay = (at: number): number => Math.floor(at / DAY_MS);
  * step back of more than `backMs`, may be a clock that jumped; nothing goes until it has gone on evenly for `settledMs`.
  */
 export const RECORDER_CLEANING = Object.freeze({ rows: 500, days: 2, evenMs: 26 * HOUR_MS, backMs: 5 * 60_000, settledMs: DAY_MS });
+/** An event with its places in the indexes, measured. */
+const EVENT_BYTES = 530;
 /**
  * Room, so that what strangers and members cause never takes what administrators' events need. `rows`: at most this many of
  * a class (about 530 bytes each); of `refused` a day gets an equal share of that, so that one day's flood never uses up the
@@ -200,7 +202,17 @@ export class HubAuditRecord {
   }
   /** The most days any of the events stays. */
   private longest(): number { return (this.db.prepare("SELECT MAX(days) FROM audit_keep").pluck().get() as number | null) ?? RECORDER_KEEP_DAYS.least; }
-  private clean(days: number): { more: boolean; since: number | null; unused: number; held: boolean } {
+  /** Whether the disk lasts until as many events leave as come in, going by the last week. */
+  private outlook(now: number, days: number, start: number | null): { daysLeft: number | null; tight: AuditClass[] } {
+    const rows = this.db.prepare("SELECT class, rows FROM audit_room").all() as { class: AuditClass; rows: number }[];
+    const tight = rows.filter(r => r.class !== "admin" && r.class !== "refused" && r.rows >= this.room.rows[r.class] * 0.8).map(r => r.class);   // `refused` can't: it has a share a day
+    const age = start === null ? 0 : (now - start) / DAY_MS, over = Math.min(7, age);
+    if (over < 1) return { daysLeft: null, tight };
+    const aDay = (this.db.prepare("SELECT COUNT(*) FROM audit_events WHERE recorded_at>=?").pluck().get(now - over * DAY_MS) as number) / over;
+    const space = Math.max(0, this.free() - this.room.keepFree) / EVENT_BYTES, coming = aDay * (days + 1) - rows.reduce((sum, r) => sum + r.rows, 0);
+    return { daysLeft: coming <= space ? null : Math.floor(space / aDay), tight };
+  }
+  private clean(days: number): Omit<RecorderKept, "t" | "n" | "out"> {
     const db = this.db, now = this.now(), today = auditDay(now);
     const latest = db.prepare("SELECT from_day AS day, days FROM audit_keep ORDER BY from_day DESC LIMIT 1").get() as { day: number; days: number } | undefined;
     if (!latest) db.prepare("INSERT INTO audit_keep(from_day, days) VALUES(0, ?)").run(days);
@@ -243,7 +255,7 @@ export class HubAuditRecord {
       .run(state.seen, state.even, state.run, state.until, state.gone);
     const start = db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null, oldest = db.prepare("SELECT MIN(recorded_at) FROM audit_events").pluck().get() as number | null;
     // The day a code was used and the day its event was stored can be two, around midnight.
-    return { more, held, since: state.gone === null ? start : (state.gone + 1) * DAY_MS, unused: state.gone === null ? 0 : Math.max(0, Math.min(state.gone, oldest === null ? state.gone : auditDay(oldest) - 1)) };
+    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: state.gone === null ? start : (state.gone + 1) * DAY_MS, unused: state.gone === null ? 0 : Math.max(0, Math.min(state.gone, oldest === null ? state.gone : auditDay(oldest) - 1)) };
   }
   ready(): RecorderToHub { return { t: "ready", v: RECORDER_PROTOCOL, cursors: this.cursors() }; }
   close(): void { this.db.close(); }
