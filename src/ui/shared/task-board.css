@@ -959,7 +959,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .cmd-ask-reply { display: flex; align-items: center; gap: var(--s-2); flex: 1 1 auto; min-width: 0; padding: 2px 2px 2px var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .cmd-ask-reply:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-dim); }
 .cmd-ask-reply input { flex: 1 1 0; min-width: 0; height: 32px; padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); outline: none; }
-.cmd-ask-reply input::placeholder { color: var(--text-3); }
+.cmd-ask-reply input::placeholder { color: var(--text-3); opacity: 1; }
 .cmd-ask-reply .btn { min-height: 30px; border-radius: 6px; flex: none; }
 .cmd-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-height: 38px; flex: 0 1 auto; min-width: 0; }
 .cmd-ask-confirm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); flex: 1 1 auto; min-width: 0; }
@@ -1042,7 +1042,7 @@ button.tb-owner-btn:hover { border-color: var(--border); background: var(--surfa
 .cmd-peek-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); width: 100%; min-width: 0; padding: 2px 2px 2px var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .cmd-peek-foot:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-dim); }
 .cmd-peek-foot input { flex: 1 1 160px; min-width: 0; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-sm); outline: none; }
-.cmd-peek-foot input::placeholder { color: var(--text-3); }
+.cmd-peek-foot input::placeholder { color: var(--text-3); opacity: 1; }
 .cmd-peek-foot .btn { min-height: 30px; border-radius: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
