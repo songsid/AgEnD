@@ -372,18 +372,24 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
 
   it("M-5923: tapping non-interactive chat space dismisses immediately in chat and box; controls still wait for click; push keeps tapQueue", async () => {
     const T = { pointerType: "touch" };
-    // chat mode: tapping a plain message (tabindex=-1, not a button) dismisses on focusout immediately.
+    // chat mode: tapping a plain message (tabindex=-1, not a button) bypasses tapQueue on focusout so
+    // visualViewport movement releases drop() immediately before click, while controls stay queued for click (#4894).
     const c = await phone("chat"), cf = c.field("#box");
     await cf.focus(); await c.view(500); await c.wait(850);
     const msg = c.q("#msgText");
     fire(msg, "pointerdown", T); fire(msg, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: c.q("#msg1") }); fire(c.q("#msg1"), "focusin", { relatedTarget: cf.el });
-    expect(by(c, "#dock"), "chat non-interactive tap dismisses at once before click").toBe(null);
+    // Before viewport moves or click arrives, box stays aligned (does not dive early); first viewport resize drops it before click.
+    expect(by(c, "#dock"), "aligned until viewport moves or click fires").toBe("318px");
+    await c.view(540);
+    expect(by(c, "#dock"), "non-interactive tap drops on viewport movement before click").toBe(null);
+    fire(msg, "click");
 
-    // chat mode: tapping an interactive button inside the moving thread still waits for click (#4894).
+    // chat mode: tapping an interactive button inside the moving thread still waits in tapQueue for click even if viewport moves (#4894).
     await cf.focus(); await c.view(500); await c.wait(850);
     const act = c.q("#msgAct");
     fire(act, "pointerdown", T); fire(act, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: act }); act.focus(); fire(act, "focusin", { relatedTarget: cf.el });
-    expect(by(c, "#dock"), "chat button inside thread still held until click").toBe("318px");
+    await c.view(540);
+    expect(by(c, "#dock"), "chat button inside thread still held in tapQueue until click").toBe("318px");
     fire(act, "click"); await c.wait(30);
     expect(by(c, "#dock"), "dropped after click").toBe(null);
     await c.pg.unmount(); c.pg.restore(); mounted.pop();
@@ -396,5 +402,73 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     expect(push.state().height, "push still holds focusout until click").toBe("480px");
     fire(pmsg, "click"); await push.wait(30);
     expect(push.state().height, "push expands after click").toBe("844px");
+  });
+
+  it("M-5923: drop() aligns start to visualViewport resize/scroll or tap release (no fixed delay) and cancels on refocus", async () => {
+    const T = { pointerType: "touch" };
+    const p = await phone("chat"), f = p.field("#box"), msg = p.q("#msgText");
+
+    // 1. Tap order pointerdown -> pointerup -> focusout -> click: stays lifted at focusout, drops synchronously on click.
+    await f.focus(); await p.view(500); await p.wait(850);
+    fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
+    expect(by(p, "#dock"), "no early dive before click or viewport change").toBe("318px");
+    fire(msg, "click");
+    expect(by(p, "#dock"), "drops synchronously on click").toBe(null);
+
+    // 2. Early focusout on pointerdown -> pointerup releases drop() on finger lift.
+    await f.focus(); await p.view(500); await p.wait(850);
+    fire(msg, "pointerdown", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
+    expect(by(p, "#dock"), "held while finger is still down").toBe("318px");
+    fire(msg, "pointerup", T);
+    expect(by(p, "#dock"), "drops on pointerup").toBe(null);
+
+    // 3. visualViewport scroll change releases drop() before click.
+    await f.focus(); await p.view(500, 10); await p.wait(850);
+    fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
+    expect(by(p, "#dock")).toBe("318px");
+    await p.view(500, 0);
+    expect(by(p, "#dock"), "drops on viewport scroll movement").toBe(null);
+    fire(msg, "click");
+
+    // 4. Refocusing a text field before release cancels the pending drop cleanly.
+    await f.focus(); await p.view(500); await p.wait(850);
+    const slidesBefore = p.slides.length;
+    fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
+    expect(by(p, "#dock")).toBe("318px");
+    await f.focus();
+    fire(msg, "click");
+    expect(by(p, "#dock"), "stays lifted after refocus").toBe("318px");
+    expect(p.slides.length, "no close animation fired").toBe(slidesBefore);
+
+    // 5. Non-touch blur (e.g. keyboard Done button / Escape) drops at once without waiting for vv.resize.
+    await f.leave();
+    expect(by(p, "#dock"), "non-touch blur drops immediately").toBe(null);
+  });
+
+  it("M-5923: closeWay uses a gentle S-curve matching iOS dismiss (no dive behind keyboard, chat stays locked to box)", async () => {
+    const p = await phone("chat"), f = p.field("#box");
+    // Verify mathematical curve properties directly: smoothstep starts gently (0 initial slope) instead of diving like way().
+    const curve = p.move.closeWay(330, 330, 24);
+    const steep = p.move.way(330, 330, false, 24);
+    expect(curve[0]).toBe(330);
+    expect(curve.at(-1)).toBe(0);
+    // At 25% of duration (index 6/24): smoothstep keeps 84.4% (278.4px) vs opening-spring way()'s steep drop (~120px).
+    expect(curve[6]).toBeGreaterThan(260);
+    expect(curve[6]).toBeGreaterThan(steep[6] + 100);
+    // Chat-mode lockstep: box - thread === freeRoom (156px) on every frame while thread > 0.
+    const chatCurve = p.move.closeWay(174, 330, 24);
+    for (let i = 0; i < curve.length; i++) {
+      if (chatCurve[i] > 0) expect(Math.abs((curve[i] - chatCurve[i]) - 156)).toBeLessThanOrEqual(0.2);
+    }
+
+    // Verify drop() actually passes closeWay() keyframes (not steep way()) with unpinned startTime and CLOSE_MS.
+    const captured: any[][] = [];
+    const origAnim = p.q("#dock").animate;
+    await f.focus(); await p.view(500); await p.wait(850);
+    p.q("#dock").animate = (frames: any[], o: any) => { captured.push(frames); return origAnim.call(p.q("#dock"), frames, o); };
+    await f.leave();
+    expect(captured.length).toBe(1);
+    const q1 = parseFloat(String(captured[0][6]?.transform).replace(/[^\d.-]/g, ""));
+    expect(Math.abs(q1), "emitted close animation uses gentle closeWay at 25% mark").toBeGreaterThan(250);
   });
 });
