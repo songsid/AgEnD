@@ -9,7 +9,7 @@ import { personKeyString } from "../identity.js";
 import { identifier, person, uuid, validated } from "../validation.js";
 import type { HubManagementAuthority, HubJoinIssuerPermit } from "../roles/authority.js";
 import { createHubGroupResources, HubGroupEnrollmentRefusal, parseHubGroupResource, type HubGroupResource, type HubGroupResourceView } from "./resources.js";
-import { assertHubSelfUseDecisionCurrent, readHubOperationalPolicy, type HubSelfUseDecision, HubGroupPolicyError, type GroupCheckContext, type HubGroupPolicyBinding, type HubGroupPolicyStore } from "./store.js";
+import { assertHubSelfUseDecisionCurrent, hubOperationalPolicyImage, readHubOperationalPolicy, type HubSelfUseDecision, HubGroupPolicyError, type GroupCheckContext, type HubGroupPolicyBinding, type HubGroupPolicyStore } from "./store.js";
 
 export class HubGroupAuthorizationError extends HubGroupPolicyError {
   /** `switchedOff`: group permissions are off for the whole Hub (they come back as they were), not a decision about this person. */
@@ -111,14 +111,14 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
         if (next.kind !== "repair-required" || !next.legacy || next.fingerprint !== fingerprint || version() !== epoch) throw new HubGroupPolicyError("conflict");
       } });
     }
-    const policy = policyOf(), before = readHubOperationalPolicy(policy), serializedPolicy = JSON.stringify(before);
+    const policy = policyOf(), before = readHubOperationalPolicy(policy), serializedPolicy = hubOperationalPolicyImage(policy, before);
     let selfUseDecision: HubSelfUseDecision | undefined, retired = false;
     if (before.realm !== administrator.realm) throw new HubGroupPolicyError("unavailable");
     const policyCurrent = () => {
       try {
         if (retired) throw new HubGroupPolicyError("conflict");
         assert(ctx.current); assertHubSelfUseDecisionCurrent(selfUseDecision, now?.() ?? Date.now());
-        if (bindingOf().kind !== "ready" || policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== serializedPolicy) throw new HubGroupPolicyError("conflict");
+        if (bindingOf().kind !== "ready" || policyOf() !== policy || hubOperationalPolicyImage(policy) !== serializedPolicy) throw new HubGroupPolicyError("conflict");
       } catch (error) { retired = true; throw error; }
     };
     const retainedSource = operation === "check" || operation === "resume" ? (db.prepare("SELECT source FROM hub_group_resources WHERE resource_key=?")
@@ -193,9 +193,9 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
     async prepareOwnerEligibility(input: PersonKey, incoming: GroupCheckContext) {
       const owner = validated(person, input), ctx = capture(incoming); assert(ctx.current);
       if (owner.realm !== administrator.realm || !options.directory) throw new HubGroupAuthorizationError("denied");
-      const policy = policyOf(), image = JSON.stringify(readHubOperationalPolicy(policy)), binding = JSON.stringify(bindingOf()), epoch = version();
+      const policy = policyOf(), image = hubOperationalPolicyImage(policy), binding = JSON.stringify(bindingOf()), epoch = version();
       const assertCurrent = () => { assert(ctx.current);
-        if (policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || JSON.stringify(bindingOf()) !== binding || version() !== epoch)
+        if (policyOf() !== policy || hubOperationalPolicyImage(policy) !== image || JSON.stringify(bindingOf()) !== binding || version() !== epoch)
           throw new HubGroupPolicyError("conflict");
       };
       // M-4150: issuance stays a fresh directory read (not the kept answer): it creates a credential, rarely.
@@ -238,11 +238,11 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
           used = true; legacy.assertCurrent();
         } });
       }
-      const policy = policyOf(), before = readHubOperationalPolicy(policy), serialized = JSON.stringify(before);
+      const policy = policyOf(), before = readHubOperationalPolicy(policy), serialized = hubOperationalPolicyImage(policy, before);
       if (before.realm !== administrator.realm) throw new HubGroupPolicyError("unavailable");
       const assertPreparation = () => {
         assert(ctx.current);
-        if (bindingOf().kind !== "ready" || policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== serialized || version() !== epoch) throw new HubGroupPolicyError("conflict");
+        if (bindingOf().kind !== "ready" || policyOf() !== policy || hubOperationalPolicyImage(policy) !== serialized || version() !== epoch) throw new HubGroupPolicyError("conflict");
       };
       assertPreparation();
       const resources = createHubGroupResources({ db, policy, audit, current: alive, now });
@@ -285,10 +285,10 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
           used = true; approval.assertCurrent(); legacy.assertCurrent();
         } });
       }
-      const epoch = version(), policy = policyOf(), image = JSON.stringify(readHubOperationalPolicy(policy));
+      const epoch = version(), policy = policyOf(), image = hubOperationalPolicyImage(policy);
       const assertPreparation = () => {
         assert(ctx.current); approval.assertCurrent();
-        if (bindingOf().kind !== "ready" || policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict");
+        if (bindingOf().kind !== "ready" || policyOf() !== policy || hubOperationalPolicyImage(policy) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict");
       };
       if (readHubOperationalPolicy(policy).realm !== administrator.realm) throw new HubGroupAuthorizationError("denied");
       const resources = createHubGroupResources({ db, policy, audit, current: alive, now });
@@ -308,8 +308,8 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
     async validateCodeScope(input: EnrolmentScope, incoming: GroupCheckContext, acting: PersonKey = administrator) {
       const scope = validated(enrolmentScope, input), subject = validated(person, acting), ctx = capture(incoming); assert(ctx.current);
       if (db.inTransaction || subject.realm !== administrator.realm || bindingOf().kind !== "ready") throw new HubGroupAuthorizationError("denied");
-      const policy = policyOf(), image = JSON.stringify(readHubOperationalPolicy(policy)), epoch = version();
-      const assertCurrent = () => { assert(ctx.current); if (bindingOf().kind !== "ready" || policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict"); };
+      const policy = policyOf(), image = hubOperationalPolicyImage(policy), epoch = version();
+      const assertCurrent = () => { assert(ctx.current); if (bindingOf().kind !== "ready" || policyOf() !== policy || hubOperationalPolicyImage(policy) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict"); };
       if (scope.kind === "group" && (!policy.resolveEnrolmentGroup || !await policy.resolveEnrolmentGroup(subject, { realm: scope.realm, objectId: scope.objectId }, scope.dn, ctx))) throw new HubGroupAuthorizationError("denied");
       assertCurrent(); return { assertCurrent };
     },
@@ -321,9 +321,9 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
         || resource.owner.realm !== administrator.realm || !Number.isInteger(grant.perPersonFleets) || grant.perPersonFleets < 1 || grant.perPersonFleets > 8
         || bindingOf().kind !== "ready") throw new HubGroupAuthorizationError("denied");
       const approval = await issuer(grant.approvedBy, ctx); approval.assertCurrent();
-      const epoch = version(), policy = policyOf(), image = JSON.stringify(readHubOperationalPolicy(policy));
+      const epoch = version(), policy = policyOf(), image = hubOperationalPolicyImage(policy);
       const assertPreparation = () => { assert(ctx.current); approval.assertCurrent();
-        if (bindingOf().kind !== "ready" || policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict");
+        if (bindingOf().kind !== "ready" || policyOf() !== policy || hubOperationalPolicyImage(policy) !== image || version() !== epoch) throw new HubGroupPolicyError("conflict");
       };
       if (readHubOperationalPolicy(policy).realm !== administrator.realm) throw new HubGroupAuthorizationError("denied");
       if (grant.scope.kind === "group" && (!policy.checkEnrolmentGroup || !await policy.checkEnrolmentGroup(resource.owner,

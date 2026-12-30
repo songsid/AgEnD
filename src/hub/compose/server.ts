@@ -128,6 +128,7 @@ import type { HubMountedDirectory, HubDirectoryBrowserSessions } from "../settin
 import { collectPolicyDirectoryGroups, createHubManagementPolicyReader, parseCanonicalPolicy } from "../roles/read.js";
 import { createHubManagementAuthority } from "../roles/authority.js";
 import { createHubRoleAuthorizationClock } from "../roles/clock.js";
+import { createHubRoleClockFence, hubClockBehindLog } from "../roles/clock-step.js";
 import type { HubDirectoryResponse, HubDirectoryResponseListener, HubDirectoryResponseOwner } from "../directory-response-owner.js";
 import { createHubDirectoryAdmission } from "../directory/admission.js";
 import { createHubPeopleIndex, withHubPeopleIndex, HUB_PEOPLE_INDEX_TICK_MS, type HubPeopleIndexScope } from "../directory/people-index.js";
@@ -557,17 +558,19 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         return basis ? parseCanonicalPolicy(JSON.stringify(basis.policy)) : readManagementPolicy();
       };
       const managementVersion = () => directoryDecision.proofBasis()?.expected.authorizationVersion ?? store.readVersion().revocationVersion;
+      const clockBehind = hubClockBehindLog((level, message, meta) => options.log(level, message, meta));
+      const clockFence = createHubRoleClockFence(clockBehind);   // M-5955: one for the policy store and the management authority
       const roleClock = createHubRoleAuthorizationClock({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
-        generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now });
+        generation: groupGeneration, root: settings.administrator, transport: store, current: live, policy: managementPolicy, now, behind: clockBehind });
       teardown.add("role authorization clock", () => roleClock.close());
       const management = createHubManagementAuthority({ root: settings.administrator, directory, reads: directoryReads,
         policy: managementPolicy, onIneligible: recordIneligible, keptEligibility, keptGroups,
-        current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, now });
+        current: live, version: managementVersion, assertAuthorizationTime: roleClock.assertAuthorizationTime, clock: clockFence, now });
       teardown.add("management authorization", () => management.close());
       let groupPolicy: HubGroupPolicyStore | undefined;
       const policy = () => groupPolicy ??= createHubGroupPolicyStore({ db, hubId: settings.hubId, realm: resolvedDirectory.realm,
         generation: groupGeneration, directory, audit, current: live, now, reads: directoryReads, onIneligible: recordIneligible, keptEligibility, keptGroups,
-        roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime } });
+        roles: { root: settings.administrator, assertAuthorizationTime: roleClock.assertAuthorizationTime, clock: clockFence } });
       const directoryNotices = createHubDirectoryNotices({ db, transport: store, hubId: settings.hubId,
         hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, audit, current: live, now });
       teardown.add("directory security notices", () => directoryNotices.close());

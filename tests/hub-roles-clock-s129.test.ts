@@ -344,7 +344,20 @@ describe("owned Hub authority facts", () => {
     w.policy();
     w.time(150);
     expect(w.policy).toThrow();
-    w.time(300);
+    w.time(199);
     expect(w.policy).toThrow();
+    w.time(200);                     // M-5955: at the latest time used, it goes on by itself (it used to refuse until a restart)
+    expect(w.policy).not.toThrow();
+    w.time(300);
+    expect(w.policy).not.toThrow();
+  });
+
+  it("M-5955: after a restart, a clock behind a persisted floor is refused and named, with the time it has to reach", () => {
+    const w = fixture(), behind = vi.fn(), clock = createHubRoleAuthorizationClock({ ...w.options, behind });
+    clock.assertAuthorizationTime(); w.term(200); w.time(150);
+    expect(() => clock.assertAuthorizationTime()).toThrow("unavailable");
+    expect(behind.mock.calls).toEqual([[150, 200]]);
+    w.time(200); expect(() => clock.assertAuthorizationTime()).not.toThrow();
+    expect(behind).toHaveBeenCalledTimes(1);
   });
 });
