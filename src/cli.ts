@@ -2737,7 +2737,7 @@ program
     }
     if (!getServicePath()) {
       // No service: the fleet fleet.pid names, once it is proven to be one (M-5237)
-      const code = stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), false);
+      const code = await stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), false);
       if (code) process.exitCode = code;
       return;
     }
@@ -2747,7 +2747,7 @@ program
       if (report.exitCode) process.exitCode = report.exitCode;
     } else {
       // systemd/launchd failed (e.g. no D-Bus user session): the fleet fleet.pid names, once it is proven to be one (M-5237)
-      const code = stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), true);
+      const code = await stopServiceFleetByPid(join(DATA_DIR, "fleet.pid"), true);
       if (code) process.exitCode = code;
     }
   });

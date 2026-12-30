@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { notifyFleetReload, quickstartReload, realFleetSignalIo, reloadFleetByPid, signalPublishedFleet, stopFleetBeforeService, stopFleetByPid,
   stopServiceFleetByPid, unprovenFleetText, type FleetSignalIo } from "../src/fleet-pid-signal.js";
+import { acquireFleetLock, releaseFleetLock } from "../src/fleet-lock.js";
+import { FLEET_STOP_TIMEOUT_MS } from "../src/fleet-stop-budget.js";
 import { getLocale, setLocale } from "../src/locale.js";
 
 let dir: string, pidPath: string, lines: string[], children: ChildProcess[], sent: Array<[number, string]>, io: FleetSignalIo;
@@ -165,5 +167,99 @@ describe("M-5237: the commands use it", () => {
     const raw = ["cli.ts", "quickstart.ts", "setup-wizard.ts", "service-installer.ts"].flatMap(f => read(f).split("\n")
       .filter(l => /process\.kill\(/.test(l) && !/process\.kill\([^;]*, 0\)/.test(l)).map(l => `${f}: ${/process\.kill\([^)]*\)/.exec(l)![0]}`));
     expect(raw).toEqual(["cli.ts: process.kill(oldPid, signal)"]);
+  });
+});
+
+describe("M-5958: agend stop without a service waits for exit and lock release", () => {
+  it("waits for a delayed-exit fleet to release fleet.lock and removes fleet.pid before returning 0", async () => {
+    const lockPath = join(dir, "fleet.lock");
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        [
+          "const fs = require('node:fs');",
+          `const lockPath = ${JSON.stringify(lockPath)};`,
+          "const rec = JSON.stringify({ pid: process.pid, nonce: 'n1', createdAt: new Date().toISOString(), role: 'fleet' }) + '\\n';",
+          "fs.writeFileSync(lockPath, rec, { mode: 0o600 });",
+          "process.on('SIGTERM', () => {",
+          "  setTimeout(() => { try { fs.unlinkSync(lockPath); } catch {} process.exit(0); }, 450);",
+          "});",
+          "setInterval(() => {}, 1000);",
+          "console.log('ready');",
+        ].join(" "),
+        "cli.js",
+        "fleet",
+        "start",
+      ],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    children.push(child);
+    await new Promise<void>(resolve => child.stdout!.once("data", () => resolve()));
+    publish(child.pid!);
+    expect(existsSync(lockPath)).toBe(true);
+
+    const code = await stopServiceFleetByPid(pidPath, false, io);
+    expect(code).toBe(0);
+    expect(lines).toEqual([`Stopped fleet (PID ${child.pid})`]);
+    expect(existsSync(pidPath)).toBe(false);
+    expect(existsSync(lockPath)).toBe(false);
+    // An immediate subsequent start acquires fleet.lock without colliding.
+    const next = acquireFleetLock(dir);
+    expect(releaseFleetLock(next)).toBe(true);
+  });
+
+  it("honors the 5-minute outer stop budget (e.g. a 66s multi-batch shutdown) and returns 1 without claiming Stopped on timeout", async () => {
+    const FLEET = "node cli.js fleet start";
+    const makeFake = (exitAtMs: number | null) => {
+      let now = 0;
+      const unlinked: string[] = [];
+      const fakeIo: FleetSignalIo = {
+        ...io,
+        now: () => now,
+        sleep: async ms => { now += ms; },
+        kill: (pid, sig) => { sent.push([pid, sig]); },
+        unlink: p => { unlinked.push(p); },
+        probes: {
+          readPidFile: () => "4242",
+          kill0: () => { if (exitAtMs !== null && now >= exitAtMs) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" }); },
+          exited: () => false,
+          start: () => "100",
+          command: () => FLEET,
+        },
+      };
+      return { fakeIo, getNow: () => now, unlinked };
+    };
+
+    // 66s graceful stop succeeds inside FLEET_STOP_TIMEOUT_MS (300s)
+    const slow = makeFake(66_000);
+    expect(await stopServiceFleetByPid(pidPath, false, slow.fakeIo)).toBe(0);
+    expect(slow.getNow()).toBe(66_000);
+    expect(slow.unlinked).toEqual([pidPath]);
+    expect(lines).toEqual(["Stopped fleet (PID 4242)"]);
+
+    // Never exits -> times out at FLEET_STOP_TIMEOUT_MS, keeps fleet.pid, prints error, exits 1
+    lines.length = 0;
+    const stuck = makeFake(null);
+    expect(await stopServiceFleetByPid(pidPath, true, stuck.fakeIo)).toBe(1);
+    expect(stuck.getNow()).toBe(FLEET_STOP_TIMEOUT_MS);
+    expect(stuck.unlinked).toEqual([]);
+    expect(lines).toEqual(["! Fleet (PID 4242) is still running after 300 seconds. Run the same command again to keep waiting."]);
+
+    // Running it again after timeout re-signals and waits until exit, then clears fleet.pid and exits 0
+    lines.length = 0;
+    const retry = makeFake(1_000);
+    expect(await stopServiceFleetByPid(pidPath, false, retry.fakeIo)).toBe(0);
+    expect(retry.getNow()).toBe(1_000);
+    expect(retry.unlinked).toEqual([pidPath]);
+    expect(lines).toEqual(["Stopped fleet (PID 4242)"]);
+
+    // Same exit-1 contract for stopFleetByPid
+    lines.length = 0;
+    const stuckFleetStop = makeFake(null);
+    expect(await stopFleetByPid(pidPath, stuckFleetStop.fakeIo)).toBe(1);
+    expect(stuckFleetStop.getNow()).toBe(FLEET_STOP_TIMEOUT_MS);
+    expect(stuckFleetStop.unlinked).toEqual([]);
+    expect(lines).toEqual(["! Fleet (PID 4242) is still running after 300 seconds. Run the same command again to keep waiting."]);
   });
 });
