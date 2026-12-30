@@ -2020,7 +2020,10 @@ function Prompts({ name }) {
  * M-3166 (Argon 0, the user's OK of round 2): a phone's meta line above the box, 26 px, 12 px text. Left: the model, its
  * effort and the context ("Opus 5.5 · high · 56%", which opens the model's pick list) — or, while the agent is busy, what it
  * is doing and for how long ("處理中 0:12 · 56%"). Right: Not verified · Authorize (and its other states) only while this
- * browser is not verified; while the agent works with something typed, Stop (Send sends again). Hit targets ≥ 32 px.
+ * browser is not verified; while the agent works with something typed, Stop (Send sends again). Hit targets 44 px.
+ * M-5884: the context's percentage is never cut. Where the line has no room for all of it, words give way whole, one after the
+ * other (chat-work-bar.css): "Working" and its time, "Focus" beside its switch, "Not verified ·" before Authorize, "reply" after
+ * Stop, "Subagents" before their number. They stay in the page, so a screen reader still says them.
  */
 function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const s = store.state, busy = R().isBusy(exec) ? exec : "";
@@ -2033,22 +2036,26 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   }, [kind, lease]);
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];
-  const tail = pct != null ? ` · ${pct}%` : "";
+  const tail = pct != null ? ` · ${pct}%` : "", cut = (text) => html`<span class="chat-meta-text" data-composer-focus><span class="chat-meta-cut" data-composer-focus>${text}</span>${tail ? html`<span data-composer-focus>${tail}</span>` : null}</span>`;
   const commands = !guestPage() && supportsInstanceFeature(inst, "commands");
   const model = shortModelName(modelLabel(inst?.model || modelText(inst || {})));
   const effort = supportsInstanceFeature(inst, "effort") ? effortChip(inst || {}) : "";
-  const doing = kind ? `${t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking")}${
-    kind !== "awaiting" && since != null ? ` ${R().formatElapsed(performance.now() - since)}` : ""}` : "";
+  const word = kind ? t(kind === "stuck" ? "chat.metaStuck" : kind === "stopping" ? "chat.metaStopping" : kind === "awaiting" ? "chat.metaAwaiting" : "chat.metaWorking") : "";
+  const time = kind && kind !== "awaiting" && since != null ? R().formatElapsed(performance.now() - since) : "", dot = pct != null ? " · " : "";
+  // Working: the dot says it, so the word goes whole. Waiting for you, or stuck: the word matters more than its end, so it is cut with "…".
+  const doing = kind === "awaiting" || kind === "stuck" ? cut(`${word}${time ? ` ${time}` : ""}`)
+    : html`<span class="chat-meta-fit" data-composer-focus><span data-composer-focus>${word}${time ? " " : dot}</span>${time ? html`<span data-composer-focus>${time}${dot}</span>` : null}${pct != null ? html`<span data-composer-focus>${pct}%</span>` : null}</span>`;
+  const stop = t("chat.stopReply"), stopWord = stop.startsWith(t("chat.stopReplyShort")) ? t("chat.stopReplyShort") : stop;
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const label = `${model}${effort ? ` · ${effort}` : ""}`;
   return html`<div class=${`chat-meta${kind ? ` busy ${kind}` : ""}`} data-trust="status" role="status" data-composer-focus>
-    ${!kind && s.waking[name] ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span><span data-composer-focus>${t("chat.waking", shownName(inst, name))}</span></span>`
-      : kind ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span><span data-composer-focus>${doing}${tail}</span></span>`
+    ${!kind && s.waking[name] ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span>${cut(t("chat.waking", shownName(inst, name)))}</span>`
+      : kind ? html`<span class=${`chat-meta-left${kind === "awaiting" || kind === "stuck" ? "" : " chat-meta-doing"}`} data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span>${doing}</span>`
       : commands ? html`<button type="button" class="chat-meta-left chat-meta-model" title=${t("chat.chipModel", label)} aria-label=${t("chat.chipModel", label)}
-          onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}><span>${label}${tail}</span><span class="chev" aria-hidden="true">⌄</span></button>`
-      : html`<span class="chat-meta-left" data-composer-focus><span data-composer-focus>${label}${tail}</span></span>`}
+          onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}>${cut(label)}<span class="chev" aria-hidden="true">⌄</span></button>`
+      : html`<span class="chat-meta-left" data-composer-focus>${cut(label)}</span>`}
     <span class="chat-meta-right" data-composer-focus><${FocusSwitch} name=${name} />${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
-      onClick=${() => store.cancelReply(name)}>${t("chat.stopReply")}</button>` : null}<${ComposerAuth} /></span>
+      onClick=${() => store.cancelReply(name)}><span>${stopWord}</span><span class="chat-meta-more">${stop.slice(stopWord.length)}</span></button>` : null}<${ComposerAuth} /></span>
   </div>`;
 }
 function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false }) {
