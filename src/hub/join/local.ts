@@ -8,6 +8,7 @@ import { HUB_CLOCK_WARN_MS } from "../clock.js";
 import { CompanyCertificateTrust, pilotTrustChoice, type PilotTrustChoice } from "./certificate-trust.js";
 import { hostname } from "node:os";
 import { readDisplay, saveStartDisplay, settleDisplay, type CompanyDisplay } from "./display.js";
+import { saveHubOwnerName } from "../display-name.js";
 import { CompanyTrustStore, CompanyIdentityChanged } from "./trust.js";
 import { ENROLMENT_CODE, normalEnrolmentCode, parseCompanyAddress, verifyCompanyDescriptor } from "./descriptor.js";
 export { ENROLMENT_CODE, normalEnrolmentCode } from "./descriptor.js";
@@ -782,6 +783,7 @@ export class CompanyJoinController {
     op.record = { ...op.record, snapshot: this.options.snapshot() };
     store.saveProfile(profile, prior, current);
     try { settleDisplay(this.options.home, r.operationId, profile.hub.hubId, { hubName: delivered.hubName, ownerLabel: delivered.ownerLabel }); } catch { /* display only */ }
+    try { saveHubOwnerName(this.options.home, profile, delivered.ownerLabel ?? "", current); } catch { /* display only */ }
     syncJoinPrivate(this.options.home, `hub-member/${profile.hub.hubId}/pairing.json`);
     if (store.profileDigest() !== expectedDigest || !current()) throw new HubProtocolError("stale");
     this.persist(op, { stage: "durable", issued: true, issuedHash: sha256(profile.credential), profileDigest: expectedDigest });
