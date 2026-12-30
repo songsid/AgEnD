@@ -21,9 +21,9 @@ beforeAll(async () => {
 });
 afterEach(async () => { await p?.unmount(); (await import("/assets/app-i18n.js")).setLang("en", { store: false }); p?.restore(); p = null; calls.length = 0; });
 const line = async (inst: Record<string, unknown>, lang = "en") => {
-  p = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true }); (globalThis as any).fetch = answer; (await import("/assets/app-i18n.js")).setLang(lang, { store: false });
+  p = page({ url: `http://127.0.0.1:19280/ui/chat/dev-${lang.toLowerCase()}`, storage: { agend_tour_done: "1" }, matchNarrow: true }); (globalThis as any).fetch = answer; (await import("/assets/app-i18n.js")).setLang(lang, { store: false });
   const { startRouter } = await import("/assets/app-nav.js"), { applyStatus } = await import("/assets/app-store.js"), { Shell } = await import("/assets/app-shell.js");
-  startRouter(p.window); applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code", model: "opus", effort: "high", context_pct: 72, ...inst }] });
+  startRouter(p.window); applyStatus({ instances: [{ name: `dev-${lang.toLowerCase()}`, status: "running", backend: "claude-code", model: "opus", effort: "high", context_pct: 72, ...inst }] });
   await p.mount(h(Shell, { panels: new Map([["chat", { load: async () => chat.ChatPanel }]]), onNewInstance() {} })); await settle(8);
   return (sel: string) => p!.root.querySelector(`.p-chat ${sel}`) as any;
 };
@@ -42,7 +42,7 @@ it("no percentage known: no empty part, no separator left over", async () => {
 });
 it.each([["en", "Stop", " reply"], ["zh-TW", "停止", "回覆"]])("Stop is a word and its rest (%s), and still stops", async (lang, word, rest) => {
   const $ = await line({ execution_state: "working" }, lang), stop = $(".chat-meta-stop"); expect(parts(stop)).toEqual([word, rest]);
-  fire(stop, "click"); await settle(4); expect(calls).toContain("/ui/cancel/web-dev");
+  fire(stop, "click"); await settle(4); expect(calls).toContain(`/ui/cancel/dev-${lang.toLowerCase()}`);
 });
 it("the style sheet: the percentage is placed first and never shrinks; words that go are cut away whole, not taken out of the page", () => {
   const rule = (sel: string) => { const i = css.indexOf(`  ${sel} {`); expect(i, sel).toBeGreaterThan(-1); return css.slice(i, css.indexOf("}", i)); };
