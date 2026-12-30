@@ -3,6 +3,7 @@
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
 import { api, confirmedWrite } from "./settings-confirm.js";
 register("hubAuditAddresses", {
   en: {
@@ -10,6 +11,7 @@ register("hubAuditAddresses", {
     hint: "When this is on, the audit log also stores the full IP address of sign-ins and refused attempts. Every Hub administrator can see them. Others who can open the audit log see only that an address is stored.",
     leave: "An address is deleted together with its event. Turning this off deletes all stored addresses, and the events stay. Exported files and backups keep theirs.",
     since: "On since %s.", deleting: "Stored addresses are still being deleted.",
+    askTitle: "Delete all stored IP addresses?", ask: "Turning this off deletes every stored IP address within a day. The events stay. This can't be undone.", askGo: "Delete and turn off",
     saved: "Saved.", conflict: "This was changed while the page was open. Reload before saving.", failed: "This could not be saved. Reload and try again.", unread: "This setting could not be read. Reload to try again.",
   },
   "zh-TW": {
@@ -17,6 +19,7 @@ register("hubAuditAddresses", {
     hint: "開啟後，稽核紀錄也會保存登入與遭拒嘗試的完整 IP 位址。所有 Hub 管理員都看得到。其他能開啟稽核紀錄的人只會看到有保存位址。",
     leave: "位址會和它的事件一起刪除。關閉後會刪除所有已保存的位址，事件會留著。已匯出的檔案和備份仍會保有位址。",
     since: "從 %s 開始保存。", deleting: "正在刪除已保存的位址。",
+    askTitle: "要刪除所有已保存的 IP 位址嗎？", ask: "關閉後，一天內會刪除所有已保存的 IP 位址，事件會留著。刪除後無法復原。", askGo: "刪除並關閉",
     saved: "已儲存。", conflict: "這個頁面開啟期間，設定已變更。請重新整理後再儲存。", failed: "無法儲存。請重新整理後再試。", unread: "無法讀取這項設定。請重新整理後再試。",
   },
 });
@@ -38,6 +41,8 @@ export function HubAuditAddressSettings() {
   const save = async (e) => {
     e.preventDefault();
     if (!view || busy || on === view.on) return;
+    // Turning it off deletes what is stored, so it asks first. Cancel leaves it on, the toggle too.
+    if (!on && !(await confirmDialog({ title: copy("askTitle"), message: copy("ask"), confirmLabel: copy("askGo"), danger: true }))) { setOn(true); return; }
     setBusy(true); setMessageKey("");
     try {
       const r = await confirmedWrite("/api/settings/hub/audit-addresses", { method: "PUT", label: copy("title"), body: { on, revision: view.revision } });

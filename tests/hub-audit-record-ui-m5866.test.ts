@@ -111,6 +111,12 @@ describe("the page",()=>{
 describe("the file",()=>{
  const ID="00000000-0000-4000-8000-00000000000e",ready={ok:true,state:"ready",id:ID,rows:1240,bytes:3_400_000,until:T0+900_000};
  const withExport=(over:any={})=>({auditRecord:vi.fn(async()=>({ok:true,on:true,export:true})),auditExport:vi.fn(async()=>({ok:true,state:"none"})),auditExportStart:vi.fn(async()=>ready),auditExportCancel:vi.fn(async()=>({ok:true,state:"none"})),auditExportUrl:(id:string)=>`/hub/v1/audit/record/export/${id}/file`,...over});
+ it("warns when the stored addresses can't be read, and says nothing about them otherwise",async()=>{
+  for(const [lang,text] of [["en","The stored IP addresses can't be read right now."],["zh-TW","目前無法讀取已保存的 IP 位址。"]] as const)for(const addresses of ["unreadable","shown"] as const){
+   const m=await mount(async()=>answer([row(1)],{addresses}),{},lang),said=[...m.p.root.querySelectorAll(".hub-audit-warn")].filter((p:any)=>p.textContent===text) as any[];
+   expect(said.length,`${addresses} ${lang}`).toBe(addresses==="unreadable"?1:0);if(said[0])expect(said[0].getAttribute("role")).toBe("status");
+  }
+ });
  it("says before an export that the file will have full IP addresses, only when it will",async()=>{
   for(const [addresses,told] of [["shown",true],["hidden",false],["off",false],["unreadable",false]] as const)for(const [lang,text] of [["en","with full IP addresses"],["zh-TW","和完整 IP 位址"]] as const){
    const m=await mount(async()=>answer([row(1)],{addresses}),withExport(),lang);expect(m.text().includes(text),`${addresses} ${lang}`).toBe(told);expect(m.text()).toContain(lang==="en"?"People appear as codes, not names.":"不顯示姓名");
