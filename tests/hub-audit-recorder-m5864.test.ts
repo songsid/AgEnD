@@ -458,8 +458,9 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
     const child = spawnRecorder(), left = new Promise<number | null>(resolve => child.once("exit", code => resolve(code)));
     child.stdin.write(encodeFrame({ t: "open", v: 1, home: folder(), file: "hub/audit/record.sqlite" }));
     await new Promise(resolve => child.stdout.once("data", resolve));
-    // It gets nothing of the Hub's environment, and no path or key in its arguments.
-    if (process.platform === "linux") expect(readFileSync(`/proc/${child.pid}/environ`, "utf8")).toBe("");
+    // It gets nothing of the Hub's environment, and no path or key in its arguments. The tests' own process guard adds three.
+    const guard = ["NODE_OPTIONS", "AGEND_TEST_GUARD_LOG", "AGEND_TEST_EXECUTABLE_FIXTURES"];
+    if (process.platform === "linux") expect(readFileSync(`/proc/${child.pid}/environ`, "utf8").split("\0").map(pair => pair.split("=")[0]!).filter(name => name && !guard.includes(name))).toEqual([]);
     expect(child.spawnargs.slice(1).filter(arg => !arg.startsWith("--") && !/tsx|[\\/]main\.[jt]s$/.test(arg))).toEqual([]);
     child.kill("SIGTERM");   // a stop of the whole service: it stays until the Hub is done with it
     await new Promise(r => setTimeout(r, 100)); expect(child.exitCode).toBeNull();
