@@ -469,10 +469,12 @@ export interface SafeguardTrimInspection {
   servedModel: string;
 }
 
-export function buildSafeguardTrimNote(flaggedAt: number, removeTurns: number, originalModel: string): string {
-  const iso = new Date(flaggedAt).toISOString();
+export function buildSafeguardTrimNote(flaggedAt: number | null | undefined, removeTurns: number, originalModel: string): string {
+  const d = typeof flaggedAt === "number" && Number.isFinite(flaggedAt) ? new Date(flaggedAt) : null;
+  const iso = d && Number.isFinite(d.getTime()) ? d.toISOString() : null;
   const turnsLabel = removeTurns === 1 ? "1 turn" : `${removeTurns} turns`;
-  return `[system:safeguard-trim] An administrator trimmed this conversation back to before a safeguard-flagged turn from ${iso} (${turnsLabel} removed) so the session resumes on ${originalModel}. Files changed, messages sent, and task cards updated since then stay as they are — check current state before repeating any work when your next task arrives. No action or tool call is needed right now. AgEnD sends this once.`;
+  const when = iso ? `from ${iso} ` : "";
+  return `[system:safeguard-trim] An administrator trimmed this conversation back to before a safeguard-flagged turn ${when}(${turnsLabel} removed) so the session resumes on ${originalModel}. Files changed, messages sent, and task cards updated since then stay as they are — check current state before repeating any work when your next task arrives. No action or tool call is needed right now. AgEnD sends this once.`;
 }
 
 export function buildSafeguardUndoNote(): string {

@@ -828,4 +828,15 @@ describe("M-5948 web-api route auth & UI copy", () => {
     }) + "\n");
     expect(checkSafeguardUndoAvailable(instDir, root, transcriptPath, sessionId, "prof-alpha", cache, "w")).toBeNull();
   });
+
+  it("buildSafeguardTrimNote omits the timestamp cleanly when flaggedAt is missing or invalid", () => {
+    const valid = buildSafeguardTrimNote(Date.UTC(2026, 11, 30, 14, 12, 0), 1, "claude-opus-4-7");
+    expect(valid).toContain("before a safeguard-flagged turn from 2026-12-30T14:12:00.000Z (1 turn removed) so the session resumes on claude-opus-4-7.");
+    for (const bad of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, 1e20]) {
+      const note = buildSafeguardTrimNote(bad as any, 2, "claude-opus-4-7");
+      expect(note).toContain("before a safeguard-flagged turn (2 turns removed) so the session resumes on claude-opus-4-7.");
+      expect(note).not.toContain("from ");
+      expect(note).not.toContain("Invalid");
+    }
+  });
 });
