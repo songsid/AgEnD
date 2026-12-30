@@ -9,7 +9,7 @@ import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
-import { dispatchAgentOperation, ToolNotPermittedError } from "../src/agent-endpoint.js";
+import { agentEndpointOps, dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
 import { Daemon } from "../src/daemon.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import * as availability from "../src/backend-availability.js";
@@ -92,6 +92,23 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     }
     expect(handler).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("M-5914: a read-only agent's commands get the MCP path's answer, one by one: only reply and report_result pass this check", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances.dev.tool_set = "full";
+    h.fm.fleetConfig.instances.dev.workspace_read_only = true;
+    const handler = vi.spyOn(outboundHandlers, "get"), passed: string[] = [];
+    for (const op of agentEndpointOps) {
+      const tool = toolForAgentOp(op)!, mcp = h.fm.checkToolPermission("ipc-outbound", "dev", tool);
+      if (mcp.allowed) { passed.push(op); continue; }
+      const call = dispatchAgentOperation(h.fm, "dev", op, {});
+      await expect(call, op).rejects.toBeInstanceOf(ToolNotPermittedError);
+      await expect(call, op).rejects.toThrow("read_only_unavailable");
+      expect(mcp.message, op).toBe("read_only_unavailable");
+    }
+    expect(passed.sort()).toEqual(["reply", "report"]);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("M-5913: the same command from an ordinary agent with that tool set still creates one", async () => {

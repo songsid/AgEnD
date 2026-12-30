@@ -798,7 +798,7 @@ describe("M-5890: Off-mode decoupled hub_room_history security matrix", () => {
     expect(CLASSIC_RESTRICTED_TOOLS).not.toContain("hub_room_history");
     const hubRoomHistory = vi.fn();
     const ctx: any = {
-      classicContactRestricted: () => true,
+      agentRoomHold: () => "restricted",
       fleetConfig: { defaults: {}, instances: { "classic-room": { tool_set: "full" } } },
       logger: { warn() {}, info() {}, debug() {}, error() {} },
       hubRoomHistory,
