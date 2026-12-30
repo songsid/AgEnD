@@ -571,7 +571,7 @@ function ConversionDialog({ child }) {
         : html`<p>${ts("emptyFolder")}</p>`}
       ${existing && html`<label class="field">${ts("folderPath")}<input value=${path} onInput=${e => { setPath(e.target.value); setError(""); }} />
         <small class="note">${ts("referenceHint")} ${ts("referenceAsk")}</small></label>`}
-      ${existing && html`<p class="note warn">${ts("referenceWarning")}</p>`}
+      ${existing && html`<p class="note warn lbar">${ts("referenceWarning")}</p>`}
       <p>${ts("account", source.account || ts("cliDefault"))}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
