@@ -4,8 +4,8 @@ import {lang,register,t} from "/assets/app-i18n.js";
 import {timeText} from "/assets/clock-text.js";
 register("hubAuditExport",{
  en:{
-  start:"Export",hint:"The file has the events of this search. It shows codes instead of names.",hintAddresses:"The file has the events of this search, with full IP addresses. It shows codes instead of names.",
-  running:"Preparing the file: %s events so far.",ready:"The file is ready: %s events, %s.",until:"It is deleted at %s.",download:"Download",stop:"Stop",remove:"Delete the file",
+  start:"Export",hint:"The file has the events of this search. People appear as codes, not names.",hintAddresses:"The file has the events of this search, with full IP addresses. People appear as codes, not names.",
+  running:"Preparing the file: %s events so far.",ready:"The file is ready: %s events, %s.",until:"It will be deleted at %s.",download:"Download",stop:"Stop",remove:"Delete the file",
   manual:"",revoked:"The export stopped because your access changed.",expired:"The file is no longer there. Export again if you need it.","too-large":"This is more than the 100 MB one file can hold. Choose a shorter period or fewer kinds.",
   "addresses-changed":"Storing full IP addresses was turned on or off, so the export stopped. Try again.","record-behind":"The audit log is behind right now, so the file would be incomplete. Try again later.",unavailable:"The Hub can't make a file right now. Try again later.",server:"The export stopped. Try again.",
   busy:"Another export is running or waiting to be downloaded. Try again in 15 minutes.",many:"Too many exports. Try again in an hour.",denied:"You no longer have permission to export the audit log.",
@@ -49,7 +49,7 @@ export function AuditExport({client,question,addresses=false,disabled=false}){
  const said=error||(missed>=LOST?"unavailable":null)||(job?.state==="failed"&&job.reason!=="manual"?job.reason:null);
  return html`<div class="hub-audit-export">
   ${job?.state==="running"?html`<p role="status">${w("running",count(job.rows))}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("stop")}</button>`
-   :job?.state==="ready"?html`<p role="status">${w("ready",count(job.rows),sizeText(job.bytes))}${gap()}${w("until",timeText(job.until,{hour:"2-digit",minute:"2-digit"}))}</p><a class="btn btn-sm btn-primary" href=${client.auditExportUrl(job.id)} download>${w("download")}</a><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("remove")}</button>`
+   :job?.state==="ready"?html`<p role="status">${w("ready",count(job.rows),sizeText(job.bytes))}${gap()}${w("until",timeText(job.until,{hour:"numeric",minute:"2-digit"}))}</p><a class="btn btn-sm btn-primary" href=${client.auditExportUrl(job.id)} download>${w("download")}</a><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("remove")}</button>`
    :html`<button type="button" class="btn btn-sm" disabled=${busy||disabled||!question} onClick=${press(()=>client.auditExportStart(question))}>${w("start")}</button><p class="note">${w(addresses?"hintAddresses":"hint")}</p>`}
   ${said?html`<p class="err" role="alert">${w(said)}</p>`:null}
  </div>`;
