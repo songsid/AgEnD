@@ -12,7 +12,7 @@ import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import { HUB_TEST_QUESTION_CAPABILITY } from "../test-question-model.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
-import { HubDirectRooms } from "../member/direct-rooms.js";
+import { HubDirectRooms, HubReceivedQuestions } from "../member/direct-rooms.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "../direct-posts-model.js";
 import {HubMemberAgentIntro} from "../member/agent-intro.js";
 import { createHubMemberOwnerApi, HubMemberOwnerManage } from "../member/owner-manage.js";
@@ -671,7 +671,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       // M-3125: one file handler for the 1:1 representative and the room asks (the inbox and the reply rule are the same).
       const memberFiles = options.representative.files ? new HubMemberFiles(options.representative.files) : undefined;
       const askerNames = new HubAskerNames(), repliedMessages = new HubRepliedMessages();
-      const directRooms = new HubDirectRooms(db);
+      const directRooms = new HubDirectRooms(db), received = new HubReceivedQuestions(db);
       const decisions = new OwnerQuestionDecisions(db, now);
       decisions.pruneForgottenQuestions();
       let ownerExpiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -741,7 +741,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         db,hubId,
         journal,
-        askerName: (messageId) => askerNames.get(messageId), repliedTo: (messageId) => repliedMessages.get(messageId), directRooms,
+        askerName: (messageId) => askerNames.get(messageId), repliedTo: (messageId) => repliedMessages.get(messageId), received, directRooms,
         binding,
         localExposure: (id) => exposures.localExposure(id),
         agentToken: (agent) => options.representative.agentToken(agent),

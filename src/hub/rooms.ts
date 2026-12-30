@@ -136,7 +136,8 @@ function directReplyTarget(db: Database.Database, roomId: string, viewId: string
 
 /**
  * M-5925: that message for the agent, as it is now: deleted since, or past retention, it is only said to be gone. Its text
- * comes from this chat alone (the reply was checked against it), where the agent and its asker are the only two.
+ * comes from this chat alone (the reply was checked against it). A poll's result is the Hub's own prompt, not the asker's
+ * words (the page leaves it out too). Whether the agent had the message at all is the Fleet's to know: it decides to quote it.
  */
 function directReplyFor(core: HubCore, db: Database.Database, roomId: string, viewId: string): HubDirectReply {
   if (!directPinLive(db, core.deps.content, roomId, viewId)) return { gone: true };
@@ -144,11 +145,11 @@ function directReplyFor(core: HubCore, db: Database.Database, roomId: string, vi
   const m = db.prepare("SELECT question_ref,answer_ref FROM hub_messages WHERE id=? AND room_id=?").get(id, roomId) as { question_ref: string; answer_ref: string | null } | undefined;
   const ref = m ? answer ? m.answer_ref : m.question_ref
     : (db.prepare("SELECT content_ref FROM hub_direct_posts WHERE id=? AND room_id=?").get(id, roomId) as { content_ref: string } | undefined)?.content_ref;
-  const kept = ref ? core.deps.content.get(ref) : undefined;
+  const kept = ref ? core.deps.content.get(ref) : undefined, part = !m ? "post" as const : answer ? "answer" as const : "question" as const;
   if (!kept) return { gone: true };
-  const from = m && !answer ? "asker" as const : "agent" as const;
-  const files = core.deps.attachments?.forMessage(db, id, from === "asker" ? "question" : "answer").length ?? 0;
-  return { from, text: directReplyText((from === "asker" ? kept.question : kept.answer) ?? ""), ...(files ? { files } : {}) };
+  if (part === "question" && db.prepare("SELECT 1 FROM hub_answer_buttons WHERE room_id=? AND result_message_id=?").get(roomId, id)) return { unquoted: true };
+  const files = core.deps.attachments?.forMessage(db, id, part === "question" ? "question" : "answer").length ?? 0;
+  return { part, message: id, text: directReplyText((part === "question" ? kept.question : kept.answer) ?? ""), ...(files ? { files } : {}) };
 }
 
 export class HubRoomsService {
