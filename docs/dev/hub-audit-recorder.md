@@ -27,6 +27,12 @@ The recorder never opens the Hub's database, and the Hub never opens the recorde
 
 All three are owner-only (0600, in 0700 folders). An AgEnD from before the recorder ignores the last two.
 
+**Nothing is deleted from `record.sqlite` or `people.sqlite` yet.** The record grows for as long as the recorder is on (about
+530 bytes an event), the Hub's retention setting doesn't shorten it, and the list of people keeps everybody who was ever in an
+event, also after their account is gone. The clean-up after the retention time, for both files, is a change of its own
+(M-5865). Until it is there, turn the recorder on only to measure it, and delete the `hub/audit` folder afterwards, with the
+Hub stopped.
+
 ## When something goes wrong
 
 | What | What happens |

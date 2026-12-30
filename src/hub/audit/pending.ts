@@ -129,7 +129,7 @@ export function recordHubEnding(db: Database.Database, event: HubPendingEvent): 
 }
 
 const DAY_MS = 86_400_000;
-/** How much longer than its retention an event waits for a recorder that is stopped (the user's decision, 2026-12-30). */
+/** How much longer than its retention an event waits for a recorder that is stopped. */
 export const HUB_PENDING_HOLD_DAYS = 30;
 /**
  * Remove events older than the Hub's event retention, at most one day's worth in a run and `rows` at a time: a clock that

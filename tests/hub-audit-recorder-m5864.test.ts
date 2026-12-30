@@ -1,7 +1,7 @@
 /** M-5864: the audit recorder: one batch at a time, one commit for events and position, nothing lost and nothing twice. */
 import Database from "better-sqlite3";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -235,6 +235,12 @@ describe("the hand-over", () => {
     h.pending({ action: "settings.email-changed", reason: "server", channel: "web", actor: { kind: "person", person }, targetPerson: undefined, once, at: 1_000 });
     h.pending(); h.pending();
     before.attach([]); r.store.accept(frame(before.next("pending")!));
+    const reused = hubOn(new Database(":memory:")); undo.push(() => reused.db.close());
+    for (let i = 0; i < 5; i++) reused.pending();   // a backup put back: numbers up to 5 given out again, and 3 is gone already
+    reused.db.exec("DELETE FROM hub_audit_pending WHERE sequence = 3");
+    const other = handoverOf(reused); other.attach(r.store.cursors());
+    expect(other.next("pending")).toMatchObject({ fresh: true, from: 0, to: 5, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 4 }, { sequence: 5 }] });
+    expect(reused.waiting()).toEqual([1, 2, 4, 5]);
     const day = () => 1_000 + DAY, gone = hubOn(new Database(h.db.serialize())); undo.push(() => gone.db.close());
     handoverOf(h, day).attach(r.store.cursors());
     expect(h.waiting()).toEqual([1, 3]);
@@ -419,7 +425,7 @@ describe("the recorder's process, supervised", () => {
 
 describe.skipIf(process.platform === "win32")("the real process", () => {
   const until = async (check: () => boolean, what: string) => { const end = Date.now() + 60_000; while (!check()) { if (Date.now() > end) throw new Error(`never: ${what}`); await new Promise(r => setTimeout(r, 20)); } };
-  it("records each event exactly once although it is killed again and again, and gets nothing of the Hub's environment", { timeout: 120_000 }, async () => {
+  it("records each event exactly once although it is killed again and again", { timeout: 120_000 }, async () => {
     const home = folder(), db = new Database(join(home, "hub.sqlite")); db.pragma("journal_mode = WAL"); undo.push(() => db.close());
     const h = hubOn(db), kills: ReturnType<typeof spawnRecorder>[] = [];
     const recorder = startHubAuditRecorder({ home, db, contentKey: KEY, log: () => {}, timing: { flushMs: 20, pauseMs: 1, retryMs: 20, retryMaxMs: 50 },
@@ -450,6 +456,9 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
     const child = spawnRecorder(), left = new Promise<number | null>(resolve => child.once("exit", code => resolve(code)));
     child.stdin.write(encodeFrame({ t: "open", v: 1, home: folder(), file: "hub/audit/record.sqlite" }));
     await new Promise(resolve => child.stdout.once("data", resolve));
+    // It gets nothing of the Hub's environment, and no path or key in its arguments.
+    if (process.platform === "linux") expect(readFileSync(`/proc/${child.pid}/environ`, "utf8")).toBe("");
+    expect(child.spawnargs.slice(1).filter(arg => !arg.startsWith("--") && !/tsx|[\\/]main\.[jt]s$/.test(arg))).toEqual([]);
     child.kill("SIGTERM");   // a stop of the whole service: it stays until the Hub is done with it
     await new Promise(r => setTimeout(r, 100)); expect(child.exitCode).toBeNull();
     child.stdin.end(); expect(await left).toBe(0);
