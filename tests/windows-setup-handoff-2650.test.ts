@@ -330,7 +330,7 @@ describe("item 10 and item 1 on the setup page", () => {
   });
   it("a pending confirmation: the page says a person at the computer approves it, and never confirms itself", async () => {
     const p = page({ pending: ID, remaining: 10 * 60_000 }); await p.flush();
-    expect(p.$("finishMsg").textContent).toBe(`Approve this on the computer running AgEnD. The Windows installer opens a confirmation window for it, and shows a command to paste if no window appears. Otherwise run there: agend settings confirm ${ID}`);
+    expect(p.$("finishMsg").textContent).toBe(`Approve this on the AgEnD computer. The Windows installer opens a confirmation window for it, and shows a command to paste if no window appears. Otherwise run there: agend settings confirm ${ID}`);
     await p.advance(30_000);
     const writes = p.fetch.mock.calls.filter(([, o]: any[]) => o?.method && o.method !== "GET");
     expect(writes).toEqual([]);                                                     // only reads: no confirm path exists here
@@ -342,7 +342,7 @@ describe("item 10 and item 1 on the setup page", () => {
     await p.advance(1_000);
     expect(p.$("finishMsg").textContent).toMatch(/^Lost contact with the setup page; still trying\. If this stays, the page has closed\. Reopen it/);
     p.state.failPending = false; await p.advance(3_000);
-    expect(p.$("finishMsg").textContent).toMatch(/^Approve this on the computer running AgEnD\./);
+    expect(p.$("finishMsg").textContent).toMatch(/^Approve this on the AgEnD computer\./);
   });
   it("an answer that arrives after the page closed neither reopens it nor starts polling (pending list, commit)", async () => {
     const late = page({ pending: ID, remaining: 2_000, holdList: true }); await late.flush();

@@ -5,7 +5,7 @@ description: 建立權杖、在 Muse 新增 MCP 連接器、執行雙向輔助�
 
 連接你的個人助理（例如 Muse），讓它呼叫這個 Fleet 的 Agent。之後你可以請 Muse 跟 Agent 說話，Agent 也可以傳訊息和檔案給你，Muse 還能回傳檔案、直接發言——全部都算你本人發出的。
 
-權杖在這台電腦的本機儀表板建立，Muse 透過這個 Fleet 的固定網址使用它。
+權杖在 AgEnD 電腦的本機儀表板建立，Muse 透過這個 Fleet 的固定網址使用它。
 
 [AI 助理設定指南](../assistant-setup/)
 

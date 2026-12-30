@@ -58,7 +58,7 @@ async function click(p: AppPage, label: string) { const b = button(p, label); ex
 describe("one Hub connection card", () => {
   it.each([
     ["en", "To sign in with your organization account, open Settings › Hub on the AgEnD computer."],
-    ["zh-TW", "要用組織帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。"],
+    ["zh-TW", "要用組織帳號登入，請到 AgEnD 電腦上開啟「設定 › Hub」。"],
   ])("a fixed link shows the local sign-in note and keeps pairing-code entry available (%s)", async (language, note) => {
     const f = await fixture({ fixed: true, enabled: true, language });
     await until(() => f.p.root.querySelector("#hubAddress"));

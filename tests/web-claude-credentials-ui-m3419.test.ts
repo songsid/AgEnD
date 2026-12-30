@@ -135,7 +135,7 @@ it.each([true, false])("offers a replacement for an expired named account with i
 });
 
 it.each([
- ["remote", "Open the dashboard on the computer running AgEnD to get a token.", "請在執行 AgEnD 的電腦上開啟儀表板，才能取得權杖。"],
+ ["remote", "Open the dashboard on the AgEnD computer to get a token.", "請在 AgEnD 電腦上開啟儀表板，才能取得權杖。"],
  ["verify", "Authorize this browser, then try again to get a token.", "請先授權這個瀏覽器，再取得權杖。"],
  ["unavailable", "AgEnD couldn’t read this account. Try again.", "AgEnD 無法讀取這個帳號。請再試一次。"],
 ])("explains a disabled setup-token action for %s with no start", async (mode, en, zh) => {

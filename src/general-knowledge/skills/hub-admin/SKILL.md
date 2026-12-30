@@ -57,8 +57,8 @@ account.
   the other steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
   itself ("Checking whether the Hub is ready…") and offers **Open Hub sign-in** once "The Hub is ready. You can open
   sign-in."
-  - Only the AgEnD computer's own sign-in gets the button. Anyone else reads: "To set up a Hub, go to the computer running
-    AgEnD, run agend web in a terminal there, and set it up on the page it opens."
+  - Only the AgEnD computer's own sign-in gets the button. Anyone else reads: "To set up a Hub, go to the AgEnD computer,
+    run agend web in a terminal there, and set it up on the page it opens."
 - **First administrator:** no personal password is asked during setup. The named person becomes administrator the
   first time they sign in to the Hub in a browser.
 - The Hub and a Fleet's dashboard must have **different host names**; a different port is not enough.
@@ -460,8 +460,7 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
 
 ## Troubleshooting
 
-- **The Set up a Hub card has no button.** Only the AgEnD computer's own sign-in can set up a Hub: run `agend web` on the
-  computer running AgEnD.
+- **The Set up a Hub card has no button.** Only the AgEnD computer's own sign-in can set up a Hub: run `agend web` there.
 - **After the Hub was restored from a backup, Fleets show "Connection needs attention" / On hold.** The backup is
   older than what those Fleets already saw (an upgrade's own changes or a later permission change). From this version a
   Fleet and its Hub settle it themselves: the Fleet reconnects within about a minute with its shares and grants. With an

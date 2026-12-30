@@ -268,6 +268,7 @@ describe.skipIf(!enabled)("real codex: private app-server runtime directories (#
     const command = backend.buildCommand(config)
       .replace(" -c check_for_update_on_startup=false", "")
       .replace(" -c features.instant_interrupt=false", "")
+      .replace(" -c features.skill_mcp_dependency_install=false", "")
       + (mode.includes("no-daemon") ? " --no-daemon" : "");
     expect(command).toContain(` resume '${id}' `);
     tmux("new-session", "-d", "-s", "e2e", "-x", "120", "-y", "36", "-c", cwd, `${command}; sleep 600`);

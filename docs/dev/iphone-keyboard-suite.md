@@ -60,6 +60,13 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `drawer-half-height` | M-5645 | Home-screen app: opened from a chat with the keyboard up, the drawer stood at the keyboard's height for half a second, its last row missing and black below, then jumped to the whole screen. |
 | `box-moves-page-stays` | M-5688 (a trial, off by default) | The page moved after the keyboard, not with it. With "Only the input box moves" or "The chat moves with the keyboard" the box follows the keyboard's measured movement and the page is never resized. |
 | `reply-box-behind-keyboard` | M-5877 | With "The chat moves with the keyboard", the lower part of the message box stayed behind the keyboard after Reply. The box's own place was read once, while the phone was scrolling the page to it. |
+| `padding-tap-native-pan` | M-5923 | Tapping the composer padding around the 1-line box focused without `preventScroll`, letting iOS natively pan the page in "Only the input box moves" and "The chat moves with the keyboard". |
+| `pressed-padding-pan` | M-5923 | Touch presses on the composer padding missed `pressed()`, letting iOS start its native page pan before the box lifted. |
+| `unpan-mid-pan` | M-5923 | Calling `window.scrollTo(0, 0)` while iOS was mid-pan collided with UIKit's pan animation, dropping the chat header to mid-screen over a black band. |
+| `tall-jitter-snaps-rise` | M-5923 | A small height jitter mid-rise stopped the animation and returned early when the lift was unchanged, snapping the box and chat without animating. |
+| `close-pinned-starttime` | M-5923 | Pinning the close animation's `startTime` before paint turned any commit stall into a single-frame teleport on dismiss. |
+| `close-duration-match` | M-5923 | Closing ran for the full 350 ms opening spring instead of matching iOS's ~167 ms keyboard dismiss, leaving the box gliding down after the keyboard had gone. |
+| `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, freezing the box and chat for 2–3 frames while the keyboard fell. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 
