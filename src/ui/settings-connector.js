@@ -29,11 +29,12 @@ export function SettingsConnector() {
     try { await navigator.clipboard.writeText(prompt); if (lease.current()) setNotice("copied"); }
     catch { if (lease.current()) setNotice("failed"); }
   };
+  const distroHint = () => { const cmd = "wsl --list", [a, b] = tr("distroHint").split(cmd); return b === undefined ? a : html`${a}<code>${cmd}</code>${b}`; };
   // M-5891: the setup is for the computer the app runs on, so on a phone it is folded under a line that says so.
   const setup = () => html`<div class="grid2"><label class="field"><span>${tr("app")}</span><select value=${app} onChange=${event => { setApp(event.target.value); setNotice(""); }}>
     <option value="claude">${tr("claude")}</option><option value="codex">${tr("codex")}</option><option value="generic">${tr("generic")}</option></select></label>
     ${info.wsl ? html`<label class="field"><span>${tr("location")}</span><select value=${where} onChange=${event => { setWhere(event.target.value); setNotice(""); }}><option value="windows">${tr("windows")}</option><option value="local">${tr("wsl")}</option></select></label>` : null}</div>
-    ${info.wsl && where === "windows" && !info.wslDistro ? html`<label class="field"><span>${tr("distro")}</span><input value=${distro} maxLength=${128} onInput=${event => { setDistro(event.target.value); setNotice(""); }} /><small>${tr("distroHint")}</small></label>` : null}
+    ${info.wsl && where === "windows" && !info.wslDistro ? html`<label class="field"><span>${tr("distro")}</span><input value=${distro} maxLength=${128} onInput=${event => { setDistro(event.target.value); setNotice(""); }} /><small>${distroHint()}</small></label>` : null}
     <p class="note">${tr("noSecrets")}</p><button class="btn s-connector-action" type="button" disabled=${!prompt} onClick=${copy}>${tr("copy")}</button>
     ${notice ? html`<p role="status">${tr(notice)}</p>` : null}
     <details><summary>${tr("config")}</summary><div class="field"><textarea readOnly rows=${12} aria-label=${tr("config")} value=${prompt}></textarea></div></details>`;

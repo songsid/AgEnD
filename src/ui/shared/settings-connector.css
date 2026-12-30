@@ -3,5 +3,6 @@
 .s-connector :is(input, select, .btn, summary) { min-height: var(--tap); min-width: var(--tap); }
 .s-connector select, .s-connector textarea { width: 100%; min-width: 0; max-width: 100%; }
 .s-connector .btn { align-self: flex-start; }
+.s-connector small code { white-space: nowrap; }   /* a command stays in one piece (M-5891) */
 .s-connector summary { display: list-item; padding: var(--s-3) 0; cursor: pointer; }   /* not flex: that takes the arrow away */
 @media (max-width: 599px) { .s-connector .grid2 { grid-template-columns: minmax(0, 1fr); } }

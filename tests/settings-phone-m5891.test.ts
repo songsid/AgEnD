@@ -77,6 +77,15 @@ it("M-5891: Runtime says why \"Connect a computer\" is off right under it, and t
   const at = head.parentNode.children; expect([...at].indexOf(why) - [...at].indexOf(head)).toBe(1);
 });
 
+it("M-5891: the wsl command in the distribution hint is one piece, in both languages", async () => {
+  serve({ "/api/settings/connector": { supported: true, wsl: true, wslDistro: null, local: { command: "agend", args: ["connect"] }, windows: null } });
+  for (const lang of ["en", "zh-TW"]) {
+    setLang(lang); const p = await mount(h(SettingsConnector), true), hint = p.root.querySelector("small");
+    expect([hint.querySelector("code").textContent, hint.textContent]).toEqual(["wsl --list", t("connector.distroHint")]);
+  }
+  expect(readFileSync(new URL("../src/ui/shared/settings-connector.css", import.meta.url), "utf8")).toMatch(/\.s-connector small code \{ white-space: nowrap; \}/);
+});
+
 describe("M-5891: words", () => {
   const src = (f: string) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), "utf8");
   it("no note says a name saves at once beside its Save button", () => { expect(src("panel-settings.js")).not.toContain("prefsNameImmediate"); });
