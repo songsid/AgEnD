@@ -115,6 +115,8 @@ export class HubAuditRecord {
       const made = db.prepare("INSERT INTO audit_sources(source, generation, sequence, mark, started_at, updated_at) VALUES(?,?,?,NULL,?,?)")
         .run(batch.source, batch.generation, batch.from, at, at);
       source = { id: Number(made.lastInsertRowid), sequence: batch.from };
+      // What was being left out of an earlier generation doesn't go on: its numbers have ended.
+      db.prepare("UPDATE audit_gaps SET open=0 WHERE open=1 AND source_id IN (SELECT id FROM audit_sources WHERE source=? AND id<>?)").run(batch.source, source.id);
       // A Hub that started again. What it knew only in its memory is gone, and nobody can say whether there was anything.
       if (batch.source === "denials" && this.aliveUntil !== null)
         db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at, from_at, until_at) VALUES(?,'restarted',0,0,0,?,?,?)").run(source.id, at, Math.min(this.aliveUntil, at), at);

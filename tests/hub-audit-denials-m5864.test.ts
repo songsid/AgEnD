@@ -138,6 +138,9 @@ describe("room", () => {
     expect([r.count("admin"), r.count("access"), r.count("activity"), r.count("refused")]).toEqual([32, 32, 20, 10]);
     expect(r.gaps()).toEqual([{ reason: "shed", class: "activity", first: 83, last: 127, missing: 12, since: 83, until: 127, open: 1 }, { reason: "shed", class: "refused", first: 44, last: 128, missing: 22, since: 44, until: 128, open: 1 }]);
     expect(r.store.cursors()).toMatchObject([{ sequence: 128 }]);
+    // Another generation of the same source (a Hub that started again, a backup put back): those two are over.
+    r.store.accept({ ...mixed(0, 4), generation: "00000000-0000-4000-8000-0000000000bb" });
+    expect(r.gaps().map(gap => (gap as { open: number; missing: number })).map(gap => [gap.missing, gap.open])).toEqual([[12, 0], [22, 0], [1, 1], [1, 1]]);
   });
   it("is given up in order as the disk fills, and at the end nothing is written at all: the events stay in the Hub", () => {
     let free = Number.MAX_SAFE_INTEGER, at = 0; const r = record({ free: () => free }), step = () => { const answer = r.store.accept(mixed(at, at + 4)); if (answer.t === "ack") at += 4; return answer; };
