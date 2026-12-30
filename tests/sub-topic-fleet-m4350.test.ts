@@ -84,7 +84,7 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     const create = vi.spyOn(h.fm.lifecycle, "handleCreate").mockImplementation(async (_args: unknown, respond: any) => { respond({ success: true }); });
     const handler = vi.spyOn(outboundHandlers, "get");
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: record };
-    for (const tool_set of [undefined, "minimal", "worker", "coordinator", "full"]) {
+    for (const tool_set of ["full", "coordinator", "worker", "minimal", undefined]) {
       h.fm.fleetConfig.instances["dev-sub1"].tool_set = tool_set;
       const call = dispatchAgentOperation(h.fm, "dev-sub1", op, args);
       await expect(call, String(tool_set)).rejects.toBeInstanceOf(ToolNotPermittedError);
