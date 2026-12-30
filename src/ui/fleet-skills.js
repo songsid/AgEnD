@@ -37,9 +37,10 @@ register("skills", {
     linkedRoot: "Skills in {0} aren't listed. It is a link to another folder, and AgEnD doesn't follow links here.",
     secret: "The text isn't shown because line {0} looks like it contains a password or key.", tooLarge: "The text isn't shown because it is larger than 1 MB.",
     stale: "This skill has changed since the list was loaded. Refresh to see the new text.",
-    cut: "This skill has more files than are listed here.", privateFiles: "Files not listed because of their names: {0}",
+    cut: "This skill has more files than are listed here.", privateFiles: "{0} files aren't listed because of their names.", privateFile: "1 file isn't listed because of its name.",
     noFolder: "{0} isn't included. AgEnD couldn't open its folder.", tooMany: "{0} has more skills than are listed here.",
-    empty: "No skills found",
+    empty: "No skills found", differs: "AgEnD has a built-in skill with this name, but this text is different.",
+    notListed: "Skills that come with an AI tool itself or with its plugins aren't listed.",
   },
   "zh-TW": {
     lead: "Skill 是寫好的做法說明，Agent 遇到相關工作時會打開來看。這一頁只列出，不會更改。",
@@ -59,9 +60,10 @@ register("skills", {
     linkedRoot: "未列出 {0} 裡的 Skill。它是連到其他資料夾的連結，AgEnD 在這裡不會跟著連結走。",
     secret: "未顯示內容，因為第 {0} 行看起來含有密碼或金鑰。", tooLarge: "未顯示內容，因為超過 1 MB。",
     stale: "這個 Skill 在清單載入後有變更。請重新整理，查看新的內容。",
-    cut: "這個 Skill 還有其他檔案沒有列在這裡。", privateFiles: "因檔名而未列出的檔案：{0} 個",
+    cut: "這個 Skill 還有其他檔案沒有列在這裡。", privateFiles: "有 {0} 個檔案因檔名而未列出。", privateFile: "有 1 個檔案因檔名而未列出。",
     noFolder: "未列入 {0}。AgEnD 無法開啟它的資料夾。", tooMany: "{0} 還有其他 Skill 沒有列在這裡。",
-    empty: "找不到 Skill",
+    empty: "找不到 Skill", differs: "AgEnD 有同名的內建 Skill，但這份內容不同。",
+    notListed: "AI 工具本身或它的外掛附帶的 Skill 不會列在這裡。",
   },
 });
 const s = (key, ...v) => t(`skills.${key}`, ...v);
@@ -99,6 +101,7 @@ function Detail({ skill, name, lease }) {
   return html`<div class="skill-detail">
     <p class="note">${s(`d_${skill.source}`)}</p>
     ${skill.source === "computer" ? html`<p class="skill-warn lbar">${s("w_computer")}</p>` : null}
+    ${skill.differs ? html`<p class="note skill-differs">${s("differs")}</p>` : null}
     ${(skill.hiddenFor || []).map((a) => html`<p key=${a} class="skill-warn skill-hidden lbar">${s("hidden", name(a))}</p>`)}
     ${(skill.ownFor || []).map((a) => html`<p key=${a} class="note skill-hidden">${s("own", name(a))}</p>`)}
     ${skill.versions.map((v, i) => html`<section key=${i} class="skill-version">
@@ -110,7 +113,7 @@ function Detail({ skill, name, lease }) {
         ${v.header ? html`<dt>${s("header")}</dt><dd><code>${v.header}</code></dd>` : null}
         ${v.changed ? html`<dt>${s("changed")}</dt><dd>${when(v.changed)}</dd>` : null}
       </dl>
-      ${v.hiddenFiles ? html`<p class="note">${s("privateFiles", v.hiddenFiles)}</p>` : null}${v.cut ? html`<p class="note">${s("cut")}</p>` : null}
+      ${v.hiddenFiles ? html`<p class="note">${v.hiddenFiles === 1 ? s("privateFile") : s("privateFiles", v.hiddenFiles)}</p>` : null}${v.cut ? html`<p class="note">${s("cut")}</p>` : null}
       ${skill.linked ? html`<p class="note">${s("linkedTip")}</p>` : html`<h4>${s("text")}</h4>${v.withheld ? html`<p class="note skill-withheld">${v.withheld.reason === "secret" ? s("secret", v.withheld.line) : s("tooLarge")}</p>` : html`<${SkillText} key=${v.hash} skill=${skill} version=${v} lease=${lease} />`}`}
     </section>`)}
   </div>`;
@@ -158,5 +161,6 @@ export function SkillsTab({ lease }) {
     })}</ul>` : !all.length ? html`<${Empty} icon="wand" title=${s("empty")} />` : html`<${Empty} icon="search" title=${s("none")} hint=${s("noneHint")} action=${html`<button type="button" class="btn" onClick=${clear}>${s("clear")}</button>`} />`}
     ${(state.data.unread || []).map((u) => html`<p key=${u.agent} class="note skill-unread">${s(UNREAD[u.reason] || "noFolder", name(u.agent))}</p>`)}
     ${(state.data.linkedFolders || []).map((f) => html`<p key=${f} class="note skill-unread">${s("linkedRoot", f)}</p>`)}
+    <p class="note skill-unread">${s("notListed")}</p>
   </div>`;
 }

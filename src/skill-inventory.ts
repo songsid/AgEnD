@@ -49,7 +49,7 @@ export interface SkillAgent {
 }
 export interface SkillVersion { hash: string; agents: string[]; folders: string[]; header: string | null; files: string[]; hiddenFiles: number; cut: boolean; changed: string | null; signals: SkillSignal[]; withheld: SkillWithheld | null }
 /** `id` names a row in a request; `name` is only for showing (its special characters are spelled out). */
-export interface SkillRow { id: string; name: string; description: string; source: SkillSource; linked: boolean; versions: SkillVersion[]; hiddenFor: string[]; ownFor: string[] }
+export interface SkillRow { id: string; name: string; description: string; source: SkillSource; linked: boolean; /** AgEnD ships a skill of this name with another text (changed here, or from another release). */ differs: boolean; versions: SkillVersion[]; hiddenFor: string[]; ownFor: string[] }
 export interface SkillList { skills: SkillRow[]; unread: Array<{ agent: string; reason: "windows" | "no_folder" | "too_many" }>; linkedFolders: string[] }
 
 // ── What is shown ──
@@ -294,7 +294,7 @@ export class SkillInventory {
           mine.push({ key: id, found, computer });
           const shownAt = show(found.dir, computer ? null : root);
           let k = kept.get(id);
-          if (!k) kept.set(id, k = { row: { id, name: nameLine(found.name, SKILL_LIMITS.name), description: "", source, linked: true, versions: [], hiddenFor: [], ownFor: [] }, texts: new Map() });
+          if (!k) kept.set(id, k = { row: { id, name: nameLine(found.name, SKILL_LIMITS.name), description: "", source, linked: true, differs: source !== "builtin" && shipped.has(found.name), versions: [], hiddenFor: [], ownFor: [] }, texts: new Map() });
           if (!found.linked) k.row.linked = false;
           k.row.description ||= found.safeDescription;
           let v = k.row.versions.find((x) => x.hash === found.version);

@@ -13,7 +13,7 @@ import { SkillsTab } from "../src/ui/fleet-skills.js";
 const pages: AppPage[] = [], leases: Array<{ dispose(): void }> = [], savedFetch = globalThis.fetch;
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } for (const l of leases.splice(0)) l.dispose(); globalThis.fetch = savedFetch; setLang("en"); });
 const version = (more = {}) => ({ hash: "h1", agents: ["dev"], folders: [".claude/skills/x"], header: null, files: ["SKILL.md"], hiddenFiles: 0, cut: false, changed: null, signals: [], withheld: null, ...more });
-const skill = (name: string, source: string, versions = [version()], more = {}) => ({ id: `id-${source}-${name}`, name, description: `About ${name}`, source, linked: false, versions, hiddenFor: [], ownFor: [], ...more });
+const skill = (name: string, source: string, versions = [version()], more = {}) => ({ id: `id-${source}-${name}`, name, description: `About ${name}`, source, linked: false, differs: false, versions, hiddenFor: [], ownFor: [], ...more });
 const DATA = { skills: [skill("notes", "agent", [version({ signals: ["tools", "scripts"] }), version({ hash: "h2", agents: ["docs"] })], { hiddenFor: ["dev"] }), skill("plan", "builtin"), skill("tidy", "computer", [version({ changed: "2026-12-01T00:00:00Z", agents: ["dev", "docs"] })], { ownFor: ["docs"] })], unread: [] as unknown[], linkedFolders: [] as string[] };
 type Answer = { status?: number; body: unknown };
 async function open(list: Answer, text: (q: URLSearchParams) => Answer = () => ({ body: { text: "Body." } })) {
@@ -87,11 +87,15 @@ describe("an open row", () => {
     const v = await open({ body: DATA }); await v.press("notes"); expect(v.text()).toContain("dev uses another skill with the same name instead");
     await v.press("tidy"); expect(v.text()).toContain("docs uses its own skill with this name instead."); expect(v.text()).toContain("AgEnD does not review these skills.");
   });
+  it("a text that differs from the built-in skill of that name says so; the page says what it never lists", async () => {
+    const v = await open({ body: { ...DATA, skills: [skill("hub", "agent", [version()], { differs: true })] } }); expect(v.text()).toContain("Skills that come with an AI tool itself or with its plugins aren't listed.");
+    await v.press("hub"); expect(v.text()).toContain("AgEnD has a built-in skill with this name, but this text is different.");
+  });
   it("a withheld or linked text is explained and never asked for", async () => {
-    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 } })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [] })], { linked: true })] } });
+    const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [] })], { linked: true })] } });
     expect(v.text()).toContain("Linked folder, not read");
-    await v.press("key"); expect(v.text()).toContain("line 7 looks like it contains a password or key");
-    await v.press("big"); for (const x of ["larger than 1 MB", "more files than are listed here", "Files not listed because of their names: 2"]) expect(v.text()).toContain(x);
+    await v.press("key"); expect(v.text()).toContain("line 7 looks like it contains a password or key"); expect(v.text()).toContain("1 file isn't listed because of its name.");
+    await v.press("big"); for (const x of ["larger than 1 MB", "more files than are listed here", "2 files aren't listed because of their names."]) expect(v.text()).toContain(x);
     await v.press("link"); expect(v.text()).toContain("This skill is a link to another folder."); expect(v.calls.length).toBe(1);
   });
   it("a text that changed since says to refresh; a long one shows its first lines and then all", async () => {

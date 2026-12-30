@@ -31,6 +31,7 @@ describe("where a skill comes from", () => {
     const l = await inv.list([agent("a")]);
     expect(Object.fromEntries(l.skills.map((k) => [k.name, k.source]))).toEqual({ browser: "builtin", "worker-collaboration": "builtin", secrets: "agent", mine: "agent", hub: "agent" });
     expect(row(l, "hub").versions[0]!.signals).toContain("scripts");
+    expect(l.skills.filter((k) => k.differs).map((k) => k.name)).toEqual(["hub", "secrets"]);
   });
   it("no built-in skill as shipped carries a tag", async () => {
     for (const { name } of listBundledSkills(BUNDLED_SKILLS_DIR)) put(join(dir, `.claude/skills/${name}/SKILL.md`), shipped(name));
