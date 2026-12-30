@@ -9,7 +9,7 @@ import { readFileSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
-import { additionalFolderDialog } from "../src/backend/claude-code.js";
+import { additionalFolderDialog, ClaudeCodeBackend } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
 import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
@@ -1000,6 +1000,48 @@ describe("Claude session folder approval", () => {
       const click = await fm.clickWebPrompt("dev", card.nonce, card.actions[0].id, undefined, true, undefined, undefined, () => ({ actor }));
       expect(click.status).toBe(409);
     } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("requires this launch’s exact folder list even when a prior session had access", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-reference-")); dirs.push(dir);
+    const backend = new ClaudeCodeBackend(dir);
+    const path = "/tmp/reference";
+    const write = (id: string, added_dirs: string[]) => writeFileSync(join(dir, "statusline.json"),
+      JSON.stringify({ _agendLaunchId: id, workspace: { added_dirs } }));
+    expect(backend.referenceGranted(path)).toBeNull();
+    write("previous", [path]);
+    expect(backend.referenceGranted(path)).toBeNull();
+    const { id } = backend.modelObservationLaunch();
+    for (const dirs of [[], [path + "2"], [path, "/other"]]) {
+      write(id, dirs);
+      expect(backend.referenceGranted(path)).toBe(false);
+    }
+    write(id, [path]);
+    expect(backend.referenceGranted(path)).toBe(true);
+  });
+
+  it.each([true, false])("checks the terminal answer against the active launch (granted %s)", async granted => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, keys, state } = relay();
+      daemon.config = { conversion_reference: { path: "/tmp/reference" } };
+      daemon.folderRequest = undefined;
+      daemon.referenceCurrent = () => true;
+      daemon.trackRemoteCard = vi.fn();
+      daemon.killProcessTree = vi.fn();
+      daemon.tmux.killWindow = vi.fn();
+      daemon.firstDeliveryDelay = { recordReady: vi.fn() };
+      daemon.backend = { readInputRow: () => ({ text: "" }), referenceGranted: vi.fn().mockReturnValueOnce(null).mockReturnValue(granted) };
+      const starting = daemon.confirmReferenceStart();
+      const result = granted ? expect(starting).resolves.toBeUndefined() : expect(starting).rejects.toThrow("referenceCancelled");
+      await vi.advanceTimersByTimeAsync(500);
+      state.pane = "composer";
+      await vi.advanceTimersByTimeAsync(1000);
+      await result;
+      expect(daemon.firstDeliveryDelay.recordReady).toHaveBeenCalledTimes(granted ? 1 : 0);
+      expect(daemon.tmux.killWindow).toHaveBeenCalledTimes(granted ? 0 : 1);
+      expect(keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("holds an unanswered menu until timeout and stops only the pending launch", async () => {

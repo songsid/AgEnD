@@ -3384,6 +3384,15 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     }
   }
 
+  referenceGranted(folder: string): boolean | null {
+    try {
+      const status = JSON.parse(readFileSync(join(this.instanceDir, "statusline.json"), "utf8"));
+      const dirs = status?.workspace?.added_dirs;
+      if (status?._agendLaunchId !== this.observationLaunchId || !Array.isArray(dirs)) return null;
+      return dirs.length === 1 && dirs[0] === folder;
+    } catch { return null; }
+  }
+
   getContextUsage(): number | null {
     try {
       const sf = join(this.instanceDir, "statusline.json");

@@ -844,6 +844,8 @@ export interface CliBackend {
    * it (stranded), where a backend without one can only say "unverifiable".
    */
   readInputRow?(pane: string): InputBox | null;
+  /** null until this launch reports its session directories. */
+  referenceGranted?(folder: string): boolean | null;
   /** M-5325: for a CLI without `readInputRow`: true when AgEnD can see text in the box. False or absent proves nothing. */
   inputBoxHoldsText?(pane: string): boolean;
   /**

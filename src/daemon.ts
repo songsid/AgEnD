@@ -17755,8 +17755,12 @@ export class Daemon extends EventEmitter {
           this.trackRemoteCard(dialog, pane, readAt, card);
           clean = 0;
         } else if (this.backend?.readInputRow?.(pane)?.text === "" && !this.remoteCardAnswering) {
-          if (request?.answer !== 2) throw Error("referenceCancelled");
-          if (++clean >= 2) {
+          if (!request || request.answer === 1) throw Error("referenceCancelled");
+          const path = this.config.conversion_reference?.path;
+          const granted = path && this.backend.referenceGranted?.(path);
+          if (granted === false) throw Error("referenceCancelled");
+          clean = granted === true ? clean + 1 : 0;
+          if (clean >= 2) {
             this.firstDeliveryDelay.recordReady();
             return;
           }
