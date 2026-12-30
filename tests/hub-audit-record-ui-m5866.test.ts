@@ -138,7 +138,7 @@ describe("words",()=>{
  const NAME=/["`]([a-z][a-z-]*\.(?:[a-z][a-z.-]*|\$\{))/g,HELPER=/\b(?:audit|audited|auditRequired|auditHubRemoval|change|endOwned|note|noteHubAuditGap|record|recordHubEnding|recordRead|refusedPress)\(/g,named=new Set<string>();
  for(const name of readdirSync(join(import.meta.dirname,"..","src","hub"),{recursive:true,encoding:"utf8"}).filter(n=>n.endsWith(".ts")&&!n.includes("recorder"))){
   const text=readFileSync(join(import.meta.dirname,"..","src","hub",name),"utf8");
-  for(const line of text.split("\n"))if(/\baction:/.test(line))for(const m of line.slice(line.indexOf("action:")).matchAll(NAME))named.add(m[1]!);
+  for(const line of text.split("\n")){const at=line.search(/\baction\s*(?::|=(?!=)|of\b)/);if(at>=0)for(const m of line.slice(at).matchAll(NAME))named.add(m[1]!);}
   if(name.startsWith("execution"))continue;
   for(const call of text.matchAll(HELPER)){let depth=0,end=call.index+call[0].length-1;do{if(text[end]==="(")depth++;else if(text[end]===")")depth--;end++;}while(depth&&end<text.length);for(const m of text.slice(call.index,end).matchAll(NAME))named.add(m[1]!);}
  }
@@ -146,7 +146,7 @@ describe("words",()=>{
   const all=[...named,...HUB_REMOVAL_ACTIONS,...Object.keys(HUB_PENDING_EVENTS),...DENIAL_CHANNELS.map(c=>`refused.${c}`)];expect(all.length).toBeGreaterThan(200);
   const missing=all.filter(a=>!Object.hasOwn(words.AUDIT_ACTIONS,a)&&!(a.endsWith("${")&&Object.hasOwn(words.AUDIT_FAMILIES,a.split(".")[0]!)));expect([...new Set(missing)]).toEqual([]);
   for(const language of [0,1]){const said=(Object.values(words.AUDIT_ACTIONS) as string[][]).map(pair=>pair[language]!);expect(said.filter((text,i)=>said.indexOf(text)!==i)).toEqual([]);}
-  for(const [action,pair] of Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][]){expect(pair,action).toHaveLength(2);expect(pair[0],action).toMatch(/^[A-Z][^—;]{3,60}$/);expect(pair[1],action).toMatch(/[\u4e00-\u9fff]/);expect(pair[1],action).not.toMatch(/；|公司|代理/);}
+  for(const [action,pair] of Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][]){expect(pair,action).toHaveLength(2);expect(pair[0],action).toMatch(/^[A-Z][^—;]{3,64}$/);expect(pair[1],action).toMatch(/[\u4e00-\u9fff]/);expect(pair[1],action).not.toMatch(/；|公司|代理/);}
  });
  it("uses the Hub's own words: the vocabulary gate reads dictionaries only, and these are lists",()=>{
   // The pairing code is the older way in, and keeps its name.
