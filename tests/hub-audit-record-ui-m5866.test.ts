@@ -113,8 +113,8 @@ describe("the file",()=>{
  const withExport=(over:any={})=>({auditRecord:vi.fn(async()=>({ok:true,on:true,export:true})),auditExport:vi.fn(async()=>({ok:true,state:"none"})),auditExportStart:vi.fn(async()=>ready),auditExportCancel:vi.fn(async()=>({ok:true,state:"none"})),auditExportUrl:(id:string)=>`/hub/v1/audit/record/export/${id}/file`,...over});
  it("is offered only to whoever may export, asks what the search asked, and says when it goes",async()=>{
   vi.spyOn(Date,"now").mockReturnValue(T0);const none=await mount(async()=>answer([row(1)]),{auditExport:vi.fn()});expect(none.button("Export")).toBeUndefined();expect((none.client as any).auditExport).not.toHaveBeenCalled();
-  const m=await mount(async()=>answer([row(1)]),withExport()),c=m.client as any;expect(m.text()).toContain("codes instead of names");await m.click("Export");
-  expect(c.auditExportStart).toHaveBeenCalledWith(m.client.auditRecordSearch.mock.calls[0]![0]);expect(m.text()).toContain("The file is ready: 1,240 events, 3.4 MB. It is deleted at");
+  const m=await mount(async()=>answer([row(1)]),withExport()),c=m.client as any;expect(m.text()).toContain("People appear as codes, not names.");await m.click("Export");
+  expect(c.auditExportStart).toHaveBeenCalledWith(m.client.auditRecordSearch.mock.calls[0]![0]);expect(m.text()).toContain("The file is ready: 1,240 events, 3.4 MB. It will be deleted at");expect(m.text()).toMatch(/deleted at (1?\d|2[0-3]):\d\d/);
   const link=[...m.p.root.querySelectorAll("a")].find((a:any)=>a.textContent==="Download") as any;expect(link.getAttribute("href")).toBe(`/hub/v1/audit/record/export/${ID}/file`);
   await m.click("Delete the file");expect(c.auditExportCancel).toHaveBeenCalledWith(ID);expect(m.button("Export")).toBeTruthy();expect(m.text()).not.toContain("The file is ready");
  });
@@ -124,6 +124,7 @@ describe("the file",()=>{
   }
   const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>({ok:true,state:"running",id:ID,rows:3500,bytes:1,until:T0}))}),"zh-TW");expect(m.text()).toContain("正在準備檔案，目前 3,500 筆事件。");expect(m.button("停止")).toBeTruthy();
   const done=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>ready)}),"zh-TW");expect(done.text()).toContain("檔案已準備好：1,240 筆事件，3.4 MB。檔案會在");
+  for(const [lang,joined] of [["en",". 412 events"],["zh-TW","。還有 412 筆"]] as const)expect((await mount(async()=>answer([row(1)],{},{waiting:412}),{},lang)).text()).toContain(joined);
  });
 /** The page's long waits, run by hand: which one is set, and how long it is. */
  const waits=()=>{const set:{fn:()=>void;ms:number}[]=[],real=globalThis.setTimeout,clear=globalThis.clearTimeout;

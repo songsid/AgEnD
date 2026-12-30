@@ -1,6 +1,6 @@
 /** M-5866: the audit record, for a Hub whose recorder is on. Without one, the list of role changes is all there is. */
 import {html,useEffect,useRef,useState} from "/assets/app-html.js";
-import {register,t} from "/assets/app-i18n.js";
+import {lang,register,t} from "/assets/app-i18n.js";
 import {Empty,ErrorState,Skeleton} from "/assets/ui-states.js";
 import {dateTimeText} from "/assets/clock-text.js";
 import {RoleAudit} from "./hub-role-audit.js";
@@ -46,6 +46,8 @@ register("hubAudit",{
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
 const count=n=>n.toLocaleString("en-US");
+// Between two sentences: Chinese takes no space.
+const gap=()=>lang()==="zh-TW"?"":" ";
 const zone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";}catch{return "UTC";}};
 const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
@@ -68,7 +70,7 @@ function Coverage({coverage}){
  // With parts missing it must not call itself complete: people take that word at its word here.
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
  return html`<div class="hub-audit-coverage">
-  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w(gaps.length?"coversNowBut":"coversNow",dateTimeText(since)):w(gaps.length?"coversBut":"covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
+  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w(gaps.length?"coversNowBut":"coversNow",dateTimeText(since)):w(gaps.length?"coversBut":"covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?gap()+w("waiting",count(waiting)):""}</p>
   ${running?null:html`<p class="hub-audit-warn lbar" role="status">${w("stopped")}</p>`}
   ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gapWhy(gap),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
  </div>`;
