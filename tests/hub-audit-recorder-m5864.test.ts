@@ -242,13 +242,25 @@ describe("the hand-over", () => {
     expect(other.next("pending")).toMatchObject({ fresh: true, from: 0, to: 5, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 4 }, { sequence: 5 }] });
     expect(reused.waiting()).toEqual([1, 2, 4, 5]);
     const day = () => 1_000 + DAY, gone = hubOn(new Database(h.db.serialize())); undo.push(() => gone.db.close());
-    handoverOf(h, day).attach(r.store.cursors().map(cursor => ({ ...cursor, mark: null })));   // a row at that number, but nothing to know it by
-    expect(h.waiting()).toEqual([1, 2, 3]);
     handoverOf(h, day).attach(r.store.cursors());
     expect(h.waiting()).toEqual([1, 3]);
     gone.db.exec("DELETE FROM hub_audit_pending WHERE sequence = 3");   // the row to recognise is gone
     handoverOf(gone, day).attach(r.store.cursors());
     expect(gone.waiting()).toEqual([1, 2]);
+  });
+  it.each([["no mark", null], ["another row's mark", "f".repeat(32)]])("records rows again rather than skip and delete them when their number is known but they are not: %s", (_what, mark) => {
+    const old = hub(), h = hub(), r = record(), before = handoverOf(old), after = handoverOf(h);
+    for (let i = 0; i < 3; i++) old.pending();
+    before.attach([]); r.store.accept(frame(before.next("pending")!));
+    for (let i = 0; i < 3; i++) h.pending();   // a backup put back: 1 to 3 are other events now
+    after.attach(r.store.cursors().map(cursor => ({ ...cursor, mark })));
+    expect(h.waiting()).toEqual([1, 2, 3]);
+    h.pending();
+    const batch = after.next("pending")!;
+    expect(batch).toMatchObject({ fresh: true, from: 0, to: 4, events: [{ sequence: 1 }, { sequence: 2 }, { sequence: 3 }, { sequence: 4 }], gaps: [{ reason: "restored" }] });
+    expect(r.store.accept(frame(batch)).t).toBe("ack"); after.delivered(batch);
+    expect(h.waiting()).toEqual([4]);
+    expect(r.events("pending").map(e => e.sequence)).toEqual([1, 2, 3, 1, 2, 3, 4]);
   });
   it("says what the Hub's retention took before the recorder came", () => {
     const h = hub(), handover = handoverOf(h);
