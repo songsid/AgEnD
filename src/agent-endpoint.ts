@@ -1,4 +1,4 @@
-import { subTopicOf } from "./sub-topic.js";
+import { subTopicOf, subTopicToolRefusal } from "./sub-topic.js";
 import {requireRequestContextPolicy} from "./request-context-policy.js";
 import { isDirectHubQuestion } from "./hub-report-target.js";
 import {withHubRoomReplyWarning} from "./hub-room-reply-warning.js";
@@ -407,6 +407,9 @@ async function dispatchOwnedAgentOperation(
     if (isCanvasWorkerTool(requestedTool)) {                                    // #2799: removed
       throw new ToolNotPermittedError(CANVAS_WORKER_EXPERIMENTAL_MESSAGE);
     }
+    // M-5913: a sub-topic creates no agents from its shell either, whatever its tool set.
+    const subTopicRefusal = subTopicToolRefusal(ctx.fleetConfig?.instances[instance], requestedTool);
+    if (subTopicRefusal) throw new ToolNotPermittedError(subTopicRefusal);
     const profile = resolveToolSet(ctx.fleetConfig?.instances[instance], instance);
     if (!mayUseTool(profile, requestedTool)) {
       ctx.logger.warn(
