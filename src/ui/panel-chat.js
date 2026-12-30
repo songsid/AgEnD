@@ -2016,19 +2016,52 @@ function Prompts({ name }) {
  * #3724: the strip is always there — idle it keeps its height and shows nothing (no button), so a state change only changes
  * what is inside it and never moves the thread or the composer (chat-work-bar.css fixes the height; long text stays one line).
  */
+/** The words of a phone's line that may give way, the most needed first (the leader's and Lumen's order, M-5884). */
+const lineWords = (line) => { const q = (sel) => line.querySelector(sel); return [
+  q(".subagent-progress > summary > span"),                                       // "Subagents": the number stays
+  q(".webauth-ask")?.parentElement.querySelector(".note") ?? q(".webauth-more"),    // "Not verified ·" only where Authorize stays, in its amber; or "· Settings"
+  q(".focus-switch > span"), q(".chat-meta-more"),                                 // "Focus": the switch stays; "reply": "Stop" stays
+  q(".chat-meta-time"), q(".chat-meta-word"),                                      // the dot says "Working"
+]; };
+/**
+ * M-5884: a phone's line shows each of its words whole or not at all: from the most needed on, each that still fits. So the room one
+ * leaves goes to the next, which style alone can't do. The others are out of sight (data-gone, chat-work-bar.css), not out of the page.
+ */
+export function fitPhoneLine(line) {
+  const meta = line.querySelector(".chat-meta"), words = lineWords(line).filter(Boolean); if (!meta) return;
+  const fits = () => meta.getBoundingClientRect().right <= line.getBoundingClientRect().right + 0.5;
+  for (const w of line.querySelectorAll("[data-gone]")) if (!words.includes(w)) w.removeAttribute("data-gone");   // drawn again as something else
+  for (const w of words) w.setAttribute("data-gone", "");
+  let time = true;
+  for (const w of words) {
+    if (w.classList.contains("chat-meta-word") && !time) break;                    // "Working" without its time would only look cut
+    w.removeAttribute("data-gone"); if (fits()) continue;
+    w.setAttribute("data-gone", ""); if (w.classList.contains("chat-meta-time")) time = false;
+  }
+}
 /**
  * M-3166 (Argon 0, the user's OK of round 2): a phone's meta line above the box, 26 px, 12 px text. Left: the model, its
  * effort and the context ("Opus 5.5 · high · 56%", which opens the model's pick list) — or, while the agent is busy, what it
  * is doing and for how long ("處理中 0:12 · 56%"). Right: Not verified · Authorize (and its other states) only while this
  * browser is not verified; while the agent works with something typed, Stop (Send sends again). Hit targets 44 px.
- * M-5884: the context's percentage is never cut. Where the line has no room for all of it, words give way whole, one after the
- * other (chat-work-bar.css): "Working" and its time, "Focus" beside its switch, "Not verified ·" before Authorize, "reply" after
- * Stop, "Subagents" before their number. They stay in the page, so a screen reader still says them.
+ * M-5884: the context's percentage is never cut. Where the line has no room for all of it, words give way whole (fitPhoneLine).
+ * The right end has a key: without one, it was built anew as the left turned from a button into text, and what Authorize had answered was lost.
+ * What pressing Authorize answered is a sentence: it has a line of its own above this one, until it is closed or no longer true.
  */
 function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const s = store.state, busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
-  const [, tick] = useState(0);
+  const [, tick] = useState(0), [said, setSaid] = useState(null), meta = useRef(null);
+  useLayoutEffect(() => {
+    const line = meta.current?.closest?.(".work-line"), right = meta.current?.querySelector?.(".chat-meta-right"); if (!line) return undefined;
+    const fit = () => fitPhoneLine(line); fit();
+    if (typeof ResizeObserver !== "function" || typeof MutationObserver !== "function") return undefined;
+    // The line's own room, and what is in it (the sign-in state, the subagents, the time: drawn by others too). Stop shows by style alone, as text is
+    // typed: only the right end's width tells; its fit is a frame later, as it changes that width itself.
+    let frame = 0; const room = new ResizeObserver(fit), stop = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }), words = new MutationObserver(fit);
+    room.observe(line); if (right) stop.observe(right); words.observe(line, { childList: true, characterData: true, subtree: true });
+    return () => { cancelAnimationFrame(frame); room.disconnect(); stop.disconnect(); words.disconnect(); };
+  }, [name]);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
     const h = lease.interval(() => tick((n) => n + 1), 1000);
@@ -2036,7 +2069,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   }, [kind, lease]);
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];
-  const tail = pct != null ? ` · ${pct}%` : "", cut = (text) => html`<span class="chat-meta-text" data-composer-focus><span class="chat-meta-cut" data-composer-focus>${text}</span>${tail ? html`<span data-composer-focus>${tail}</span>` : null}</span>`;
+  const tail = pct != null ? ` · ${pct}%` : "", cut = (text) => html`<span key="text" class="chat-meta-text" data-composer-focus><span class="chat-meta-cut" data-composer-focus>${text}</span>${tail ? html`<span data-composer-focus>${tail}</span>` : null}</span>`;
   const commands = !guestPage() && supportsInstanceFeature(inst, "commands");
   const model = shortModelName(modelLabel(inst?.model || modelText(inst || {})));
   const effort = supportsInstanceFeature(inst, "effort") ? effortChip(inst || {}) : "";
@@ -2044,19 +2077,20 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   const time = kind && kind !== "awaiting" && since != null ? R().formatElapsed(performance.now() - since) : "", dot = pct != null ? " · " : "";
   // Working: the dot says it, so the word goes whole. Waiting for you, or stuck: the word matters more than its end, so it is cut with "…".
   const doing = kind === "awaiting" || kind === "stuck" ? cut(`${word}${time ? ` ${time}` : ""}`)
-    : html`<span class="chat-meta-fit" data-composer-focus><span data-composer-focus>${word}${time ? " " : dot}</span>${time ? html`<span data-composer-focus>${time}${dot}</span>` : null}${pct != null ? html`<span data-composer-focus>${pct}%</span>` : null}</span>`;
+    : html`<span key="fit" class="chat-meta-fit" data-composer-focus><span class="chat-meta-word" data-composer-focus>${word}${time ? " " : dot}</span>${time ? html`<span class="chat-meta-time" data-composer-focus>${time}${dot}</span>` : null}${pct != null ? html`<span data-composer-focus>${pct}%</span>` : null}</span>`;
   const stop = t("chat.stopReply"), stopWord = stop.startsWith(t("chat.stopReplyShort")) ? t("chat.stopReplyShort") : stop;
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const label = `${model}${effort ? ` · ${effort}` : ""}`;
-  return html`<div class=${`chat-meta${kind ? ` busy ${kind}` : ""}`} data-trust="status" role="status" data-composer-focus>
+  return html`<div ref=${meta} class=${`chat-meta${kind ? ` busy ${kind}` : ""}`} data-trust="status" role="status" data-composer-focus>
     ${!kind && s.waking[name] ? html`<span class="chat-meta-left" data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span>${cut(t("chat.waking", shownName(inst, name)))}</span>`
       : kind ? html`<span class=${`chat-meta-left${kind === "awaiting" || kind === "stuck" ? "" : " chat-meta-doing"}`} data-composer-focus><span class="chat-meta-dot" data-composer-focus aria-hidden="true"></span>${doing}</span>`
       : commands ? html`<button type="button" class="chat-meta-left chat-meta-model" title=${t("chat.chipModel", label)} aria-label=${t("chat.chipModel", label)}
           onClick=${() => (inst?.runtime === "windows" ? navigate(sectionPath("agents")) : run("model"))}>${cut(label)}<span class="chev" aria-hidden="true">⌄</span></button>`
       : html`<span class="chat-meta-left" data-composer-focus>${cut(label)}</span>`}
-    <span class="chat-meta-right" data-composer-focus><${FocusSwitch} name=${name} />${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
-      onClick=${() => store.cancelReply(name)}><span>${stopWord}</span><span class="chat-meta-more">${stop.slice(stopWord.length)}</span></button>` : null}<${ComposerAuth} /></span>
-  </div>`;
+    <span key="right" class="chat-meta-right" data-composer-focus><${FocusSwitch} name=${name} />${busy ? html`<button type="button" id=${ids.stopBtn || "stopBtn"} class="chat-meta-stop btn-stop" disabled=${!!s.cancelling[name]} title=${t("chat.stopReplyTitle")}
+      onClick=${() => store.cancelReply(name)}><span>${stopWord}</span><span class="chat-meta-more">${stop.slice(stopWord.length)}</span></button>` : null}<${ComposerAuth} onNotice=${setSaid} /></span>
+  </div>${said ? html`<div class="chat-meta-said" data-composer-focus><span role="status" data-composer-focus>${said}</span><button type="button" class="chat-meta-said-close"
+      title=${t("chat.cmdDismiss")} aria-label=${t("chat.cmdDismiss")} onClick=${() => setSaid(null)}><${Icon} name="close" size=${12} /></button></div>` : null}`;
 }
 function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false }) {
   const s = store.state;
