@@ -11,7 +11,7 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createMemberReceive } from "../src/hub/compose/member.js";
 import { HUB_DIRECT_REPLY_CAPABILITY, HUB_DIRECT_REPLY_TEXT_MAX, directReplyLine, directReplyText } from "../src/hub/direct-reply-model.js";
 import { messageContentDigest, sha256, signAsker } from "../src/hub/identity.js";
-import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES, encodeServerFrame, parseServerFrame, questionSchema } from "../src/hub/protocol.js";
+import { HUB_HEADER_FEATURES, HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY, encodeServerFrame, parseServerFrame, questionSchema } from "../src/hub/protocol.js";
 import { HubRepliedMessages } from "../src/hub/representative.js";
 import type { HubAttachmentRef, HubQuestion } from "../src/hub/types.js";
 
@@ -100,7 +100,7 @@ describe("what the Hub sends", () => {
 describe("agreed over a real member link", () => {
   const old = HUB_HEADER_FEATURES.filter(f => f !== HUB_DIRECT_REPLY_CAPABILITY);
   it.each([["new Hub, new Fleet", true, true], ["new Hub, old Fleet", true, false], ["old Hub, new Fleet", false, true], ["old Hub, old Fleet", false, false]] as const)("%s", async (_name, hub, fleet) => {
-    const x = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES], clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES], serverHeaderFeatures: hub ? HUB_HEADER_FEATURES : old, clientHeaderFeatures: fleet ? HUB_HEADER_FEATURES : old }); rigs.push(x);
+    const x = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES], clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY], serverHeaderFeatures: hub ? HUB_HEADER_FEATURES : old, clientHeaderFeatures: fleet ? HUB_HEADER_FEATURES : old }); rigs.push(x);
     let seen: ReadonlySet<string> | undefined;
     x.setReceive(async (frame, link) => { seen = link.features; return { v: 1, type: "reconcile", requestId: frame.requestId, linkEpoch: link.linkEpoch, payload: { receipts: [], nextReceiptSequence: 0, more: false } }; });
     await x.pair(); const c = x.client(); await c.value.start(); await vi.waitFor(() => expect(seen).toBeTruthy());
@@ -109,7 +109,7 @@ describe("agreed over a real member link", () => {
 });
 
 it.each([["agreed", true], ["never agreed", false]] as const)("a question that names a message, %s: only an agreed one gets past the link", async (_name, agreed) => {
-  const x = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES], clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES], ...(agreed ? {} : { serverHeaderFeatures: HUB_HEADER_FEATURES.filter(f => f !== HUB_DIRECT_REPLY_CAPABILITY) }) }); rigs.push(x);
+  const x = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES], clientCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_WELCOME_WIDE_CAPABILITY], ...(agreed ? {} : { serverHeaderFeatures: HUB_HEADER_FEATURES.filter(f => f !== HUB_DIRECT_REPLY_CAPABILITY) }) }); rigs.push(x);
   let epoch = 0; x.setReceive(async (frame, link) => { epoch = link.linkEpoch; return { v: 1, type: "reconcile", requestId: frame.requestId, linkEpoch: epoch, payload: { receipts: [], nextReceiptSequence: 0, more: false } }; });
   const profile = await x.pair(), got: any[] = [], c = x.client(async frame => { got.push(frame); }); await c.value.start(); await vi.waitFor(() => expect(epoch).toBeGreaterThan(0));
   const text = "What about this one?", at = Date.now(), identity = signAsker({ v: 1, issuer: x.identity.hubId, issuerKeyId: x.identity.issuerKeyId, messageId: randomUUID(), asker: x.owner, owner: x.owner, destinationFleetId: profile.fleetId, exposureId: randomUUID(),
