@@ -1,7 +1,7 @@
 /** M-5867 scratch: made-up events in the shape the recorder takes. */
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 let seed = 5867; const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
-export const hex = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32), uuid = (text: string) => { const h = hex(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20)}`; };
+export const hex = (text: string) => hash("sha256", text, "hex").slice(0, 32), uuid = (text: string) => { const h = hex(text); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20)}`; };
 export const people = Array.from({ length: 1_000 }, (_, i) => hex(`person ${i}`)), rooms = Array.from({ length: 200 }, (_, i) => uuid(`room ${i}`));
 export const fleets = Array.from({ length: 50 }, (_, i) => uuid(`fleet ${i}`)), generation = uuid("generation");
 let sequence = 0; export const reached = () => sequence;
