@@ -12,7 +12,7 @@ import { fire } from "./helpers/mini-dom.js";
 
 const mounted: AppPage[] = [];
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
-const Stub = { Component: () => h("div", { class: "chat-main" }, h("div", { class: "scroller", id: "scroller" }, h("div", { class: "thread", id: "thread" })), h("div", { class: "jump-dock", id: "latest" }), h("div", { class: "dock", id: "dock" }, h("div", { class: "dock-col" }, h("div", { class: "composer-box", id: "cbox" }, h("textarea", { id: "box" }), h("button", { id: "send", type: "button" }, "Send")))), h("textarea", { id: "other" })) };
+const Stub = { Component: () => h("div", { class: "chat-main" }, h("div", { class: "scroller", id: "scroller" }, h("div", { class: "thread", id: "thread" }, h("div", { class: "msg agent", id: "msg1", tabIndex: -1 }, h("span", { id: "msgText" }, "Hello"), h("button", { id: "msgAct", type: "button" }, "Copy")))), h("div", { class: "jump-dock", id: "latest" }), h("div", { class: "dock", id: "dock" }, h("div", { class: "dock-col" }, h("div", { class: "composer-box", id: "cbox", "data-composer-focus": "" }, h("div", { class: "composer", id: "cpad", "data-composer-focus": "" }, h("textarea", { id: "box" })), h("button", { id: "send", type: "button" }, "Send")))), h("textarea", { id: "other" })) };
 
 async function phone(mode: string | null) {
   const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1", ...(mode ? { agend_kb_move: mode } : {}) }, matchNarrow: true }); mounted.push(pg);
@@ -63,7 +63,7 @@ describe("box: only the input box moves", () => {
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
     const up = { from: "translateY(0px)", steps: 25, wait: 110, ms: 350 };
-    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 25, wait: 0, ms: 350 }]);
+    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 25, wait: 0, ms: 200 }]);
   });
   it("the next time it goes straight to where this phone's keyboard was", async () => {
     const p = await phone("box"), f = p.field("#box");
@@ -78,7 +78,7 @@ describe("box: only the input box moves", () => {
       await f.focus(); await p.wait(60); const first = p.runs.map((r) => r.startTime); expect(first).toHaveLength(3); expect(typeof first[0]).toBe("number");
       line.currentTime = 5031; await p.view(500); await p.wait(30);   // the page's clock and the animations' are not read at one moment
       expect(p.runs.slice(3).map((r) => r.startTime), "box, Latest button and messages: all from the opening's own start").toEqual([first[0], first[0], first[0]]); expect(new Set(first).size).toBe(1);
-      await p.wait(850); await f.leave(); await p.wait(60); expect(p.runs.at(-1)!.startTime, "the way back has its own").toBe(5031);
+      await p.wait(850); await f.leave(); await p.wait(60); expect(p.runs.at(-1)!.startTime, "the way back lets the browser anchor to its first paint").toBeNull();
     } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
   });
   it("where the browser can, the movement under way is only given its new place: nothing is stopped or started again", async () => {
@@ -259,5 +259,138 @@ describe("the choice", () => {
   });
   it("the served page has the size rule the choice swaps", () => {
     expect(readFileSync(join(import.meta.dirname, "..", "src", "ui", "app.html"), "utf8")).toMatch(/<meta name="viewport" content="[^"]*interactive-widget=resizes-content/);
+  });
+});
+
+describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
+  const by = (p: any, id: string) => p.q(id).style["--kb-lift"] || null;
+
+  it("M-5923: tapping composer padding calls preventScroll in box and chat, never in push or native", async () => {
+    const { focusComposerPadding } = await import("/assets/composer-focus.js" as string);
+    for (const [mode, want] of [["box", { preventScroll: true }], ["chat", { preventScroll: true }], ["push", undefined], ["native", undefined]] as const) {
+      const p = await phone(mode), pad = p.q("#cpad"), box = p.q("#box"), seen: unknown[] = [];
+      const plain = box.focus.bind(box);
+      box.focus = (o?: unknown) => { seen.push(o); plain(); };
+      const ev: any = { type: "click", target: pad, currentTarget: pad, defaultPrevented: false, button: 0, isPrimary: true, preventDefault() { this.defaultPrevented = true; } };
+      focusComposerPadding(ev, box);
+      expect(seen, mode).toEqual([want]);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+
+  it("M-5923: pressed() takes a touch press on composer padding in box and chat (preventScroll), leaving controls and push/native alone", async () => {
+    const T = { pointerType: "touch" };
+    for (const mode of ["box", "chat"] as const) {
+      const p = await phone(mode), pad = p.q("#cpad"), box = p.q("#box"), send = p.q("#send"), said: string[] = [];
+      const focus = box.focus.bind(box);
+      box.focus = (o: any) => { said.push(`focus ${JSON.stringify(o)}`); focus(); fire(box, "focusin"); };
+      fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
+      const prevented = fire(pad, "mousedown", { button: 0 }).defaultPrevented;
+      expect([prevented, said], `${mode} padding`).toEqual([true, ['focus {"preventScroll":true}']]);
+      expect(by(p, mode === "box" ? "#cbox" : "#dock"), `${mode} lifted`).toBe("337px");
+      await p.view(500); await p.wait(850);
+      // Pressing a control inside the dock is never stolen.
+      fire(send, "pointerdown", T); fire(send, "pointerup", T);
+      expect(fire(send, "mousedown", { button: 0 }).defaultPrevented, `${mode} control`).toBe(false);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+    for (const mode of ["push", "native"] as const) {
+      const p = await phone(mode), pad = p.q("#cpad");
+      fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
+      expect(fire(pad, "mousedown", { button: 0 }).defaultPrevented, mode).toBe(false);
+      await p.pg.unmount(); p.pg.restore(); mounted.pop();
+    }
+  });
+
+  it("M-5923: box and chat never call scrollTo(0, 0) while iOS is actively panning; push still unpans at once and native never while typing", async () => {
+    const p = await phone("chat"), f = p.field("#box");
+    await f.focus();
+    // Simulate iOS actively panning before and as the keyboard reading arrives.
+    await p.view(844, 12);
+    await p.view(844, 48);
+    await p.view(500, 96);
+    expect(p.scrolls, "no scrollTo(0, 0) mid-pan").toEqual([]);
+    await p.wait(160);
+    expect(p.scrolls, "residual scroll undone once pan settles").toEqual([0]);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+
+    // push mode non-regression: unpans immediately.
+    const push = await phone("push");
+    await push.field("#box").focus();
+    await push.view(480, 96);
+    expect(push.scrolls, "push unpans immediately").toEqual([0]);
+
+    // native mode non-regression: never unpans while typing.
+    const nat = await phone("native");
+    await nat.field("#box").focus();
+    await nat.view(480, 96);
+    await nat.wait(160);
+    expect(nat.scrolls, "native never unpans while typing").toEqual([]);
+  });
+
+  it("M-5923: a tall-height jitter mid-rise when lift is unchanged resumes the spring instead of snapping", async () => {
+    const p = await phone("chat"), f = p.field("#box");
+    const active: Array<{ cancelled: boolean; onfinish: any }> = [];
+    for (const id of ["#dock", "#latest", "#scroller"]) {
+      p.q(id).animate = (frames: any[], o: any) => {
+        const r = { cancelled: false, cancel() { this.cancelled = true; }, onfinish: null as any, startTime: null as number | null };
+        active.push(r);
+        p.slides.push({ from: frames[0].transform, to: frames.at(-1).transform, steps: frames.length, wait: o.delay ?? 0, ms: o.duration });
+        return r;
+      };
+    }
+    await f.focus(); await p.wait(30);
+    expect(active.length).toBe(3);
+    // Shift tallest by +4 px and anchor by +4 px while keeping view unchanged (tall changes by >1 px, want === px).
+    const before = active.length;
+    p.pg.window.innerHeight = 848;
+    p.place(p.q("#cbox"), 814, 60);
+    await p.view(485);
+    expect(active.slice(0, before).every((r) => r.cancelled), "old run stopped to re-measure").toBe(true);
+    expect(active.length, "spring resumed instead of snapping").toBe(before + 3);
+    expect(active.slice(before).every((r) => !r.cancelled)).toBe(true);
+  });
+
+  it("M-5923: closing does not pin startTime before paint and matches iOS dismiss duration (CLOSE_MS)", async () => {
+    const p = await phone("chat"), f = p.field("#box"), doc = (globalThis as any).document;
+    const had = Object.getOwnPropertyDescriptor(doc, "timeline");
+    Object.defineProperty(doc, "timeline", { configurable: true, value: { currentTime: 9000 } });
+    try {
+      await f.focus(); await p.view(500); await p.wait(850);
+      const beforeRuns = p.runs.length, beforeSlides = p.slides.length;
+      await f.leave(); await p.wait(40);
+      const closeRuns = p.runs.slice(beforeRuns), closeSlides = p.slides.slice(beforeSlides);
+      expect(closeRuns.length).toBe(3);
+      expect(closeRuns.map((r) => r.startTime), "unpinned so browser anchors to first painted frame").toEqual([null, null, null]);
+      expect(closeSlides.map((s) => s.ms), "CLOSE_MS matches iOS dismiss").toEqual([p.move.CLOSE_MS, p.move.CLOSE_MS, p.move.CLOSE_MS]);
+      expect(p.move.CLOSE_MS).toBeLessThan(p.move.SPRING_MS);
+    } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
+  });
+
+  it("M-5923: tapping non-interactive chat space dismisses immediately in chat and box; controls still wait for click; push keeps tapQueue", async () => {
+    const T = { pointerType: "touch" };
+    // chat mode: tapping a plain message (tabindex=-1, not a button) dismisses on focusout immediately.
+    const c = await phone("chat"), cf = c.field("#box");
+    await cf.focus(); await c.view(500); await c.wait(850);
+    const msg = c.q("#msgText");
+    fire(msg, "pointerdown", T); fire(msg, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: c.q("#msg1") }); fire(c.q("#msg1"), "focusin", { relatedTarget: cf.el });
+    expect(by(c, "#dock"), "chat non-interactive tap dismisses at once before click").toBe(null);
+
+    // chat mode: tapping an interactive button inside the moving thread still waits for click (#4894).
+    await cf.focus(); await c.view(500); await c.wait(850);
+    const act = c.q("#msgAct");
+    fire(act, "pointerdown", T); fire(act, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: act }); act.focus(); fire(act, "focusin", { relatedTarget: cf.el });
+    expect(by(c, "#dock"), "chat button inside thread still held until click").toBe("318px");
+    fire(act, "click"); await c.wait(30);
+    expect(by(c, "#dock"), "dropped after click").toBe(null);
+
+    // push mode non-regression: tapping non-interactive space still holds in tapQueue until click (#4894).
+    const push = await phone("push"), pf = push.field("#box");
+    await pf.focus(); await push.view(480); await push.wait(850);
+    const pmsg = push.q("#msgText");
+    fire(pmsg, "pointerdown", T); fire(pmsg, "pointerup", T); pf.el.blur(); fire(pf.el, "focusout", { relatedTarget: push.q("#msg1") });
+    expect(push.state().height, "push still holds focusout until click").toBe("480px");
+    fire(pmsg, "click"); await push.wait(30);
+    expect(push.state().height, "push expands after click").toBe("844px");
   });
 });
