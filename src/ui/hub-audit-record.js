@@ -5,6 +5,7 @@ import {Empty,ErrorState,Skeleton} from "/assets/ui-states.js";
 import {dateTimeText} from "/assets/clock-text.js";
 import {RoleAudit} from "./hub-role-audit.js";
 import {auditWords} from "./hub-audit-words.js";
+import {AuditExport} from "./hub-audit-export.js";
 register("hubAudit",{
  en:{
   title:"Audit log",lead:"Who did what in this Hub: permissions, settings, sign-ins, and what members do with agents and rooms. It never holds what anyone wrote.",
@@ -70,7 +71,7 @@ function Notices({client}){
  const seen=async id=>{let out;try{out=await client.auditRecordNoticeSeen(id);}catch{out={ok:false};}if(live.current&&out.ok)setRows(now=>now.filter(row=>row.id!==id));};
  return rows.map(row=>html`<div class="hub-audit-warn hub-audit-notice lbar" role="status" key=${row.id}><p>${w(row.kind,row.days,row.before)}</p><button type="button" class="btn btn-sm" onClick=${()=>seen(row.id)}>${w("gotIt")}</button></div>`);
 }
-export function AuditRecord({client,onRoles}){
+export function AuditRecord({client,onRoles,exports=false}){
  const [choice,setChoice]=useState(CHOICE),[asked,setAsked]=useState(null),[page,setPage]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),[people,setPeople]=useState([]);
  const epoch=useRef(0);
  const read=async(body,more)=>{
@@ -99,6 +100,7 @@ export function AuditRecord({client,onRoles}){
   ${error==="failed"&&!page?html`<${ErrorState} message=${w("failed")} onRetry=${()=>search(asked)}/>`:error?html`<p class="err" role="alert">${w(error)}</p>`:null}
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
+  ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} disabled=${busy}/>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}</td>
     <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
@@ -109,9 +111,9 @@ export function AuditRecord({client,onRoles}){
  </section>`;
 }
 export function AuditTab({client,view}){
- const [on,setOn]=useState(typeof client.auditRecord==="function"?null:false),[roles,setRoles]=useState(false);
- useEffect(()=>{if(typeof client.auditRecord!=="function")return;let live=true;Promise.resolve().then(()=>client.auditRecord()).then(out=>{if(live)setOn(out.ok===true&&out.on===true);},()=>{if(live)setOn(false);});return()=>{live=false;};},[client]);
+ const [on,setOn]=useState(typeof client.auditRecord==="function"?null:false),[roles,setRoles]=useState(false),[exports,setExports]=useState(false);
+ useEffect(()=>{if(typeof client.auditRecord!=="function")return;let live=true;Promise.resolve().then(()=>client.auditRecord()).then(out=>{if(live){setExports(out.export===true);setOn(out.ok===true&&out.on===true);}},()=>{if(live)setOn(false);});return()=>{live=false;};},[client]);
  if(on===null)return html`<${Skeleton} variant="rows" lines=${4}/>`;
  if(!on)return html`<${RoleAudit} client=${client} view=${view}/>`;
- return roles?html`<div><button type="button" class="btn btn-ghost" onClick=${()=>setRoles(false)}>${w("back")}</button><${RoleAudit} client=${client} view=${view}/></div>`:html`<${AuditRecord} client=${client} onRoles=${()=>setRoles(true)}/>`;
+ return roles?html`<div><button type="button" class="btn btn-ghost" onClick=${()=>setRoles(false)}>${w("back")}</button><${RoleAudit} client=${client} view=${view}/></div>`:html`<${AuditRecord} client=${client} exports=${exports} onRoles=${()=>setRoles(true)}/>`;
 }

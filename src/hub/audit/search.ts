@@ -15,12 +15,24 @@ import { HubAuditRecorderBusy } from "./recorder/supervisor.js";
 
 export const AUDIT_SEARCH_LIMITS = Object.freeze({ cursorMs: 10 * 60_000, cursorsEach: 5, cursors: 256, aMinute: 30, looks: 5 });
 const time = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), code = z.string().regex(/^[0-9a-f]{32}$/), id = z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-const question = z.union([
-  z.strictObject({ cursor: code }),
-  z.strictObject({ from: time, to: time, class: z.enum(AUDIT_CLASSES).optional(), action: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/).optional(), result: z.enum(["allowed", "denied", "held", "completed"]).optional(),
+/** What to look for: the same for a search and an export. */
+export const auditQuestion = z.strictObject({ from: time, to: time, class: z.enum(AUDIT_CLASSES).optional(), action: z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/).optional(), result: z.enum(["allowed", "denied", "held", "completed"]).optional(),
     person: z.string().min(3).max(513).regex(/^[^\s/\u0000-\u001f\u007f]+\/[^\s\u0000-\u001f\u007f]+$/).optional(), target: id.optional(), fleet: id.optional(), operation: code.optional() })
-    .refine(ask => ask.to >= ask.from && ask.to - ask.from <= RECORDER_PAGE.days * 86_400_000),
-]);
+  .refine(ask => ask.to >= ask.from && ask.to - ask.from <= RECORDER_PAGE.days * 86_400_000);
+const question = z.union([z.strictObject({ cursor: code }), auditQuestion]);
+export const auditFilterOf = (ask: z.infer<typeof auditQuestion>, people: Pick<HubAuditRecorder["people"], "codeOf">): AuditFilter => ({
+  from: ask.from, to: ask.to, class: ask.class ?? null, action: ask.action ?? null, result: ask.result ?? null, target: ask.target ?? null, fleet: ask.fleet ?? null, operation: ask.operation ?? null,
+  // Nobody the record has ever heard of: the same work, and nothing found.
+  person: ask.person === undefined ? null : people.codeOf(ask.person) ?? randomBytes(16).toString("hex"),
+});
+/** Which kinds of filter, never what for. */
+export const auditFilterWords = (filter: AuditFilter): string => AUDIT_FILTER_WORDS.filter(word => filter[word] !== null).join("-") || "all";
+/** How far the record is, and what is missing in the stretch asked about. */
+export function auditCoverage(recorder: Pick<HubAuditRecorder, "status">, now: number, found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage {
+  const s = recorder.status(), waiting = Object.values(s.waiting), oldest = waiting.flatMap(w => w.oldestAt === null ? [] : [w.oldestAt]);
+  return { running: s.running, since: found ? found.since : s.since, completeUntil: oldest.length ? Math.min(...oldest) : s.running ? now : s.recordedAt,
+    gaps: found?.gaps ?? [], moreGaps: found?.moreGaps ?? false, waiting: waiting.reduce((sum, w) => sum + w.rows, 0), leftOut: s.leftOut };
+}
 
 /** Somebody in an event: their name when the Hub still knows it; `person` null when nobody can tell any more who it was. */
 export interface AuditSomebody { readonly person: string | null; readonly name: string | null }
@@ -98,12 +110,10 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
         if (!cursor || cursor.person !== who.key || cursor.session !== who.session) throw new HubProtocolError("expired");
         ({ filter, high, after } = cursor);
       } else {
-        filter = { from: ask.from, to: ask.to, class: ask.class ?? null, action: ask.action ?? null, result: ask.result ?? null, target: ask.target ?? null, fleet: ask.fleet ?? null, operation: ask.operation ?? null,
-          // Nobody the record has ever heard of: the same work, and nothing found.
-          person: ask.person === undefined ? null : options.recorder.people.codeOf(ask.person) ?? randomBytes(16).toString("hex") };
+        filter = auditFilterOf(ask, options.recorder.people);
       }
       who.permit.assertCurrent();
-      options.note(ctx, who.person, "allowed", AUDIT_FILTER_WORDS.filter(word => filter[word] !== null).join("-") || "all");
+      options.note(ctx, who.person, "allowed", auditFilterWords(filter));
 
       let found!: RecorderFound;
       const rows: FoundEvent[] = [];
@@ -120,11 +130,7 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
       who.permit.assertCurrent();
       return { rows: answer, cursor: after ? keep({ person: who.key, session: who.session, filter, high: high!, after, until: now() + AUDIT_SEARCH_LIMITS.cursorMs }) : null, coverage };
     },
-    coverage(found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage {
-      const s = options.recorder.status(), waiting = Object.values(s.waiting), oldest = waiting.flatMap(w => w.oldestAt === null ? [] : [w.oldestAt]);
-      return { running: s.running, since: found ? found.since : s.since, completeUntil: oldest.length ? Math.min(...oldest) : s.running ? now() : s.recordedAt,
-        gaps: found?.gaps ?? [], moreGaps: found?.moreGaps ?? false, waiting: waiting.reduce((sum, w) => sum + w.rows, 0), leftOut: s.leftOut };
-    },
+    coverage(found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage { return auditCoverage(options.recorder, now(), found); },
   };
 }
 export type HubAuditSearch = ReturnType<typeof createHubAuditSearch>;

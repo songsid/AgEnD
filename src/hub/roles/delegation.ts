@@ -2,7 +2,7 @@
 import type { PersonKey } from "../types.js";
 import { epoch, person, validated } from "../validation.js";
 import { snapshotRolePersonFacts, type RolePersonFacts } from "./evaluate.js";
-import { parseRolePolicy, SELF_PERMISSIONS, MEMBER_PERMISSIONS, TEAM_PERMISSIONS, type HubRoleAssignment, type HubRolePolicy, type RolePermission } from "./model.js";
+import { parseRolePolicy, SELF_PERMISSIONS, MEMBER_PERMISSIONS, SEPARATE_PERMISSIONS, TEAM_PERMISSIONS, type HubRoleAssignment, type HubRolePolicy, type RolePermission } from "./model.js";
 import type { RoleChangePlan } from "./change.js";
 export interface HeldRoleGrant { readonly permission: RolePermission; readonly scope: HubRoleAssignment["scope"]; readonly maxFleets: number; readonly startsAt: number; readonly expiresAt: number | null }
 export interface HeldRoleBundle {
@@ -92,6 +92,7 @@ export function checkRoleChange(plan: RoleChangePlan, bundle: HeldRoleBundle): "
     }
     if (bundle.administrator) continue;
     for (const permission of increases) {
+      if ((SEPARATE_PERMISSIONS as readonly string[]).includes(permission)) return "denied";   // holding it is not enough to pass it on
       if (bundle.denied.includes(permission)) return "denied";
       const supported = bundle.grants.some(g => g.permission === permission && (!team(permission) || scopeCovers(g.scope, a.scope))
         && end(g.expiresAt) >= end(a.expiresAt) && (permission !== "pair_fleet" || g.maxFleets >= (a.maxFleets ?? role.defaultMaxFleets)));

@@ -8,12 +8,14 @@ const actor={realm:"corp",objectId:"00000000-0000-4000-8000-000000000000"},alex=
 let ui:any,words:any;const pages:AppPage[]=[];
 beforeAll(async()=>{const p=page();ui=await import("/ui/js/hub-roles.js");words=await import("/assets/app-i18n.js");p.restore();});
 afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore();}vi.restoreAllMocks();});
+/** What a Hub without an audit record offers. */
+const PLAIN=ROLE_PERMISSIONS.filter(p=>p!=="audit.export");let offered:readonly string[]=PLAIN;
 function view(){
  const roles=builtinRoles();roles.push({id:"helpers",name:"Helpers",kind:"custom",permissions:["ask_agents","team.view"],defaultMaxFleets:1} as any);
  const manager=roles.find(r=>r.kind==="manager")!;
  return {policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles,denies:[],
   assignments:[{id:"a1",roleId:manager.id,subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1}]},
-  permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"},{id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"}],rootSelfUsed:false};
+  permissions:offered,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"},{id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"}],rootSelfUsed:false};
 }
 async function mount(lang:string){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});
@@ -95,4 +97,17 @@ it.each(["en","zh-TW"] as const)("Prism (#4863): a non-Administrator role page l
  expect(marks).toHaveLength(11);expect(marks.filter(m=>m==="✓")).toHaveLength(2);
  // The editor's selectable set is unchanged: Hub administration is never offered to a custom role.
  expect(p.root.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+});
+
+it("a Hub with an audit record lists exporting it on its own: no built-in role has it, and Select all leaves it out",async()=>{
+ offered=ROLE_PERMISSIONS;
+ try{
+  const {p}=await mount("en"),rows=[...p.root.querySelectorAll(".hub-rm-table tbody tr:not(.hub-rm-group)")],row=rows.find((tr:any)=>text(tr.querySelector("th"))==="Export audit log")! as any;
+  expect(rows).toHaveLength(12);expect([...row.querySelectorAll("td")].every((td:any)=>td.className==="is-off")).toBe(true);expect(row.querySelector("th").getAttribute("title")).toContain("Only Hub administrators can give");
+  expect(ui.permissionTally(builtinRoles()[0],{permissions:ROLE_PERMISSIONS})).toEqual({held:11,total:12});
+  const forms=await import("/ui/js/hub-role-forms.js" as string),picked=vi.fn(),q=page();pages.push(q);words.setLang("en",{store:false});
+  await q.mount(h(forms.PermissionSections,{permissions:[],onChange:picked,exporting:true}));await settle(5);
+  expect(text(q.root)).toContain("Export audit log");for(const b of [...q.root.querySelectorAll("button")].filter((b:any)=>/Select all/.test(text(b))))fire(b as any,"click");
+  const given=picked.mock.calls.flatMap(call=>call[0]);expect(given).toContain("audit.view");expect(given).not.toContain("audit.export");
+ }finally{offered=PLAIN;}
 });

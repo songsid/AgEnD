@@ -203,7 +203,7 @@ describe("over the web", () => {
   });
   it("says when the recorder is off", async () => {
     const w = await web(false);
-    expect((await w.r.call(w.admin, "GET", PATH)).json).toEqual({ on: false, coverage: null }); expect((await w.r.call(w.admin, "POST", `${PATH}/search`, w.stretch)).status).toBe(503);
+    expect((await w.r.call(w.admin, "GET", PATH)).json).toEqual({ on: false, coverage: null, export: false }); expect((await w.r.call(w.admin, "POST", `${PATH}/search`, w.stretch)).status).toBe(503);
     expect((await w.r.call(w.admin, "GET", `${PATH}/notices`)).json).toEqual({ notices: [] });
   });
 });

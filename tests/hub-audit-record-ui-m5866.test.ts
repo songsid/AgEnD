@@ -69,6 +69,25 @@ describe("the page",()=>{
  });
 });
 
+describe("the file",()=>{
+ const ID="00000000-0000-4000-8000-00000000000e",ready={ok:true,state:"ready",id:ID,rows:1240,bytes:3_400_000,until:T0+900_000};
+ const withExport=(over:any={})=>({auditRecord:vi.fn(async()=>({ok:true,on:true,export:true})),auditExport:vi.fn(async()=>({ok:true,state:"none"})),auditExportStart:vi.fn(async()=>ready),auditExportCancel:vi.fn(async()=>({ok:true,state:"none"})),auditExportUrl:(id:string)=>`/hub/v1/audit/record/export/${id}/file`,...over});
+ it("is offered only to whoever may export, asks what the search asked, and says when it goes",async()=>{
+  vi.spyOn(Date,"now").mockReturnValue(T0);const none=await mount(async()=>answer([row(1)]),{auditExport:vi.fn()});expect(none.button("Export")).toBeUndefined();expect((none.client as any).auditExport).not.toHaveBeenCalled();
+  const m=await mount(async()=>answer([row(1)]),withExport()),c=m.client as any;expect(m.text()).toContain("codes instead of names");await m.click("Export");
+  expect(c.auditExportStart).toHaveBeenCalledWith(m.client.auditRecordSearch.mock.calls[0]![0]);expect(m.text()).toContain("The file is ready: 1,240 events, 3.4 MB.");expect(m.text()).toContain("It is deleted at");
+  const link=[...m.p.root.querySelectorAll("a")].find((a:any)=>a.textContent==="Download") as any;expect(link.getAttribute("href")).toBe(`/hub/v1/audit/record/export/${ID}/file`);
+  await m.click("Delete the file");expect(c.auditExportCancel).toHaveBeenCalledWith(ID);expect(m.button("Export")).toBeTruthy();expect(m.text()).not.toContain("The file is ready");
+ });
+ it("says why there is none, and goes on with one that was asked for before",async()=>{
+  for(const [out,said] of [[{ok:false,code:"conflict"},"Another export is running"],[{ok:false,code:"backpressure"},"in an hour"],[{ok:false,code:"denied"},"no longer have permission"],[{ok:false},"can't make a file right now"],[{ok:true,state:"failed",id:ID,reason:"too-large"},"more than the 100 MB"],[{ok:true,state:"failed",id:ID,reason:"record-behind"},"behind right now"]] as const){
+   const m=await mount(async()=>answer([row(1)]),withExport({auditExportStart:vi.fn(async()=>out)}));await m.click("Export");expect(m.text()).toContain(said);expect(m.button("Export")).toBeTruthy();
+  }
+  const m=await mount(async()=>answer([row(1)]),withExport({auditExport:vi.fn(async()=>({ok:true,state:"running",id:ID,rows:3500,bytes:1,until:T0}))}),"zh-TW");expect(m.text()).toContain("正在準備檔案，目前 3,500 筆事件。");expect(m.button("停止")).toBeTruthy();
+ });
+ it("every end of an export has words",()=>{const source=readFileSync("src/ui/hub-audit-export.js","utf8");for(const reason of ["manual","revoked","expired","too-large","record-behind","unavailable","server"])expect(source.match(new RegExp(`"?${reason}"?:"`,"g")),reason).toHaveLength(2);});
+});
+
 it("own dates: whole days, at most 31 of them",()=>{
  const own=(from:string,to:string)=>ui.auditQuestion({period:"own",from,to,kind:"",result:"",person:""},T0);
  expect(own("2027-01-01","2027-01-31")).toMatchObject({from:new Date("2027-01-01T00:00:00").getTime(),to:new Date("2027-01-31T23:59:59.999").getTime()});

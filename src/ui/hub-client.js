@@ -879,6 +879,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     // M-5866: the audit record. What is asked goes in the body, never in the address.
     auditRecord() { return call("GET", "/hub/v1/audit/record"); },
     auditRecordSearch(question) { return call("POST", "/hub/v1/audit/record/search", question); },
+    auditExport() { return call("GET", "/hub/v1/audit/record/export"); },
+    auditExportStart(question) { return call("POST", "/hub/v1/audit/record/export", question); },
+    auditExportCancel(exportId) { return call("POST", `/hub/v1/audit/record/export/${id(exportId)}/cancel`, {}); },
+    auditExportUrl(exportId) { return `/hub/v1/audit/record/export/${id(exportId)}/file`; },
     auditRecordNotices() { return call("GET", "/hub/v1/audit/record/notices"); },
     auditRecordNoticeSeen(notice) { return call("POST", `/hub/v1/audit/record/notices/${Number(notice)}/seen`, {}); },
     acknowledgeRoleNotice(noticeId) { return call("POST", `/hub/v1/roles/notices/${id(noticeId)}/ack`, {}); },

@@ -3,7 +3,7 @@ import type { PolicyGroupFacts } from "../directory/groups.js";
 import type { PersonKey } from "../types.js";
 import { z } from "zod";
 import { epoch, person, uuid, validated } from "../validation.js";
-import { BUILTIN_ROLE_IDS, MANAGEMENT_PERMISSIONS, parseRolePermission, parseRolePolicy, SELF_PERMISSIONS, TEAM_PERMISSIONS, type RolePermission } from "./model.js";
+import { BUILTIN_ROLE_IDS, MANAGEMENT_PERMISSIONS, parseRolePermission, parseRolePolicy, SELF_PERMISSIONS, SEPARATE_PERMISSIONS, TEAM_PERMISSIONS, type RolePermission } from "./model.js";
 export type RolePersonFacts = PolicyGroupFacts | { readonly kind: "eligible"; readonly person: PersonKey; readonly observedAt: number };
 export interface RoleDecision {
   readonly outcome: "allow" | "deny" | "unknown" | "legacy";
@@ -39,7 +39,8 @@ export function evaluateRolePolicy(input: unknown, subject: PersonKey, permissio
   if (self && target !== null) return decision("deny", "no-role");
   if (self && p.state === "never-enabled") return decision("legacy", "legacy");
   if (self && p.state === "suspended") return decision("deny", "suspended");
-  if (!self && !p.rolesActive && !(management && isRoot)) return decision("deny", "roles-off");
+  // While roles are off, the first administrator manages the Hub all the same; what only a role gives, nobody has then.
+  if (!self && !p.rolesActive && !(management && isRoot && !(SEPARATE_PERMISSIONS as readonly string[]).includes(cap))) return decision("deny", "roles-off");
   const actor = readFacts(facts.subject, who, at);
   if (!actor) return decision("unknown", "unknown");
   if (actor.kind === "ineligible") return decision("deny", "ineligible");

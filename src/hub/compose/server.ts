@@ -59,6 +59,7 @@ import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubConten
 import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
 import { onHubAuditGap } from "../audit/removals.js";
 import { startHubAuditRecorder } from "../audit/recorder/index.js";
+import { sweepAuditExports } from "../audit/export.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -447,6 +448,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const uow = createHubUnitOfWork(db);
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       let eventDays = (): number => { throw new Error("not known yet"); };
+      sweepAuditExports(options.home);
       const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays() }) : null;
       if (recorder) teardown.add("the audit recorder", () => recorder.close());
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
@@ -678,7 +680,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         const shared={db,root:settings.administrator,transport:store,policy:policy(),audit,current:live,now};
         const writer=createHubRoleWriter({db,hubId:settings.hubId,realm:resolvedDirectory.realm,generation:groupGeneration,root:settings.administrator,audit,directory,reads:directoryReads,effects:createHubRoleResourceEffects({...shared,directory}),current:live,version:()=>store.readVersion().revocationVersion,advanceAuthorization,refreshAuthorization:refreshRoleAuthorization,now});
         teardown.add("role writer",()=>writer.close());
-        roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now});
+        roleAdmin=createHubRoleAdminControl({db,root:settings.administrator,directory,reads:directoryReads,management,writer,audit,policy:()=>parseRolePolicy(readHubOperationalPolicy(policy())),current:live,now,auditExport:!!recorder});
         const admin=roleAdmin;teardown.add("role administration",()=>admin.close());
         const shortcut=createHubRoleAllowedListControl({db,root:settings.administrator,directory,policy:policy(),legacy:groupControl,management,roleAdmin,writer,inventory:createHubGroupAdminInventory({db,transport:store,realm:resolvedDirectory.realm}),authorization:groups,current:live,now,version:()=>store.readVersion().revocationVersion});
         effectiveGroupControl=shortcut;teardown.add("role allowed-list shortcut",()=>shortcut.close());
@@ -728,7 +730,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
         externalUsageFile: join(options.home, "hub", "external-usage.json"),
         ...(recorder ? { denied: recorder.denied } : {}),
-        ...(options.auditRecorder ? { auditRecord: { recorder } } : {}),
+        ...(options.auditRecorder ? { auditRecord: { recorder, home: options.home } } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),

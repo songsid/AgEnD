@@ -5,7 +5,12 @@ import { GROUP_CAPABILITIES, allowedTeamRule, allowedPersonRule } from "../group
 
 export const SELF_PERMISSIONS = Object.freeze([...GROUP_CAPABILITIES] as const);
 export const TEAM_PERMISSIONS = Object.freeze(["team.view", "team.usage", "team.approve_join", "team.approve_ask"] as const);
-export const MANAGEMENT_PERMISSIONS = Object.freeze(["fleets.manage", "join.manage", "roles.assign", "audit.view", "hub.admin"] as const);
+export const MANAGEMENT_PERMISSIONS = Object.freeze(["fleets.manage", "join.manage", "roles.assign", "audit.view", "audit.export", "hub.admin"] as const);
+/**
+ * Never part of Hub administration: only a role that names it gives it, also to the first administrator, and only a Hub
+ * administrator may give that role (M-5866, the user).
+ */
+export const SEPARATE_PERMISSIONS = Object.freeze(["audit.export"] as const);
 export const MEMBER_PERMISSIONS = Object.freeze(["rooms.create"] as const);
 export const ROLE_PERMISSIONS = Object.freeze([...SELF_PERMISSIONS, ...MEMBER_PERMISSIONS, ...TEAM_PERMISSIONS, ...MANAGEMENT_PERMISSIONS] as const);
 /** Catalogue entries reserved for phase 3; phase 1/2 writers must refuse them in every role. */
@@ -40,7 +45,7 @@ export type HubRolePolicy = z.infer<typeof policySchema>;
 /** Return fresh objects. New opt-in grants must not alter the persisted built-in Administrator image. */
 export function builtinRoles(): HubRole[] {
   return [
-    { id: BUILTIN_ROLE_IDS.admin, name: "Administrator", kind: "admin", permissions: ROLE_PERMISSIONS.filter(p => p !== "rooms.create" && !(ROLE_APPROVAL_PERMISSIONS as readonly string[]).includes(p)), defaultMaxFleets: 8 },
+    { id: BUILTIN_ROLE_IDS.admin, name: "Administrator", kind: "admin", permissions: ROLE_PERMISSIONS.filter(p => p !== "rooms.create" && !(SEPARATE_PERMISSIONS as readonly string[]).includes(p) && !(ROLE_APPROVAL_PERMISSIONS as readonly string[]).includes(p)), defaultMaxFleets: 8 },
     { id: BUILTIN_ROLE_IDS.manager, name: "Manager", kind: "manager", permissions: [...SELF_PERMISSIONS, "team.view", "team.usage"], defaultMaxFleets: 2 },
     { id: BUILTIN_ROLE_IDS.member, name: "Member", kind: "member", permissions: [...SELF_PERMISSIONS], defaultMaxFleets: 1 },
   ];
