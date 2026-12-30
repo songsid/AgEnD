@@ -3316,7 +3316,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.hub_policy_title": "Hub 上有 {1} 個提問在等 {0}。請選它在 Hub 上可以回答到什麼程度，選了之後提問就會交給它。",
     "needs.hub_policy_title_one": "Hub 上有 1 個提問在等 {0}。請選它在 Hub 上可以回答到什麼程度，選了之後提問就會交給它。",
     "card.reference_title": "允許 Claude Code 在這次工作階段使用這個資料夾嗎？",
-    "card.reference_warning": "Claude Code 可以讀取、編輯及執行這裡的檔案。資料夾中的技能、指令、Agent 和 Git 設定都可能執行指令。請只允許使用你信任的資料夾。",
+    "card.reference_warning": "Claude Code 可以讀取、編輯及執行這裡的檔案。資料夾中的Skill、指令、Agent 和 Git 設定都可能執行指令。請只允許使用你信任的資料夾。",
     "needs.reason.sub_topic_uncommitted": "子主題「{0}」有尚未提交的變更",
     "needs.sub_topic_button": "保留或捨棄 · {0}",
     "needs.sub_topic_title": "子主題 {0} 在 {1} 有尚未提交的變更",
