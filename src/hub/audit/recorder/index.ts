@@ -43,7 +43,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const opened = people = HubAuditPeople.open(options.home, options.now);
     const now = options.now ?? Date.now, addresses = new HubAuditAddresses(opened.db, now);
     const keepOff = (start = false): void => {
-      if (!keepAddressesOff(options.home, addresses, start, now)) options.log("warn", "Whether full addresses are turned off could not be saved for going back to an earlier version; trying again");
+      if (!keepAddressesOff(options.home, addresses, start, now)) options.log("warn", "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.");
     };
     keepOff(true);
     let deleting = !sweepAuditAddresses(options.home, addresses.epoch);

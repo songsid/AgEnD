@@ -195,7 +195,7 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     expect(x.notes).toEqual([[false, { kind: "local-host", via: "link", who: "phone" }, OFF_AT]]);
     expect(await x.read(), "and the next time").toMatchObject({ on: false, revision: 4 }); expect(x.notes).toHaveLength(1);
     expect(await x.turn(true), "it can be turned on again").toMatchObject({ on: true, revision: 5 }); expect(existsSync(join(x.home, MARK))).toBe(false); expect(await x.read()).toMatchObject({ on: true, revision: 5 });
-    expect(x.logs.filter(m => /going back/.test(m))).toEqual([]);
+    expect(x.logs.filter(m => m === "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.")).toEqual([]);
   });
   it("in every other order it is as it was at the update", async () => {
     const on = world(); await on.turn(true); on.update(); on.back(); expect(await on.read()).toMatchObject({ on: true });
@@ -212,7 +212,7 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     vi.useFakeTimers({ now: T0 }); const x = world(); await x.turn(true);
     await x.run(async r => {
       mkdirSync(join(x.home, MARK));
-      expect(await r.addresses.turn(false, 2, null)).toMatchObject({ on: false, revision: 3 }); expect(x.logs.filter(m => /going back/.test(m))).toHaveLength(1);
+      expect(await r.addresses.turn(false, 2, null)).toMatchObject({ on: false, revision: 3 }); expect(x.logs.filter(m => m === "Couldn't save that full IP addresses are off, for a later Go back; trying again in 10 minutes.")).toHaveLength(1);
       rmSync(join(x.home, MARK), { recursive: true }); await vi.advanceTimersByTimeAsync(600_000); expect(JSON.parse(readFileSync(join(x.home, MARK), "utf8"))).toMatchObject({ revision: 3 });
     });
   });

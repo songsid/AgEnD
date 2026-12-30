@@ -27,7 +27,7 @@ function read(path: string): Mark | "unreadable" | null {
 
 /**
  * Brings the switch and the mark together. `start`: before anything uses the switch; only then can it be one that was put
- * back. Throws when that one can't be turned off. False when the mark couldn't be written or removed: try again.
+ * back. Throws when that one can't be turned off. False when it is off and the mark couldn't be written: try again.
  */
 export function keepAddressesOff(home: string, addresses: HubAuditAddresses, start: boolean, now: () => number = Date.now): boolean {
   const path = join(home, ADDRESS_OFF_FILE), mark = read(path), view = addresses.view();
@@ -35,7 +35,8 @@ export function keepAddressesOff(home: string, addresses: HubAuditAddresses, sta
     if (mark === null) return true;
     // Turned on again after the mark was made.
     if (!start || (mark !== "unreadable" && mark.revision < view.revision)) {
-      try { unlinkSync(path); return true; } catch { return false; }
+      try { unlinkSync(path); } catch { /* it is older than the switch, so it says nothing; the next round tries again */ }
+      return true;
     }
     const off = mark === "unreadable" ? { revision: view.revision, at: now(), actor: null } : mark;
     addresses.stayOff(off.revision + 1, off.at, off.actor ?? JSON.stringify(hostAuditActor()));
