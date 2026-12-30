@@ -80,6 +80,14 @@ jobs:
 
   install-run:
     needs: build
+    # Share one release ARM runner request across install-run, hop and native-managers.
+    # Keep all pending cells. Other jobs get independent groups.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-latest'
+            && format('release-macos-runtime-{0}', github.sha)
+            || format('install-run-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +163,14 @@ jobs:
   hop:
     if: ${{ !inputs.intel_install_only }}
     needs: build
+    # Share one release ARM runner request across install-run, hop and native-managers.
+    # Keep all pending cells. Other jobs get independent groups.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-latest'
+            && format('release-macos-runtime-{0}', github.sha)
+            || format('hop-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +220,14 @@ jobs:
     # #1450 C6 (design "Tests"): the restart guard, systemd activation rollback and launchd single activation/recovery
     # against this runner's REAL service manager — private unit names/labels, a dummy long-running program, a real
     # package preimage; never com.agend.fleet. scripts/ci/runtime-acceptance/native-c6.mjs.
+    # Share one release ARM runner request across install-run, hop and native-managers.
+    # Keep all pending cells. Other jobs get independent groups.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.os == 'macos-latest'
+            && format('release-macos-runtime-{0}', github.sha)
+            || format('native-managers-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
