@@ -121,8 +121,8 @@
 .hub-audit-about { display:block; color:var(--text-2); }
 /* Always on its own line, its words starting where the event's do. */
 .hub-role-audit .hub-audit-same { display:flex; width:fit-content; max-width:100%; border-inline-width:0; padding-inline:0; text-align:start; }
-/* The times are what people run down: one line each while there is a table. */
-@media (min-width:900px) { .hub-role-audit-when { white-space:nowrap; } }
+/* The times are what people run down: one line each. */
+.hub-role-audit-when { white-space:nowrap; }
 .hub-role-audit-values { margin-top:var(--s-3); }
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
