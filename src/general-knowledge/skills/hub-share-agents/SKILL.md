@@ -32,6 +32,7 @@ The Hub is covered by three skills. This one is `hub-share-agents`; load another
 | Test this agent, Testing…, Test answered, "Test question from the Hub" | [Sharing agents](#sharing-agents), "The test question" |
 | Hub **My agents → Shared agents**, Allow…, Extend…, Revoke…, Pause on the Hub | [Who may ask](#who-may-ask), "Who may ask on the Hub" |
 | sharing a ClassicBot room | [Sharing agents](#sharing-agents) |
+| my own agents don't know it is me, recognize the account that connected this Fleet | [Sharing agents](#sharing-agents), "Recognizing the connecting account" |
 | intro, room history for an agent, questions waiting for a sharing policy | [Agent introductions](#agent-introductions) |
 | "Connection needs attention" after the Hub was restored from a backup | **Troubleshooting** in the `hub-admin` skill |
 | "legacy capability offer" in the log | [Connection compatibility](#connection-compatibility) |
@@ -180,6 +181,19 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 - **Sharing stopped on the Hub** (已在 Hub 停止分享) marks an agent stopped on the Hub before sharing moved to the Fleet. The
   Hub no longer offers Stop sharing. The row shows the Share switch off with that line under it. Nobody can ask it, and
   what was asked stays readable.
+
+### Recognizing the connecting account
+
+Settings → Hub on the Fleet's own dashboard has **Let agents recognize the account that connected this Fleet** (讓 Agent
+辨認連接這個 Fleet 的帳號). Off by default. When it is on, a one-to-one question on the Hub's web page from the account that
+connected this Fleet reaches the agent as "Hub question. … matches the Hub account that connected this Fleet."
+
+- It changes the greeting, not the permission: the sharing policy, the owner's approval and every tool stay the same, and
+  a match is never a go-ahead. The Hub vouches for the account, not for who is at the keyboard.
+- Questions from rooms, through an AI app, from any other account, or sent before it was turned on never match.
+- Turning it on waits for the usual confirmation; turning it off applies at once, also while the Hub can't be reached.
+  Disconnecting, or connecting with another account, turns it off.
+- No switch: the Hub's version doesn't support it, the Fleet isn't connected now, or the page is open over a public link.
 
 ### The test question
 

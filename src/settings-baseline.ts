@@ -60,6 +60,7 @@ export class SettingsBaselines {
     hubBrowserCertificate?: SettingsEffectContext["hubBrowserCertificate"];
     hubMembership?(raw: unknown): { enabled: boolean };
     hubRoomHistory?(raw: unknown): { enabled: boolean };
+    hubAccountRecognition?: SettingsEffectContext["hubAccountRecognition"];
     hostMonitoringAvailable?(): boolean;
     hubPilotTrust?(raw: unknown): { enabled: boolean };
     hubExposure?: SettingsEffectContext["hubExposure"];
@@ -93,7 +94,7 @@ export class SettingsBaselines {
     }
     // Classify the raw switch from the same bounded file snapshot as the confirmation fingerprint, not cached runtime config.
     const membership = this.options.hubMembership, pilotTrust = this.options.hubPilotTrust, roomHistory = this.options.hubRoomHistory;
-    return { requestContextControl: () => control ?? null, hostAlertSettings:()=>parseHostAlertSettingsBytes(bytes[4]), hostMonitoringDrive:()=>parseHostMonitoringDrive(bytes[3]), hostMonitoringAvailable: this.options.hostMonitoringAvailable, config: structuredClone(this.options.config()), classic, proof: this.options.proof, generalLocation: this.options.generalLocation, hubBrowserCertificate: this.options.hubBrowserCertificate, hubMembership: membership ? () => membership(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubRoomHistory: roomHistory ? () => roomHistory(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubPilotTrust: pilotTrust ? () => pilotTrust(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubExposure: this.options.hubExposure, connectorChange: this.options.connectorChange, hubOwnerChanges: this.options.hubOwnerChanges, hubPairing: this.options.hubPairing, guestDerivedScopes: this.options.guestDerivedScopes,
+    return { requestContextControl: () => control ?? null, hostAlertSettings:()=>parseHostAlertSettingsBytes(bytes[4]), hostMonitoringDrive:()=>parseHostMonitoringDrive(bytes[3]), hostMonitoringAvailable: this.options.hostMonitoringAvailable, config: structuredClone(this.options.config()), classic, proof: this.options.proof, generalLocation: this.options.generalLocation, hubBrowserCertificate: this.options.hubBrowserCertificate, hubMembership: membership ? () => membership(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubRoomHistory: roomHistory ? () => roomHistory(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubAccountRecognition: this.options.hubAccountRecognition, hubPilotTrust: pilotTrust ? () => pilotTrust(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubExposure: this.options.hubExposure, connectorChange: this.options.connectorChange, hubOwnerChanges: this.options.hubOwnerChanges, hubPairing: this.options.hubPairing, guestDerivedScopes: this.options.guestDerivedScopes,
       fingerprint: settingsFingerprint([before, ...(this.options.requestContextControl ? [control] : []), ...bytes.map(item => item === null ? null : settingsFingerprint(item.toString("utf8")))]) };
   }
 }

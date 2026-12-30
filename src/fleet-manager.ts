@@ -4485,6 +4485,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-3887 §6: this boot's update outcome is in the Hub audit (once per process, across Hub remounts). */
   private hubSelfUpdateOutcomeRecorded = false;
   hubFleetUpdates(): import("./hub/member/updates.js").HubMemberUpdates | null { return this.hubUpdates; }
+  /** M-5947: the switch for recognizing the Hub account that connected this Fleet; null while no Hub membership runs. */
+  private hubRecognition: import("./hub/member/recognition-consent.js").HubAccountRecognitionConsent | null = null;
+  hubAccountRecognition(): import("./hub/member/recognition-consent.js").HubAccountRecognitionConsent | null { return this.hubRecognition; }
   /** M-4267: the Hub's time minus this computer's (ms), measured on the member link while it is up; undefined otherwise. */
   private hubClockRead: (() => number | undefined) | null = null;
   hubClockOffsetMs(): number | undefined {
@@ -5173,6 +5176,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             onQueue: row => { this.ensureUpdateCard().observeHub(row); },
             active: id => this.hubUpdateOwned?.id === id, outcome: row => this.hubUpdateOutcome(row), notify: n => this.recordHubUpdateNotice(n) },
           attachUpdates: updates => { this.hubUpdates = updates; },
+          attachAccountRecognition: consent => { this.hubRecognition = consent; },
           attachRecommendations: read => { this.hubRecommendationRead = read; },
           attachClock: read => { this.hubClockRead = read; },
           recommendationChanged: () => this.hubRecommendationChanged(),
@@ -7232,6 +7236,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       requestContextControl: () => this.requestContextControl?.snapshot() ?? null,
       hubMembership: raw => hubMembershipSettings(raw),
       hubRoomHistory: raw => hubRoomHistorySettings(raw),
+      hubAccountRecognition: () => this.hubRecognition?.view() ?? null,
       guestDerivedScopes: () => this.guestDerivedScopes(),
       hostMonitoringAvailable: () => this.hostMonitoringAvailable(),
       hubPilotTrust: raw => hubPilotTrustSettings(raw, RUNNING_AGEND_VERSION),

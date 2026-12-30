@@ -65,6 +65,7 @@ import type { HubAuditRecord, HubServerFrame } from "../types.js";
 import { EMPTY_VIEW_SOURCE, type HubViewSource } from "./views.js";
 import { HUB_REPRESENTATIVE_MIGRATION, HubAskerNames, HubRepliedMessages, HubRepresentativeExecution, type HubReportOutcome, type HubRepresentativeDelivery } from "../representative.js";
 import { HUB_PROVIDER_SETUP_REASONS, hubProviderSetupReason, type HubProviderSetupReason } from "../execution/provider-setup.js";
+import { HubAccountRecognitionConsent } from "../member/recognition-consent.js";
 import { HubMemberUpdates, HUB_MEMBER_UPDATES_MIGRATION, type MemberUpdatesOptions } from "../member/updates.js";
 import { IDLE_UPDATE_MIGRATION } from "../../update-idle.js";
 import { createPublishedVersionLookup } from "../published-version.js";
@@ -138,6 +139,8 @@ export interface HubMemberComponents {
 export interface HubMemberFactoryOptions {
   updates?: Pick<MemberUpdatesOptions, "canInstall" | "launch" | "active" | "outcome" | "idle" | "notify" | "busy" | "onQueue">;
   attachUpdates?(updates: HubMemberUpdates | null): void;
+  /** M-5947: the administrator's switch for account recognition, for Settings on this Fleet. */
+  attachAccountRecognition?(consent: HubAccountRecognitionConsent | null): void;
   fleetInfo?: import("../types.js").HubFleetInfo;
   versionRegistry?: import("../published-version.js").PublishedVersionLookup;
   attachRecommendations?(read: (() => import("../recommendation-model.js").HubRecommendedUpdate | null) | null): void;
@@ -732,6 +735,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (db.prepare("DELETE FROM hub_sharing_waits WHERE message_id=?").run(messageId).changes) sharingAttentionChanged();
         },
       };
+      const recognition = profileDigest ? new HubAccountRecognitionConsent({ db, profile, profileDigest, current: () => live() && !terminalHold && profileCurrent(), link: () => links.link(), hubName, now }) : null;
+      teardown.add("account recognition", () => { recognition?.close(); options.attachAccountRecognition?.(null); });
       const service = new HubRepresentativeExecution({
         ...sharingGate, ownerGate,
         cannotAnswer: agent => cannotAnswer(agent) !== null,
@@ -742,6 +747,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         db,hubId,
         journal,
         askerName: (messageId) => askerNames.get(messageId), repliedTo: (messageId) => repliedMessages.get(messageId), received, directRooms,
+        ...(recognition ? { recognition: () => recognition.recognition() } : {}),
         binding,
         localExposure: (id) => exposures.localExposure(id),
         agentToken: (agent) => options.representative.agentToken(agent),
@@ -1182,6 +1188,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           quota.stop();
           const state = code === "revoked" ? "revoked" : code === "rejected" || code === "invalid" ? "rejected" : "offline";
           terminalHold = state === "revoked" || state === "rejected";
+          if (terminalHold) recognition?.clear();   // M-5947: the Hub ended or refused this membership; nothing carries over
           reportLink(state);
           options.log("warn", "Hub link held", { code });
         },
@@ -1234,6 +1241,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.attachAttention(null);
           });
           options.attachUpdates?.(updates);
+          options.attachAccountRecognition?.(recognition);
           if (updates) {
             await updates.start();
             updateTimer = setInterval(() => { void updates.tick(); }, 5_000); updateTimer.unref();
@@ -1244,6 +1252,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           fenced = true;
           stopDisplay();
           updates?.close(); options.attachUpdates?.(null);
+          recognition?.close(); options.attachAccountRecognition?.(null);
           stopRooms();
           quota.stop();
           links.fence();
