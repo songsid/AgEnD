@@ -5,7 +5,7 @@
 //   PW_DIR=<dir with playwright> REPO=<checkout> npx tsx scripts/manual/smoke/smoke-prompt-swipe-m5898.mts
 import { bootFixture, mounted } from "../smoke-fixture/index.mts";
 
-const fx = await bootFixture({ port: Number(process.env.HP || 48898), instances: 2, classic: false }), fm = fx.fm as any;
+const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 48898), instances: 2, classic: false }), fm = fx.fm as any;
 const failed: string[] = [], check = (name: string, ok: boolean, got: unknown) => { console.log(`${ok ? "ok  " : "FAIL"} ${name} ${JSON.stringify(got)}`); if (!ok) failed.push(name); };
 try {
   const agent = fx.instances[1]!.name, command = ["orders", "invoices", "refunds", "stores"].map((x) => `node scripts/export.mjs --table ${x} --from 2026-12-01`).join(" && ");
