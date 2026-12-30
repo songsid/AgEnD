@@ -102,6 +102,22 @@ export function textSignals(text: string, { fields }: Pick<Header, "fields"> = r
   return out;
 }
 
+/** What a Codex skill's agents/openai.yaml asks for: "server" only for an entry in dependencies.tools that names an MCP server.
+ * "other" for any other dependency, and for a file that cannot be understood: it is never passed over. */
+export function dependencySignal(yaml: string): "server" | "other" | null {
+  try {
+    const doc = parseDocument(yaml, { uniqueKeys: false });
+    if (doc.errors.length) return "other";
+    const value: unknown = doc.toJS({ maxAliasCount: 20 });
+    if (value === null || value === undefined) return null;
+    if (typeof value !== "object" || Array.isArray(value)) return "other";
+    if (!("dependencies" in value)) return null;
+    const tools = (value.dependencies as { tools?: unknown } | null)?.tools;
+    const named = (t: unknown): boolean => { const e = t as { type?: unknown; value?: unknown } | null; return typeof e?.type === "string" && e.type.trim().toLowerCase() === "mcp" && typeof e.value === "string" && e.value.trim() !== ""; };
+    return Array.isArray(tools) && tools.some(named) ? "server" : "other";
+  } catch { return "other"; }
+}
+
 // ── Reading, without following anything ──
 
 const under = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -194,7 +210,7 @@ async function readSkill(dir: string, name: string, shipped: Map<string, Set<str
       if (runs && !(e.link && path === file.name)) signals.add("scripts");
       // A second skill, or a Codex description that names tools to add, counts as part of this one.
       if (path !== file.name && e.name.toLowerCase() === "skill.md") { const r = await readRegular(abs); if ("text" in r) for (const x of textSignals(r.text)) signals.add(x); }
-      if (/(?:^|\/)agents\/openai\.ya?ml$/i.test(path)) { const r = await readRegular(abs); if (!r.ok) signals.add("other"); else if (/dependencies/i.test(r.text)) signals.add(/\bmcp\b/i.test(r.text) ? "server" : "other"); }
+      if (/(?:^|\/)agents\/openai\.ya?ml$/i.test(path)) { const r = await readRegular(abs); const said = r.ok ? dependencySignal(r.text) : "other"; if (said) signals.add(said); }
       if (isHiddenPath(path) || secretLine(path) !== null) hiddenFiles++; else files.push(plainLine(path, SKILL_LIMITS.path));
     }
   };

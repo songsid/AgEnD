@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { plainText, readHeader, SKILL_LIMITS, SKILL_PLACES, SkillInventory, textSignals, type SkillAgent, type SkillList } from "../src/skill-inventory.js";
+import { dependencySignal, plainText, readHeader, SKILL_LIMITS, SKILL_PLACES, SkillInventory, textSignals, type SkillAgent, type SkillList } from "../src/skill-inventory.js";
 import { BUNDLED_SKILLS_DIR, listBundledSkills, readBundledSkill } from "../src/bundled-skills.js";
 import { requestContextSkillText } from "../src/request-context-knowledge.js";
 
@@ -159,6 +159,13 @@ describe("what a skill can do beyond its words", () => {
     const l = await inv.list([agent("a")]);
     expect(Object.fromEntries(l.skills.map((k) => [k.name, k.versions[0]!.signals]))).toEqual({ script: ["scripts"], exec: ["scripts"], plugin: ["plugin"], nested: ["hooks"], codex: ["other"], server: ["server"], pictures: [] });
   });
+  const mcp = 'dependencies:\n  tools:\n    - type: "mcp"\n      value: "issues"\n', words = 'interface:\n  short_description: "Has no dependencies and works without MCP"\n';
+  it.each<[string, string, "server" | "other" | null]>([
+    ["a named MCP server", mcp, "server"], ["one among others, in capitals", 'dependencies:\n  tools:\n    - type: env_var\n      value: TOKEN\n    - {type: MCP, value: issues}\n', "server"],
+    ["words about MCP only", words, null], ["an empty list beside words about MCP", `${words}dependencies:\n  tools: []\n`, "other"], ["a comment about MCP", '# dependencies: mcp\ninterface:\n  display_name: "x"\n', null],
+    ["another kind that mentions MCP", 'dependencies:\n  tools:\n    - type: env_var\n      value: MCP_TOKEN\n      description: for the mcp server\n', "other"], ["an MCP entry without a name", "dependencies:\n  tools:\n    - type: mcp\n", "other"],
+    ["dependencies of another shape", "dependencies: mcp\n", "other"], ["empty dependencies", "dependencies:\n", "other"], ["a file that does not parse", "dependencies: [mcp\n  x: }", "other"], ["a list instead of a map", "- type: mcp\n", "other"], ["an empty file", "", null],
+  ])("Codex's openai.yaml: %s", (_what, yaml, want) => expect(dependencySignal(yaml)).toBe(want));
   it("the header's name is kept when it differs from the folder", async () => {
     put(join(dir, ".claude/skills/excel/SKILL.md"), md("excel-reader"));
     expect(row(await inv.list([agent("a")]), "excel").versions[0]!.header).toBe("excel-reader");
