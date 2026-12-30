@@ -760,7 +760,7 @@ The server answers on `127.0.0.1` only. To use the dashboard from another device
    ```
 3. **Close `/view` to strangers:** set `web.view_access: session`, because `/view` shows your agents' terminals.
 4. **Use HTTPS.** A proxy that sends `X-Forwarded-Proto: https` gets a `Secure` session cookie.
-5. **Live updates.** Some paths cannot carry the live stream (Server-Sent Events): a Cloudflare **Quick Tunnel**, or a proxy that buffers responses. Over the fixed address an admin session gets the live stream (M-3278), at most 8 open at once; past that a page polls. The dashboard notices when the stream stays silent for 15 seconds and fetches the same updates every 5 seconds instead (every 30 seconds while the tab is hidden, then immediately when you return). Nothing is lost or shown twice, and it switches back when the stream works again.
+5. **Live updates.** Some paths cannot carry the live stream (Server-Sent Events): a Cloudflare **Quick Tunnel**, or a proxy that buffers responses. Over the fixed address an admin session gets the live stream (M-3278), at most 8 open at once; past that a page polls. The dashboard notices when the stream stays silent for 15 seconds and fetches the same updates every 5 seconds instead (if the live connection is blocked: every 30 seconds while the tab is hidden, and right away when you return). Nothing is lost or shown twice, and it switches back when the stream works again.
 
 Whoever reaches the address still has to sign in with a code from you, and each sign-in is announced in General.
 
@@ -860,7 +860,7 @@ Full reference: [configuration.md](configuration.md). CLI commands: [cli.md](cli
 | **403** when opening the dashboard through a proxy or tunnel | Its `Host` is not allowed: add it to `web.allowed_hosts`. |
 | The sign-in page says the code is wrong | Codes are single-use and expire after 5 minutes, and only the newest works. Ask for a new one. |
 | "Your session has ended" | 48 hours without use or since sign-in (the defaults); on a public link the link ended (at most 8 hours), 30 minutes unused, or the link closed; or someone used `/web revoke`, **Sign out everywhere** or `agend web-token rotate`. Sign in again. |
-| Updates arrive a few seconds late, with no live stream | The live stream is blocked on your path (or this is the temporary public link, or you are a guest or read-only over a link), so the page polls every 5 seconds (every 30 seconds while the tab is hidden, then immediately when you return); the Log tab may lag up to 30 seconds. Nothing to do — it is not shown as a problem. |
+| Updates arrive a few seconds late, with no live stream | The live stream is blocked on your path (or this is the temporary public link, or you are a guest or read-only over a link), so the page polls every 5 seconds (if the live connection is blocked: every 30 seconds while the tab is hidden, and right away when you return); the Log tab may lag up to 30 seconds. Nothing to do — it is not shown as a problem. |
 | A page looks wrong or something is hidden after you saved custom CSS | Add `?safe=1` to the address to load it without your CSS. Settings → **Look** is never styled by it: fix the CSS there, or turn it off. |
 | `/web` answers "disabled" | No fleet admins are configured for that bot: add your user to its `allowed_users`. |
 | The browser's developer tools show a red **401** for `/auth/session` on the sign-in page | Expected: the page checks whether you are already signed in, and "no" is a 401. Nothing to do. |
