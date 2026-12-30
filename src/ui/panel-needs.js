@@ -485,11 +485,11 @@ function SafeguardTrimUndoAction({ item }) {
 
 function SafeguardTrimActions({ item }) {
   const admin = useStore(appStore, s => !!s.saveNeedsRead);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState("idle");
   if (!admin || !item.canTrimSafeguard) return null;
   async function handleTrim() {
-    if (busy) return;
-    setBusy(true);
+    if (phase !== "idle") return;
+    setPhase("inspecting");
     try {
       const inspectRes = await fetch("/ui/needs/claude-safeguard", {
         method: "POST",
@@ -516,6 +516,7 @@ function SafeguardTrimActions({ item }) {
         danger: true,
       });
       if (!yes) return;
+      setPhase("removing");
       const applyRes = await fetch("/ui/needs/claude-safeguard", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -536,10 +537,10 @@ function SafeguardTrimActions({ item }) {
     } catch {
       toast(tn("safeguardFailed"), false);
     } finally {
-      setBusy(false);
+      setPhase("idle");
     }
   }
-  return html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${handleTrim}>${busy ? tn("safeguardTrimBusy") : tn("safeguardTrim")}</button>`;
+  return html`<button type="button" class="btn btn-sm btn-primary" disabled=${phase !== "idle"} onClick=${handleTrim}>${phase === "removing" ? tn("safeguardTrimBusy") : tn("safeguardTrim")}</button>`;
 }
 
 function SafeguardActions({ id }) {
