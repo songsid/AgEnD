@@ -87,6 +87,11 @@ describe("the page",()=>{
 describe("the file",()=>{
  const ID="00000000-0000-4000-8000-00000000000e",ready={ok:true,state:"ready",id:ID,rows:1240,bytes:3_400_000,until:T0+900_000};
  const withExport=(over:any={})=>({auditRecord:vi.fn(async()=>({ok:true,on:true,export:true})),auditExport:vi.fn(async()=>({ok:true,state:"none"})),auditExportStart:vi.fn(async()=>ready),auditExportCancel:vi.fn(async()=>({ok:true,state:"none"})),auditExportUrl:(id:string)=>`/hub/v1/audit/record/export/${id}/file`,...over});
+ it("says before an export that the file will have full IP addresses, only when it will",async()=>{
+  for(const [addresses,told] of [["shown",true],["hidden",false],["off",false],["unreadable",false]] as const)for(const [lang,text] of [["en","with full IP addresses"],["zh-TW","和完整 IP 位址"]] as const){
+   const m=await mount(async()=>answer([row(1)],{addresses}),withExport(),lang);expect(m.text().includes(text),`${addresses} ${lang}`).toBe(told);expect(m.text()).toContain(lang==="en"?"codes instead of names":"不顯示姓名");
+  }
+ });
  it("is offered only to whoever may export, asks what the search asked, and says when it goes",async()=>{
   vi.spyOn(Date,"now").mockReturnValue(T0);const none=await mount(async()=>answer([row(1)]),{auditExport:vi.fn()});expect(none.button("Export")).toBeUndefined();expect((none.client as any).auditExport).not.toHaveBeenCalled();
   const m=await mount(async()=>answer([row(1)]),withExport()),c=m.client as any;expect(m.text()).toContain("codes instead of names");await m.click("Export");

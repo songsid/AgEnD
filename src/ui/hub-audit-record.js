@@ -115,7 +115,7 @@ export function AuditRecord({client,onRoles,exports=false}){
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
   ${page?.addresses==="unreadable"?html`<p class="note">${w("unreadable")}</p>`:null}
-  ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} disabled=${busy}/>`:null}
+  ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} addresses=${page?.addresses==="shown"} disabled=${busy}/>`:null}
   ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}${auditFromLines(row.from).map(line=>html`<small class="hub-audit-about hub-audit-from" key=${line}>${line}</small>`)}</td>

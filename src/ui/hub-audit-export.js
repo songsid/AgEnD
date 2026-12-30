@@ -4,14 +4,14 @@ import {register,t} from "/assets/app-i18n.js";
 import {timeText} from "/assets/clock-text.js";
 register("hubAuditExport",{
  en:{
-  start:"Export",hint:"The file has the events of this search. It shows codes instead of names.",
+  start:"Export",hint:"The file has the events of this search. It shows codes instead of names.",hintAddresses:"The file has the events of this search, with full IP addresses. It shows codes instead of names.",
   running:"Preparing the file: %s events so far.",ready:"The file is ready: %s events, %s.",until:"It is deleted at %s.",download:"Download",stop:"Stop",remove:"Delete the file",
   manual:"",revoked:"The export stopped because your access changed.",expired:"The file is no longer there. Export again if you need it.","too-large":"This is more than the 100 MB one file can hold. Choose a shorter period or fewer kinds.",
   "addresses-changed":"Storing full IP addresses was turned on or off, so the export stopped. Try again.","record-behind":"The audit log is behind right now, so the file would be incomplete. Try again later.",unavailable:"The Hub can't make a file right now. Try again later.",server:"The export stopped. Try again.",
   busy:"Another export is running or waiting to be downloaded. Try again in 15 minutes.",many:"Too many exports. Try again in an hour.",denied:"You no longer have permission to export the audit log.",
  },
  "zh-TW":{
-  start:"匯出",hint:"檔案包含這次搜尋的事件，以代號表示人員，不顯示姓名。",
+  start:"匯出",hint:"檔案包含這次搜尋的事件，以代號表示人員，不顯示姓名。",hintAddresses:"檔案包含這次搜尋的事件和完整 IP 位址，以代號表示人員，不顯示姓名。",
   running:"正在準備檔案，目前 %s 筆事件。",ready:"檔案已準備好：%s 筆事件，%s。",until:"檔案會在 %s 刪除。",download:"下載",stop:"停止",remove:"刪除檔案",
   manual:"",revoked:"你的權限有變更，匯出已停止。",expired:"檔案已經刪除。如有需要，請重新匯出。","too-large":"超過單一檔案的 100 MB 上限。請縮短期間或減少類別。",
   "addresses-changed":"「保存完整 IP 位址」的設定有變更，匯出已停止。請再試一次。","record-behind":"稽核紀錄目前進度落後，匯出的檔案會不完整。請稍後再試。",unavailable:"Hub 目前無法建立檔案。請稍後再試。",server:"匯出已停止。請再試一次。",
@@ -21,7 +21,8 @@ register("hubAuditExport",{
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAuditExport.${key}`));
 const count=n=>n.toLocaleString("en-US"),LOOK_MS=2_000,REFUSED={conflict:"busy",backpressure:"many",denied:"denied"};
 export const sizeText=bytes=>bytes<100_000?`${count(Math.ceil(bytes/1000))} KB`:`${(bytes/1_000_000).toFixed(1)} MB`;
-export function AuditExport({client,question,disabled=false}){
+/** `addresses`: the file will hold full IP addresses, said before it is asked for. */
+export function AuditExport({client,question,addresses=false,disabled=false}){
  const [job,setJob]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),live=useRef(true),mine=useRef(0);
  const act=async work=>{
   const turn=++mine.current;let out;try{out=await work();}catch{out={ok:false};}
@@ -37,7 +38,7 @@ export function AuditExport({client,question,disabled=false}){
  return html`<div class="hub-audit-export">
   ${job?.state==="running"?html`<p role="status">${w("running",count(job.rows))}</p><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("stop")}</button>`
    :job?.state==="ready"?html`<p role="status">${w("ready",count(job.rows),sizeText(job.bytes))} ${w("until",timeText(job.until,{hour:"2-digit",minute:"2-digit"}))}</p><a class="btn btn-sm btn-primary" href=${client.auditExportUrl(job.id)} download>${w("download")}</a><button type="button" class="btn btn-sm" disabled=${busy} onClick=${press(()=>client.auditExportCancel(job.id))}>${w("remove")}</button>`
-   :html`<button type="button" class="btn btn-sm" disabled=${busy||disabled||!question} onClick=${press(()=>client.auditExportStart(question))}>${w("start")}</button><p class="note">${w("hint")}</p>`}
+   :html`<button type="button" class="btn btn-sm" disabled=${busy||disabled||!question} onClick=${press(()=>client.auditExportStart(question))}>${w("start")}</button><p class="note">${w(addresses?"hintAddresses":"hint")}</p>`}
   ${said?html`<p class="err" role="alert">${w(said)}</p>`:null}
  </div>`;
 }
