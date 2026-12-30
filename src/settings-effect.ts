@@ -37,6 +37,7 @@ import { parseGeneralSwitchInput } from "./general-binding.js";
 import { settingsFingerprint } from "./settings-transaction.js";
 import { parseHubBrowserCertificateApply, type HubBrowserCertificateProposal } from "./hub-browser-certificate-policy.js";
 import { parseHubRetention } from "./hub-retention-policy.js";
+import { parseAuditAddresses } from "./hub-audit-addresses-policy.js";
 import { parseHubMembership } from "./hub-membership-settings.js";
 import { parseHubRoomHistory } from "./hub-room-history-settings.js";
 import { CLOCK_COMMANDS, hostClockSupported, isClockMethod } from "./host-clock.js";
@@ -96,7 +97,7 @@ export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "POST" && /^\/api\/hub\/member\/company-join\/(start|resume|repair-trust|reconnect|remove)$/.test(path)) return true;
   if (method === "PUT" && (path === "/api/settings/hub/membership" || path === "/api/settings/hub/pilot-trust" || path === "/api/settings/hub/room-history")) return true;
   if (method === "POST" && path === "/api/settings/hub/browser-certificate/apply") return true;
-  if (method === "PUT" && path === "/api/settings/hub/retention") return true;
+  if (method === "PUT" && (path === "/api/settings/hub/retention" || path === "/api/settings/hub/audit-addresses")) return true;
   if (method === "PUT" && (path === "/api/settings/hub/run" || path === "/api/settings/hub/preview")) return true;   // #3451 (M-2682)
   if (method === "POST" && path === "/api/settings/general-location") return true;
   if (method === "POST" && path === LOCAL_PANE_ROOT_PATH) return true;
@@ -268,6 +269,15 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, input]),
       // AGEND-153: a CLI whose update is the named exception is, when it is already on that computer, taken to the vendor's newest release — the held change says so in its own words.
       ...settingsSummary([translatedSummary("runtime_cli.install", input.cli, INSTALLABLE_CLIS[b.cli].version, machine.slice(0, 8)), ...(runtimeFacts(b.cli, "update")?.kind === "latest-unaudited" ? [translatedSummary("runtime_cli.update_latest", input.cli, machine.slice(0, 8))] : [])]), affectedConnections: [], authority: HUB_AUTHORITY } };
+  }
+  if (path === "/api/settings/hub/audit-addresses") {
+    if (method !== "PUT" || !cfg) throw new SettingsConfirmationError(404, "unavailable");
+    let ask;
+    try { ask = parseAuditAddresses(body); } catch { throw new SettingsConfirmationError(400, "invalid"); }
+    const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, ask]),
+      ...settingsSummary([translatedSummary(ask.on ? "hub.auditAddresses.on" : "hub.auditAddresses.off")]),
+      affectedConnections: [], authority: HUB_AUTHORITY } };
   }
   if (path === "/api/settings/hub/retention") {
     if (method !== "PUT" || !cfg) throw new SettingsConfirmationError(404, "unavailable");

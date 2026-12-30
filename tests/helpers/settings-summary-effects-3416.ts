@@ -8,7 +8,7 @@ export const effectSummaryMessages: Array<[string, Array<string | number>]> = [
  ['host_cli.install_confirm',['codex']], ['host_cli.update',['codex','1.2.3']], ['host_cli.update_latest',['antigravity']],
  ['runtime_cli.install',['codex','1.2.3','aabbccdd']], ['runtime_cli.update_latest',['antigravity','aabbccdd']],
  ['hub.browserCertificate.replace',[]], ['hub.browserCertificate.fingerprint',['AA:BB:CC:DD']], ['hub.browserCertificate.expires',['2030-01-02']], ['hub.browserCertificate.selfSigned',[]],
- ['hub.retention.content',[30]], ['hub.retention.events',[90]], ['hub.retention.purge',[]], ['hub.run.start',[]], ['hub.run.stop',[]],
+ ['hub.retention.content',[30]], ['hub.retention.events',[90]], ['hub.retention.purge',[]], ['hub.auditAddresses.on',[]], ['hub.auditAddresses.off',[]], ['hub.run.start',[]], ['hub.run.stop',[]],
  ['hub.preview.on',['18443']], ['hub.preview.off',[]], ['hub.membership.enable',[]], ['hub.membership.disable',[]],
  ['hub.companyJoin.confirm',['https://hub.example.test']], ['hub.companyJoin.repair',['https://next.example.test']],
  ['general_location.confirm_host',[]], ['general_location.confirm_windows',['Owned Windows']], ['general_location.history',[]],
@@ -28,6 +28,7 @@ export function effectSummaryCases(producers = {prepareSettingsEffect,pairingSum
   {name:'certificate',read:()=>effect('POST','/api/settings/hub/browser-certificate/apply',{reference:'11111111-1111-4111-8111-111111111111',revision:'a'.repeat(64)},{hubBrowserCertificate:()=>({certificate:{fingerprint256:'AA:BB:CC:DD',validTo:'2030-01-02',selfSigned:true}})})},
   {name:'retention',read:()=>effect('PUT','/api/settings/hub/retention',{contentDays:30,eventDays:90,revision:1})},
   ...[true,false].flatMap(enabled=>[
+   {name:'audit-addresses-'+enabled,read:()=>effect('PUT','/api/settings/hub/audit-addresses',{on:enabled,revision:1})},
    {name:'run-'+enabled,read:()=>effect('PUT','/api/settings/hub/run',{enabled})},
    {name:'preview-'+enabled,read:()=>effect('PUT','/api/settings/hub/preview',{enabled,...(enabled?{port:18443}:{})})},
    {name:'membership-'+enabled,read:()=>effect('PUT','/api/settings/hub/membership',{enabled},{hubMembership:()=>({enabled:!enabled})})},

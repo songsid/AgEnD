@@ -319,6 +319,8 @@ export class HubRuntime {
   }
   private browserCertificateControl: import("./browser-certificate.js").HubBrowserCertificateControl | null = null;
   browserCertificateSettings(): import("./browser-certificate.js").HubBrowserCertificateControl | null { return this.browserCertificateControl; }
+  private addressControl: import("./audit/addresses.js").HubAuditAddressesControl | null = null;
+  auditAddressSettings(): import("./audit/addresses.js").HubAuditAddressesControl | null { return this.addressControl; }
   private retentionControl: import("./retention.js").HubRetentionControl | null = null;
   retentionSettings(): import("./retention.js").HubRetentionControl | null { return this.retentionControl; }
   /** #3298 S-89: the mounted Hub offers group permissions (S-88's control is composed). Marks this fleet's pages only. */
@@ -386,6 +388,10 @@ export class HubRuntime {
           browserCertificateReady: control => {
             this.browserCertificateControl = control;
             return () => { if (this.browserCertificateControl === control) this.browserCertificateControl = null; };
+          },
+          auditAddressesReady: control => {
+            this.addressControl = control;
+            return () => { if (this.addressControl === control) this.addressControl = null; };
           },
           retentionReady: control => {
             this.retentionControl = control;

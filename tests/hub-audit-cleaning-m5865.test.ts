@@ -27,7 +27,7 @@ function world(at = START, options: { room?: RecorderRoom; free?: () => number }
     get store() { return store; },
     put: (rows = 1, kind?: AuditEvent["class"]) => {
       const from = sequence; sequence += rows;
-      expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps: [], events: Array.from({ length: rows }, (_, i) => event(from + i + 1, kind)) } satisfies RecorderBatch).t).toBe("ack");
+      expect(store.accept({ t: "batch", addresses: [], n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps: [], events: Array.from({ length: rows }, (_, i) => event(from + i + 1, kind)) } satisfies RecorderBatch).t).toBe("ack");
     },
     keep: (days = 90): RecorderKept => { const answer = store.keep(++n, days); expect(answer.t).toBe("kept"); expect(readRecorderAnswer(answer)).toEqual(answer); return answer as RecorderKept; },
     /** An hourly round until there is nothing more to do. */
@@ -63,7 +63,7 @@ describe("90 full days", () => {
   it("never takes fewer days than 90 from the Hub", () => {
     mkdirSync(".artifacts", { recursive: true });
     const s = new RecorderSession(() => START), home = mkdtempSync(join(process.cwd(), ".artifacts/hub-cleaning-")); undo.push(() => { s.close(); rmSync(home, { recursive: true, force: true }); });
-    expect(s.handle({ t: "open", v: 1, home, file: "hub/audit/record.sqlite" })).toMatchObject({ t: "ready" });
+    expect(s.handle({ t: "open", v: 1, home, file: "hub/audit/record.sqlite", addresses: null })).toMatchObject({ t: "ready" });
     for (const days of [89, 0, 3_651, 90.5, "90", null]) expect(s.handle({ t: "keep", n: 1, days }), String(days)).toBeNull();
     expect(s.handle({ t: "keep", n: 1, days: 90 })).toMatchObject({ t: "kept", more: false, held: true, since: null, unused: 0 });
   });
@@ -71,7 +71,7 @@ describe("90 full days", () => {
 
 it("what is deleted is gone from the files' bytes, too", () => {
   const w = world(); w.keep(); const code = "c0de".repeat(8), kept = "beef".repeat(8), rows = 1_200;
-  const put = (from: number, to: number, actor: string) => { for (let at = from; at < to; at += 100) expect(w.store.accept({ t: "batch", n: 1, source: "chain", generation: GEN, fresh: at === 0, from: at, to: at + 100, mark: null, whole: null, gaps: [],
+  const put = (from: number, to: number, actor: string) => { for (let at = from; at < to; at += 100) expect(w.store.accept({ t: "batch", addresses: [], n: 1, source: "chain", generation: GEN, fresh: at === 0, from: at, to: at + 100, mark: null, whole: null, gaps: [],
     events: Array.from({ length: 100 }, (_, i) => ({ ...event(at + i + 1), actorKind: "person" as const, actor })) }).t).toBe("ack"); };
   const holds = (text: string) => ["", "-wal"].some(end => existsSync(w.path + end) && readFileSync(w.path + end).includes(text));
   put(0, rows, code); w.until(START + 10 * DAY); put(rows, rows + 100, kept); expect(holds(code)).toBe(true);
@@ -129,7 +129,7 @@ describe("a step", () => {
   });
   it("takes gaps and ended generations with them, but never where the Hub goes on", () => {
     const w = world(); w.keep();
-    const batch = (generation: string, gaps: RecorderBatch["gaps"]): RecorderBatch => ({ t: "batch", n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, whole: null, gaps, events: [event(2)] });
+    const batch = (generation: string, gaps: RecorderBatch["gaps"]): RecorderBatch => ({ t: "batch", addresses: [], n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, whole: null, gaps, events: [event(2)] });
     w.store.accept(batch("00000000-0000-4000-8000-0000000000b1", [{ reason: "purged", first: 1, last: 1, missing: 1 }])); w.store.accept(batch("00000000-0000-4000-8000-0000000000b2", []));
     const rows = (table: string) => w.look.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get();
     w.until(START + 90 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([2, 1, 2]);
@@ -139,7 +139,7 @@ describe("a step", () => {
   it("is 500 ended generations at most, never beside something else", () => {
     const w = world(); w.keep(); w.put();
     const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, sources = () => w.look.prepare("SELECT COUNT(*) FROM audit_sources").pluck().get() as number;
-    for (let i = 1; i <= 2; i++) expect(w.store.accept({ t: "batch", n: 1, source: "pending", generation: id(i), fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: i === 1 ? [{ reason: "purged", first: 1, last: 1, missing: 1 }] : [], events: [event(1)] }).t).toBe("ack");
+    for (let i = 1; i <= 2; i++) expect(w.store.accept({ t: "batch", addresses: [], n: 1, source: "pending", generation: id(i), fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: i === 1 ? [{ reason: "purged", first: 1, last: 1, missing: 1 }] : [], events: [event(1)] }).t).toBe("ack");
     w.look.transaction(() => { const add = w.look.prepare("INSERT INTO audit_sources(source, generation, sequence, mark, started_at, updated_at) VALUES('pending',?,1,NULL,?,?)"); for (let i = 3; i <= 1_201; i++) add.run(id(i), START, START); })();
     w.clock.now += HOUR; const taken: number[] = [], rows = () => (w.look.prepare("SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_gaps) + (SELECT COUNT(*) FROM audit_sources)").pluck().get() as number);
     w.until(START + 90 * DAY + 23 * HOUR); w.clock.now = START + 91 * DAY;
@@ -147,7 +147,7 @@ describe("a step", () => {
     expect(taken.every(some => some > 0 && some <= RECORDER_CLEANING.rows), taken.join()).toBe(true); expect(sources()).toBe(2); expect(rows()).toBe(2);
   });
   it("answers in a closed shape", () => {
-    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, daysLeft: null, tight: [] };
+    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, stuck: false, daysLeft: null, tight: [], lost: 0 };
     expect(readRecorderAnswer(kept)).toEqual(kept); expect(encodeFrame(kept as RecorderKept).length).toBeGreaterThan(4);
     for (const bad of [{ since: -1 }, { unused: null }, { held: 1 }, { more: "no" }, { out: ["admin"] }, { daysLeft: -1 }, { tight: ["admin"] }, { extra: 1 }]) expect(readRecorderAnswer({ ...kept, ...bad }), JSON.stringify(bad)).toBeNull();
   });

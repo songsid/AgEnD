@@ -580,6 +580,7 @@ describe("#3352 F1 / AGEND-122: Hub changes that open the fleet outward are conf
       { hubBrowserCertificate: () => ({ certificate: cert }) }, "owner"],
     ["membership", "PUT", "/api/settings/hub/membership", { enabled: true }, { hubMembership: () => ({ enabled: false }) }, undefined],
     ["retention", "PUT", "/api/settings/hub/retention", { contentDays: 14, eventDays: 60, revision: 1 }, {}, undefined],
+    ["full IP addresses", "PUT", "/api/settings/hub/audit-addresses", { on: true, revision: 1 }, {}, undefined],
     ["pairing disconnect", "POST", "/api/hub/member/pairing/disconnect", { hubId: "h", binding: "b" }, pairing, undefined],
   ] as Array<[string, string, string, unknown, Record<string, unknown>, string | undefined]>)("%s: Apply now for the primary General's signed-in admin, here or from another device; the General's card still goes", async (_n, method, path, body, extra, binding) => {
     const f = fleet(), p = hub(f, method, path, body, extra, binding), ask = (req: any) => f.any.settingsSelfConfirmation(f.store, req, p.view.id);

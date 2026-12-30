@@ -157,6 +157,56 @@ describe("M-3770 §5.5: the restore", () => {
     expect(state(home)).toEqual(before);
   });
 
+  it("full IP addresses of the Hub's audit are never in a snapshot, and going back deletes them, also after a crash (M-5866)", () => {
+    const { home, attempt } = scenario(), root = tmp(), again = join(root, "attempt"), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
+    mkdirSync(again); mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events-1"); writeFileSync(file, "203.0.113.9"); writeFileSync(`${file}-journal`, "203.0.113.9");
+    const snap = takeSnapshot(home, again, gone); expect(snap.ok).toBe(true);
+    expect(Object.values(state(again)).join()).not.toContain("203.0.113.9"); expect(readFileSync(join(again, "snapshot", "hub", "audit", "record.sqlite"), "utf8")).toBe("events-1");
+    writeFileSync(join(folder, "record.sqlite"), "events-2"); writeFileSync(file, "203.0.113.10");
+    // Gone before anything moves, so a crash right after leaves none.
+    let crash = true; const io: RestoreIo = { step: name => { if (crash && name === "header") { crash = false; throw new Error("crash"); } } };
+    expect(() => restoreHome(home, again, { ...gone, io })).toThrow("crash"); expect(readdirSync(folder)).toEqual(["record.sqlite"]);
+    expect(restoreHome(home, again, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]); expect(readFileSync(join(folder, "record.sqlite"), "utf8")).toBe("events-1");
+    expect(Object.values(state(again)).join()).not.toContain("203.0.113");
+    // Back to a version from before there was an audit record at all: nothing of them stays either.
+    writeFileSync(file, "203.0.113.11"); expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false); expect(readFileSync(join(home, "hub", "b.json"), "utf8")).toBe("old-b");
+  });
+
+  it.runIf(process.getuid?.() !== 0)("addresses that can't be deleted: nothing is moved; once they can be, the restore completes with the events kept (M-5866)", () => {
+    const { home } = scenario(), attempt = join(tmp(), "attempt"), folder = join(home, "hub", "audit"), record = join(folder, "record.sqlite"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
+    mkdirSync(attempt); mkdirSync(folder); writeFileSync(record, "events"); writeFileSync(file, "203.0.113.9");
+    expect(takeSnapshot(home, attempt, gone).ok).toBe(true); const before = readFileSync(join(home, "fleet.yaml"), "utf8");
+    writeFileSync(join(home, "fleet.yaml"), "version: newer\n");
+    const refused = { ok: false, manual: false, reason: "stored IP addresses in hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite can't be deleted. Remove that file by hand." };
+    chmodSync(folder, 0o500);
+    try {
+      expect(restoreHome(home, attempt, gone)).toEqual(refused); expect(restoreHome(home, attempt, gone), "again, while it still refuses").toEqual(refused);
+      expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe("version: newer\n"); expect(existsSync(join(attempt, RESTORE_LOG))).toBe(false); expect(existsSync(file)).toBe(true);
+      // Two of them: one is named after the other, never the folder, which holds the events as well.
+      chmodSync(folder, 0o700); writeFileSync(`${file}-journal`, "203.0.113.9"); chmodSync(folder, 0o500); expect(restoreHome(home, attempt, gone)).toEqual(refused);
+    } finally { chmodSync(folder, 0o700); }
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]);
+    expect(readFileSync(record, "utf8")).toBe("events"); expect(readFileSync(join(home, "fleet.yaml"), "utf8")).toBe(before);
+  });
+
+  it("a restore that ends in manual recovery leaves no address; one whose Hub or writers may still run touches nothing (M-5866)", () => {
+    const { home, attempt } = scenario(), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite"), log = join(attempt, RESTORE_LOG);
+    mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events"); writeFileSync(join(folder, "address-switch.json"), "{}");
+    const ends = (reason: RegExp, manual: boolean, kept: boolean, deps = {}) => {
+      writeFileSync(file, "203.0.113.9"); const before = state(home);
+      expect(restoreHome(home, attempt, { ...gone, ...deps })).toMatchObject({ ok: false, manual, reason: expect.stringMatching(reason) });
+      expect(existsSync(file), String(reason)).toBe(kept); if (kept) expect(state(home)).toEqual(before);
+      expect(readdirSync(folder)).toEqual(expect.arrayContaining(["address-switch.json", "record.sqlite"]));
+    };
+    writeFileSync(log, "damaged\n"); ends(/header can't be read/, true, false); rmSync(log);
+    ends(/a writer appeared/, false, true, { proveWritersGone: () => ({ ok: false, reason: "pid 7" }) });
+    writeFileSync(join(home, "hub", "hub.sqlite"), "hub"); ends(/needs an owner lease/, true, true); ends(/in use/, false, true, { takeHubRestoreLease: () => { throw new Error("in use"); } });
+    const lease = { takeHubRestoreLease: () => ({ release: () => undefined }) };
+    ends(/a writer appeared/, false, true, { ...lease, proveWritersGone: () => ({ ok: false, reason: "pid 7" }) });
+    writeFileSync(join(attempt, "snapshot", "fleet.yaml"), "changed"); ends(/doesn't verify/, true, false, lease);
+    rmSync(join(attempt, "snapshot.json")); ends(/manifest can't be read/, true, false, lease);
+  });
+
   it("the snapshot itself is never modified", () => {
     const { home, attempt } = scenario();
     const snap = state(join(attempt, "snapshot"));

@@ -38,6 +38,7 @@ describe("M-3278 4/5: the public link routes each lifted group", () => {
     ["POST", "/api/settings/secrets/openai/verify"], ["POST", "/api/settings/public-tunnel-token/verify"], ["POST", "/api/settings/public-tunnel-token/apply"],
     ["GET", "/api/settings/hub/update-consent"], ["PUT", "/api/settings/hub/update-consent"], ["POST", `/api/settings/hub/fleet-updates/${UUID}/cancel`],
     ["GET", "/api/settings/hub/membership"], ["PUT", "/api/settings/hub/membership"], ["PUT", "/api/settings/hub/retention"],
+    ["GET", "/api/settings/hub/audit-addresses"], ["PUT", "/api/settings/hub/audit-addresses"],
     ["POST", "/api/settings/hub/browser-certificate/prepare"],
     // M-4292 (#5023): the host owner's Hub controls, for a verified admin over the fixed link (the handlers refuse the temporary one)
     ["POST", "/api/settings/hub/setup/commit"], ["POST", "/api/settings/hub/directory/save"],

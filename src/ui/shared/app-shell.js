@@ -623,6 +623,8 @@ register("pendingSummary", {
     "hub.browserCertificate.selfSigned": "This certificate is self-signed. Browsers will warn unless you trust it separately.",
     "hub.retention.content": "Hub question and answer content: keep {0} days",
     "hub.retention.events": "Hub event records: keep {0} days",
+    "hub.auditAddresses.on": "Store full IP addresses in the Hub's audit log. Every Hub administrator can see them.",
+    "hub.auditAddresses.off": "Stop storing full IP addresses in the Hub's audit log and delete the stored ones. The events stay.",
     "hub.retention.purge": "Shorter periods can permanently remove older records at the next daily cleanup.",
     "hub.run.start": "Start this fleet's Hub. People can sign in to it again and chats with shared agents resume.",
     "hub.run.stop": "Stop this fleet's Hub and pause chats with shared agents. Valid sign-ins can resume when it runs again. Nothing is deleted.",
@@ -701,6 +703,8 @@ register("pendingSummary", {
     "hub.browserCertificate.selfSigned": "這是自簽憑證。除非另外設定信任，否則瀏覽器會顯示警告。",
     "hub.retention.content": "Hub 提問與回答內容：保留 {0} 天",
     "hub.retention.events": "Hub 事件紀錄：保留 {0} 天",
+    "hub.auditAddresses.on": "在 Hub 的稽核紀錄中保存完整 IP 位址。所有 Hub 管理員都看得到。",
+    "hub.auditAddresses.off": "停止在 Hub 的稽核紀錄中保存完整 IP 位址，並刪除已保存的位址。事件會留著。",
     "hub.retention.purge": "縮短保留天數後，下次每日清理可能永久刪除較早的紀錄。",
     "hub.run.start": "啟動這個 Fleet 的 Hub。大家可以再次登入，與分享的 Agent 的對話會恢復。",
     "hub.run.stop": "停止這個 Fleet 的 Hub，暫停與分享的 Agent 的對話。再次執行後，仍有效的登入狀態可以恢復。不會刪除任何資料。",
@@ -781,6 +785,8 @@ const pendingSummaryArguments = Object.fromEntries([
   ["hub.retention.content", "n"],
   ["hub.retention.events", "n"],
   ["hub.retention.purge", ""],
+  ["hub.auditAddresses.on", ""],
+  ["hub.auditAddresses.off", ""],
   ["hub.run.start", ""],
   ["hub.run.stop", ""],
   ["hub.preview.on", "s"],
@@ -895,6 +901,8 @@ function pendingRequestContextEnable(p) {
     ? line.parts.filter(part => part && typeof part === "object" && Array.isArray(part.args) && part.args.length === 0).map(part => part.key) : []);
   return keys.includes("requestContextControl.enableTitle") && keys.includes("requestContextControl.floorBefore");
 }
+// What these changes disclose is read before anybody confirms, not behind "Change details".
+const SHOWN_AT_ONCE = new Set(["hub.exposure.summary.classicRoom", "hub.auditAddresses.on", "hub.auditAddresses.off"]);
 export function PendingChanges({ inline = false } = {}) {
   const { pendingChanges } = useStore(appStore);
   const list = pendingChanges || [];
@@ -921,7 +929,7 @@ export function PendingChanges({ inline = false } = {}) {
     ${p.label ? html`<div class="pending-label">${p.label}</div>` : null}
     ${p.outcomeNote ? html`<p class="note">${p.outcomeNote()}</p>` : null}
     ${pendingRequestContextEnable(p) ? html`<p class="notice warn">${t("pendingHost.requestContextFloor")}</p>` : null}
-    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${pendingSummaryNodes(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)}</li>`)}</ul></details>` : null}
+    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&SHOWN_AT_ONCE.has(part.key)))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${pendingSummaryNodes(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)}</li>`)}</ul></details>` : null}
     ${p.state === "pending" ? html`<${PendingHow} p=${p} />` : null}
     ${(p.state === "applying" || p.state === "applied") && p.confirmation && p.confirmation.kind === "web" ? html`<p class="note">${t("app.pendingWeb")}</p>` : null}
     ${p.state !== "pending" && p.state !== "applying" && p.state !== "applied" ? html`<${PendingEnded} p=${p} />` : null}

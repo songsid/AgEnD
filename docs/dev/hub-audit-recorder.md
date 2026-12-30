@@ -26,7 +26,7 @@ touch the Hub's database. `audit/denials.ts` turns ten seconds of attempts into 
 network and known account, with the first and last time and how many. At most 1,024 rows come out of ten seconds: each channel
 has its own part, and what finds no room is counted in one `overflow` row of its channel.
 
-- The typed name, the address, headers and the path are never kept. An account is named, by its code, only when the directory
+- The typed name, headers and the path are never kept, and the address only while [full IP addresses](#full-ip-addresses) are on. An account is named, by its code, only when the directory
   itself chose it for the attempt.
 - The kind of network is `this-computer`, `office`, `cloudflare`, `public` or `unknown`. Someone in the office can claim
   `cloudflare`.
@@ -146,6 +146,46 @@ administrator hasn't put away yet about how long events stay; `POST …/notices/
   be deleted is tried again and logged. The Hub starts all the same, but makes no new export next to it.
 - **Going back:** an AgEnD from before this can't read stored roles that name `audit.export`. There, every permission check that
   reads the roles fails, not only role changes. Take the permission out of every role before you go back.
+
+### Full IP addresses
+
+Off by default. The Hub host's owner turns it on in the Fleet's own Settings → Hub, as a confirmed change
+(`PUT /api/settings/hub/audit-addresses`). Hub Administration can't. The card is only there while the recorder runs.
+
+- **From what:** sign-ins and refused attempts, nothing else. A stolen session that is used from elsewhere shows no address.
+- **Which:** `seen` is where the connection came from. `told` is what a tunnel in front of the Hub says it was forwarded for, and
+  only when `seen` isn't a public address: whoever reaches the Hub from inside the network can claim any `told`. Of a refused
+  attempt an IPv6 address counts as its /64.
+- **Who sees them:** Hub administrators, checked on every page. Everybody else with `audit.view` sees that there is one. A file has
+  them only when a Hub administrator asked for it, and is ended and deleted when the switch is turned. No agent, AI app, email
+  or notice ever has one, and nothing of this feature writes one to a log or an error. (The Hub's own log names the sender of a
+  malformed or failed web request, whatever this switch says; that is from before it.)
+- **Limits:** four addresses beside one row of refused attempts, then only how many more. Known accounts and strangers have room for
+  10,989 each a day, sign-ins for 21,978; after a burst of 1,000 it refills evenly. Beyond that the event stays, without an address.
+- **Where:** `hub/audit/addresses-<id>.sqlite`, owner-only (0600), a new file each time it is turned on. Until an event is
+  recorded its address is only in memory: after a restart of the Hub it has none.
+- **How long:** as long as the event, at least 90 days. Turned off, none is shown from that moment, and the file is deleted before
+  the answer. When that fails, it is tried every round and at the next start, and the card says so. A Hub that starts without
+  the recorder deletes all of them. When none could be deleted for a day, because the recorder was down or the file couldn't be
+  used, all of them go once one may be too old; that day starts over when the Hub restarts.
+- **Updates:** the copy that an AgEnD update keeps for Go back has no addresses. Going back, also after a failed update, deletes
+  them before anything else, so that they are gone also when it ends in manual recovery: the version it goes back to may not know
+  the file and would keep it for good. While the Hub may still run, nothing is touched, and going back can be run again. If they
+  can't be deleted, nothing is changed: the message names the file to remove by hand. The events stay. When it ends with nothing
+  else changed, the newer version goes on with the switch as it was and an empty file; the card still says since when it is on.
+- **The built-in recovery kit** has no SQLite and can't tell whether the Hub has ended. With Hub data it changes nothing, and the
+  addresses stay until the installed command goes back. Whoever starts the earlier version by hand instead has to delete
+  `hub/audit/addresses-*` themselves.
+- **Off stays off:** `hub/audit/address-switch.json` says whether the switch is on, and isn't in that copy. The switch is on after a
+  start only when this file says so too. So if somebody turned it off after the update, it is off after going back, and the audit
+  notes again who did it and when. When a new file can't be written at turning off, the old one is deleted or emptied, which also
+  means off. Should even that fail, or the file not be readable, going back puts the file right before anything moves, or stops and
+  names it. When the switch's own database can't be read then, it is off, although nobody turned it off: the safe side. Turning on
+  fails when the file can't be written.
+- **Out of reach:** exported files that were downloaded, and backups or snapshots of the disk.
+- **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
+  that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is
+  always turned off, and written as soon as it can be.
 
 ## When something goes wrong
 

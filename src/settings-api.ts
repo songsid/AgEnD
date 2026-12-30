@@ -17,7 +17,8 @@ import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { clearReportingParent } from "./reporting-lines.js";
 import { FLEET_WRITTEN_INSTANCE_KEYS, normalizeSettingsDefaultsPatch, normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
 import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
-import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
+import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsRequestRequester, settingsWrite } from "./settings-request-capability.js";
+import { parseAuditAddresses } from "./hub-audit-addresses-policy.js";
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
 import { readBoundedWebBody } from "./web-body.js";
 import { gatewayRequestContext } from "./web-request-context.js";
@@ -277,6 +278,8 @@ export interface SettingsApiContext extends AppShellContext {
   /** The running Hub's host-owner retention policy; absent while off/unavailable. */
   hubBrowserCertificate?(): import("./hub/browser-certificate.js").HubBrowserCertificateControl | null;
   hubRetention?(): import("./hub/retention.js").HubRetentionControl | null;
+  /** M-5866: storing full IP addresses in the Hub's audit record; null while this fleet's Hub has no recorder. */
+  hubAuditAddresses?(): import("./hub/audit/addresses.js").HubAuditAddressesControl | null;
   /** M-2682: an unfinished sealed-settings commit (hub/settings-commit.ts) — Hub setting saves wait until it is recovered. */
   hubSettingsBusy?(): boolean;
   /** S3c (S-55): the member's exposures (null: no Hub member composed here — the routes answer 404 "unavailable"). */
@@ -1922,6 +1925,39 @@ export function handleSettingsRequest(
         }
         json(res, 200, { ok: true, ...hubPreviewSettingsView(ctx.getRawFleetConfig()) });
       }).catch(() => json(res, 400, { ok: false, error: "invalid_port" }));
+      return true;
+    }
+    json(res, 405, { error: "method_not_allowed" }); return true;
+  }
+
+  // M-5866: whether the Hub's audit record keeps full IP addresses. Only the Hub host's owner turns it, never Hub Administration.
+  if (path === "/api/settings/hub/audit-addresses") {
+    if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "hub_settings_not_over_public_link" }); return true; }
+    const control = ctx.hubAuditAddresses?.() ?? null;
+    const refused = (err: unknown) => {
+      const code = err instanceof Error && ["invalid", "conflict", "unavailable"].includes(err.message) ? err.message : "unsaved";
+      json(res, code === "invalid" ? 400 : code === "conflict" ? 409 : 503, { ok: false, error: code });
+    };
+    if (method === "GET") {
+      if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
+      // No recorder: nothing to turn on, which is no error.
+      try { json(res, 200, { ok: true, addresses: control?.read() ?? null }); } catch (err) { refused(err); }
+      return true;
+    }
+    if (method === "PUT") {
+      const execution = settingsRequestExecution(req);
+      let allowed = false; try { allowed = !!execution && isSettingsReplay(req) && settingsRequestLocalAdmin(req); } catch { /* stale */ }
+      if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }); return true; }
+      readBody(req, 256).then(async bytes => {
+        let ask; try { ask = parseAuditAddresses(JSON.parse(bytes.toString("utf8"))); } catch { throw Error("invalid"); }
+        if (!control) throw Error("unavailable");
+        const by = settingsRequestRequester(req);
+        const addresses = await control.turn(ask.on, ask.revision, by?.overLink ? { who: by.label } : null, change => settingsWrite(req, () => {
+          if (!settingsRequestLocalAdmin(req) || ctx.hubAuditAddresses?.() !== control) throw Error("unavailable");
+          change();
+        }));
+        json(res, 200, { ok: true, addresses });
+      }).catch(refused);
       return true;
     }
     json(res, 405, { error: "method_not_allowed" }); return true;

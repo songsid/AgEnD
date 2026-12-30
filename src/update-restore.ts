@@ -19,8 +19,9 @@
  *   doesn't cover is manual-recovery. `snapshot/` and `replaced/` are never modified by a retry.
  */
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
+import { deleteAuditAddresses, hasAuditAddresses } from "./hub/audit/address-files.js";
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
   renameSync, rmSync, chmodSync, symlinkSync, truncateSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { classify, isAgentSecretUserState, isAssistantInboxState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
@@ -49,6 +50,8 @@ export interface RestoreDeps {
   proveWritersGone(): { ok: true } | { ok: false; reason: string };
   /** Supplied by the installed updater after its state drain. The built-ins-only recovery kit cannot take this lease. */
   takeHubRestoreLease?(home: string): { release(): void };
+  /** Under that lease, before anything moves: what was turned off since the snapshot stays off (M-5866). Null, or why it can't. */
+  settleHub?(home: string): string | null;
   io?: RestoreIo;
 }
 
@@ -150,24 +153,34 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   const source = opts.snapshotFrom ?? attemptDir;
   const snapshot = join(source, SNAPSHOT_DIR), replaced = join(attemptDir, REPLACED_DIR), logPath = join(attemptDir, RESTORE_LOG);
   const sourceManifest = readManifest(source);
-  if (!sourceManifest) return { ok: false, manual: true, reason: "the snapshot's manifest can't be read" };
-  const intact = verifySnapshot(source, sourceManifest);
-  if (!intact.ok) return { ok: false, manual: true, reason: `the snapshot doesn't verify: ${intact.reason}` };
-  // An older updater may have copied the store during a re-update. Respect the current exclusion on restore too.
-  const manifest = { ...sourceManifest, entries: sourceManifest.entries.filter(e => !preserveOnRestore(e.rel)) };
-  const skippedSecretEntries = sourceManifest.entries.filter(e => isAgentSecretUserState(e.rel)).length;
-  const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
-  let hubOwner: { release(): void } | undefined;
   // Current and asided files matter on resume, even when there is no Hub data in the old snapshot.
-  if (hasHubServerState(home) || hasHubServerState(replaced) || manifest.entries.some(e => isHubServerStatePath(e.rel))) {
-    if (!deps.takeHubRestoreLease) {
-      return { ok: false, manual: true, reason: "Hub data needs an owner lease to restore. Stop the Hub and use AgEnD's installed recovery command." };
-    }
+  const hubData = hasHubServerState(home) || hasHubServerState(replaced) || !!sourceManifest?.entries.some(e => isHubServerStatePath(e.rel));
+  let hubOwner: { release(): void } | undefined;
+  if (hubData && deps.takeHubRestoreLease) {
     try { hubOwner = deps.takeHubRestoreLease(home); }
     catch (error) { return { ok: false, manual: false, reason: (error as Error).message }; }
   }
 
   try {
+    if (hubData && !hubOwner) throw new Manual("Hub data needs an owner lease to restore. Stop the Hub and use AgEnD's installed recovery command.");
+    // M-5866: full IP addresses aren't in the snapshot, and the version gone back to may never delete them. They go before
+    // anything else, so that they are gone also when it ends in manual recovery. Never while somebody may still have the
+    // file open: under the Hub's lease, with every writer gone. Until then nothing is touched, and it is run again.
+    const unsettled = hubOwner && !existsSync(logPath) ? deps.settleHub : undefined;
+    if (unsettled || hasAuditAddresses(home)) {
+      const writers = deps.proveWritersGone();
+      if (!writers.ok) throw new Retryable(`a writer appeared during the restore: ${writers.reason}`);
+      const stuck = unsettled?.(home) ?? deleteAuditAddresses(home);
+      if (stuck) throw new Retryable(stuck);
+    }
+    if (!sourceManifest) throw new Manual("the snapshot's manifest can't be read");
+    const intact = verifySnapshot(source, sourceManifest);
+    if (!intact.ok) throw new Manual(`the snapshot doesn't verify: ${intact.reason}`);
+    // An older updater may have copied the store during a re-update. Respect the current exclusion on restore too.
+    const manifest = { ...sourceManifest, entries: sourceManifest.entries.filter(e => !preserveOnRestore(e.rel)) };
+    const skippedSecretEntries = sourceManifest.entries.filter(e => isAgentSecretUserState(e.rel)).length;
+    const manifestSha256 = createHash("sha256").update(readFileSync(join(source, SNAPSHOT_MANIFEST))).digest("hex");
+
     // ── The plan: written once, durable before anything moves ──
     let header: Header, logged: LogLine[];
     let text: string | null = null;

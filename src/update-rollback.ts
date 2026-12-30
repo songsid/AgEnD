@@ -29,6 +29,7 @@ import { ackGeneration, advance, attemptDir, defaultJournalIo, finish, planGener
 
 export interface RollbackDeps {
   takeHubRestoreLease?: RestoreDeps["takeHubRestoreLease"];
+  settleHub?: RestoreDeps["settleHub"];
   /** Who is driving: the updater, or the recovery runner (its pid and start). */
   self: { pid: number; start: ProcessStartRecord };
   liveness: LivenessDeps;
@@ -220,7 +221,7 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
   const steps = { done: (n: string) => didSubstep(a, n), record: (n: string) => { a = substep(home, a, n, io); } };
   if (!steps.done("home-restored")) {
     const r = restoreHome(home, attemptDir(home, a.id), {
-      proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease,
+      proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease, settleHub: d.settleHub,
     });
     if (!r.ok) return fail(r.reason, r.manual);
     steps.record("home-restored");

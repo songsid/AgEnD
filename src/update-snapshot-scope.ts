@@ -14,6 +14,7 @@
 
 import { LOCAL_PANE_LAYOUT_FLOOR } from "./local-pane-layout-floor.js";
 import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
+import { ADDRESS_SWITCH_FILE, isAuditAddressFile } from "./hub/audit/address-files.js";
 
 /** Why a path is left out of the snapshot. */
 export type ExcludeKind =
@@ -71,6 +72,11 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "runtime-linux-dispatch/", kind: "user-state", match: linuxDispatch },
   // Rewinding a consumer sequence can replay acknowledged events or reuse a spent cursor.
   { rule: "assistant-inbox/", kind: "user-state", match: isAssistantInboxState },
+  // M-5866: turning full IP addresses off deletes them, so no copy stays in a snapshot. A restore deletes the file itself:
+  // the version it goes back to may not know it, and would keep it for good.
+  { rule: "hub/audit/addresses-<id>.sqlite (+ -journal, -wal, -shm)", kind: "user-state", match: isAuditAddressFile },
+  // …and somebody who turned them off after the update finds them off after going back (hub/audit/address-switch.ts).
+  { rule: ADDRESS_SWITCH_FILE, kind: "user-state", match: exactly(ADDRESS_SWITCH_FILE) },
   { rule: LOCAL_PANE_LAYOUT_FLOOR, kind: "user-state", match: exactly(LOCAL_PANE_LAYOUT_FLOOR) },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
   { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },

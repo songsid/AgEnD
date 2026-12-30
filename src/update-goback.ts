@@ -30,6 +30,7 @@ import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST } from "./update-snapshot
 import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { hasLocalPaneLayoutFloor, retainedPackageReadsLocalPaneLayout } from "./local-pane-layout-floor.js";
+import { settleAddressSwitch } from "./hub/audit/address-switch.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 
@@ -368,7 +369,7 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");
       mkdirSync(work, { recursive: true, mode: 0o700 });
-      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease }, { snapshotFrom: kept.snapshotDir });
+      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease, settleHub: settleAddressSwitch }, { snapshotFrom: kept.snapshotDir });
       if (!h.ok) return { ok: false, reason: `the home from before ${kept.version} can't be restored: ${h.reason}` };
       // S-314: what ran since the update stays ran (no catch-up of a delivered occurrence, no consumed one-shot again).
       // Not an authority: a failure leaves the plain restore, and its reason is kept beside the work for the record.
