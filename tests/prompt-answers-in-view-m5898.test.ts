@@ -84,6 +84,15 @@ describe("M-5898: a question card's answers stay in view", () => {
     const { pg, q } = await card(); fire(q.querySelector(".txt"), "click"); await settle();
     expect(pg.root.querySelector(".prompt-more")).toBeNull(); expect(q.classList.contains("open")).toBe(false);
   });
+  it("a swipe goes on from the question to the card to the list; only a lone card keeps it, or its question while the card doesn't scroll", async () => {
+    // The swipes themselves, with two cards in a real browser: scripts/manual/smoke/smoke-prompt-swipe-m5898.mts (CI's UI gate).
+    const keep = css.split("\n").filter((l) => /^\.prompts\b/.test(l) && l.includes("overscroll-behavior"));
+    expect(keep.map((l) => l.slice(0, l.indexOf(" {")))).toEqual([".prompts", ".prompts > .prompt:only-child, .prompts > .prompt:only-child:not([data-scrolls]) > .prompt-q"]);
+    const { pg, q } = await card(), box = pg.root.querySelector(".prompt");
+    expect(box.hasAttribute("data-scrolls")).toBe(false);
+    size(box, 260, 180); await resized(q); await resized(box); expect(box.hasAttribute("data-scrolls")).toBe(true);
+    size(box, 180, 180); await resized(box); expect(box.hasAttribute("data-scrolls")).toBe(false);
+  });
   it("new words in the same card are measured again; a card that goes stops watching", async () => {
     const { pg, draw, q } = await card();
     size(q, 300, 80); await draw(prompt({ text: "A much longer question" }));
@@ -100,9 +109,9 @@ describe("M-5898: a question card's answers stay in view", () => {
     } finally { setLocale("en"); }
   });
   it("the card is at most the list's height, and only the question in it gives way", () => {
-    expect(css).toContain(".prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; }");
+    expect(css).toContain(".prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; }");
     expect(css).toContain(".prompts > .prompt > * { flex: none; }");
-    expect(css).toContain(".prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; overscroll-behavior: contain; }");
+    expect(css).toContain(".prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; }");
     expect(css).toMatch(/\.prompts > \.prompt > \.prompt-q\[data-more-below\] \{[^}]*[^-]mask-image: linear-gradient/);
     expect(css).toMatch(/\.prompts > \.prompt\[data-more-below\] \{[^}]*[^-]mask-image: linear-gradient/);
     expect(css).toContain(".prompts > .prompt > .prompt-q.open { flex: none; }");

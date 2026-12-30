@@ -32,7 +32,7 @@ function useMoreBelow(box, then) {
 
 /** The card: where even the answers don't fit under the question, it scrolls as a whole. */
 function CardBox({ children, ...rest }) {
-  const box = useRef(null), measure = useMoreBelow(box);
+  const box = useRef(null), measure = useMoreBelow(box, (el, over) => el.toggleAttribute("data-scrolls", over));   // app.css: who keeps a swipe
   return html`<div ...${rest} ref=${box} onScroll=${measure}>${children}</div>`;
 }
 

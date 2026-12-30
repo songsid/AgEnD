@@ -1732,9 +1732,12 @@ img.amb-p { object-fit: contain; }
 .prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
 /* M-5898 (Lumen on #6148): a card is at most the list's height, and what gives way in it is the question: that scrolls, and the answers stay in view
    under it, at least three lines of it. Where the answers don't fit under those, the card scrolls. The end of either fades while more is below. */
-.prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; }
+.prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; }
 .prompts > .prompt > * { flex: none; }
-.prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+.prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; }
+/* A swipe goes on from the question to the card to the list, so the next card can be reached (Prism, #6163). A lone card leaves the list nothing to scroll,
+   and a list that doesn't scroll may hand the swipe to the page (M-4764): there the last one that scrolls keeps it. */
+.prompts > .prompt:only-child, .prompts > .prompt:only-child:not([data-scrolls]) > .prompt-q { overscroll-behavior: contain; }
 .prompts > .prompt > .prompt-q[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); }
 .prompts > .prompt[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); }   /* short: a button in it must not look switched off */
 /* A permission's end may be what matters most: all of it is one tap away, on the words or on "Show more" at the end of the fade. Open, the card scrolls as a whole. */
