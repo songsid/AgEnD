@@ -234,8 +234,8 @@ export class HubSessions {
     return completeHubDirectorySessionRotation(this.core, rotation, operationId);
   }
 
-  /** The current session of this token, or null (ended, expired, idle, or the server fenced). Refreshes "seen". */
-  session(token: string | null): (HubSessionView & { token: string }) | null {
+  /** The current session of this token, or null (ended, expired, idle, or the server fenced). Refreshes "seen", unless the Hub itself asks (`seen` false). */
+  session(token: string | null, seen = true): (HubSessionView & { token: string }) | null {
     // S-346 F7: core.atomic fences liveness inside the transaction; a fenced Hub refuses "unavailable" (null below).
     if (!token) return null;
     const now = this.core.now();
@@ -244,7 +244,7 @@ export class HubSessions {
         FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`, digest(token)) as (SessionRow & { origin: string | null }) | undefined;
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
       if (this.endIfOver(db, row, now)) return null;
-      if (now - row.seen_at > 60_000) runHubSql(db, "UPDATE hub_sessions SET seen_at=? WHERE id=?", now, row.id);
+      if (seen && now - row.seen_at > 60_000) runHubSql(db, "UPDATE hub_sessions SET seen_at=? WHERE id=?", now, row.id);
       const person = { realm: row.realm, objectId: row.object_id };
       return { token, sessionId: row.id, person, displayName: row.display_name, login: row.login_label, admin: this.isAdmin(person), csrf: hubCsrfOf(token) };
     }); } catch (error) {
@@ -341,12 +341,13 @@ export class HubSessions {
   /**
    * The request context of hub.md §5 for this request's cookie. `current()` authenticates again (session row, switch);
    * `requirePerson()` adds the person's directory eligibility as the Hub keeps it (M-4143: sign-in and the background refresh read it); `requireAdmin()` is the configured administrator's identity, fresh.
+   * `seen` false: for work that goes on after the request. Checking for it doesn't keep the sign-in from going idle.
    */
-  context(req: IncomingMessage): HubRequestContext & { token: string | null } {
+  context(req: IncomingMessage, seen = true): HubRequestContext & { token: string | null } {
     const token = readHubCookie(req.headers.cookie, this.hubId);
     const requestId = randomUUID();
     const current = async (): Promise<HubActor> => {
-      const s = this.session(token);
+      const s = this.session(token, seen);
       if (!s) throw new HubProtocolError("revoked");
       return { kind: "directory", person: s.person, sessionId: s.sessionId };
     };
@@ -362,9 +363,9 @@ export class HubSessions {
       if (!this.isAdmin(person)) throw new HubProtocolError("denied");
       return current();
     };
-    const identityCurrent = () => this.session(token) !== null;
+    const identityCurrent = () => this.session(token, seen) !== null;
     const isIdentityCurrent = (person: PersonKey, sessionId: string) => {
-      const s = this.session(token);
+      const s = this.session(token, seen);
       return s !== null && s.sessionId === sessionId && personKeyString(s.person) === personKeyString(person);
     };
     const base: HubRequestContext = {requestId,current,isCurrent:identityCurrent,isIdentityCurrent,requirePerson,requireAdmin:legacyAdmin};

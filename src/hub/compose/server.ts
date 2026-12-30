@@ -451,7 +451,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const uow = createHubUnitOfWork(db);
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
       let eventDays = (): number => { throw new Error("not known yet"); };
-      sweepAuditExports(options.home);
+      if (sweepAuditExports(options.home) > 0) options.log("warn", "an audit export from an earlier run could not be deleted; delete the files in hub/audit/export", {});
       const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log, days: () => eventDays(),
         noteAddresses: (on, actor, at) => { db.transaction(() => audit.appendInTransaction({ id: randomUUID(), sequence: 0, at, requestId: randomUUID(), actor, action: on ? "audit.addresses-on" : "audit.addresses-off", result: "completed", policyVersion: 0 }, db)).immediate(); } }) : null;
       if (!recorder) sweepAuditAddresses(options.home, null);   // nothing would delete them when their time is up
