@@ -240,7 +240,7 @@ describe("#3061 P2b: the signed-in devices", () => {
     const w = await open({ webOnly: true, owner: true, canEndOthers: true, devices: ROWS_OWNER });
     expect(w.text(w.$("#devicesListTitle"))).toBe("Signed-in devices");
     expect([...p.root.querySelectorAll(".s-dev-row")].length).toBe(4);
-    expect(rowText(w, "aaaaaaaaaaaaaaaa")).toEqual(["Firefox on Linux This device", "Approved by this computer · Owner ✓ · active just now", ""]);
+    expect(rowText(w, "aaaaaaaaaaaaaaaa")).toEqual(["Firefox on Linux This device", "Approved by the AgEnD computer · Owner ✓ · active just now", ""]);
     expect(rowText(w, "bbbbbbbbbbbbbbbb")).toEqual(["Chrome on Android", "Approved by device code · Admin · not verified · active 5 min ago", "Sign out"]);
     expect(rowText(w, "cccccccccccccccc")).toEqual(["Safari on iPhone", "Approved by authenticator app · Owner ✓ · active 3 h ago", "Sign out"]);
     expect(rowText(w, "dddddddddddddddd")).toEqual(["Edge on Windows", "Approved by sign-in code · Admin · not verified · active just now", "Sign out"]);
@@ -345,7 +345,7 @@ describe("#3061 P2b: the signed-in devices", () => {
     try {
       const w = await open({ webOnly: true, owner: true, canEndOthers: true, devices: ROWS_OWNER });
       expect(w.text(w.$("#devicesListTitle"))).toBe("已登入的裝置");
-      expect(rowText(w, "aaaaaaaaaaaaaaaa")).toEqual(["Firefox on Linux 這台裝置", "核准方式：主機 · 擁有者 ✓ · 剛剛活動", ""]);
+      expect(rowText(w, "aaaaaaaaaaaaaaaa")).toEqual(["Firefox on Linux 這台裝置", "核准方式：AgEnD 電腦 · 擁有者 ✓ · 剛剛活動", ""]);
       expect(rowText(w, "bbbbbbbbbbbbbbbb")).toEqual(["Chrome on Android", "核准方式：其他裝置核准 · 管理員 · 未驗證 · 5 分鐘前活動", "登出"]);
       expect(rowText(w, "cccccccccccccccc")[1]).toContain("核准方式：驗證器 App");
       expect(rowText(w, "dddddddddddddddd")[1]).toContain("核准方式：一次性裝置登入碼");

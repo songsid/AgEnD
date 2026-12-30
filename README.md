@@ -146,7 +146,7 @@ agend quickstart                # 2. Setup — web only by default (a bot is opt
 agend start                     # 3. Launch your fleet 🎉 (skip if quickstart installed it as a service)
 ```
 
-Open the web dashboard at `http://localhost:19280/` and sign in with the code `agend web --code` prints on this machine — that is all a web-only fleet needs. With a Telegram or Discord bot, send it a message to work from your phone, and `/web` to it gets you a sign-in code too.
+Open the web dashboard at `http://localhost:19280/` and sign in with the code `agend web --code` prints on the AgEnD computer — that is all a web-only fleet needs. With a Telegram or Discord bot, send it a message to work from your phone, and `/web` to it gets you a sign-in code too.
 
 Or in Docker: give [AgEnD in Docker](docs/reference/docker.md) to an agent (General, or Claude Code on your machine). It is a runbook: the agent sets AgEnD up in a container for you and maintains it.
 

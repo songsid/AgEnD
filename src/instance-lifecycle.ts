@@ -1132,18 +1132,18 @@ export class InstanceLifecycle {
     const remedy = structured && hasButton
       ? `Press Connect or Reconnect on its account in Settings → AI accounts & keys on the dashboard; \`/login\` does not work for ${backend}.`
       : structured
-      ? `If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update ${hostFacts(backend, "install")?.binary ?? backend}${structured.minVersion ? ` to ${structured.minVersion} or newer` : ""}, or sign in on the host with \`${profileLogin ?? flow?.command ?? backend}\` and wake the affected instance(s). \`/login\` does not work for ${backend}.`
+      ? `If its account in Settings → AI accounts & keys on the dashboard has a Connect or Reconnect button, press it. If not, update ${hostFacts(backend, "install")?.binary ?? backend}${structured.minVersion ? ` to ${structured.minVersion} or newer` : ""}, or sign in on the AgEnD computer with \`${profileLogin ?? flow?.command ?? backend}\` and wake the affected instance(s). \`/login\` does not work for ${backend}.`
       : chatLogin
       // 721ca0c3: never guide a person to type a host command — the chat sign-in is the way.
       ? `Use \`/login ${backend} ${profile}\` to sign that profile in remotely.`
       : profileLogin
-      ? `Run \`${profileLogin}\` on the host, then wake the affected instance(s).`
+      ? `Run \`${profileLogin}\` on the AgEnD computer, then wake the affected instance(s).`
       : backend === "opencode"
         ? "Run `opencode auth login` in a terminal, then wake the affected instance(s)."
       : backend === "muse"
-        ? "AgEnD has no sign-in for Muse: run `muse login` on the host, then wake the affected instance(s)."
+        ? "AgEnD has no sign-in for Muse: run `muse login` on the AgEnD computer, then wake the affected instance(s)."
       : !chatSignsIn
-        ? `AgEnD has no sign-in for ${backend}: sign in to it on the host, then wake the affected instance(s).`
+        ? `AgEnD has no sign-in for ${backend}: sign in to it on the AgEnD computer, then wake the affected instance(s).`
         : `Use \`/login ${backend}\` to re-login remotely.`;
     const shared = profile
       ? "Credentials are shared per profile — one sign-in restores all of them; affected instances pause until then."

@@ -9,7 +9,7 @@ it.each([
   ["en", 403, "verification-required", "Verify your administrator identity", "Later"],
   ["zh-TW", 403, "verification-required", "驗證管理員身分", "稍後"],
   ["en", 403, "forbidden", "administrator for this room", "Later"],
-  ["zh-TW", 503, "unavailable", "主機的可用空間", "稍後"],
+  ["zh-TW", 503, "unavailable", "電腦的可用空間", "稍後"],
   ["en", 404, "missing", "Refresh this page", "Later"],
   ["en", 401, "expired", "Sign in again", "Later"],
   ["en", 403, "Write rejected — missing or wrong CSRF token (reload the page)", "write verification failed", "Later"],

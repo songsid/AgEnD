@@ -4925,12 +4925,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (structured) {
       const binary = hostFacts(backend, "install")?.binary ?? label;
       const min = structured.minVersion ? ` to ${structured.minVersion} or newer` : "";
-      return `If the default ${product} account in Settings → AI accounts & keys has a Connect or Reconnect button, press it. If not, update ${binary}${min}, or sign in on the host with \`${cmd}\`, then restart the instance.`;
+      return `If the default ${product} account in Settings → AI accounts & keys has a Connect or Reconnect button, press it. If not, update ${binary}${min}, or sign in on the AgEnD computer with \`${cmd}\`, then restart the instance.`;
     }
     if (chatSignsIn) {
-      return `The dashboard cannot connect ${product} on this host. Sign in with \`/login ${backend}\` in a chat channel, or from a terminal (open the View tab of a terminal-mode (tmux) agent that runs ${label}, or run \`${cmd}\` on the host), then restart the instance.`;
+      return `The dashboard cannot connect ${product} on the AgEnD computer. Sign in with \`/login ${backend}\` in a chat channel, or from a terminal (open the View tab of a terminal-mode (tmux) agent that runs ${label}, or run \`${cmd}\` on the AgEnD computer), then restart the instance.`;
     }
-    return `The dashboard cannot connect ${product} on this host. Sign in on the host with \`${cmd}\`, then restart the instance.`;
+    return `The dashboard cannot connect ${product} on the AgEnD computer. Sign in there with \`${cmd}\`, then restart the instance.`;
   }
 
   nativePanePinnedSession(name:string):string|null{

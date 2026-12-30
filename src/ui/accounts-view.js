@@ -41,13 +41,13 @@ const VersionLine = typeof hostInstall.VersionLine === "function" ? hostInstall.
 
 register("accounts", {
   en: {
-    title: "Accounts", hint: "Each CLI's connections on this AgEnD host and on paired computers: the default one and named accounts (credential profiles), who uses them and their weekly usage.",
+    title: "Accounts", hint: "Each CLI's connections on the AgEnD computer and on paired computers: the default one and named accounts (credential profiles), who uses them and their weekly usage.",
     copies: "Old Claude conversation copies", reviewCopies: "Review copies", copiesTotal: "{0} copies · {1} total",
     copiesReason: "The current account has a newer copy of each conversation below.",
     copiesClean: "Clean up", copiesConfirm: "Clean up this copy? You can restore it for 7 days.",
     copiesRestore: "Restore", copiesUntil: "Restore by {0}", copiesModified: "Last modified {0}",
     copiesEmpty: "No old copies to clean up.", copiesHeld: "Nothing left to clean up. You can still restore the copies below.", copiesError: "Couldn’t update the list. Review the copies again.",
-    loading: "Reading accounts…", failed: "Could not read the accounts.", empty: "No CLI is installed or used by an agent on this host.",
+    loading: "Reading accounts…", failed: "Could not read the accounts.", empty: "No CLI is installed or used by an agent on the AgEnD computer.",
     setupTokenBadge: "Agents: setup-token", usageConnected: "Usage: signed in", usageMissing: "Usage: not signed in",
     usageEnded: "Usage needs a sign-in", signInForUsage: "Sign in for usage",
     def: "Default connection", profile: "Account “{0}”", state_usable: "connected", state_not_signed_in: "not connected", state_reconnect: "needs reconnecting", state_unknown: "not checked",
@@ -58,7 +58,7 @@ register("accounts", {
     signIn: "Connect", signInAgain: "Reconnect", hostCommand: "Connect from chat", hostCommandHint: "This row cannot be connected from the dashboard. Send /login in chat, or ask General.",
     moveHere: "Move agents here", moveTitle: "Move to {0}", moveLead: "Choose the {0} agents and ClassicBot rooms that should use {1}. Each restarts on it when you Save:",
     moveRooms: "ClassicBot rooms",
-    updateHint: "{0} needs a newer version before it can be connected from here. Update it on the host:",
+    updateHint: "{0} needs a newer version before it can be connected from here. Update it on the AgEnD computer:",
     carry_claude: "Claude Code carries its conversation over.", carry_codex: "{0} keeps its conversation.", carry_kiro: "Kiro starts a new conversation, with a handover.",
     moveNone: "Every {0} agent and ClassicBot room already uses this account.", moveStage: "Stage", cancel: "Cancel", current: "now: {0}",
     fleetDefault: "Fleet default for {0} agents", fleetDefaultHint: "Agents that don't choose an account use this one.",
@@ -82,13 +82,13 @@ register("accounts", {
     usedPopTitle: "Agents using this account — choose one to open its settings",
   },
   "zh-TW": {
-    title: "帳號", hint: "這台 AgEnD 主機與已配對電腦上各 CLI 的連接：預設連接與具名帳號、誰在使用，以及每週用量。",
+    title: "帳號", hint: "AgEnD 電腦與已配對電腦上各 CLI 的連接：預設連接與具名帳號、誰在使用，以及每週用量。",
     copies: "舊的 Claude 對話副本", reviewCopies: "查看副本", copiesTotal: "{0} 份副本，共 {1}",
     copiesReason: "目前的帳號已有下列對話的較新副本。",
     copiesClean: "清理", copiesConfirm: "要清理這份副本嗎？你可以在 7 天內還原。",
     copiesRestore: "還原", copiesUntil: "請在 {0} 前還原", copiesModified: "上次修改時間：{0}",
     copiesEmpty: "沒有可清理的舊副本。", copiesHeld: "沒有要清理的副本了。下面的副本仍可還原。", copiesError: "無法更新清單，請重新查看副本。",
-    loading: "正在讀取帳號…", failed: "無法讀取帳號。", empty: "這台主機上沒有安裝或被 Agent 使用的 CLI。",
+    loading: "正在讀取帳號…", failed: "無法讀取帳號。", empty: "AgEnD 電腦上沒有安裝或被 Agent 使用的 CLI。",
     setupTokenBadge: "Agent：setup-token", usageConnected: "用量：已登入", usageMissing: "用量：尚未登入",
     usageEnded: "查看用量需要登入", signInForUsage: "登入以查看用量",
     def: "預設連接", profile: "帳號「{0}」", state_usable: "已連接", state_not_signed_in: "尚未連接", state_reconnect: "需要重新連接", state_unknown: "未確認",
@@ -99,7 +99,7 @@ register("accounts", {
     signIn: "連接", signInAgain: "重新連接", hostCommand: "從聊天連接", hostCommandHint: "這一列無法從儀表板連接。請在聊天傳 /login，或請 General。",
     moveHere: "移入 Agent", moveTitle: "移到 {0}", moveLead: "選擇要改用 {1} 的 {0} Agent 與 ClassicBot 房間。按「儲存」後，各自會以它重新啟動：",
     moveRooms: "ClassicBot 房間",
-    updateHint: "{0} 需要更新到較新的版本，才能從這裡連接。請在主機上更新：",
+    updateHint: "{0} 需要更新到較新的版本，才能從這裡連接。請在 AgEnD 電腦上更新：",
     carry_claude: "Claude Code 會帶著對話過去。", carry_codex: "{0} 保留原本的對話。", carry_kiro: "Kiro 會開新對話並附上交接。",
     moveNone: "所有 {0} Agent 與 ClassicBot 房間都已經使用這個帳號。", moveStage: "加入待儲存", cancel: "取消", current: "目前：{0}",
     fleetDefault: "{0} Agent 的 Fleet 預設帳號", fleetDefaultHint: "沒有指定帳號的 Agent 會使用這個。",
@@ -228,8 +228,8 @@ export function accountChoices(view, backend) {
  */
 // Ridge #3321 S08: the host's own group head, beside paired computers' "On <computer>".
 register("accounts", {
-  en: { onHost: "On this AgEnD host" },
-  "zh-TW": { onHost: "在這台 AgEnD 主機上" },
+  en: { onHost: "On the AgEnD computer" },
+  "zh-TW": { onHost: "在 AgEnD 電腦上" },
 });
 // M-4801: the links between an account's row here and its row in AI subscription usage.
 // The id both sides share — usage-agents.js `accountAnchor`, kept here too: a tab opened before an upgrade holds its old shared

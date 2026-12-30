@@ -140,7 +140,7 @@ describe("M-3770 1.4: the card on the banner", () => {
     await mountShell();
     expect(button("Update when idle")).toBeUndefined();
     expect(button("Pick a time")).toBeUndefined();
-    expect(text()).toContain("AgEnD can't update itself on this machine; update it by hand.");
+    expect(text()).toContain("AgEnD can't update itself here; update it by hand.");
     expect(p.root.querySelector(".update-line details.uc-how summary")?.textContent).toBe("How to update");
     expect(p.root.querySelector(".update-line details.uc-how")?.textContent).toContain("Run sudo agend update in a terminal on the computer AgEnD runs on");
     expect(!!button("Not now")).toBe(true);
@@ -324,7 +324,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     await vi.waitFor(() => expect(toggle().checked).toBe(true));
     expect(reqs.filter(r => r.url === "/api/settings/fleet/updates").map(r => r.body)).toEqual([{ compatibility: true }]);
   });
-  it("the state, Updates on this machine, the pause windows and Advanced → PUT /api/settings/fleet/updates", async () => {
+  it("the state, Updates on the AgEnD computer, the pause windows and Advanced → PUT /api/settings/fleet/updates", async () => {
     const { UpdateSection } = await import("/ui/js/settings-update.js");
     answer = r => (r.url === "/ui/update" ? { body: ADMIN({ card: CARD({ state: "not-now", notNowUntil: Date.UTC(2026, 11, 2, 9) }),
       preflight: { class: "admin-only", checkedAt: 1, pressHere: true, checks: [{ id: "P3", ok: false, code: "linger-off", detail: { user: "example" } }] } }) }
@@ -333,7 +333,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     await p.mount(h(UpdateSection, {})); await settle(10);
     const card = () => p.root.querySelector(".s-update")?.textContent ?? "";
     expect(card()).toContain("You chose Not now. The card comes back on");
-    expect(card()).toContain("Updates on this machine");
+    expect(card()).toContain("Updates on the AgEnD computer");
     expect(card()).toContain("Updates here need you:");
     expect(card()).toContain("AgEnD stops when the example account signs out, so it can't restart itself. To fix it, run sudo loginctl enable-linger example.");
     expect([...p.root.querySelectorAll(".s-update .uc-cmd")].map((e: any) => e.textContent)).toEqual(["sudo loginctl enable-linger example"]);
@@ -470,7 +470,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
 
 describe("M-3770 1.4: the words", () => {
   it("a check's sentence fills its detail; an unknown code is still words, never raw; absent checks aren't failures", () => {
-    expect(uc.checkSentence({ id: "P10", ok: false, code: "node-too-old", detail: { node: "20.11", needs: ">=22.14" } }, "2.5.0")).toBe("AgEnD 2.5.0 needs Node >=22.14; this machine has 20.11.");
+    expect(uc.checkSentence({ id: "P10", ok: false, code: "node-too-old", detail: { node: "20.11", needs: ">=22.14" } }, "2.5.0")).toBe("AgEnD 2.5.0 needs Node >=22.14; the AgEnD computer has 20.11.");
     expect(uc.checkText({ id: "P4", ok: false, code: "no-write", detail: { path: "/opt/x" } })).toBe("Updating needs write access to /opt/x. Run sudo agend update in a terminal on the computer AgEnD runs on, or reinstall with the one-line installer.");
     expect(uc.checkSentence({ id: "P3", ok: false, code: "linger-off", detail: { user: "a`b" } })).toBe("AgEnD stops when the a'b account signs out, so it can't restart itself. To fix it, run `sudo loginctl enable-linger a'b`.");
     expect(uc.checkSentence({ id: "P1", ok: false, code: "brand-new-code" })).toBe("A check didn't pass (brand-new-code).");
@@ -553,7 +553,7 @@ describe("M-3770 1.4: the words", () => {
     expect(await mount(ADMIN({ card: CARD({ state: "failed", failed: { cause: "network", rolledBack: true } }) }))).toContain("Update failed: the update source could not be reached.");
     const one = await mount(ADMIN({ preflight: { class: "stop", checkedAt: 1, pressHere: false, checks: [{ id: "P9", ok: false, code: "container" }] } }));
     expect(one).toContain("AgEnD runs in a container; update the image.");
-    expect(one).not.toContain("can't update itself on this machine");                // one line, not a title plus the reason
+    expect(one).not.toContain("can't update itself here");                // one line, not a title plus the reason
   });
 });
 

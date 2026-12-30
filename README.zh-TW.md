@@ -146,7 +146,7 @@ agend quickstart                # 2. 設定 — 預設只用網頁（bot 可選�
 agend start                     # 3. 啟動 fleet 🎉（quickstart 已安裝成系統服務就不用）
 ```
 
-打開網頁儀表板 `http://localhost:19280/`，用這台機器上 `agend web --code` 印出的登入碼登入——只用網頁的 fleet 這樣就夠了。如果接了 Telegram 或 Discord bot，傳訊息給它就能用手機工作，傳 `/web` 給它也能拿到登入碼。
+打開網頁儀表板 `http://localhost:19280/`，用 AgEnD 電腦上 `agend web --code` 印出的登入碼登入——只用網頁的 fleet 這樣就夠了。如果接了 Telegram 或 Discord bot，傳訊息給它就能用手機工作，傳 `/web` 給它也能拿到登入碼。
 
 或用 Docker：把 [在 Docker 中執行 AgEnD](docs/reference/docker.zh-TW.md) 交給 agent（General，或你機器上的 Claude Code）。這是一份操作手冊，agent 會依它替你在容器裡架設 AgEnD 並持續維護。
 

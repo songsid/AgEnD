@@ -104,8 +104,8 @@ describe("S-252: a CLI-launched update reads the fleet's readiness check", () =>
     }
     for (const locale of ["en", "zh-TW"] as const) {
       expect(tForLocale(locale, "update.terminal.fallback", tForLocale(locale, "update.terminal.chat"))).toBe(locale === "en"
-        ? "Today's updater runs: a chat /update that couldn't claim the machine keeps it."
-        : "這次沿用原本的更新方式，因為聊天裡的 /update 無法取得這台電腦的更新權。");
+        ? "Today's updater runs: a chat /update that couldn't claim the AgEnD computer keeps it."
+        : "這次沿用原本的更新方式，因為聊天裡的 /update 無法取得 AgEnD 電腦的更新權。");
     }
   });
 

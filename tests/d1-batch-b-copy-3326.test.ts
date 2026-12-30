@@ -13,7 +13,7 @@ vi.mock("../src/update-readiness.js", async importOriginal => {
 
 const src = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const present = (path: string) => existsSync(new URL(`../src/${path}`, import.meta.url));
-const forbidden = /\bagend\s+(?:web|update|hub|attach|reload|quickstart|web-token)\b|tmux\s+(?:-L|attach)|npm rebuild|fleet\.yaml|~\/\.agend|run it on the host|在主機上執行|請在主機/;
+const forbidden = /\bagend\s+(?:web|update|hub|attach|reload|quickstart|web-token)\b|tmux\s+(?:-L|attach)|npm rebuild|fleet\.yaml|~\/\.agend|run it on the (?:host|AgEnD computer)|在主機上執行|請在主機|在 AgEnD 電腦上執行|請在 AgEnD 電腦/;
 const locale = getLocale();
 afterEach(() => setLocale(locale));
 function catalogue(path: string): Record<string, Record<string, string>> {

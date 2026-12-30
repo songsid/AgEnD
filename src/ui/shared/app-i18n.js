@@ -100,7 +100,7 @@ register("app", {
     pendingLeft: "{0} left", withdraw: "Withdraw",
     // #2868: where to confirm it, said plainly; the host's command folded away unless it is the only way.
     pendingPosting: "Sending the confirm card to General…", pendingChatWhere: "To apply it, press Confirm on the card in General on {0}.",
-    pendingHostOnly: "No General can take the confirm card. Confirm it on the host: {0}", pendingAdvanced: "Advanced: confirm on the host",
+    pendingHostOnly: "No General can take the confirm card. Confirm it on the AgEnD computer: {0}", pendingAdvanced: "Advanced: confirm on the AgEnD computer",
     pendingSelf: "You are signed in as an admin, so you can apply it here.", pendingApplyNow: "Apply now",
     pendingApplyRefused: "This browser can't apply it here now. Another way to confirm it: the card in General (if this fleet has chat), or your authenticator code if you asked for one.",
     opWriting: "Applying settings… {0}/{1}", opWaiting: "Settings: waiting for confirmation in chat", opApplying: "Applying settings…",
@@ -154,7 +154,7 @@ register("app", {
     pending_stale: "未套用——設定在這期間已變動", pending_failed: "已確認，但套用失敗",
     pendingLeft: "剩 {0}", withdraw: "撤回",
     pendingPosting: "正在把確認卡送到 General…", pendingChatWhere: "要套用，請到 {0} 的 General，在確認卡上按「確認」。",
-    pendingHostOnly: "沒有可以接收確認卡的 General。請在主機上確認：{0}", pendingAdvanced: "進階：在主機上確認",
+    pendingHostOnly: "沒有可以接收確認卡的 General。請在 AgEnD 電腦上確認：{0}", pendingAdvanced: "進階：在 AgEnD 電腦上確認",
     pendingSelf: "你已用管理員身分登入，可以直接在這裡套用。", pendingApplyNow: "立即套用",
     pendingApplyRefused: "這個瀏覽器現在無法直接套用。其他確認方式：General 的確認卡（有接聊天平台時），或你要求時用你的驗證碼。",
     opWriting: "正在套用設定… {0}/{1}", opWaiting: "設定：等待在聊天中確認", opApplying: "正在套用設定…",

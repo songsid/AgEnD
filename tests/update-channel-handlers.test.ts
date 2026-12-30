@@ -557,7 +557,7 @@ describe("M-3770 (#4480 §4.2): chat /update proves the machine's pre-flight at 
     const adapter = { id: "telegram-main", type: "telegram", sendText };
     // S-315: the gate is the fleet's own (launchInstalledUpdate asks it), as for slash /update.
     const fleet = fleetLaunch({ failUpdateProgress: (m: string) => { failed.push(m); },
-      updatePreflightGate: async (origin: string) => { asked.push(origin); return "This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."; } });
+      updatePreflightGate: async (origin: string) => { asked.push(origin); return "The AgEnD computer can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."; } });
     const commands = new TopicCommands({
       adapter, adapters: new Map([["telegram-main", adapter]]),
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
@@ -570,7 +570,7 @@ describe("M-3770 (#4480 §4.2): chat /update proves the machine's pre-flight at 
       expect(asked).toEqual(["press"]);
       expect(spawned).toEqual([]);
       expect(failed).toEqual([]);
-      expect(readUpdateProgress(fleet.fm.dataDir)?.progress).toMatchObject({ stage: "failed", error: "This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed." });
+      expect(readUpdateProgress(fleet.fm.dataDir)?.progress).toMatchObject({ stage: "failed", error: "The AgEnD computer can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed." });
     } finally { fleet.stop(); }
   });
 });

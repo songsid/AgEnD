@@ -17,6 +17,7 @@
 import type Database from "better-sqlite3";
 import { readHubSqlRow, readHubSqlRows, runHubSql } from "./read-statement.js";
 import { recordHubEnding, type HubPendingReason } from "./audit/pending.js";
+import type { DenialReason } from "./audit/denials.js";
 import { hubAcceptsOrigin } from "./web-aliases.js";
 import { hubDevices, type HubDevice } from "./device-gate/devices.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -127,32 +128,38 @@ export class HubSessions {
   /** Directory sign-in → a new session. Errors are generic to the browser ("denied"), bounded to the audit. */
   /** `origin`: the address the sign-in came from (at a gated address the gate's own reading, elsewhere the same-origin Origin header); one of the Hub's other addresses is kept on the session (M-4300). */
   /** `pass`: the browser's device pass, needed at an address with the device gate (M-5838); only its own account signs in there. */
-  async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
+  /** `refused`: told once when the sign-in is refused, with the account when the directory chose one (M-5864). */
+  async signIn(login: unknown, password: unknown, origin?: unknown, pass?: unknown, refused?: (reason: DenialReason<"sign-in">, person?: PersonKey) => void): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
     this.core.atomic(() => undefined); // refuse an old mount before sending credentials to its directory
     if (typeof login !== "string" || typeof password !== "string" || !login.trim() || !password
       || login.length > LOGIN_MAX || password.length > PASSWORD_MAX) throw new HubProtocolError("invalid");
     const label = login.trim();
     const key = digest(label.toLowerCase()), now = this.core.now();
-    const device = this.requiredDevice(origin, pass);
-    if (this.signingIn >= SIGNIN_INFLIGHT) throw new HubProtocolError("backpressure");
+    const no = (reason: DenialReason<"sign-in">, person?: PersonKey): void => { try { refused?.(reason, person); } catch { /* noting it never changes the answer */ } };
+    let device: HubDevice | null;
+    try { device = this.requiredDevice(origin, pass); } catch (error) { if (error instanceof HubDeviceRefusal) no("no-device"); throw error; }
+    if (this.signingIn >= SIGNIN_INFLIGHT) { no("busy"); throw new HubProtocolError("backpressure"); }
     const loginAttempt = reserveAttempt(this.failures, key, this.attemptTime());
     // Unverified names cannot exhaust access for everyone. At capacity, skip tracking
     // new labels only. The in-flight limit and resolved-account checks still apply.
-    if (loginAttempt === "limited") throw new HubProtocolError("backpressure");
+    if (loginAttempt === "limited") { no("limited"); throw new HubProtocolError("backpressure"); }
     // M-5838: another account's name counts against this pass, never against that account, so a pass can neither lock
     // anyone out nor try names without end.
     const deviceAttempt = device ? reserveAttempt(this.failures, digest(`device\u0000${device.id}`), this.attemptTime()) : null;
-    if (deviceAttempt === "limited") { if (loginAttempt !== "full") settleAttempt(loginAttempt); throw new HubProtocolError("backpressure"); }
+    if (deviceAttempt === "limited") { if (loginAttempt !== "full") settleAttempt(loginAttempt); no("limited", device!.person); throw new HubProtocolError("backpressure"); }
     this.signingIn++;
     let result: SignInResult | undefined;
     let account: Reservation | undefined;
     /** Undefined: the directory chose no account for the typed name. */
     let own: boolean | undefined;
+    /** The account the directory chose for the typed name, for the audit only. */
+    let chosen: PersonKey | undefined;
     /** At a gated address, a name that isn't the pass's own account: the same answer whether or not that name exists. */
     const otherAccount = () => !!device && own !== true && (result?.ok !== false || result.reason !== "unavailable") && !(own === undefined && result?.ok === false && result.reason === "backpressure");
     try {
       result = await this.core.directoryLogin(label, () => this.core.deps.directory.signIn(label, password, person => {
         if (account) return false; // a driver cannot reserve twice for one attempt
+        chosen = person;
         if (device) { own = personKeyString(person) === personKeyString(device.person); if (!own) return false; }
         const attempt = reserveAttempt(this.accountFailures, digest(personKeyString(person)), this.attemptTime());
         if (attempt === "full" || attempt === "limited") return false;
@@ -167,9 +174,10 @@ export class HubSessions {
       if (account) settleAttempt(account, result);
     }
     this.core.atomic(() => undefined); // held old-directory results cannot mint a new-epoch session
-    if (otherAccount()) throw new HubDeviceRefusal(403, "device-account");
+    if (otherAccount()) { no("other-account", chosen); throw new HubDeviceRefusal(403, "device-account"); }
     if (!result.ok) {
       if (result.reason === "unavailable") throw new HubProtocolError("unavailable");
+      no(result.reason === "backpressure" ? "limited" : "credentials", chosen);
       if (result.reason === "backpressure") throw new HubProtocolError("backpressure");
       throw new HubProtocolError("denied");
     }

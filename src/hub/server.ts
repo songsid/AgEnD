@@ -41,6 +41,7 @@ import { HubPairingService } from "./pairing.js";
 import { readHubMemberTls } from "./tls.js";
 import { personKeyString } from "./identity.js";
 import { handleCompanyJoin, logCompanyJoinRefusal } from "./join/http.js";
+import { auditNetworkOf, type DenialReason, type HubDenied } from "./audit/denials.js";
 import type { HubCompanyJoin } from "./join/service.js";
 import { HubPublicationRefusal } from "./catalog.js";
 import { HUB_WEB_ORIGIN_CAPABILITY, type HubWebOriginStatement } from "./web-origin.js";
@@ -107,6 +108,8 @@ export interface HubServerOptions {
   };
   /** Optional cosmetic metadata from validated Hub settings; older mounts serve no endpoint. */
   displayName?: string;
+  /** M-5864: counts a refused attempt by a stranger; absent when no recorder runs. */
+  denied?: HubDenied;
   connected?(link: HubLinkContext): void;
   ready?(link: HubLinkContext): void;
   log?(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
@@ -176,6 +179,9 @@ export class HubServer {
     return this.current() && (req.socket as Socket & { encrypted?: boolean }).encrypted === true
       && req.headers.origin === undefined && req.headers.cookie === undefined && req.headers["sec-websocket-protocol"] === undefined;
   }
+  private denied<C extends "join" | "pairing" | "member-link">(req: IncomingMessage, channel: C, reason: DenialReason<C>): void {
+    try { this.options.denied?.({ channel, reason, network: auditNetworkOf(req) }); } catch { /* noting it never changes the answer */ }
+  }
   private response(res: ServerResponse, code: number, body: unknown): void {
     if (res.writableEnded || res.destroyed) return;
     res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", [HUB_TIME_HEADER]: String(this.hubTime()) }); res.end(JSON.stringify(body));
@@ -195,25 +201,29 @@ export class HubServer {
     if (this.options.companyJoin && this.machine(req) && req.headers.authorization === undefined
       && req.method === "POST" && /^\/hub\/v1\/join\/(challenge|push|status|redeem|ack|cancel|tombstone)$/.test(req.url ?? "")) {
       if (++this.accepting > HUB_LIMITS.pending) {
-        this.accepting--; this.response(res, 429, { code: "backpressure" });
+        this.accepting--; this.denied(req, "join", "limited"); this.response(res, 429, { code: "backpressure" });
         logCompanyJoinRefusal(this.options.log, { step: /\/join\/([a-z]+)$/.exec(req.url ?? "")?.[1] ?? "other", status: 429, code: "backpressure" });
         return;
       }
       res.once("close", () => { this.accepting--; });
-      handleCompanyJoin(req, res, this.options.companyJoin, "machine", this.options.log); return;
+      handleCompanyJoin(req, res, this.options.companyJoin, "machine", this.options.log, this.options.denied); return;
     }
     if (!this.machine(req) || req.headers.authorization !== undefined || req.method !== "POST" || ![HUB_PATHS.pair, HUB_PATHS.claim].includes(req.url as typeof HUB_PATHS.pair)) { this.response(res, 404, { code: "not-found" }); return; }
-    if (++this.accepting > HUB_LIMITS.pending) { this.accepting--; this.response(res, 429, { code: "backpressure" }); return; }
+    if (++this.accepting > HUB_LIMITS.pending) { this.accepting--; this.denied(req, "pairing", "busy"); this.response(res, 429, { code: "backpressure" }); return; }
     try {
       const body = await this.body(req); if (!this.current()) throw new HubProtocolError("unavailable");
       const result = req.url === HUB_PATHS.pair ? this.options.pairing.pair(body) : await this.options.pairing.claim(body);
       if (!this.current()) throw new HubProtocolError("unavailable"); this.response(res, 200, result);
-    } catch (error) { this.response(res, error instanceof HubProtocolError && error.code === "denied" ? 403 : 400, { code: error instanceof HubProtocolError ? error.code : "invalid" }); }
+    } catch (error) {
+      const denied = error instanceof HubProtocolError && error.code === "denied";
+      if (denied || !(error instanceof HubProtocolError) || error.code === "invalid") this.denied(req, "pairing", denied ? "denied" : "malformed");
+      this.response(res, denied ? 403 : 400, { code: error instanceof HubProtocolError ? error.code : "invalid" });
+    }
     finally { this.accepting--; }
   }
   private async upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-    if (!this.machine(req) || req.method !== "GET" || req.url !== HUB_PATHS.connect || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization ?? "")) { socket.destroy(); return; }
-    if (++this.handshakes > HUB_LIMITS.pending) { this.handshakes--; socket.destroy(); return; }
+    if (!this.machine(req) || req.method !== "GET" || req.url !== HUB_PATHS.connect || !/^Bearer [a-f0-9]{64}$/.test(req.headers.authorization ?? "")) { this.denied(req, "member-link", "malformed"); socket.destroy(); return; }
+    if (++this.handshakes > HUB_LIMITS.pending) { this.handshakes--; this.denied(req, "member-link", "busy"); socket.destroy(); return; }
     try {
       const floorHeader = req.headers[HUB_REVOCATION_FLOOR_HEADER];
       const floor = typeof floorHeader === "string" && /^[0-9]{1,15}$/.test(floorHeader) ? Number(floorHeader) : undefined;
@@ -247,6 +257,7 @@ export class HubServer {
         this.connections.set(binding.fleetId, connection);
       });
     } catch (error) {
+      if (error instanceof HubProtocolError && error.code === "denied") this.denied(req, "member-link", "denied");
       // A pinned machine client can distinguish a refused saved credential from an outage. No private reason crosses.
       if (this.current() && !socket.destroyed && error instanceof HubProtocolError && error.code === "denied") {
         socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n");
