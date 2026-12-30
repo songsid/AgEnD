@@ -62,7 +62,7 @@ describe("FleetManager Hub hooks (S-51)", () => {
     expect(fm.publicWebLink.openDashboardOrigin).not.toHaveBeenCalled();
     webOnly.mockReturnValue(true);
     hub.options.member.ownerQuestionPing("private-agent");
-    expect(notice).toHaveBeenLastCalledWith(t("hub_owner.waiting"));
+    expect(notice).toHaveBeenLastCalledWith(t("hub_owner.waiting"), { tone: "info" });
   });
 
   it("off: nothing is imported, before or after the fleet starts, and through reloads", async () => {
