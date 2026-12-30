@@ -42,7 +42,7 @@ import { dateTimeText } from "/assets/clock-text.js";
 
 register("fleet", {
   en: {
-    title: "Fleet", tasks: "Tasks", schedules: "Schedules", teams: "Teams", org: "Org chart", cache: "Cache", usage: "Usage", "host-health": "Host health",
+    title: "Fleet", tasks: "Tasks", schedules: "Schedules", teams: "Teams", org: "Org chart", skills: "Skills", cache: "Cache", usage: "Usage", "host-health": "Host health",
     docs: "Docs", docsNewTab: "Docs (opens in a new tab)",
     newSchedule: "New schedule", newTeam: "New team",
     noSchedules: "No schedules yet", noSchedulesHint: "Automate recurring work with cron.",
@@ -67,7 +67,7 @@ register("fleet", {
     fleetDefault: "Use the fleet default", notInstalled: "(not installed)", notSignedIn: "(not signed in — connect it in Settings → AI accounts & keys)", nativeNotSignedIn: "(not signed in — sign in on that computer)", tooOld: "(needs {0} or newer)", unchecked: "(not checked yet)", deprecated: "(deprecated)", instanceCreated: "Instance created",
   },
   "zh-TW": {
-    title: "Fleet", tasks: "任務", schedules: "排程", teams: "團隊", org: "組織圖", cache: "快取", usage: "用量", "host-health": "主機狀態",
+    title: "Fleet", tasks: "任務", schedules: "排程", teams: "團隊", org: "組織圖", skills: "Skill", cache: "快取", usage: "用量", "host-health": "主機狀態",
     docs: "文件", docsNewTab: "文件（在新分頁開啟）",
     newSchedule: "新增排程", newTeam: "新增團隊",
     noSchedules: "還沒有排程", noSchedulesHint: "用 cron 自動執行例行工作。",
@@ -98,7 +98,7 @@ export function docsUrl(language = lang()) {
   return `${DOCS_SITE}${language === "zh-TW" ? "/zh-tw" : ""}/docs/web-guide/`;
 }
 // M-3722: one icon each (a phone's tabs are icons only): Cache, Usage and Host health no longer share "chart" (fleet-tab-icons.js).
-const ICONS = { tasks: "tasks", schedules: "clock", teams: "team", org: "org", cache: "database", usage: "gauge", authorizations: "key", "host-health": "pulse" };
+const ICONS = { tasks: "tasks", schedules: "clock", teams: "team", org: "org", skills: "wand", cache: "database", usage: "gauge", authorizations: "key", "host-health": "pulse" };
 const BACKENDS = ["claude-code", "codex", "opencode", "opencode2", "kiro-cli", "antigravity", "grok", "muse"];
 
 async function api(method, path, body, lease) {
@@ -197,8 +197,8 @@ export function FleetPanel({ route, navKey }) {
   useEffect(() => { setTitle(`${t("fleet.title")} · ${t(`fleet.${tab}`)}`); }, [tab, navKey]);
   useEffect(() => { rememberFleetTab(tab); }, [tab]);   // #2183: the sidebar's and the phone's Fleet reopen it
   const admin=useCanCreate();
-  const visibleTabs=FLEET_TABS.filter(k=>k!=="host-health"||admin);
-  const Body = { tasks: TaskBoardTab, schedules: Schedules, teams: Teams, org: Org, cache: Cache, usage: UsageTab, authorizations: ContactAuthorizations, "host-health":admin?LazyHostHealth:HostAdminRequired }[tab] || TaskBoardTab;
+  const visibleTabs=FLEET_TABS.filter(k=>k!=="host-health"&&k!=="skills"||admin);
+  const Body = { tasks: TaskBoardTab, schedules: Schedules, teams: Teams, org: Org, cache: Cache, usage: UsageTab, authorizations: ContactAuthorizations, "host-health":admin?LazyHostHealth:HostAdminRequired, skills:admin?LazySkills:SkillsAdminRequired }[tab] || TaskBoardTab;
   const root = useRef(null);
   const wide = useTabsInHeader(root), phone = usePhoneWidth();
   // Keep the active tab visible after async administrator-only tabs arrive, on either tab row.
@@ -221,7 +221,7 @@ export function FleetPanel({ route, navKey }) {
          of labelled tabs (icon + short label, each a full --tap target) so users don't have to guess icon-only tabs. */ ""}
     <${PanelHeader} title=${phone && !wide ? t(`fleet.${tab}`) : t("fleet.title")} nav=${wide ? tabs("fleet-tabs") : phone ? tabs("seg fleet-phone-tabs") : null}><${DocsLink} /><${HeaderTools} navKey=${navKey} /></${PanelHeader}>
     ${wide || phone ? null : tabs("seg fleet-tabs-row")}
-    <div data-trust="panel-content" class="panel-body"><div class=${`col${tab === "tasks" || tab === "org" || tab === "cache" || tab === "usage" || tab === "authorizations" || tab === "host-health" ? " col-wide" : ""}`}><${Body} lease=${lease} /></div></div>
+    <div data-trust="panel-content" class="panel-body"><div class=${`col${tab === "tasks" || tab === "org" || tab === "skills" || tab === "cache" || tab === "usage" || tab === "authorizations" || tab === "host-health" ? " col-wide" : ""}`}><${Body} lease=${lease} /></div></div>
   </div>`;
 }
 
@@ -682,3 +682,17 @@ export function cronDesc(expr) {
   if (num(dom) && dow === "*") return t("fleet.cronMonthly", String(Number(dom)), time);
   return expr.trim();
 }
+
+// M-5908: the skills page loads as Host health does: only for an administrator, once its tab is open.
+const loadSkills = retryable((attempt) => import(attempt ? `./fleet-skills.js?retry=${attempt}` : "./fleet-skills.js"));
+function LazySkills({ lease }) {
+  const [View, setView] = useState(null), [error, setError] = useState(false), [again, setAgain] = useState(0);
+  useEffect(() => {
+    let live = true; setError(false);
+    loadSkills().then((m) => { if (live) setView(() => m.SkillsTab); }, () => { if (live) setError(true); });
+    return () => { live = false; };
+  }, [again]);
+  return View ? html`<${View} lease=${lease} />` : error ? html`<${ErrorState} onRetry=${() => setAgain((n) => n + 1)} />` : html`<${Skeleton} variant="rows" lines=${6} />`;
+}
+function SkillsAdminRequired() { return html`<section class="card"><h2>${t("fleet.skills")}</h2><p>${t("skillsAccess.admin")}</p></section>`; }
+register("skillsAccess", { en: { admin: "Administrator sign-in is required to view skills." }, "zh-TW": { admin: "請以管理員身分登入，才能查看 Skill。" } });

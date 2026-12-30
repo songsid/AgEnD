@@ -1,0 +1,49 @@
+/* M-5908: Fleet → Skills (fleet-skills.js). Tokens only. Not ".sk-": that is the loading placeholder's (loading.css). */
+.skill-lead { margin: 0 0 var(--s-3); }
+.skill-filters { display: grid; grid-template-columns: minmax(0, 1fr) 200px 200px; gap: var(--s-3); align-items: end; }
+.skill-head-actions { display: inline-flex; gap: var(--s-1); }
+.skill-item { border-radius: var(--r-md); background: var(--surface); }
+.skill-row { width: 100%; border: 0; color: inherit; font-family: inherit; text-align: left; cursor: pointer; flex-wrap: nowrap; }
+.skill-row:hover { background: var(--surface-2); }
+.skill-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.skill-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.skill-name { min-width: 0; font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.skill-desc { color: var(--text-2); text-wrap: pretty; word-break: auto-phrase; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.skill-row[aria-expanded="true"] .skill-desc { display: block; }
+.skill-filters input, .skill-filters select { height: 40px; min-height: 40px; }
+.skill-tags, .skill-agents { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
+.skill-row:hover .tag:not(.warn) { background: var(--surface); }
+.skill-count { color: var(--text-2); white-space: nowrap; }
+.skill-chev { color: var(--text-3); flex-shrink: 0; }
+.skill-row[aria-expanded="true"] .skill-chev { transform: rotate(180deg); }
+.skill-detail { padding: 0 var(--s-4) var(--s-4); font-size: var(--fs-sm); }
+.skill-version + .skill-version { margin-top: var(--s-5); }
+.skill-version-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); }
+.skill-version-head h3 { margin: 0; }
+.skill-version-head .tag { background: var(--surface); }
+.skill-version h3 { font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.skill-version h4 { margin: var(--s-3) 0 var(--s-1); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.skill-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-4); margin: var(--s-2) 0; }
+.skill-facts dt { color: var(--text-2); }
+.skill-facts dd { margin: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
+.skill-text { margin: 0; padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); }
+.skill-all { margin-top: var(--s-2); }
+.skill-warn { --lbar-color: var(--warn); margin: var(--s-2) 0; padding: var(--s-2) var(--s-3) var(--s-2) calc(var(--s-3) + var(--s-1)); background: var(--warn-bg); border-radius: var(--r-sm); }
+.skill-hidden { font-size: var(--fs-xs); }
+.skill-from { color: var(--text-2); font-size: var(--fs-xs); margin-right: var(--s-1); }
+.skill-acts { display: inline-flex; align-items: center; gap: var(--s-1); }
+.skill-legend { margin-top: var(--s-3); font-size: var(--fs-sm); }
+.skill-legend summary { display: flex; align-items: center; gap: var(--s-1); width: max-content; max-width: 100%; color: var(--text-2); cursor: pointer; list-style: none; }
+.skill-legend summary::-webkit-details-marker { display: none; }
+.skill-legend[open] .skill-chev { transform: rotate(180deg); }
+.skill-legend .note { margin: var(--s-2) 0 0; }
+.skill-unread { margin-top: var(--s-4); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .skill-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .skill-find { grid-column: 1 / -1; }
+  .skill-filters input, .skill-filters select { height: var(--tap); }
+  .skill-legend summary { min-height: var(--tap); }
+  .skill-filters input, .skill-filters select, .skill-head-actions .btn, .skill-page .empty .btn, .skill-all { min-height: var(--tap); }
+  .skill-facts { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
+  .skill-facts dd { margin-bottom: var(--s-2); }
+}
