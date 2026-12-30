@@ -157,6 +157,21 @@ describe("M-3770 §5.5: the restore", () => {
     expect(state(home)).toEqual(before);
   });
 
+  it("full IP addresses of the Hub's audit are never in a snapshot, and going back deletes them, also after a crash (M-5866)", () => {
+    const { home, attempt } = scenario(), root = tmp(), again = join(root, "attempt"), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
+    mkdirSync(again); mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events-1"); writeFileSync(file, "203.0.113.9"); writeFileSync(`${file}-journal`, "203.0.113.9");
+    const snap = takeSnapshot(home, again, gone); expect(snap.ok).toBe(true);
+    expect(Object.values(state(again)).join()).not.toContain("203.0.113.9"); expect(readFileSync(join(again, "snapshot", "hub", "audit", "record.sqlite"), "utf8")).toBe("events-1");
+    writeFileSync(join(folder, "record.sqlite"), "events-2"); writeFileSync(file, "203.0.113.10");
+    // A crash before the last line: the retry deletes them as well.
+    let crash = true; const io: RestoreIo = { step: name => { if (crash && name === "log:credentials") { crash = false; throw new Error("crash"); } } };
+    expect(() => restoreHome(home, again, { ...gone, io })).toThrow("crash"); expect(existsSync(file)).toBe(true);
+    expect(restoreHome(home, again, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]); expect(readFileSync(join(folder, "record.sqlite"), "utf8")).toBe("events-1");
+    expect(Object.values(state(again)).join()).not.toContain("203.0.113");
+    // Back to a version from before there was an audit record at all: nothing of them stays either.
+    writeFileSync(file, "203.0.113.11"); expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false); expect(readFileSync(join(home, "hub", "b.json"), "utf8")).toBe("old-b");
+  });
+
   it("the snapshot itself is never modified", () => {
     const { home, attempt } = scenario();
     const snap = state(join(attempt, "snapshot"));

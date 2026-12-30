@@ -10,8 +10,7 @@
  */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { addressFileOf, sweepAuditAddresses } from "./address-files.js";
 import { canonicalIp, isPublicAddress, networkOf } from "../device-gate/address.js";
 import { isId } from "./recorder/protocol.js";
 import { auditNetworkOf } from "./network.js";
@@ -34,27 +33,11 @@ export type AuditAddressLookup = () => AuditAddress | null;
 /** What a refused attempt is noted with. */
 export const auditSourceOf = (req: Request): { network: AuditNetwork; address: AuditAddressLookup } => ({ network: auditNetworkOf(req), address: () => auditAddressOf(req) });
 
-const FOLDER = "hub/audit";
-const NAME = /^addresses-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.sqlite(?:-journal|-wal|-shm)?$/;
+export { sweepAuditAddresses };
 export const addressFile = (epoch: string): string => {
   if (!isId(epoch)) throw new Error("Hub audit: not an address file");
-  return `${FOLDER}/addresses-${epoch}.sqlite`;
+  return addressFileOf(epoch);
 };
-/** Delete every address file but `keep`'s. Whether none is left. Only plain files with exactly such a name. */
-export function sweepAuditAddresses(home: string, keep: string | null): boolean {
-  let names: string[];
-  try { names = readdirSync(join(home, FOLDER)); }
-  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
-  let clean = true;
-  for (const name of names) {
-    const epoch = NAME.exec(name)?.[1];
-    if (!epoch || epoch === keep) continue;
-    const path = join(home, FOLDER, name);
-    try { if (lstatSync(path).isFile()) unlinkSync(path); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") clean = false; }
-  }
-  return clean;
-}
 
 export interface HubAuditAddressesView {
   readonly on: boolean;

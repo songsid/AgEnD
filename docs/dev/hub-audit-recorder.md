@@ -168,8 +168,9 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
   the answer. When that fails, it is tried every round and at the next start, and the card says so. A Hub that starts without
   the recorder deletes all of them. When none could be deleted for a day, because the recorder was down or the file couldn't be
   used, all of them go once one may be too old; that day starts over when the Hub restarts.
-- **Out of reach:** exported files that were downloaded, backups or snapshots of the disk, and the copy that an AgEnD update keeps
-  for Go back, for 7 days.
+- **Updates:** the copy that an AgEnD update keeps for Go back has no addresses. Going back, also after a failed update, deletes
+  them: the version it goes back to may not know the file and would keep it for good. The events stay.
+- **Out of reach:** exported files that were downloaded, and backups or snapshots of the disk.
 - **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
   that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is
   always turned off, and written as soon as it can be.
