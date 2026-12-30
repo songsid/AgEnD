@@ -86,9 +86,9 @@ export function activeSince(record: SubTopicRecord, lastActivity: number): numbe
   return Math.max(lastActivity, Date.parse(record.reopened_at ?? record.started_at) || 0, Date.parse(record.idle_from ?? "") || 0);
 }
 
-/** What a child is refused, whatever its tool set (§12): creating agents (E4) and sub-topics of its own (E3). */
 /** The meta key a person's message carries its held notes' carry token under, inside the Fleet only (never delivered). */
 export const SUB_TOPIC_NOTES_CARRY = "sub_topic_notes_carry";
+/** What a child is refused, whatever its tool set (§12): creating agents (E4) and sub-topics of its own (E3). */
 export const SUB_TOPIC_REFUSED_TOOLS: ReadonlySet<string> = new Set(["create_instance", "deploy_template", "replace_instance", "propose_sub_topic"]);
 
 /** A child, with its record, or null. */
@@ -182,6 +182,11 @@ export function capRefusal(instances: Instances, parent: string, idleSince: (nam
 /** E3/E4 (leader copy PASS). */
 export const SUB_TOPIC_DEPTH_REFUSAL = "A sub-topic can't start sub-topics of its own.";
 export const SUB_TOPIC_CREATE_REFUSAL = "A sub-topic can't create agents.";
+/** Why this caller may not use this tool because it is a sub-topic, or null. Every way in asks here: the MCP tools and `agend-agent` (M-5913). */
+export function subTopicToolRefusal(config: object | null | undefined, tool: string): string | null {
+  if (!SUB_TOPIC_REFUSED_TOOLS.has(tool) || !subTopicOf(config)) return null;
+  return tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL;
+}
 export const SUB_TOPIC_TITLE_REFUSAL = "Give the sub-topic a title.";
 
 /** A title as stored: one line, trimmed, at most 100 characters; null when empty. */

@@ -43,7 +43,7 @@ import {
 } from "./prompts/registry.js";
 import { loweredFleetWarning } from "./agent-priority.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
-import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { subTopicKeyOf, subTopicOf, subTopicToolRefusal, SUB_TOPIC_NOTES_CARRY } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
 import { pendingConversions } from "./sub-topic-conversion.js";
@@ -23001,9 +23001,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
     // M-4350 PR 2 (§12): a sub-topic creates no agents and starts no sub-topics (depth 1), whatever its tool set.
-    if (SUB_TOPIC_REFUSED_TOOLS.has(tool) && subTopicOf(this.fleetConfig?.instances[instanceName])) {
-      return { allowed: false, message: tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL };
-    }
+    const subTopicRefusal = subTopicToolRefusal(this.fleetConfig?.instances[instanceName], tool);
+    if (subTopicRefusal) return { allowed: false, message: subTopicRefusal };
     // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
     if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);
