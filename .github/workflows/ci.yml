@@ -549,7 +549,8 @@ jobs:
   keyboard-suite:
     runs-on: ubuntu-24.04
     needs: detect-changes
-    timeout-minutes: 30
+    # Measured ~29 min on release/2.5-alpha (25+ serial --reverts vitest runs plus 8 WebKit smokes); 45 min unblocks M-5923 until split.
+    timeout-minutes: 45
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
