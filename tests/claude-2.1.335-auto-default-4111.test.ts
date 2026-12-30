@@ -40,6 +40,28 @@ const cfg = (extra: Record<string, unknown> = {}) => ({ instanceName: "t", worki
 useIsolatedClaudeProfileHome();
 
 describe("1. an agent that asks before acting starts in manual mode", () => {
+  it("holds the additional folder before the cursor appears and never sends a key or resumes", () => {
+    const agent = new ClaudeCodeBackend("/tmp/agend-test-cc4111-reference");
+    const command = agent.buildCommand(cfg({ skipPermissions: false, conversionReference: "/tmp/reference",
+      resumeSessionId: "12345678-1234-1234-1234-123456789abc" }));
+    expect(command).not.toMatch(/--resume|--continue/);
+    const pane = readFileSync(join(__dirname, "fixtures", "claude-2.1.358-add-dir-early.pane.txt"), "utf8");
+    for (const dialogs of [agent.getStartupDialogs(), agent.getRuntimeDialogs()]) {
+      const matches = dialogs.filter(d => d.isActive ? d.isActive(pane) : d.pattern.test(pane));
+      expect(matches[0]).toMatchObject({ keys: [], holdOnly: true, inputBlocked: true, humanOnly: true, blocksDelivery: true });
+      expect(matches.flatMap(d => d.keys)).toEqual([]);
+    }
+  });
+
+  it("quotes the additional folder as one argument and never adds it under bypass", () => {
+    const backend = new ClaudeCodeBackend("/tmp/agend-test-cc4111-reference");
+    const conversionReference = "/tmp/owner's project";
+    const command = backend.buildCommand(cfg({ skipPermissions: false, skipResume: true, conversionReference }));
+    expect(command).toContain(" --add-dir '/tmp/owner'\\''s project'");
+    expect(command).not.toContain("--continue");
+    expect(backend.buildCommand(cfg({ skipPermissions: true, conversionReference }))).not.toContain("--add-dir");
+    expect(backend.buildCommand(cfg({ skipPermissions: false }))).not.toContain("--add-dir");
+  });
   it("skipPermissions: false → --permission-mode default (the CLI's name for manual mode), no bypass", () => {
     const command = new ClaudeCodeBackend("/tmp/agend-test-cc4111-a").buildCommand(cfg({ skipPermissions: false }));
     expect(command).toMatch(/ --permission-mode default(?: |$)/);

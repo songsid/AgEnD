@@ -1163,6 +1163,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .sub-topic-refusal { margin: 0; }
 .sub-topic-notice .sub-topic-refusal { flex-basis: 100%; }
 .sub-topic-conversion { font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+.sub-topic-conversion > .note.warn { --lbar-color: var(--warn); --lbar-inset: 0; background: var(--warn-bg); color: var(--text); padding: var(--s-2) var(--s-3); padding-inline-start: var(--s-4); }
 .sub-topic-conversion > h3 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
 .sub-topic-conversion .field > .check { font-weight: var(--fw-regular); color: var(--text); }
 .sub-topic-start .sub-topic-folder { margin: var(--s-2) 0 0; color: var(--text-2); }

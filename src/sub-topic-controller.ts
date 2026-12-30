@@ -470,26 +470,32 @@ export class SubTopicController {
   }
 
   // ── close (§9) ──────────────────────────────────────────────────────────────
-  previewConversion(child: string) {
+  previewConversion(child: string, path: unknown = "") {
     const host = this.host.conversion, config = this.config(child), record = subTopicOf(config);
     if (!host || !config || !record || record.state !== "open" || !this.parentCurrent(config)
       || !host.idle(child)) return { error: "conversionBusy" };
     const source = conversionSource(child, config, this.config(config.parent!)!, host);
     if (!source.profiles.length) return { error: "conversionProfile" };
+    if (typeof path !== "string") return { error: "conversionFolder" };
+    const selected = path;
+    if (selected && !source.canReference) return { error: "conversionFolder" };
+    const folder = selected ? host.folder(selected) : undefined;
+    if (folder === null) return { error: "conversionFolder" };
     const token = randomBytes(16).toString("hex");
     for (const [id, p] of this.previews) if (p.expires <= this.host.now() || this.previews.size >= 100) this.previews.delete(id);
-    this.previews.set(token, { child, source, expires: this.host.now() + 600_000 });
+    this.previews.set(token, { child, source, selected, folder, expires: this.host.now() + 600_000 });
     return { token, ...source, summary: conversionSummary(child, record.started_at, host.rows(child)) };
   }
 
   async convert(child: string, body: Record<string, unknown>, admitted: () => boolean) {
     const request = typeof body.token === "string" ? body.token : "";
     const record = this.record(child), host = this.host.conversion, preview = this.previews.get(request);
-    if (!host || !admitted() || !record || body.path !== undefined) return { error: "conversionBusy" };
+    if (!host || !admitted() || !record) return { error: "conversionBusy" };
     const prior = record.converted_to;
     if (prior && prior.request === request && this.config(prior.name)?.agent_nonce === prior.nonce) return { name: prior.name };
     if (!preview || preview.child !== child || record.state !== "open" || this.closing.has(child)
       || preview.expires <= this.host.now()) return { error: "conversionBusy" };
+    if (preview.selected !== (body.path === undefined ? "" : body.path)) return { error: "conversionFolder" };
     if (!this.parentCurrent(this.config(child)!) || preview.source.key !== subTopicKeyOf(record)
       || preview.source.reopened !== record.reopened_at) return { error: "conversionBusy" };
     const plan = conversionPlan(preview, body);
@@ -499,9 +505,11 @@ export class SubTopicController {
       const config = this.config(child), live = subTopicOf(config);
       if (!config || !live || !this.parentCurrent(config) || !admitted() || !host.idle(child)) return false;
       if (live.state !== "closing" || live.conversion?.nonce !== nonce || !this.host.paused(child)) return false;
-      return JSON.stringify(conversionSource(child, config, this.config(config.parent!)!, host)) === JSON.stringify(preview.source);
+      return JSON.stringify(conversionSource(child, config, this.config(config.parent!)!, host)) === JSON.stringify(preview.source)
+        && (!preview.folder || !!host.folder(preview.selected!, preview.folder, nonce));
     };
     if (!host.idle(child)) return { error: "conversionBusy" };
+    if (preview.folder && !host.folder(preview.selected!, preview.folder)) return { error: "conversionFolder" };
     if (this.config(name)) return { error: "conversionBusy" };
     this.closing.add(child);
     const marker = { name, nonce, request, wake: !this.host.paused(child) };
@@ -510,8 +518,8 @@ export class SubTopicController {
       if (record.room && !await this.host.verifyRoom?.(preview.source.parent!)) return { error: "conversionBusy" };
       if (!admitted() || this.record(child)?.conversion?.nonce !== nonce || !host.idle(child)) return { error: "conversionBusy" };
       if (marker.wake) await this.host.pause(child);
-      if (!current()) return { error: "conversionBusy" };
-      if (!await host.launch({ ...plan, current })) return { error: "conversionBusy" };
+      if (!current()) return { error: preview.folder ? "conversionFolder" : "conversionBusy" };
+      if (!await host.launch({ ...plan, current })) return { error: preview.folder ? "referenceCancelled" : "conversionBusy" };
       const ready = () => current() && this.config(name)?.agent_nonce === nonce;
       if (!ready() || !await this.host.tell(name, plan.context, { stillCurrent: ready })
         || this.record(child)?.conversion?.nonce !== nonce || this.config(name)?.agent_nonce !== nonce) return { error: "conversionBusy" };
