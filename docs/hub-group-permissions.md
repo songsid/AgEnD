@@ -31,6 +31,8 @@ Someone with a management role (for example managing join codes, or assigning ro
 
 In **Administration → Permissions**, the read-only **Who can do what** table shows which roles or lists grant each ability. Follow a source to where it can be edited.
 
+Expand an ability to see who has it and why, under **Who has access?**. The list is based on the people the Hub knows, and people whose access can't be worked out are listed separately. It still shows who can create rooms after room creation is no longer open to everyone.
+
 In **Administration → People and Fleets**, **Check a person with the directory** lets you look up someone who has used the Hub. **What this person can do** shows which permissions apply using the Hub's last directory result. That read-only view requires a Hub administrator and otherwise says *"Only a Hub administrator can see this."* If someone has left or been disabled, choose **Check with directory now** to confirm. If the directory says they are no longer eligible, the Hub signs them out.
 
 ### Add a group

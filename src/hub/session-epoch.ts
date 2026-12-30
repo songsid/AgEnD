@@ -3,6 +3,7 @@ import { readHubSqlRow } from "./read-statement.js";
 /** #3425: browser authority is separate from the member transport's revocationVersion. No I/O on import. */
 import type Database from "better-sqlite3";
 import { HubProtocolError } from "./validation.js";
+import { recordHubEnding } from "./audit/pending.js";
 
 /** Required schema: an older binary must refuse this component instead of ignoring browser authority. */
 export const HUB_SESSION_EPOCH_MIGRATION = Object.freeze({
@@ -44,14 +45,15 @@ function load(db: Database.Database): number {
  * binding, material and complete notice rows in that SAME decision. Actor rotation, if any, inserts a fresh row
  * afterward in that transaction; no old token or recent-auth proof is carried forward.
  */
-export function advanceHubSessionEpoch(db: Database.Database, expected: number): number {
+export function advanceHubSessionEpoch(db: Database.Database, expected: number, at = Date.now()): number {
   if (!db.inTransaction || !Number.isSafeInteger(expected) || expected < 0) throw new HubProtocolError("invalid");
   if (readHubSessionEpoch(db) !== expected) throw new HubProtocolError("conflict");
   const next = expected + 1;
   if (!Number.isSafeInteger(next)) throw new HubProtocolError("unavailable");
   const result = db.prepare("UPDATE hub_directory_epoch SET epoch=? WHERE singleton=1 AND epoch=?").run(next, expected);
   if (result.changes !== 1) throw new HubProtocolError("conflict");
-  db.prepare("UPDATE hub_sessions SET state='ended' WHERE directory_epoch<=? AND state='active'").run(expected);
+  const ended = db.prepare("UPDATE hub_sessions SET state='ended' WHERE directory_epoch<=? AND state='active'").run(expected).changes;
+  if (ended) recordHubEnding(db, { action: "session.revoked", reason: "directory-changed", channel: "host", actor: { kind: "system" }, at, count: ended });
   // M-4143 (Fable R1): a kept directory answer counts only for the settings it was read under. New settings (a narrower
   // filter or base) may leave out someone the Hub kept as eligible, and owner-side checks are not tied to that person's own
   // session: every kept answer goes, so each person's next check reads the directory again (HubCore.current).

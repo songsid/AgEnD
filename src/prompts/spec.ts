@@ -172,6 +172,8 @@ export interface PostNonceButtonPromptOptions {
   chatId: string;
   threadId?: string;
   message: string;
+  /** M-5888: the dashboard's text, when it differs from `message`: its buttons say what the message lists. */
+  webMessage?: string;
   choices: Array<{ action: string; label: string; webLabel?: string; hint?: string; role?: import("../backend/types.js").RemoteCardRole; confirmation?: import("../backend/types.js").RemoteCardOption["confirmation"] }>;
   /** M-3757: the dashboard's compact form of the card. */
   view?: import("../backend/types.js").RemoteCardView;

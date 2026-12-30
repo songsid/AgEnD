@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { applyHubMigrations } from "../src/hub/db.js";
+import { HUB_PENDING_LIMITS } from "../src/hub/audit/pending.js";
 import { HUB_EMAIL_ANSWER_MENTIONS_MIGRATION, HUB_EMAIL_MIGRATION } from "../src/hub/email/schema.js";
 import { readEmailActivity, recordEmailActivity } from "../src/hub/email/activity.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
@@ -66,6 +67,51 @@ async function fixture() {
   };
   return { r, core, mail, settings, tick, configure, admin, aster, rose, room, path, post, asterKey, roseKey };
 }
+
+it("M-5863: a change of the e-mail settings is recorded: who, and which parts, never a value; without its record nothing changes", async () => {
+  const f = await fixture(), rows = () => f.r.db.prepare("SELECT action, reason, channel, actor_kind, actor_id, target_id, target_person FROM hub_audit_pending ORDER BY sequence").all() as { reason: string }[];
+  const put = (cfg: object) => f.r.call(f.admin, "PUT", "/hub/v1/admin/email", cfg), stored = () => f.r.db.prepare("SELECT enabled, config, credential FROM hub_email_settings").get();
+  await f.configure();
+  expect(rows().map(row => row.reason)).toEqual(["turned-on", "server", "sender"]);
+  expect(rows()[0]).toEqual({ action: "settings.email-changed", reason: "turned-on", channel: "web", actor_kind: "person", actor_id: personKeyString(f.r.admin), target_id: null, target_person: null });
+  await f.configure(); await f.r.call(f.admin, "GET", "/hub/v1/admin/email");
+  expect(rows()).toHaveLength(3);                                      // saved again unchanged, or only read: no event
+  await f.configure({ ...f.settings, security: "tls", user: "SECRET-user", password: "SECRET-password" });
+  expect(rows().slice(3).map(row => row.reason)).toEqual(["server", "password"]);
+  expect((await put({ ...f.settings, enabled: false, language: "zh-TW" })).status).toBe(200);
+  expect(rows().slice(5).map(row => row.reason)).toEqual(["turned-off", "server", "password", "language"]);
+  expect(JSON.stringify(rows())).not.toMatch(/SECRET|127\.0\.0\.1|hub@example/);
+  const before = stored(), count = rows().length;
+  expect((await f.r.call(f.aster, "PUT", "/hub/v1/admin/email", f.settings)).status).toBe(403);
+  f.r.db.exec("CREATE TRIGGER no_event BEFORE INSERT ON hub_audit_pending BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  expect((await put(f.settings)).status).toBeGreaterThanOrEqual(500);
+  expect(stored()).toEqual(before); expect(rows()).toHaveLength(count);
+});
+
+it("M-5863: with no room for its record, e-mail can still be turned off, and what is missing is counted; every other change is refused", async () => {
+  const f = await fixture(), db = f.r.db, put = async (cfg: object) => (await f.r.call(f.admin, "PUT", "/hub/v1/admin/email", cfg)).status;
+  const enabled = () => db.prepare("SELECT enabled FROM hub_email_settings").pluck().get(), waiting = () => db.prepare("SELECT COUNT(*) FROM hub_audit_pending").pluck().get();
+  const missing = () => db.prepare("SELECT missing FROM hub_audit_gaps WHERE action='settings.email-changed'").pluck().get();
+  await f.configure(); await f.post("@Aster a mail is waiting");
+  expect(db.prepare("SELECT COUNT(*) FROM hub_email_queue").pluck().get()).toBeGreaterThan(0);
+  db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, target_kind)
+    SELECT 'full-' || i, 1, 'settings.email-changed', 'server', 'web', 'system', 'settings' FROM n`).run(HUB_PENDING_LIMITS.setting - (waiting() as number));
+  expect(await put({ ...f.settings, language: "zh-TW" })).toBe(503); expect(missing()).toBeUndefined();
+  expect(await put({ ...f.settings, enabled: false })).toBe(200);
+  expect([enabled(), missing(), waiting()]).toEqual([0, 1, HUB_PENDING_LIMITS.setting]);
+  expect(db.prepare("SELECT COUNT(*) FROM hub_email_queue").pluck().get()).toBe(0);
+  expect(await put({ ...f.settings, enabled: true })).toBe(503);                          // the way back has no record: refused
+  expect(await put({ ...f.settings, enabled: false, language: "zh-TW" })).toBe(503);      // off already: this stops nothing
+  expect([enabled(), missing()]).toEqual([0, 1]);
+});
+
+it("M-5863: turning e-mail off with other changes in the same form goes through too, also when the record itself fails", async () => {
+  const f = await fixture(), db = f.r.db; await f.configure();
+  db.exec("CREATE TRIGGER no_event BEFORE INSERT ON hub_audit_pending BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  expect((await f.r.call(f.admin, "PUT", "/hub/v1/admin/email", { ...f.settings, enabled: false, language: "zh-TW" })).status).toBe(200);
+  expect(db.prepare("SELECT enabled FROM hub_email_settings").pluck().get()).toBe(0);
+  expect(db.prepare("SELECT missing FROM hub_audit_gaps WHERE action='settings.email-changed'").pluck().get()).toBe(2);
+});
 
 it("merges unread mentions, uses the signed-in language, and cancels mail after another device reads", async () => {
   const f = await fixture();

@@ -180,7 +180,8 @@ describe("the real builders: fresh and resumed launches", () => {
 
   it("antigravity: --effort with --continue on 1.3.x; nothing on 1.0.x, which has no --effort", () => {
     const dir = instanceDir();
-    const b = new AntigravityBackend(dir);
+    // Keep this folder-resume fixture independent of the operator’s agy account and per-agent home selection.
+    const b = new AntigravityBackend(dir, join(root, "user-home"));
     (b as any).binaryPath = fakeBinary("agy", AGY_HELP);
     const cmd = b.buildCommand(config(dir, { effort: "xhigh" }));
     expect(cmd).toContain(" --continue");

@@ -374,13 +374,13 @@ export class HubCore {
   audit(tx: HubTx, event: HubAuditEvent): void {
     const finishTiming = this.sendTiming?.start("audit");
     try {
-    const { at, ...rest } = event;
+    const { at: given, ...rest } = event, at = given ?? this.now();
     const write = (): unknown => {
       let policyVersion = 0;
       try { policyVersion = this.deps.store.readVersion().revocationVersion; } catch { throw new HubProtocolError("uncertain"); }
-      return this.deps.audit.append(tx, { ...rest, id: randomUUID(), sequence: 0, at: at ?? this.now(), policyVersion });
+      return this.deps.audit.append(tx, { ...rest, id: randomUUID(), sequence: 0, at, policyVersion });
     };
-    if (isHubRemoval(event)) auditHubRemoval(this.sql(tx), event, write);
+    if (isHubRemoval(event)) auditHubRemoval(this.sql(tx), { ...rest, at }, write);
     else write();
     } finally { finishTiming?.(); }
   }

@@ -227,7 +227,9 @@ export function installQuoteSelection(list, deps) {
   // M-3356 (the user, iPhone, 注音: the candidate bar blanked on every key): while an IME composes in the composer, no
   // selection check (iOS redraws its candidate bar when the page reads the selection); a selection in the thread is not
   // being made then. `composing` is kept by the composer's composition events (below).
-  let composing = false;
+  // M-5877: the IME may go on after that with no new start. `cut`: from a lost focus mid-composition to the next start or
+  // end, each input says whether it still composes, as in the message boxes (chat-composer.js).
+  let composing = false, cut = false;
   const onSelection = () => {
     if (composing) { if (timer) { clearTimeout(timer); timer = null; } return; }
     soon();
@@ -244,13 +246,17 @@ export function installQuoteSelection(list, deps) {
   // Any compositionend ends it, and so does the composer losing the focus (#4208 review: a blur, a tab switch or a
   // re-rendered composer may never send the field its compositionend — the pill would never show again).
   const onCompose = (e) => {
-    if (e.type === "compositionend") { composing = false; return; }
-    const f = deps.field?.(); if (f && e.target === f) composing = true;
+    if (e.type === "compositionend") { composing = cut = false; return; }
+    const f = deps.field?.(); if (f && e.target === f) { composing = true; cut = false; }
   };
   const keep = (e) => {
     const f = deps.field?.();
     if (!f || e.target !== f) return;
-    if (e.type === "focusout") composing = false;
+    if (e.type === "focusout") { cut = cut || composing; composing = false; }
+    if (e.type === "input" && cut) {
+      composing = !!e.isComposing && e.inputType === "insertCompositionText";
+      if (composing && timer) { clearTimeout(timer); timer = null; }   // a check already waiting would read it
+    }
     if (composing || e.isComposing || e.keyCode === 229) return;
     remembered.set(f, { value: f.value, caret: f.selectionStart ?? f.value.length });
   };

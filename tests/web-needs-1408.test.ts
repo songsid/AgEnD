@@ -211,6 +211,20 @@ describe("its writes are a person's", () => {
     expect(reqs).toEqual([{ method: "POST", url: "/ui/prompt", body: { instance: "api-server", nonce: "n9", action: "confirm" } }]);
   });
 
+  it.each([["won", { answered: true }, /^You chose “Myself”\.$/], ["lost to another admin", { __status: 409, reason: "unknown", gone: true }, /^Alex answered at /]])(
+    "before Chat has booted, a press that %s: the choice is said only for the one that won (M-5888)", async (how, reply, said) => {
+      const { showPromptResult } = await import("/assets/prompt-words.js" as string);
+      const owner = app.appStore.get().chatOwner, nonce = `chose-${how}`, live: string[] = [];
+      const completion = { nonce, result: "answered", decision: { actor: "Alex", at: Date.now() } };
+      try {
+        app.appStore.set({ chatOwner: null, needs: [{ ...ITEMS[0], id: `prompt:${nonce}`, nonce }] });
+        answer = () => { showPromptResult(completion, (x: string) => live.push(x)); return { ...reply, completion }; };   // the live event overtakes the answer
+        await mount(); await settle(4);
+        btn(p.root.querySelector(".n-item"), "Myself").click(); await settle(6);
+        expect(live).toHaveLength(1); expect(live[0]).toMatch(said);
+      } finally { app.appStore.set({ chatOwner: owner }); }
+    });
+
   it("a projected prompt asks for confirmation before Chat has booted", async () => {
     const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js");
     const instance = ITEMS[0]!.instance;

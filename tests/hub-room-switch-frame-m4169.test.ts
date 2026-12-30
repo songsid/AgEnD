@@ -99,7 +99,7 @@ function expectHeldFrame(pg: AppPage, id: string) {
   expect(placeholder(pg, id), "no words of the room's yet").toBe("");
   expect(off($(pg, `.hub-room-page[data-room="${id}"] #attachBtn`)), "Attach's place, held").toBe(true);
   expect(off($(pg, `.hub-room-page[data-room="${id}"] #sendBtn`))).toBe(true);
-  expect($(pg, `.hub-room-page[data-room="${id}"] .hub-room-hint`), "the hint row").toBeTruthy();
+  expect($(pg, `.hub-room-page[data-room="${id}"] .hub-enter-hint`), "the hint row").toBeTruthy();
   expect(card(pg, id), "no purpose card before the read").toBeNull();
 }
 

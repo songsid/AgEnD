@@ -222,7 +222,7 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
       const successor = transition?.validate(transitionTime!);
       if (compensation?.recovery && db.prepare("UPDATE hub_settings_mount_recovery SET state='compensated',completed_at=? WHERE operation_id=? AND state='pending' AND expires_at=?")
         .run(input.at, compensation.id, compensation.recovery.expiresAt).changes !== 1) throw new HubProtocolError("conflict");
-      if (advanceHubSessionEpoch(db, input.expected.directoryEpoch) !== nextEpoch) throw new HubProtocolError("uncertain");
+      if (advanceHubSessionEpoch(db, input.expected.directoryEpoch, transitionTime ?? input.at) !== nextEpoch) throw new HubProtocolError("uncertain");
       if (successor) db.prepare("INSERT INTO hub_sessions(token_hash,id,person,created_at,seen_at,expires_at,state,directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
         .run(successor.tokenHash, successor.id, successor.person, successor.signedInAt ?? successor.at, successor.at, successor.expiresAt, nextEpoch);
       // M-4300: the successor keeps the address its predecessor signed in at (removing that address ends it too).

@@ -190,14 +190,28 @@ function useKeyboardFit(root) {
       const step = () => { raf = 0; const active = now() < followUntil; check(); if (active || now() < followUntil) raf = frame(step); };
       raf = frame(step);
     };
+    // M-5877: as app-shell.js: a composition iOS dropped without its end stops holding once the keyboard has gone.
+    let roomSince = 0, roomTimer = 0, roomBack = false;
+    const imeOpen = () => {
+      roomBack = false;
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
+      // reading at all the stand-in is what the shell shows, and that is no room back.
+      if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
+      if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      if (!roomSince) roomSince = now();
+      if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
+      if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
+      return true;
+    };
     const check = () => {
       if (tapHeld()) return;
-      if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
+      if (imeOpen()) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
       const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {
-        held = width !== -1 && typing && shellStore.get().keyboard;
+        held = !roomBack && width !== -1 && typing && shellStore.get().keyboard;   // not when turned mid-composition and the keyboard is seen gone
         const face = vv.width > vv.height ? "landscape" : "portrait";
         if (facing && face !== facing && unzoomed() && !typing) turned = true;
         facing = face; width = w; tallest = 0; lowest = h;
@@ -284,6 +298,7 @@ function useKeyboardFit(root) {
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
+      if (roomTimer && typeof clearTimeout === "function") clearTimeout(roomTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       unfit(root.current);
