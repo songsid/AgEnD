@@ -18,7 +18,7 @@ describe("M-5955 the role clock fence", () => {
   it("one line in the log for each time to reach again, in plain words, however many requests are refused", () => {
     const log = vi.fn(), fence = createHubRoleClockFence(hubClockBehindLog(log)), t = Date.UTC(2026, 11, 31, 2);
     fence.observe(t); for (const at of [t - 3_600_000, t - 3_599_000, t - 1]) fence.observe(at);
-    expect(log.mock.calls).toEqual([["warn", "The Hub host's clock moved back: it says 2026-12-31T01:00:00.000Z but was already at 2026-12-31T02:00:00.000Z. Sign-ins and role checks are refused until it reaches 2026-12-31T02:00:00.000Z again, then they work by themselves",
+    expect(log.mock.calls).toEqual([["warn", "The Hub host's clock moved back: it says 2026-12-31T01:00:00.000Z but was already at 2026-12-31T02:00:00.000Z. Sign-ins and role checks are refused until it reaches 2026-12-31T02:00:00.000Z again, then they work by themselves. If the clock was wrong before and is right now, restarting the Hub usually ends the wait sooner.",
       { clock: "2026-12-31T01:00:00.000Z", until: "2026-12-31T02:00:00.000Z" }]]);
     fence.observe(t + 5); fence.observe(t); expect(log).toHaveBeenCalledTimes(2);
   });

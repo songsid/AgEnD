@@ -30,6 +30,6 @@ export function hubClockBehindLog(log: (level: "warn", message: string, meta: Re
     if (told === until) return;
     told = until;
     const clock = new Date(at).toISOString(), again = new Date(until).toISOString();
-    log("warn", `The Hub host's clock moved back: it says ${clock} but was already at ${again}. Sign-ins and role checks are refused until it reaches ${again} again, then they work by themselves`, { clock, until: again });
+    log("warn", `The Hub host's clock moved back: it says ${clock} but was already at ${again}. Sign-ins and role checks are refused until it reaches ${again} again, then they work by themselves. If the clock was wrong before and is right now, restarting the Hub usually ends the wait sooner.`, { clock, until: again });
   };
 }
