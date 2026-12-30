@@ -855,4 +855,112 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     expect(dock.style.getPropertyValue("--view-h"), "lift flushed after implicit commit").toBe("460px");
     expect(scrolls.length, "settlePan flushed after implicit commit").toBeGreaterThan(0);
   });
+
+  it("Lumen: composing-flagged insertText after compositionend never latches composing in Fleet, Hub, text-undo, or app-shell", async () => {
+    // 1. Fleet chat (chat-composer.js + panel-chat.js + text-undo.js): compositionend -> composing insertText -> plain typing -> Send + Undo.
+    vi.resetModules();
+    const harness = await import("./helpers/app-harness.js");
+    const p = harness.page({ storage: { agend_tour_done: "1" }, matchNarrow: false });
+    pages.push(p);
+    (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const app = await import("/assets/app-store.js" as string);
+    const panel = await import("/ui/js/panel-chat.js" as string);
+    const undo = await import("/assets/text-undo.js" as string);
+    offs.push(undo.installTextUndo({ doc: (globalThis as any).document, win: { Event: MiniEvent }, mac: false }) || (() => {}));
+    const sentFleet: string[] = [];
+    const fetch = async (path: string, init?: any) => {
+      if (init?.method === "POST" && init?.body) {
+        try { const b = JSON.parse(String(init.body)); sentFleet.push(b.message ?? b.text ?? ""); } catch { /* ignore */ }
+      }
+      return { ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) };
+    };
+    const stream = fakeStream();
+    stream.on("status", app.applyStatus);
+    panel.boot({ stream, boot: null, deps: { fetch, toast() {}, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) } });
+    stream.emit("status", { uptime: 1, instances: [{ name: "fleet-lead", status: "running", state: "idle", backend: "claude-code" }] });
+    await p.mount(harness.h("main", { id: "main" }, harness.h(panel.ChatPanel, { route: { panel: "chat", instance: "fleet-lead" }, navKey: "chat|w" })));
+    await settle(6);
+
+    const fbox = p.root.querySelector("#msgIn") as any;
+    fbox.focus(); fire(fbox, "focusin");
+    fire(fbox, "compositionstart", { data: "" });
+    fbox.value = "機"; fbox.selectionStart = 1; fbox.selectionEnd = 1;
+    fire(fbox, "compositionend", { data: "機" });
+    fire(fbox, "input", { isComposing: true, inputType: "insertText", data: "機" });
+    fire(fbox, "beforeinput", { isComposing: false, inputType: "insertText", data: "器" });
+    fbox.value = "機器"; fbox.selectionStart = 2; fbox.selectionEnd = 2;
+    fire(fbox, "input", { isComposing: false, inputType: "insertText", data: "器" });
+    await settle(4);
+    expect(fbox.value).toBe("機器");
+    // text-undo did not latch composing: Ctrl+Z undoes "機器" -> "機", then redo restores "機器".
+    undo.step(fbox, false, { Event: MiniEvent });
+    expect(fbox.value, "text-undo works after composing-flagged insertText").toBe("機");
+    undo.step(fbox, true, { Event: MiniEvent });
+    expect(fbox.value).toBe("機器");
+    fire(fbox, "keydown", { key: "Enter", keyCode: 13 });
+    await settle(4);
+    expect(sentFleet, "Fleet chat sent full text").toContain("機器");
+
+    // 2. Hub RoomComposer: compositionend -> composing insertText -> plain typing -> Send.
+    vi.resetModules();
+    const h2 = await import("./helpers/app-harness.js");
+    const pgHub = h2.page({ storage: { agend_tour_done: "1" }, matchNarrow: false });
+    pages.push(pgHub);
+    (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const hubSend = vi.fn(async () => ({ ok: true }));
+    const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
+    await pgHub.mount(h2.h(RoomComposer, {
+      store: { send: hubSend },
+      detail: { room: { id: "r1", kind: "group", name: "Room" }, me: { id: "me" }, settings: {}, members: [] },
+    }));
+    await settle(4);
+    const hbox = pgHub.root.querySelector("textarea") as any;
+    hbox.focus(); fire(hbox, "focusin");
+    fire(hbox, "compositionstart", { data: "" });
+    hbox.value = "機"; hbox.selectionStart = 1; hbox.selectionEnd = 1;
+    fire(hbox, "compositionend", { data: "機" });
+    fire(hbox, "input", { isComposing: true, inputType: "insertText", data: "機" });
+    hbox.value = "機器"; hbox.selectionStart = 2; hbox.selectionEnd = 2;
+    fire(hbox, "input", { isComposing: false, inputType: "insertText", data: "器" });
+    await settle(4);
+    fire(hbox, "keydown", { key: "Enter", keyCode: 13 });
+    await settle(4);
+    expect(hubSend).toHaveBeenCalledTimes(1);
+    expect((hubSend.mock.calls[0] as any[])[0], "Hub RoomComposer sent full text").toBe("機器");
+
+    // 3. app-shell.js: compositionend -> composing insertText does not re-latch composing (unpan runs).
+    vi.resetModules();
+    const h3 = await import("./helpers/app-harness.js");
+    const pgShell = h3.page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1", agend_kb_move: "push" }, matchNarrow: true });
+    pages.push(pgShell);
+    (globalThis as any).matchMedia = (q: string) => ({ matches: /max-width|pointer:\s*coarse/.test(q), addEventListener() {}, removeEventListener() {} });
+    const subs = new Map<string, Set<() => void>>();
+    const vv: any = {
+      width: 390, height: 844, offsetTop: 0, scale: 1,
+      addEventListener(n: string, fn: () => void) { (subs.get(n) ?? subs.set(n, new Set()).get(n)!).add(fn); },
+      removeEventListener(n: string, fn: () => void) { subs.get(n)?.delete(fn); },
+      emit(n: string) { for (const fn of [...(subs.get(n) ?? [])]) fn(); },
+    };
+    pgShell.window.visualViewport = vv; pgShell.window.innerHeight = 844;
+    const scrolls: number[][] = [];
+    pgShell.window.scrollTo = (x: number, y: number) => { scrolls.push([x, y]); vv.offsetTop = 0; };
+    (globalThis as any).fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    const { startRouter } = await import("/assets/app-nav.js" as string);
+    const { applyStatus } = await import("/assets/app-store.js" as string);
+    const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
+    shellStore.set({ keyboard: false, kbStill: false });
+    startRouter(pgShell.window);
+    applyStatus({ instances: [{ name: "web-dev", status: "running", backend: "claude-code" }] });
+    const Stub = { Component: () => h3.h("div", null, h3.h("textarea", { id: "box" })) };
+    await pgShell.mount(h3.h(Shell, { panels: new Map([["chat", Stub], ["view", Stub], ["fleet", Stub], ["settings", Stub], ["needs", Stub]]), onNewInstance() {} }));
+    await settle(4);
+    const sbox = pgShell.root.querySelector("#box") as any;
+    sbox.focus(); fire(sbox, "focusin"); await settle();
+    vv.height = 500; vv.emit("resize"); await settle();
+    fire(sbox, "compositionstart", { data: "" });
+    fire(sbox, "compositionend", { data: "機" });
+    fire(sbox, "input", { isComposing: true, inputType: "insertText", data: "機" });
+    vv.offsetTop = 40; vv.emit("scroll");
+    expect(scrolls.length, "app-shell did not latch composing on insertText after compositionend").toBeGreaterThan(0);
+  });
 });
