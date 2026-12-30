@@ -179,7 +179,7 @@ import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
-import { HubAddressAttention } from "./hub-address-attention.js";
+import { externalSpikeText, HubAddressAttention, HubExternalSpikeAttention } from "./hub-address-attention.js";
 import { MuseDoorStream } from "./muse-door-stream.js";
 import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
@@ -3894,6 +3894,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5838: what Needs you says about the addresses of the Hub this computer runs. */
   private hubAddressBook: HubAddressAttention | null = null;
   private hubAddressAttention(): HubAddressAttention { return this.hubAddressBook ??= new HubAddressAttention(this.dataDir); }
+  /** M-5856: Needs-you dismissal state for external-address spikes on this Hub host. */
+  private hubExternalSpikeBook: HubExternalSpikeAttention | null = null;
+  private hubExternalSpikeAttention(): HubExternalSpikeAttention { return this.hubExternalSpikeBook ??= new HubExternalSpikeAttention(this.dataDir); }
+  /** M-5856: rolling 1h/24h external-address usage counts on the Hub's own computer (for get_fleet_status & Needs you). */
+  hubExternalUsage(): import("./hub/device-gate/external-usage.js").ExternalUsageReport | null {
+    return this.hubRuntime?.externalUsageReport() ?? null;
+  }
   /** M-5838: protection removed on this computer itself; over the public link the notice book tells it, with who did it. */
   hubLocalNotice(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void{
     this.postFleetSecurityNotice(`🔔 ${lines.map(line=>t(line.key,...(line.args??[]))).join("\n")}`);
@@ -5043,6 +5050,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { createFleetRoomAssistant } = await import("./hub/assistant/fleet-host.js");
       const runtime = new HubRuntime({
         internalAddressFromOutside: origin => { if (this.hubAddressAttention().openedFromOutside(origin)) this.needsYou?.poke(); },
+        externalAddressSpike: spike => {
+          this.needsYou?.poke();
+          try { this.postFleetSecurityNotice(`⚠️ ${externalSpikeText(spike, t)}`, `hub-external-spike:${spike.kind}:${spike.origin}`); }
+          catch { /* safe on a Hub host with no chat connected; Needs you and the Hub admin card still show it */ }
+        },
         roomAssistant: () => createFleetRoomAssistant({
           fleetHome: this.dataDir,
           instanceHome: process.env.AGEND_HUB_ASSISTANT_HOME || join(this.dataDir, "hub-assistant", "instances"),
@@ -28089,6 +28101,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubShareBlocks: () => this.hubShareBlocks(),
       hubAddresses: () => this.hubAddressAttention().items(this.rawFleetConfig?.hub),
       hubAddressGotIt: origin => this.hubAddressAttention().gotIt(origin),
+      hubExternalSpikes: () => this.hubExternalSpikeAttention().items(this.hubExternalUsage(), t),
+      hubExternalSpikeGotIt: (origin, kind) => this.hubExternalSpikeAttention().gotIt(origin, kind),
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),

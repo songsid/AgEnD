@@ -61,7 +61,7 @@ describe("where the shared chat modules are served (#3226 PR A)", () => {
       "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js",   // M-3975: Administration → People and Fleets → People search; the pickers' search rule
       "hub-people-choices.js",     // M-4147: the people/team/AD-group choices (AD groups a Hub admin's)
       "hub-directory-check.js",   // M-4143: Administration → Check a person with the directory
-      "hub-browsers.js", "hub-person-permissions.js"]);   // S-300: … and what that person can do, from where
+      "hub-browsers.js", "hub-external-usage.js", "hub-person-permissions.js"]);   // S-300: … and what that person can do, from where
   });
 });
 

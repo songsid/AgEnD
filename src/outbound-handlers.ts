@@ -163,6 +163,8 @@ export interface OutboundContext {
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null }; antigravitySwitch?: { from: string | null; to: string | null } }): Promise<void>;
   /** M-4314: an agent paused for a sign-in it no longer uses becomes an ordinary pause (its Needs you item clears). */
   liftSignInPauseAfterLoginChange?(name: string, opts?: { force?: boolean }): boolean;
+  /** M-5856: rolling 1h/24h external-address usage counts on the Hub's own computer (null when no Hub is mounted). */
+  hubExternalUsage?(): import("./hub/device-gate/external-usage.js").ExternalUsageReport | null;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
   connectIpcToInstance(name: string): Promise<void>;
@@ -1344,6 +1346,21 @@ const getFleetStatus: Handler = (ctx, rawArgs, respond) => {
   const classicPaused = classicAll.filter(n => ctx.lifecycle.isPaused(n)).length;
   const classicStopped = classicAll.length - classicRunning - classicPaused;
 
+  const hubExternal = (() => {
+    try {
+      const r = ctx.hubExternalUsage?.();
+      if (!r || r.addresses.length === 0) return null;
+      return {
+        generatedAt: r.generatedAt,
+        capPerHour: r.capPerHour,
+        codesSent1h: r.codesSent1h,
+        externalSendsPaused: r.externalSendsPaused,
+        pausedUntil: r.pausedUntil,
+        activeSpikes: r.activeSpikes,
+        addresses: r.addresses.map(({ origin, gated, last1h, last24h, activeSpikes }) => ({ origin, gated, last1h, last24h, activeSpikes })),
+      };
+    } catch { return null; }
+  })();
   respond({
     total: fleetNames.length + classicAll.length,
     running: fleetRunning + classicRunning,
@@ -1351,6 +1368,7 @@ const getFleetStatus: Handler = (ctx, rawArgs, respond) => {
     stopped: fleetStopped + classicStopped,
     fleet: { total: fleetNames.length, running: fleetRunning, paused: fleetPaused, stopped: fleetStopped },
     classic: { total: classicAll.length, running: classicRunning, paused: classicPaused, stopped: classicStopped },
+    ...(hubExternal ? { hubExternal } : {}),
   });
 };
 

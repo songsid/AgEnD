@@ -10,10 +10,12 @@ import { readBoundedWebBody } from "../../web-body.js";
 import type { HubCore } from "../http/core.js";
 import type { HubEmail } from "../email/service.js";
 import { line } from "../email/notice.js";
-import { hubAddressOf, safeReturnPath, type HubAddressDecision, type HubAddressRules, networkOf } from "./address.js";
+import { hubAddressOf, requestNetwork, safeReturnPath, type HubAddressDecision, type HubAddressRules } from "./address.js";
 import { DEVICE_CODE, DeviceCodes } from "./codes.js";
 import { browserName, hubClearDeviceCookie, hubClearTicketCookie, hubDeviceCookie, hubDeviceCookieName, hubDevices, hubDeviceTicketCookieName, hubTicketCookie, readNamedCookie, type HubDevice } from "./devices.js";
-import { askPage, codeMail, codePage, gateLang, refusedPage, type GateLang, type GateNote } from "./page.js";
+import { EXTERNAL_CODE_CAP_DEFAULT, HubExternalUsage, type ExternalUsageReport } from "./external-usage.js";
+import { askPage, codeMail, codePage, gateLang, newBrowserMail, refusedPage, type GateLang, type GateNote } from "./page.js";
+import { personKeyString } from "../identity.js";
 
 const LOOKUPS = 2, WAITING = 50, FAILURES = 50, BODY_MAX = 8 * 1024;
 const REFUSED = { names: "it names no address, or more than one", unlisted: "its address is in neither list under Settings, Hub, Hub address",
@@ -28,6 +30,7 @@ const PAGE = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-
 export class HubDeviceGate {
   private readonly codes: DeviceCodes;
   private readonly rules: HubAddressRules;
+  private readonly usage: HubExternalUsage;
   private readonly waiting: (() => Promise<void>)[] = [];
   private running = 0;
   private readonly failed: DeviceGateFailure[] = [];
@@ -38,7 +41,26 @@ export class HubDeviceGate {
     const c = core.deps.config;
     this.rules = { webOrigin: c.webOrigin, internal: c.webInternal ?? [], external: c.webAliases ?? [], gated: c.deviceGates ?? [] };
     this.codes = new DeviceCodes(() => core.now());
+    this.usage = new HubExternalUsage(
+      core.deps.externalUsageFile ?? null,
+      this.rules.external,
+      this.rules.gated,
+      () => this.email?.externalCodeCap() ?? EXTERNAL_CODE_CAP_DEFAULT,
+      () => core.now(),
+      core.deps.externalAddressSpike,
+    );
   }
+
+  /** M-5856: bounded 24h external-address usage snapshot (for admin UI and get_fleet_status on the Hub host). */
+  externalUsageReport(): ExternalUsageReport { return this.usage.snapshot(); }
+  /** M-5856: record a completed directory sign-in at an external address (gated or ungated). */
+  recordSignIn(origin: string | null | undefined, req: IncomingMessage): void {
+    if (!origin || !this.rules.external.includes(origin)) return;
+    const { coarse } = requestNetwork(req.socket?.remoteAddress, req.headers["cf-connecting-ip"]);
+    this.usage.record(origin, "signIns", coarse);
+  }
+  /** M-5856: flush any pending external-usage telemetry cleanly on shutdown. */
+  close(): void { this.usage.close(); }
 
   private where(req: IncomingMessage): HubAddressDecision {
     return hubAddressOf({ url: req.url, rawHeaders: req.rawHeaders, remoteAddress: req.socket?.remoteAddress }, this.rules);
@@ -130,12 +152,21 @@ export class HubDeviceGate {
     const login = (form.get("login") ?? "").trim();
     if (!login || login.length > 256) return this.page(res, 401, askPage(lang, to));
     // Decided from what was typed and where it came from. The directory is asked only after the answer has gone out.
-    const network = `${networkOf(req.socket?.remoteAddress)}\n${networkOf(String(req.headers["cf-connecting-ip"] ?? ""))}`;
+    const { limitKey, coarse } = requestNetwork(req.socket?.remoteAddress, req.headers["cf-connecting-ip"]);
+    if (!this.usage.canSendExternalCode()) {
+      this.usage.record(origin, "rateLimited", coarse);
+      return this.page(res, 429, askPage(lang, to, "later"));
+    }
+    const prevFull = this.codes.fullAt;
     if (this.waiting.length >= WAITING) this.codes.noteFull();
-    const asked = this.waiting.length >= WAITING ? { ok: false as const } : this.codes.request({ origin, login, network, previous: this.ticket(req) });
-    if (!asked.ok) return this.page(res, 429, askPage(lang, to, "later"));
+    const asked = this.waiting.length >= WAITING ? { ok: false as const } : this.codes.request({ origin, login, network: limitKey, previous: this.ticket(req) });
+    if (this.codes.fullAt !== null && this.codes.fullAt !== prevFull) this.usage.noteLimitsFull(origin);
+    if (!asked.ok) {
+      this.usage.record(origin, "rateLimited", coarse);
+      return this.page(res, 429, askPage(lang, to, "later"));
+    }
     this.go(res, to, [hubTicketCookie(hubId, asked.ticket, DEVICE_CODE.lifeMs)]);
-    this.waiting.push(() => this.deliver(login, origin, asked.ticket, asked.code, lang));
+    this.waiting.push(() => this.deliver(login, origin, asked.ticket, asked.code, lang, coarse));
     setImmediate(() => this.pump());
   }
 
@@ -150,7 +181,7 @@ export class HubDeviceGate {
     this.failed.unshift({ at: this.core.now(), login: login.slice(0, 256), origin, reason });
     this.failed.length = Math.min(this.failed.length, FAILURES);
   }
-  private async deliver(typed: string, origin: string, ticket: string, code: string, lang: GateLang): Promise<void> {
+  private async deliver(typed: string, origin: string, ticket: string, code: string, lang: GateLang, coarse: string): Promise<void> {
     if (!this.core.live()) return;
     const directory = this.core.deps.directory, lookup = directory.lookupForSignInName ?? directory.lookupForGrant;
     let found;
@@ -159,32 +190,50 @@ export class HubDeviceGate {
     if (!this.core.live()) return;
     if (!found.ok) {
       // A typed name that is nobody's account is counted, never kept: people type passwords into the wrong box.
-      if (found.reason === "unavailable") this.fail("", origin, "directory"); else this.unknown++;
+      if (found.reason === "unavailable") { this.fail("", origin, "directory"); this.usage.record(origin, "codesFailed", coarse); }
+      else { this.unknown++; this.usage.record(origin, "unknownNames", coarse); }
       return;
     }
     const { person } = found, to = person.email?.trim();
     if (person.key.realm !== directory.realm) return;
-    if (!to) return this.fail(person.login, origin, "no-address");
-    const mine = this.codes.belongsTo(ticket, person.key, person.login);
-    if (!mine.ok) return this.fail(person.login, origin, "limit");
-    if (mine.last) this.fail(person.login, origin, "limit");
-    const sent = await this.email!.sendCode(to, codeMail(lang, { hub: line(this.core.deps.config.name), host: new URL(origin).host, code }));
-    if (!sent) this.fail(person.login, origin, "email");
+    if (!to) { this.fail(person.login, origin, "no-address"); this.usage.record(origin, "codesFailed", coarse); return; }
+    if (!this.usage.reserveExternalCode()) { this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
+    let sent = false;
+    try {
+      const mine = this.codes.belongsTo(ticket, person.key, person.login, to);
+      if (!mine.ok) { this.fail(person.login, origin, "limit"); this.usage.record(origin, "rateLimited", coarse); return; }
+      if (mine.last) this.fail(person.login, origin, "limit");
+      sent = await this.email!.sendCode(to, codeMail(lang, { hub: line(this.core.deps.config.name), host: new URL(origin).host, code }));
+    } finally {
+      this.usage.releaseExternalCode();
+    }
+    if (sent) this.usage.record(origin, "codesSent", coarse);
+    else { this.fail(person.login, origin, "email"); this.usage.record(origin, "codesFailed", coarse); }
   }
 
   private finish(req: IncomingMessage, res: ServerResponse, code: string | null, origin: string, to: string, lang: GateLang): void {
     const hubId = this.core.deps.config.hubId, result = this.codes.check(this.ticket(req), origin, code);
-    if (result.state === "wrong") return this.page(res, 401, codePage(lang, to, "wrong"));
-    if (result.state === "ended") return this.page(res, 401, askPage(lang, to, "ended"), [hubClearTicketCookie(hubId)]);
+    const { coarse } = requestNetwork(req.socket?.remoteAddress, req.headers["cf-connecting-ip"]);
+    if (result.state === "wrong") { this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, codePage(lang, to, "wrong")); }
+    if (result.state === "ended") { this.usage.record(origin, "codesFailed", coarse); return this.page(res, 401, askPage(lang, to, "ended"), [hubClearTicketCookie(hubId)]); }
     const now = this.core.now(), old = readNamedCookie(req.headers.cookie, hubDeviceCookieName(hubId));
+    const browser = browserName(req.headers["user-agent"]);
     const pass = this.core.atomic((db, tx) => {
       const before = hubDevices.find(db, old, origin, result.person.realm, now);
       if (before) hubDevices.end(db, before.id, "replaced", now);
-      const made = hubDevices.add(db, { person: result.person, login: result.login, origin, browser: browserName(req.headers["user-agent"]) }, now);
+      const made = hubDevices.add(db, { person: result.person, login: result.login, origin, browser }, now);
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person: result.person }, action: "device.registered", result: "completed", reasonCode: made.device.id });
       return made.pass;
     });
+    this.usage.record(origin, "codesVerified", coarse);
+    this.usage.record(origin, "newBrowsers", coarse);
     this.go(res, to, [hubDeviceCookie(hubId, pass), hubClearTicketCookie(hubId)]);
+    if (result.email && this.email) {
+      const mailLang = this.email.emailLanguageFor(personKeyString(result.person), lang);
+      const time = new Intl.DateTimeFormat(mailLang === "zh-TW" ? "zh-TW" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(now));
+      const msg = newBrowserMail(mailLang, { hub: line(this.core.deps.config.name), host: new URL(origin).host, browser, time });
+      void this.email.sendSecurityNotice(result.email, msg).catch(() => undefined);
+    }
   }
   private end(device: HubDevice) {
     this.core.atomic((db, tx) => {

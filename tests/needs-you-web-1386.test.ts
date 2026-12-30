@@ -114,6 +114,36 @@ describe("POST /ui/needs/ack", () => {
     await flush();
     expect(c.acknowledgeNeedsItem).toHaveBeenCalledWith("delivery:d1", "cli");
   });
+
+  it("M-5856: hub-external-spike dismissal requires an admin web session (refuses read-only and CLI token)", async () => {
+    const spikeId = "hub-external-spike:unknown_names:https://hub.example.org";
+    const store = new WebSessionStore();
+    const reader = store.create({ tier: "read", surface: "local", label: "r", tokenEpoch: tokenEpoch(token) });
+    const rReq = request("/ui/needs/ack", "POST", { cookie: `agend_session=${reader.sessionId}`, origin: local, "x-agend-csrf": csrfTokenFor(reader.sessionId) });
+    const c1 = ctx(store);
+    handleWebRequest(rReq.req as never, rReq.res as never, new URL(rReq.req.url, local), c1);
+    rReq.feed({ id: spikeId });
+    await flush();
+    expect(rReq.status()).toBe(403);
+    expect(c1.acknowledgeNeedsItem).not.toHaveBeenCalled();
+
+    const tReq = request("/ui/needs/ack", "POST", { "x-agend-token": token });
+    const c2 = ctx(store);
+    handleWebRequest(tReq.req as never, tReq.res as never, new URL(tReq.req.url, local), c2);
+    tReq.feed({ id: spikeId });
+    await flush();
+    expect(tReq.status()).toBe(403);
+    expect(c2.acknowledgeNeedsItem).not.toHaveBeenCalled();
+
+    const admin = store.create({ tier: "admin", surface: "local", label: "a", tokenEpoch: tokenEpoch(token) });
+    const aReq = request("/ui/needs/ack", "POST", { cookie: `agend_session=${admin.sessionId}`, origin: local, "x-agend-csrf": csrfTokenFor(admin.sessionId) });
+    const c3 = ctx(store);
+    handleWebRequest(aReq.req as never, aReq.res as never, new URL(aReq.req.url, local), c3);
+    aReq.feed({ id: spikeId });
+    await flush();
+    expect(aReq.status()).toBe(200);
+    expect(c3.acknowledgeNeedsItem).toHaveBeenCalledWith(spikeId, `web:${admin.record.handle}`);
+  });
 });
 
 describe("the public link (#1367): exactly this route, under its own session and exposure", () => {

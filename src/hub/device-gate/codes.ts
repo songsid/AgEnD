@@ -40,10 +40,10 @@ export class BoundedUses {
   }
 }
 
-interface Pending { origin: string; until: number; tries: number; code: Buffer; login: string; person?: PersonKey }
+interface Pending { origin: string; until: number; tries: number; code: Buffer; login: string; person?: PersonKey; email?: string }
 export interface DeviceCodeRequest { readonly origin: string; readonly login: string; readonly network: string; /** This browser's earlier ticket, which the new one replaces. */ readonly previous?: string | null }
 export type DeviceCodeAnswer = { readonly ok: true; readonly ticket: string; readonly code: string } | { readonly ok: false };
-export type DeviceCodeCheck = { readonly state: "ok"; readonly person: PersonKey; readonly login: string } | { readonly state: "wrong" } | { readonly state: "ended" };
+export type DeviceCodeCheck = { readonly state: "ok"; readonly person: PersonKey; readonly login: string; readonly email?: string } | { readonly state: "wrong" } | { readonly state: "ended" };
 
 const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 export const deviceTicketOk = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -80,10 +80,10 @@ export class DeviceCodes {
   }
 
   /** The account the directory found. False: this person has had today's codes, so nothing may be sent. `last`: this one was the last. */
-  belongsTo(ticket: string, person: PersonKey, login: string): { ok: boolean; last: boolean } {
+  belongsTo(ticket: string, person: PersonKey, login: string, email?: string): { ok: boolean; last: boolean } {
     const now = this.now(), key = hash(personKeyString(person)), entry = this.pending.get(hash(ticket));
     if (!entry || entry.until <= now || !this.person.allows(key, now)) return { ok: false, last: false };
-    entry.person = person; entry.login = login;
+    entry.person = person; entry.login = login; entry.email = email;
     return { ok: true, last: this.person.add(key, now) >= DEVICE_CODE.perPersonDay };
   }
 
@@ -100,7 +100,7 @@ export class DeviceCodes {
     if (!entry || entry.origin !== origin || entry.until <= this.now()) { if (entry && entry.origin === origin) this.pending.delete(id); return { state: "ended" }; }
     entry.tries++;
     const right = timingSafeEqual(this.seal(ticket, typeof code === "string" ? code.replace(/\s/g, "").slice(0, 16) : ""), entry.code);
-    if (right && entry.person) { this.pending.delete(id); return { state: "ok", person: entry.person, login: entry.login }; }
+    if (right && entry.person) { this.pending.delete(id); return { state: "ok", person: entry.person, login: entry.login, ...(entry.email ? { email: entry.email } : {}) }; }
     if (entry.tries >= DEVICE_CODE.tries) { this.pending.delete(id); return { state: "ended" }; }
     return { state: "wrong" };
   }
