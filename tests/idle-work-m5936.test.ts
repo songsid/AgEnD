@@ -36,18 +36,33 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("M-5936 the endless pulses move by one slow timer", () => {
-  it("held as they start, five steps a second, all in step; no timer before the first and none after the last", () => {
+  it("held as they start, five steps a second; no timer before the first and none after the last", () => {
     const p = fakePage(); slowLoops(p.doc);
     expect(vi.getTimerCount()).toBe(0);
     const a = p.start("pulse"), b = p.start("wb-pulse");
     expect([a.playState, b.playState, vi.getTimerCount()]).toEqual(["paused", "paused", 1]);
     a.sets.length = b.sets.length = 0;
     vi.advanceTimersByTime(1000);
-    expect(a.sets).toHaveLength(5); expect(b.sets).toEqual(a.sets);
-    expect(a.sets.map((t: number, i: number) => t - a.sets[0] - i * 200)).toEqual([0, 0, 0, 0, 0]);
+    expect([a.sets, b.sets]).toEqual([[200, 400, 600, 800, 1000], [200, 400, 600, 800, 1000]]);
     a.playState = "idle"; b.effect.target.isConnected = false;                 // one looks otherwise now, the other's element went
     vi.advanceTimersByTime(200);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("each goes on from its own start: two agents that began at different times don't blink as one", () => {
+    const p = fakePage(); slowLoops(p.doc); const first = p.start("pulse");
+    vi.advanceTimersByTime(400); const second = p.start("pulse");
+    expect([first.sets, second.sets]).toEqual([[0, 200, 400], [0]]);
+    vi.advanceTimersByTime(400);
+    expect([first.sets.at(-1), second.sets.at(-1), vi.getTimerCount()]).toEqual([800, 400, 1]);
+  });
+
+  it("a timer that comes early or late shows every step once; after a long gap it goes on where the time is", () => {
+    const p = fakePage(); let tick = () => {}, at = 0; slowLoops(p.doc, { setTimer: ((f: () => void) => { tick = f; return 1; }) as any, clearTimer: () => {}, now: () => at });
+    const a = p.start("pulse"); a.sets.length = 0;
+    for (const t of [199, 401, 599, 803]) { at = t; tick(); }
+    expect(a.sets).toEqual([200, 400, 600, 800]);
+    at = 5000; tick(); expect(a.sets.at(-1)).toBe(5000);
   });
 
   it("a shimmer keeps its ten steps a second, and the dots beside it stay at five", () => {
@@ -57,7 +72,7 @@ describe("M-5936 the endless pulses move by one slow timer", () => {
     expect([dot.sets.length, shimmer.sets.length, vi.getTimerCount()]).toEqual([5, 10, 1]);
   });
 
-  it("the page hidden: no timer at all; shown again: on at once", () => {
+  it("the page hidden: no timer at all; shown again: on it goes", () => {
     const p = fakePage(); slowLoops(p.doc); const a = p.start("pulse");
     p.hide(true); a.sets.length = 0;
     vi.advanceTimersByTime(60_000);
@@ -65,7 +80,8 @@ describe("M-5936 the endless pulses move by one slow timer", () => {
     p.start("pulse");                                                          // an agent starts to work while nobody looks
     expect(vi.getTimerCount()).toBe(0);
     p.hide(false);
-    expect([vi.getTimerCount(), a.sets.length]).toEqual([1, 1]);
+    expect([vi.getTimerCount(), a.sets.length]).toEqual([1, 0]);
+    vi.advanceTimersByTime(200); expect(a.sets, "on from where it stood").toEqual([200]);
   });
 
   it("one that can't be seen isn't moved: out of sight, or in a live block that is scrolled away", () => {

@@ -15,32 +15,34 @@ const hiddenPage = (doc) => doc?.hidden === true;
  */
 export function slowLoops(doc = globalThis.document, { setTimer = setInterval, clearTimer = clearInterval, now = () => performance.now() } = {}) {
   if (typeof doc?.addEventListener !== "function" || typeof doc.getAnimations !== "function") return;
-  const held = new Map();                       // animation → the time it was last put at
-  let timer = null, every = 0;
+  const held = new Map();                       // animation → { from: the clock when it began, at: the time it was last put at }
+  let timer = null, every = 0, clock = 0, last = 0;
   const seen = (el) => !el.closest(".act-off") && (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true }));
-  function step() {
-    const at = now();
-    for (const [a, last] of held) {
+  function draw() {
+    for (const [a, own] of held) {
       const el = a.effect?.target;
       if (a.playState === "idle" || !el?.isConnected) { held.delete(a); continue; }      // its element went, or looks otherwise now
-      const ms = LOOP_STEP.get(a.animationName), time = Math.floor(at / ms) * ms;
-      if (time !== last && seen(el)) { a.currentTime = time; held.set(a, time); }
+      const ms = LOOP_STEP.get(a.animationName), time = Math.floor((clock - own.from) / ms) * ms;
+      if (time !== own.at && seen(el)) { a.currentTime = time; own.at = time; }
     }
     arrange();
   }
+  // Whole steps, counted: a timer that comes a little early or late never shows a step twice or leaves one out.
+  function step() { const at = now(); clock += Math.max(1, Math.round((at - last) / every)) * every; last = at; draw(); }
   function arrange() {
     const want = hiddenPage(doc) || !held.size ? 0 : Math.min(...[...held.keys()].map((a) => LOOP_STEP.get(a.animationName)));
     if (want === every) return;
     if (timer !== null) clearTimer(timer);
-    every = want; timer = want ? setTimer(step, want) : null;
+    every = want; last = now(); timer = want ? setTimer(step, want) : null;
   }
+  // Each begins at its own start, as it would by itself: the dots of agents that began to work at different times don't blink as one.
   function hold(list) {
     let more = false;
-    for (const a of list) if (LOOP_STEP.has(a.animationName) && !held.has(a)) { a.pause(); held.set(a, null); more = true; }
-    if (more) step();                           // one shared clock: a dot drawn anew goes on in step with the others
+    for (const a of list) if (LOOP_STEP.has(a.animationName) && !held.has(a)) { a.pause(); held.set(a, { from: clock, at: null }); more = true; }
+    if (more) draw();
   }
   doc.addEventListener("animationstart", (e) => { if (LOOP_STEP.has(e.animationName)) hold(e.target.getAnimations({ subtree: true })); });
-  doc.addEventListener("visibilitychange", () => (hiddenPage(doc) ? arrange() : step()));
+  doc.addEventListener("visibilitychange", () => (hiddenPage(doc) ? arrange() : draw()));
   hold(doc.getAnimations());
 }
 
