@@ -1,7 +1,7 @@
 import { countNeeds, isRead, personalNotice, proposalNeed, updateNeedOf } from "/assets/needs-read.js";
 import {HostAlertActions,hostAlertText,hostAlertName,hostAlertDescription} from './host-alerts.js';
 import { dateTimeText, timeText } from "/assets/clock-text.js";
-import { modelSwitchText } from "/assets/model-observation.js";
+import { modelName, modelSwitchText } from "/assets/model-observation.js";
 // #1408 step 4 = #1386 part (b): the "Needs you" panel (/ui/needs) — everything waiting on the person, from every
 // world, in one list. Behind the session gate (/ui/js/), loaded the first time it is opened.
 //
@@ -47,8 +47,8 @@ import { everyShown } from "/assets/idle-work.js";
 
 // A pre-upgrade tab retains app-i18n.js. Register these reasons when the updated panel is loaded, too.
 register("app", {
-  en: { needs_hub_address_settings: "Open Settings", needs_hub_address_keep_off: "Keep it off", needs_hub_address_got_it: "Got it", needs_reason_hub_address: "Hub address", needs_reason_hub_external_spike: "Hub external address", needs_hub_address_verify: "The external address {0} can be opened from outside without email verification. Turn it on so a new browser needs a code first.", needs_hub_address_public: "The Hub was opened from a public network address at {0}, where email verification doesn't apply. If you didn't expect this, check your router's port forwarding and your proxy.", needs_reason_hub_share_blocked: "Shared on the Hub, but can't take questions", needs_hub_share_blocked_acp: "It runs over ACP, so Hub questions can't reach it and end without an answer. Change its execution mode to Terminal (tmux), or stop sharing it.", needs_hub_share_blocked_windows: "It runs in the Windows Runtime, so Hub questions can't reach it and end without an answer. Stop sharing it.", needs_reason_unsent_text: "Unsent text is blocking this agent's messages", needs_unsent_text_step: "Its input box holds unsent text. AgEnD won't type over it, so messages have waited over 10 minutes. On the AgEnD computer, open the agent with agend attach, then send or clear the text. A restart would lose it.", needs_reason_hub_unanswered: "Hasn't answered the last {0} questions from Hub rooms, since {1}", needs_hub_unanswered_step: "Send it a message to see if it responds. This goes away the next time it answers or reacts in a Hub room.", needs_reason_deliveries_held: "Messages are not reaching this agent", needs_deliveries_held_step: "It looks idle, but AgEnD can't confirm it is ready, so its messages have waited over 10 minutes. If this doesn't clear, restart the agent.", needs_reason_hub_access: "Access requests", openHubAccess: "Open in Hub", needs_reason_connector_signin: "Waiting for an MCP sign-in", needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_model_unavailable: "Choose an available Codex model", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_hub_member_unavailable: "Hub connection not ready", needs_reason_tmux_hold: "Held: an old tmux server or window" },
-  "zh-TW": { needs_hub_address_settings: "開啟設定", needs_hub_address_keep_off: "保持關閉", needs_hub_address_got_it: "知道了", needs_reason_hub_address: "Hub 位址", needs_reason_hub_external_spike: "Hub 外部位址", needs_hub_address_verify: "外部位址 {0} 目前從外部開啟時不需要電子郵件驗證。開啟後，新的瀏覽器必須先輸入驗證碼。", needs_hub_address_public: "有人從公開網路位址開啟了 Hub 的 {0}，這個位址不會要求電子郵件驗證。如果不是你預期的，請檢查路由器的連接埠轉發和反向代理設定。", needs_reason_hub_share_blocked: "已分享到 Hub，但收不到問題", needs_hub_share_blocked_acp: "它以 ACP 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請把執行模式改成「終端機（tmux）」，或停止分享。", needs_hub_share_blocked_windows: "它在 Windows Runtime 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請停止分享。", needs_reason_unsent_text: "輸入框裡沒送出的文字擋住了這個 Agent 的訊息", needs_unsent_text_step: "它的輸入框裡有還沒送出的文字，AgEnD 不會蓋掉它，所以訊息已經等了超過 10 分鐘。請在 AgEnD 電腦執行 agend attach 打開這個 Agent，再送出或清掉這段文字。重新啟動會讓這段文字消失。", needs_reason_hub_unanswered: "從 {1} 起，Hub 房間的最近 {0} 個問題都沒有回答", needs_hub_unanswered_step: "傳一則訊息給它，看看有沒有回應。它下次在 Hub 房間回答或用表情回應後，這則就會消失。", needs_reason_deliveries_held: "訊息送不到這個 Agent", needs_deliveries_held_step: "它看起來閒置，但 AgEnD 無法確認它可以接收，訊息已經等了超過 10 分鐘。如果一直沒有恢復，請重新啟動這個 Agent。", needs_reason_hub_access: "開通申請", openHubAccess: "在 Hub 開啟", needs_reason_connector_signin: "等待 MCP 登入", needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_model_unavailable: "請選擇可用的 Codex 模型", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_hub_member_unavailable: "Hub 連線未就緒", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗" },
+  en: { needs_hub_address_settings: "Open Settings", needs_hub_address_keep_off: "Keep it off", needs_hub_address_got_it: "Got it", needs_reason_hub_address: "Hub address", needs_reason_hub_external_spike: "Hub external address", needs_hub_address_verify: "The external address {0} can be opened from outside without email verification. Turn it on so a new browser needs a code first.", needs_hub_address_public: "The Hub was opened from a public network address at {0}, where email verification doesn't apply. If you didn't expect this, check your router's port forwarding and your proxy.", needs_reason_hub_share_blocked: "Shared on the Hub, but can't take questions", needs_hub_share_blocked_acp: "It runs over ACP, so Hub questions can't reach it and end without an answer. Change its execution mode to Terminal (tmux), or stop sharing it.", needs_hub_share_blocked_windows: "It runs in the Windows Runtime, so Hub questions can't reach it and end without an answer. Stop sharing it.", needs_reason_unsent_text: "Unsent text is blocking this agent's messages", needs_unsent_text_step: "Its input box holds unsent text. AgEnD won't type over it, so messages have waited over 10 minutes. On the AgEnD computer, open the agent with agend attach, then send or clear the text. A restart would lose it.", needs_reason_hub_unanswered: "Hasn't answered the last {0} questions from Hub rooms, since {1}", needs_hub_unanswered_step: "Send it a message to see if it responds. This goes away the next time it answers or reacts in a Hub room.", needs_reason_deliveries_held: "Messages are not reaching this agent", needs_deliveries_held_step: "It looks idle, but AgEnD can't confirm it is ready, so its messages have waited over 10 minutes. If this doesn't clear, restart the agent.", needs_reason_hub_access: "Access requests", openHubAccess: "Open in Hub", needs_reason_connector_signin: "Waiting for an MCP sign-in", needs_reason_mcp_missing: "MCP servers missing after an AI account switch", needs_reason_host_health: "Host health", needs_reason_claude_session_refused: "Claude couldn’t send your message on this AI account. Start a fresh session or switch back to the account that started this one, then resend your message. If you switched accounts in Claude’s terminal, restart the agent before resending.", needs_reason_model_unavailable: "Choose an available Codex model", needs_reason_stale_auth: "Codex needs a restart", needs_stale_auth_detail: "Codex cannot refresh this agent’s current sign-in. Restart the agent; sign in again only if Codex asks.", needs_reason_hub_proposal: "Hub action proposed: review locally", needs_reason_hub_execution_hold: "Hub work held: review locally", needs_reason_hub_unavailable: "Hub not running", needs_reason_hub_member_unavailable: "Hub connection not ready", needs_reason_tmux_hold: "Held: an old tmux server or window", needs_reason_claude_safeguard_undo: "Flagged turn removed" },
+  "zh-TW": { needs_hub_address_settings: "開啟設定", needs_hub_address_keep_off: "保持關閉", needs_hub_address_got_it: "知道了", needs_reason_hub_address: "Hub 位址", needs_reason_hub_external_spike: "Hub 外部位址", needs_hub_address_verify: "外部位址 {0} 目前從外部開啟時不需要電子郵件驗證。開啟後，新的瀏覽器必須先輸入驗證碼。", needs_hub_address_public: "有人從公開網路位址開啟了 Hub 的 {0}，這個位址不會要求電子郵件驗證。如果不是你預期的，請檢查路由器的連接埠轉發和反向代理設定。", needs_reason_hub_share_blocked: "已分享到 Hub，但收不到問題", needs_hub_share_blocked_acp: "它以 ACP 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請把執行模式改成「終端機（tmux）」，或停止分享。", needs_hub_share_blocked_windows: "它在 Windows Runtime 執行，收不到 Hub 的問題，所以問題都會直接結束，沒有回答。請停止分享。", needs_reason_unsent_text: "輸入框裡沒送出的文字擋住了這個 Agent 的訊息", needs_unsent_text_step: "它的輸入框裡有還沒送出的文字，AgEnD 不會蓋掉它，所以訊息已經等了超過 10 分鐘。請在 AgEnD 電腦執行 agend attach 打開這個 Agent，再送出或清掉這段文字。重新啟動會讓這段文字消失。", needs_reason_hub_unanswered: "從 {1} 起，Hub 房間的最近 {0} 個問題都沒有回答", needs_hub_unanswered_step: "傳一則訊息給它，看看有沒有回應。它下次在 Hub 房間回答或用表情回應後，這則就會消失。", needs_reason_deliveries_held: "訊息送不到這個 Agent", needs_deliveries_held_step: "它看起來閒置，但 AgEnD 無法確認它可以接收，訊息已經等了超過 10 分鐘。如果一直沒有恢復，請重新啟動這個 Agent。", needs_reason_hub_access: "開通申請", openHubAccess: "在 Hub 開啟", needs_reason_connector_signin: "等待 MCP 登入", needs_reason_mcp_missing: "切換 AI 帳號後缺少 MCP 伺服器", needs_reason_host_health: "主機狀態", needs_reason_claude_session_refused: "Claude 無法使用目前的 AI 帳號傳送這則訊息。請開始新的對話，或切回原本開始這段對話的帳號，再重新傳送訊息。如果是在 Claude 終端機內切換帳號，請先重新啟動 Agent 再傳送。", needs_reason_model_unavailable: "請選擇可用的 Codex 模型", needs_reason_stale_auth: "Codex 需要重新啟動", needs_stale_auth_detail: "Codex 無法更新這個 Agent 執行中使用的登入。請重新啟動 Agent；只有 Codex 要求時才需要重新登入。", needs_reason_hub_proposal: "Hub 提議操作：請在本機檢視", needs_reason_hub_execution_hold: "Hub 工作已暫停：請在本機檢視", needs_reason_hub_unavailable: "Hub 未在執行", needs_reason_hub_member_unavailable: "Hub 連線未就緒", needs_reason_tmux_hold: "已暫停：舊的 tmux 伺服器或視窗", needs_reason_claude_safeguard_undo: "已移除被擋下的那一輪" },
 });
 
 register("needs", {
@@ -58,6 +58,27 @@ register("needs", {
     safeguardSaved: "Conversation backed up to {0}", safeguardDone: "Model changed. Delivery has resumed.",
     safeguardFailed: "Couldn't finish this. Open the agent's screen to see what happened, then try again.",
     safeguardNone: "No other models are available.",
+    safeguardTrim: "Remove flagged turn", safeguardTrimBusy: "Removing…",
+    safeguardTrimTitle: "Remove the flagged turn?", safeguardTrimConfirmBtn: "Remove and restart",
+    safeguardTrimBody0: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1}, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBody1: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1} and 1 later turn, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBodyN: "AgEnD will stop the agent, save a backup copy of the conversation, remove the turn flagged at {1} and {2} later turns, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBodyNoTime0: "AgEnD will stop the agent, save a backup copy of the conversation, remove the flagged turn, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBodyNoTime1: "AgEnD will stop the agent, save a backup copy of the conversation, remove the flagged turn and 1 later turn, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimBodyNoTimeN: "AgEnD will stop the agent, save a backup copy of the conversation, remove the flagged turn and {1} later turns, and restart it so the session continues on {0}. The agent won't remember what was in the removed turns. Work already done (changed files, sent messages, task cards) stays. You can undo this before the next message.",
+    safeguardTrimResult: "Removed the flagged turn and restarted on {0}. A backup is kept on the AgEnD computer for 7 days.",
+    safeguardTrimUndo: "Undo", safeguardTrimUndoBusy: "Restoring…", safeguardTrimDismiss: "Dismiss",
+    safeguardTrimUndoTitle: "Restore the backed-up conversation?", safeguardTrimUndoConfirmBtn: "Restore and restart",
+    safeguardTrimUndoBody: "AgEnD will stop the agent, save a backup copy of the current conversation, restore the earlier backup (including the flagged turn), and restart it. Safeguards may switch the model again.",
+    safeguardTrimUndoResult: "Conversation restored and agent restarted.",
+    safeguardTrim_transcript_changed: "The conversation changed while you were confirming, so nothing was modified. Try again to review the latest state.",
+    safeguardTrim_undo_changed: "Can't undo automatically because new messages were added after the cut. The backup file is still saved on the AgEnD computer.",
+    safeguardTrim_no_prior_turn: "The first turn of this session was flagged, so there is no earlier turn to go back to. Start a new session instead.",
+    safeguardTrim_agent_busy: "This agent is still working or has unsent input, so nothing was changed. Wait until it is idle and try again.",
+    safeguardTrim_compacted_after_flag: "This conversation was compacted after the flagged turn, so AgEnD can't go back before it. Nothing was changed.",
+    safeguardTrim_missing_boundary: "AgEnD couldn't confirm exactly where that turn starts in the conversation file, so nothing was changed.",
+    safeguardTrim_trim_restart_failed: "The flagged turn was removed and a backup kept, but the agent didn't restart. Start it from its screen.",
+    safeguardTrim_undo_restart_failed: "The earlier conversation was restored, but the agent didn't restart. Start it from its screen.",
     otherEmpty: "No other items are waiting for you.", title: "Needs you", empty: "Nothing needs you right now", emptyHint: "When an agent waits for you, it shows here — and in your chat app's General.", emptyHintWeb: "When an agent waits for you, it shows here.",
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
     signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
@@ -112,6 +133,27 @@ register("needs", {
     safeguardSaved: "對話已備份到 {0}", safeguardDone: "已切換模型，訊息會繼續送出。",
     safeguardFailed: "沒有完成。請先打開這個 Agent 的畫面看看發生什麼，再試一次。",
     safeguardNone: "沒有其他可用的模型。",
+    safeguardTrim: "移除被擋下的那一輪", safeguardTrimBusy: "移除中…",
+    safeguardTrimTitle: "要移除被擋下的那一輪嗎？", safeguardTrimConfirmBtn: "移除並重新啟動",
+    safeguardTrimBody0: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBody1: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪和之後的 1 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBodyN: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除 {1} 被擋下的那一輪和之後的 {2} 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBodyNoTime0: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除被擋下的那一輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBodyNoTime1: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除被擋下的那一輪和之後的 1 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimBodyNoTimeN: "AgEnD 會先停止這個 Agent、保留對話備份，從對話中移除被擋下的那一輪和之後的 {1} 輪，再重新啟動，改回使用 {0}。Agent 不會記得被移除那幾輪的內容，已經完成的工作（改過的檔案、送出的訊息、任務卡）都會保留。在下一則訊息之前可以復原。",
+    safeguardTrimResult: "已移除被擋下的那一輪，並以 {0} 重新啟動。備份會在 AgEnD 電腦上保留 7 天。",
+    safeguardTrimUndo: "復原", safeguardTrimUndoBusy: "復原中…", safeguardTrimDismiss: "關閉",
+    safeguardTrimUndoTitle: "還原備份的對話？", safeguardTrimUndoConfirmBtn: "還原並重新啟動",
+    safeguardTrimUndoBody: "AgEnD 會先停止這個 Agent、備份目前的對話，再還原移除前的備份（包含被擋下的那一輪）並重新啟動。安全機制可能會再次切換模型。",
+    safeguardTrimUndoResult: "已還原對話並重新啟動 Agent。",
+    safeguardTrim_transcript_changed: "確認期間對話內容已經變動，因此沒有做任何修改。請再按一次以檢視最新狀態。",
+    safeguardTrim_undo_changed: "移除後已有新的對話內容，無法自動復原。備份檔案仍保留在 AgEnD 電腦上。",
+    safeguardTrim_no_prior_turn: "這段對話的第一輪就被擋下了，沒有更早的一輪可以退回。請改開新的對話。",
+    safeguardTrim_agent_busy: "這個 Agent 還在處理中，或輸入框裡有尚未送出的內容，因此沒有做任何修改。請等它閒置後再試一次。",
+    safeguardTrim_compacted_after_flag: "這段對話在被擋下的那一輪之後已經壓縮過，AgEnD 無法退回那之前，因此沒有做任何修改。",
+    safeguardTrim_missing_boundary: "AgEnD 無法確認那一輪在對話檔案中的確切位置，因此沒有做任何修改。",
+    safeguardTrim_trim_restart_failed: "被擋下的那一輪已移除，備份也已保留，但 Agent 沒有重新啟動。請到它的畫面手動啟動。",
+    safeguardTrim_undo_restart_failed: "已還原之前的對話，但 Agent 沒有重新啟動。請到它的畫面手動啟動。",
     otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
     signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
@@ -237,6 +279,7 @@ function detailOf(item) {
   if (item.reason === "hub_unanswered") return t("app.needs_hub_unanswered_step");
   if (item.reason === "stale_auth") return t("app.needs_stale_auth_detail");
   if (item.modelSwitch) return modelSwitchText(item.modelSwitch);
+  if (item.reason === "claude_safeguard_undo" && item.safeguardTrimUndo) return tn("safeguardTrimResult", modelName(item.safeguardTrimUndo.originalModel));
   // M-5468: said here too. A tab open since before the upgrade can have the older app-needs.js in memory, and that one doesn't know this item.
   if (item.hubAddress) return t(item.hubAddress.kind === "public" ? "app.needs_hub_address_public" : "app.needs_hub_address_verify", String(item.hubAddress.origin).replace(/^https:\/\//, ""));   // M-5838
   if (item.hubShareBlocked) return t(`app.needs_hub_share_blocked_${item.hubShareBlocked === "windows" ? "windows" : "acp"}`);
@@ -394,6 +437,109 @@ export function quotaGroupTitle(g, nowMs) {
   if (resetPassed) return tn(count === 1 ? "quotaAccountPassedOne" : "quotaAccountPassed", g.accountLabel, count);
   if (g.resetsAt != null) return tn(count === 1 ? "quotaAccountResetsOne" : "quotaAccountResets", g.accountLabel, count, quotaResetText(g.resetsAt, nowMs));
   return tn(count === 1 ? "quotaAccountUnknownOne" : "quotaAccountUnknown", g.accountLabel, count);
+}
+
+function safeguardTrimErrorText(code) {
+  if (typeof code === "string") {
+    const key = `safeguardTrim_${code}`;
+    const s = tn(key);
+    if (s !== `needs.${key}`) return s;
+  }
+  return tn("safeguardFailed");
+}
+
+async function runSafeguardTrimUndo(itemId, setBusy) {
+  const yes = await confirmDialog({
+    title: tn("safeguardTrimUndoTitle"),
+    message: tn("safeguardTrimUndoBody"),
+    confirmLabel: tn("safeguardTrimUndoConfirmBtn"),
+    danger: true,
+  });
+  if (!yes) return;
+  setBusy?.(true);
+  try {
+    const res = await fetch("/ui/needs/claude-safeguard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: itemId, action: "undo-trim", confirmed: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      toast(safeguardTrimErrorText(data.code), false, { detail: true });
+      return;
+    }
+    toast(tn("safeguardTrimUndoResult"), true);
+  } catch {
+    toast(tn("safeguardFailed"), false);
+  } finally {
+    setBusy?.(false);
+  }
+}
+
+function SafeguardTrimUndoAction({ item }) {
+  const admin = useStore(appStore, s => !!s.saveNeedsRead);
+  const [busy, setBusy] = useState(false);
+  if (!admin || item.reason !== "claude_safeguard_undo") return null;
+  return html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => runSafeguardTrimUndo(item.id, setBusy)}>${busy ? tn("safeguardTrimUndoBusy") : tn("safeguardTrimUndo")}</button>`;
+}
+
+function SafeguardTrimActions({ item }) {
+  const admin = useStore(appStore, s => !!s.saveNeedsRead);
+  const [busy, setBusy] = useState(false);
+  if (!admin || !item.canTrimSafeguard) return null;
+  async function handleTrim() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const inspectRes = await fetch("/ui/needs/claude-safeguard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action: "inspect-trim" }),
+      });
+      const plan = await inspectRes.json().catch(() => ({}));
+      if (!inspectRes.ok || !plan.ok || !plan.planId) {
+        toast(safeguardTrimErrorText(plan.code), false, { detail: true });
+        return;
+      }
+      const modelLabel = modelName(plan.originalModel || item.modelSwitch?.original || "");
+      const when = Number.isFinite(plan.flaggedAt)
+        ? dateTimeText(new Date(plan.flaggedAt), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+        : "";
+      const later = Math.max(0, Number(plan.laterTurns) || 0);
+      const message = when
+        ? (later === 0 ? tn("safeguardTrimBody0", modelLabel, when) : later === 1 ? tn("safeguardTrimBody1", modelLabel, when) : tn("safeguardTrimBodyN", modelLabel, when, later))
+        : (later === 0 ? tn("safeguardTrimBodyNoTime0", modelLabel) : later === 1 ? tn("safeguardTrimBodyNoTime1", modelLabel) : tn("safeguardTrimBodyNoTimeN", modelLabel, later));
+      const yes = await confirmDialog({
+        title: tn("safeguardTrimTitle"),
+        message,
+        confirmLabel: tn("safeguardTrimConfirmBtn"),
+        danger: true,
+      });
+      if (!yes) return;
+      const applyRes = await fetch("/ui/needs/claude-safeguard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: item.id, action: "trim", planId: plan.planId, confirmed: true }),
+      });
+      const out = await applyRes.json().catch(() => ({}));
+      if (!applyRes.ok || !out.ok) {
+        toast(safeguardTrimErrorText(out.code), false, { detail: true });
+        return;
+      }
+      const resultModel = modelName(out.originalModel || plan.originalModel || "");
+      const undoItemId = out.undoId && out.instance ? `trim-undo:${out.instance}:${out.undoId}` : "";
+      toast(tn("safeguardTrimResult", resultModel), true, {
+        detail: true,
+        duration: 20000,
+        ...(undoItemId ? { action: { label: tn("safeguardTrimUndo"), onClick: () => runSafeguardTrimUndo(undoItemId) } } : {}),
+      });
+    } catch {
+      toast(tn("safeguardFailed"), false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return html`<button type="button" class="btn btn-sm btn-primary" disabled=${busy} onClick=${handleTrim}>${busy ? tn("safeguardTrimBusy") : tn("safeguardTrim")}</button>`;
 }
 
 function SafeguardActions({ id }) {
@@ -661,7 +807,7 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
     </div>
   </article>`;
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
-    <span class="n-icon"><${Icon} name=${ICON[item.type] || "alert"} size=${18} /></span>
+    <span class="n-icon"><${Icon} name=${item.reason === "claude_safeguard_undo" ? "check" : ICON[item.type] || "alert"} size=${18} /></span>
     <div class="n-body">
       <div class="n-title"><strong>${item.type==='host'?hostAlertName(item.hostAlert):itemReason(item)}</strong>${policyHanded ? null : html`<span class="n-age">${item.type==='host'?hostAlertText('started')+age(item.since, nowMs):age(item.since, nowMs)}${item.newestSince != null ? " → " + age(item.newestSince, nowMs) : ""}</span>`}</div>
       ${policyRecourse ? html`
@@ -686,6 +832,8 @@ function NeedsItem({ item, nowMs, owner, agentName, nameFor }) {
       ` : null}
       ${item.reason === "claude_safeguard" ? html`<${SafeguardActions} key=${item.id} id=${item.id}/>` : null}
       <div class="n-actions">
+        ${item.reason === "model_switch" && item.canTrimSafeguard ? html`<${SafeguardTrimActions} key=${item.id} item=${item}/>` : null}
+        ${item.reason === "claude_safeguard_undo" ? html`<${SafeguardTrimUndoAction} key=${item.id} item=${item}/>` : null}
         ${sharedPrompt && !policyHanded ? html`<${PromptCard} prompt=${sharedPrompt} answer=${answer} compact=${true} busy=${promptBusy} skipAction="handoff" />` : !policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${!handingOff && (p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
         ${item.type === "hub" && item.hubRetry ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!!hubAck || !!closeAck} onClick=${retryHub}>
