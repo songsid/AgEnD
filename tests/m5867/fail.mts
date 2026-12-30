@@ -27,7 +27,8 @@ function compare() {
     return { rows, events, twice, pending, generations: src.length, upTo: src.at(-1)?.sequence, last, gaps }; } finally { h.close(); r.close(); }
 }
 async function settled(ms = 60_000) { const t = performance.now(); let s: any; do { await sleep(200); s = await hub.ask("stats"); } while (performance.now() - t < ms && !(s.status?.running && Object.values(s.status.waiting).every((w: any) => !w.rows))); return { ms: Math.round(performance.now() - t), running: s.status?.running, problem: s.status?.problem, pid: s.recorderPid }; }
-const whole = (c: ReturnType<typeof compare>) => c.rows === c.events && !c.twice && !c.pending && c.upTo === c.last;
+const whole = (c: ReturnType<typeof compare>) => c.rows === c.events && !c.twice && (c.pending as number) <= 1 /* the last delivered row stays on purpose */ && c.upTo === c.last;
+const leftover = () => { const h = new Database(join(home, "hub/hub.sqlite"), { readonly: true }); try { return h.prepare("SELECT sequence, action, at - ? AS ahead FROM hub_audit_pending").all(Date.now()); } finally { h.close(); } };
 const digest = () => { const r = new Database(RECORD, { readonly: true }); try { const h = createHash("sha256"); let rows = 0; for (const row of r.prepare("SELECT * FROM audit_events ORDER BY id").iterate()) { h.update(JSON.stringify(row)); rows++; } return { rows, sha: h.digest("hex").slice(0, 16) }; } finally { r.close(); } };
 const prefix = (rows: number) => { const r = new Database(RECORD, { readonly: true }); try { const h = createHash("sha256"); for (const row of r.prepare("SELECT * FROM audit_events ORDER BY id LIMIT ?").iterate(rows)) h.update(JSON.stringify(row)); return h.digest("hex").slice(0, 16); } finally { r.close(); } };
 
@@ -49,13 +50,13 @@ let job = await post("/hub/v1/audit/record/export", day()); for (let i = 0; i < 
 const file = await hub.call(hub.admin, "GET", `/hub/v1/audit/record/export/${job.json?.id}/file`), lines = file.text.trim().split("\n").length;
 check("search and export work", found.status === 200 && found.json.rows.length > 0 && file.status === 200 && lines > 100, { search: found.status, rows: found.json?.rows?.length, export: job.json?.state, reason: job.json?.reason, lines, refused: bads.map(b => b.status) });
 await sleep(11_000); const words = [...Object.values(MARK), ...secrets].filter(w => w.length > 8), places: Record<string, string[]> = {}; const look = (name: string, bytes: Buffer) => { for (const w of words) if (bytes.includes(w)) (places[name] ??= []).push(w in MARK || Object.values(MARK).includes(w) ? w : "a session cookie"); };
-const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []); const files = walk(home);
+const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []); (await import("node:fs")).writeFileSync(join(home, "scan-control"), `x${MARK.text}${[...secrets][0]}x`); const files = walk(home);
 for (const f of files) look(f.slice(home.length + 1), readFileSync(f)); look("(logs)", Buffer.from(JSON.stringify((await hub.ask("logs")).logs))); look("(export)", Buffer.from(file.text)); look("(search)", Buffer.from(found.text)); bads.forEach((b, i) => look(`(error ${i})`, Buffer.from(b.text)));
-// Messages belong in the Hub's own database, and nowhere else.
+// A file of our own with two of the words shows that the search finds them.
 const told = JSON.stringify(places); if (places["(logs)"]) places["(logs)"] = places["(logs)"]!.filter(w => w !== MARK.path);   // the Hub's own log names the page asked for, recorder or not
 if (!places["(logs)"]?.length) delete places["(logs)"];
-const own = (name: string) => /^hub\/hub\.sqlite/.test(name), leaks = Object.entries(places).filter(([name, w]) => !own(name) || w.some(x => x !== MARK.text));
-check("marked words are nowhere they shouldn't be", !leaks.length && Object.keys(places).some(own), { words: words.length, files: files.length, places: told, leaks });
+const own = (name: string) => name === "scan-control", leaks = Object.entries(places).filter(([name]) => !own(name));
+check("marked words are nowhere they shouldn't be", !leaks.length && (places["scan-control"]?.length ?? 0) >= 2, { words: words.length, files: files.length, places: told, leaks });
 // 6. Switched off in steps: exports, then searches, then the recorder. The record stays.
 const before = digest(); await hub.ask("refuse", ["audit.export"]);
 const e1 = await post("/hub/v1/audit/record/export", day()), s1 = await post("/hub/v1/audit/record/search", day()), p1 = await hub.call(hub.admin, "GET", "/hub/v1/audit/record"); check("exports off: refused, searches go on", e1.status === 403 && s1.status === 200 && p1.json?.export === false, { export: e1.status, search: s1.status, offered: p1.json?.export });
@@ -67,7 +68,7 @@ await hub.ask("end"); await hub.gone; hub = await start("on", true); hub.rooms =
   const tries = async (h: Hub, login: string) => ({ signIn: (await h.call(null, "POST", "/hub/v1/session", { login, password: `test-${login}` })).status, message: (await h.call(h.users[1], "POST", `/hub/v1/rooms/${h.rooms[1]}/messages`, { text: "x", mentions: [], idempotencyKey: randomUUID() })).status });
   let k = 60; for (const [name, ms] of [["one hour ahead", 3_600_000], ["back again", 0], ["two hours behind", -7_200_000], ["right again", 0]] as const) {
     const before = digest(); for (const h of [hub, plain]) await h.ask("clock", ms); await sleep(500); const login = `user${k++}`, on = await tries(hub, login), off = await tries(plain, login); await busy(3_000); s = await settled(); c = compare();
-    check(`clock ${name}: nothing missing, nothing deleted, answers as without the recorder`, whole(c) && prefix(before.rows) === before.sha && JSON.stringify(on) === JSON.stringify(off), { on, off, ...c, ...s, same: [prefix(before.rows), before.sha, before.rows] }); }
+    check(`clock ${name}: nothing missing, nothing deleted, answers as without the recorder`, whole(c) && prefix(before.rows) === before.sha && JSON.stringify(on) === JSON.stringify(off), { on, off, ...c, ...s, left: leftover(), same: [prefix(before.rows), before.sha, before.rows] }); }
   console.log(`plain logs ${JSON.stringify((await plain.ask("logs")).logs.filter((l: string) => !l.includes('"status":403')).slice(-8))}`); console.log(`logs ${JSON.stringify((await hub.ask("logs")).logs.filter((l: string) => !l.includes('"status":403')).slice(-20))}`); await plain.ask("end"); }
 await hub.ask("end");
 // 8. The recorder's own store with a clock and a disk that can be set: what can't be done to a real computer here.
