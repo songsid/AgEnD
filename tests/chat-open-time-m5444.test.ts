@@ -20,6 +20,10 @@ describe("the line", () => {
     for (const bad of [null, [], "x", { ...GOOD, how: "load x=1" }, { ...GOOD, first: "1290" }, { ...GOOD, first: -1 }, { ...GOOD, first: 1.5 }, { ...GOOD, first: 60_001 }, { ...GOOD, page: "410\nfake" }, { ...GOOD, phone: 1 }, { ...GOOD, copy: undefined }]) expect(parseChatOpened(bad), JSON.stringify(bad)).toBeNull();
     expect(parseChatOpened({ ...GOOD, chat: "atlas", text: "hello" })).toEqual(GOOD);
   });
+  it("refuses text and switch reports in the load-only compression field", () => {
+    expect(parseChatOpened({ ...GOOD, compressed: "gzip" })).toBeNull();
+    expect(parseChatOpened({ ...GOOD, how: "switch", compressed: true })).toBeNull();
+  });
   // S-793: the page's own time in three parts. An older page sends none of them, and its line stays as it was.
   it("the three parts of the page's time, all or none", () => {
     const PARTS = { connect: 180, server: 190, download: 40 };
@@ -153,6 +157,15 @@ describe("the page", () => {
   const list = () => { let has = false; return { el: { querySelector: () => (has ? {} : null) }, draw: () => { has = true; change(); } }; };
   const paint = () => { for (let i = 0; i < 2; i++) for (const f of frames.splice(0)) f(); };
 
+  it.each([[400, 1], [1200, 0], [0, undefined]])("reports compression once for a page of %i encoded bytes", async (encodedBodySize, bit) => {
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ responseEnd: 410, encodedBodySize, decodedBodySize: 1200 } as PerformanceNavigationTiming]);
+    const l = list(); m.timeChatOpen(l.el, "atlas"); now = 1300; l.draw(); paint();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent).toHaveLength(1);
+    const line = chatOpenedLine(parseChatOpened(sent[0]!.body)!, "fixed");
+    if (bit === undefined) expect(line).not.toContain("compressed=");
+    else expect(line).toContain(` compressed=${bit} `);
+  });
   it("counts the page's first chat from the page's start, and reports it once, only after the chat has settled", async () => {
     const l = list(); now = 900; m.timeChatOpen(l.el, "atlas"); now = 1300; l.draw(); expect(watching).toBe(0); now = 1316; paint();
     await vi.advanceTimersByTimeAsync(3_900); expect(sent).toEqual([]);
