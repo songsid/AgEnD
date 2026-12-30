@@ -79,8 +79,8 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
   return Array.from({ length: steps + 1 }, (_, i) => { const u = i / steps, gone = u * u * (3 - 2 * u); return Math.max(0, Math.round((px - keyboard * gone) * 10) / 10); });
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
-export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
+export function createLift({ isComposing = () => false } = {}) {
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
@@ -106,14 +106,20 @@ export function createLift() {
         const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
         runs.push({ el, run: mine });
-        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) { raise(on, on.view, tall - on.view); refit(); } };
+        mine.onfinish = () => {
+          runs = runs.filter((r) => r.run !== mine);
+          if (on && !runs.length) {
+            if (isComposing()) { deferredRefit = true; return; }
+            raise(on, on.view, tall - on.view); refit();
+          }
+        };
       }
     };
     if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = () => {
-    eye?.disconnect(); eye = null; seen = null;
+    eye?.disconnect(); eye = null; seen = null; deferredRefit = false;
     on.host.removeAttribute("data-kb-lifted"); on.host.style.removeProperty("--kb-lift"); on.host.style.removeProperty("--view-h");
     if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
@@ -136,6 +142,8 @@ export function createLift() {
   // newest message would be behind the box with nothing left to scroll (#6024 review, Prism). At once, as a chat at its end goes on.
   const refit = () => {
     if (!on?.thread || !px) return;
+    if (isComposing()) { deferredRefit = true; return; }
+    deferredRefit = false;
     watch();
     const want = chatWant(); if (want === chat) return;
     chat = want; put(on.thread, "data-kb-follows", chat);
@@ -156,6 +164,9 @@ export function createLift() {
    */
   const raise = (next, view, keyboard, tapped) => {
     const first = next.host !== on?.host;
+    // M-5944: once lifted, never mutate --view-h/--kb-lift or start a FIX_MS WAAPI transform while an IME composes;
+    // compositionend triggers check() → fit() → raise() to apply any deferred adjustment cleanly.
+    if (!first && isComposing()) { deferredRefit = true; return; }
     // M-5923 PR 2: capture the opening timestamp before any layout read (a synchronous reflow in holdH after fit()
     // sets .shell height can take 10–15 ms and would shift opened late), and batch all reads before any DOM/style writes.
     const at = first ? clock() : 0;
@@ -172,10 +183,17 @@ export function createLift() {
     if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
     else if (!runs.length && !frame) own = place();
     const want = Math.max(0, Math.round(own - view + on.gap));
-    const room = want !== px && on.thread ? freeRoom() : null;
+    const room = (want !== px || deferredRefit) && on.thread ? freeRoom() : null;
     // Writes begin here: zero forced reflows after this point.
     if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
     if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
+    if (deferredRefit) {
+      deferredRefit = false;
+      if (want === px && on.thread && room != null) {
+        const nextChat = Math.max(0, Math.round(px - room));
+        if (nextChat !== chat) { chat = nextChat; put(on.thread, "data-kb-follows", chat); if (rising()) rise(!!frame); }
+      }
+    }
     if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
     const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
     if (on.thread) {

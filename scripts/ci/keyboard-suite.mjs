@@ -43,7 +43,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/keyboard-suite\.mjs$/,
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -54,6 +54,7 @@ const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
 const T5877 = "tests/web-ime-resume-m5877.test.ts";
+const T5944 = "tests/web-ime-fleet-m5944.test.ts";
 const T4055 = "tests/composer-scroll-m4055.test.ts";
 const T4870 = "tests/phone-filter-keyboard-m4870.test.ts";
 
@@ -87,7 +88,7 @@ export const CASES = [
     tests: { [T5877]: ["the focus lost for a moment with the composition still open: the IME goes on, and the page still writes nothing in it",
       "after a lost focus, a commit with no compositionend is sent as it is, with nothing typed after it"] },
     smokes: [],
-    revert: { file: COMPOSER, from: "    if (cut.current) composing.current = !!e.isComposing && e.inputType === \"insertCompositionText\";\n    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "    if (composing.current || e.isComposing) return;\n" } },
+    revert: { file: COMPOSER, from: "    if (cut.current) composing.current = composingInput(e);\n    else if (!composing.current && e.isComposing && e.inputType !== \"insertFromComposition\") composing.current = true;\n    if (composing.current || (e.isComposing && !cut.current)) return;\n", to: "    if (composing.current || e.isComposing) return;\n" } },
   { id: "band-under-composer", refs: ["M-3111", "#3900"], what: "A black band between the composer and the keyboard; the box snapped on the way down. With the keyboard up the shell is the view.",
     tests: { [T3111]: ["up: the view's height at the top; a pan is undone (scrollTo 0), never followed; nothing set before the keyboard"] },
     smokes: [{ file: "smoke-phone-keyboard-motion-m3327.mts" }, { file: "smoke-phone-kb-steady.mts", cases: ["1-typing"] }],
@@ -240,6 +241,42 @@ export const CASES = [
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923 PR 2: way() defaults to 60 steps (61 keyframes, finer than 120 Hz frames)"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: "src/ui/shared/keyboard-move.js", from: "WAY_STEPS = 60;", to: "WAY_STEPS = 24;" } },
+  { id: "composer-selection-on-sse-rerender", refs: ["M-5944"], what: "Fleet chat Composer read box.selectionStart on every appStore SSE re-render before checking bindings.composing, making iOS drop the 注音 candidate row.",
+    tests: { [T5944]: ["SSE re-render, 1 s working tick and fitPhoneLine observers mid-composition touch nothing and flush after compositionend"] },
+    smokes: [],
+    revert: { file: "src/ui/panel-chat.js", from: "const caret = bindings.composing ? value.length : refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === \"number\" ? box.selectionStart : value.length;", to: "const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === \"number\" ? box.selectionStart : value.length;" } },
+  { id: "meta-line-reflow-while-composing", refs: ["M-5944"], what: "ChatMetaLine ran its 1 s elapsed tick and fitPhoneLine's 6× getBoundingClientRect() + [data-gone] mutations inside .dock while an IME composed.",
+    tests: { [T5944]: ["SSE re-render, 1 s working tick and fitPhoneLine observers mid-composition touch nothing and flush after compositionend"] },
+    smokes: [],
+    revert: { file: "src/ui/panel-chat.js", from: "      if (bindings?.composing) { deferred = true; return; }\n      deferred = false;\n      fitPhoneLine(line);", to: "      fitPhoneLine(line);" } },
+  { id: "implicit-composing-value-overwrite", refs: ["M-5944"], what: "A composing input without compositionstart returned without latching composing.current, letting the next SSE re-render overwrite textarea.value with the stale draft.",
+    tests: { [T5944]: ["Hole A: composing input without compositionstart latches composing so SSE re-renders never overwrite value or read selection"] },
+    smokes: [],
+    revert: { file: COMPOSER, from: "    else if (!composing.current && e.isComposing && e.inputType !== \"insertFromComposition\") composing.current = true;\n", to: "" } },
+  { id: "hub-compositionstart-selection-read", refs: ["M-5944"], what: "Hub RoomComposer read el.selectionStart/selectionEnd synchronously inside compositionstart.",
+    tests: { [T5944]: ["compositionstart uses prior caret instead of querying selectionStart/selectionEnd"] },
+    smokes: [],
+    revert: { file: "src/ui/hub-room-composer.js", from: "compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = edit.current.input || edit.current.key || { start: el.value.length, end: el.value.length }; },", to: "compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = at(); }," } },
+  { id: "padding-tap-refocus-composing", refs: ["M-5944"], what: "focusComposerPadding cleared document selection and called focus() even when the textarea was already focused (cancelling active iOS composition).",
+    tests: { [T5944]: ["focusComposerPadding skips removeAllRanges() and focus() when the textarea is already focused"] },
+    smokes: [],
+    revert: { file: "src/ui/shared/composer-focus.js", from: "  if (field.ownerDocument?.activeElement === field) return;\n", to: "" } },
+  { id: "lift-composing-guards", refs: ["M-5944"], what: "createLift raise()/refit()/mine.onfinish mutated --view-h, --kb-lift and WAAPI transforms while composing in box/chat modes.",
+    tests: { [T5944]: ["createLift skips raise(), refit() and mine.onfinish while composing, then flushes deferred refit on compositionend"] },
+    smokes: [],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "    if (!first && isComposing()) { deferredRefit = true; return; }\n", to: "" } },
+  { id: "settle-pan-composing-guard", refs: ["M-5944"], what: "settlePan and pressed() ran window.scrollTo(0, 0) and blur/focus while an IME was composing in box/chat modes.",
+    tests: { [T5944]: ["app-shell settlePan and pressed skip while composing in chat mode, and settlePan runs after compositionend"] },
+    smokes: [],
+    revert: { file: SHELL, from: "      if (isComposingNow()) { clearPan(); if (top > 0) deferredFit = true; return; }\n", to: "" } },
+  { id: "push-ime-open-and-unpan-guard", refs: ["M-5944"], what: "In push mode, unpan called scrollTo(0, 0) while composing and a transient full-height reading during active compositionupdate dropped .kb-open.",
+    tests: { [T5944]: ["push mode: unpan skips scrollTo while composing, and active compositionupdate keeps imeOpen from dropping .kb-open"] },
+    smokes: [],
+    revert: { file: SHELL, from: "      if (now() - composingAt < DOWN_HOLD_MS) { roomSince = 0; return true; }\n", to: "" } },
+  { id: "holds-tap-composer-padding", refs: ["M-5944"], what: "holdsTap skipped [data-composer-focus] padding taps in box/chat modes, dropping lift before click could refocus the textarea.",
+    tests: { [T5944]: ["holdsTap keeps [data-composer-focus] padding taps in tapQueue so a grazed padding tap does not drop lift before click"] },
+    smokes: [],
+    revert: { file: SHELL, from: "      const hit = tapOn?.closest?.(CLICK_CONTROL) || (tapOn?.matches?.(\"[data-composer-focus]\") ? tapOn : null);", to: "      const hit = tapOn?.closest?.(CLICK_CONTROL);" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

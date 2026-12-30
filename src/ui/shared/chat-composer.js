@@ -138,8 +138,10 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // box is the IME's again (else the next redraw wrote the older draft over its text). Any other input, the IME's own commit
   // too, still flagged as composing and perhaps with no compositionend after it, is final: what the box holds is the draft.
   const cut = useRef(false);
+  const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
   const onInput = (e) => {
-    if (cut.current) composing.current = !!e.isComposing && e.inputType === "insertCompositionText";
+    if (cut.current) composing.current = composingInput(e);
+    else if (!composing.current && e.isComposing && e.inputType !== "insertFromComposition") composing.current = true;
     if (composing.current || (e.isComposing && !cut.current)) return;
     if (remeasure.current) refit();
     onValue(e.target.value);

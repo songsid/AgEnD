@@ -254,7 +254,7 @@ export function installQuoteSelection(list, deps) {
     if (!f || e.target !== f) return;
     if (e.type === "focusout") { cut = cut || composing; composing = false; }
     if (e.type === "input" && cut) {
-      composing = !!e.isComposing && e.inputType === "insertCompositionText";
+      composing = !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
       if (composing && timer) { clearTimeout(timer); timer = null; }   // a check already waiting would read it
     }
     if (composing || e.isComposing || e.keyCode === 229) return;

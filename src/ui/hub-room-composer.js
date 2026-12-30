@@ -541,15 +541,20 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     // M-5877: a blur ends the mark (its compositionend may never come, and Enter and the @ menu waited for it); from then to
     // the next start or end, each input says whether the IME still composes, as the Fleet chat's box has it (panel-chat.js).
     let cut = false;
-    const again = (e) => { if (cut) edit.current.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
+    const again = (e) => {
+      if (cut) edit.current.composing = !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+      else if (!edit.current.composing && e.isComposing && e.inputType !== "insertFromComposition") edit.current.composing = true;
+    };
     const on = {
+      focusin: () => { if (!edit.current.composing) edit.current.key = at(); },
       beforeinput: (e) => { again(e); if (!edit.current.composing) edit.current.input = at(); },
       input: again,
       blur: () => { cut = cut || edit.current.composing; edit.current.composing = false; },
       // An IME's own key (the checks onKeyDown makes): the selection is not read (M-3356: iOS redraws its candidate bar), and
       // an earlier key's is not kept for it.
       keydown: (e) => { edit.current.key = e.isComposing || e.keyCode === 229 || edit.current.composing ? null : at(); },
-      compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = at(); },
+      // M-5944: never read selectionStart/End inside compositionstart (iOS redraws/drops its candidate bar, M-3356).
+      compositionstart: () => { cut = false; edit.current.composing = true; edit.current.ime = edit.current.input || edit.current.key || { start: el.value.length, end: el.value.length }; },
       compositionend: () => { cut = false; edit.current.composing = false; },
     };
     for (const [k, fn] of Object.entries(on)) el.addEventListener(k, fn);

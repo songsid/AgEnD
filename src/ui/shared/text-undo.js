@@ -128,7 +128,11 @@ export function installTextUndo({ doc = document, win = typeof window !== "undef
   const field = (e) => (isTextField(e.target) ? e.target : null);
   // M-5877: a lost focus ends a composition (its compositionend may never come, and the keys waited for it). From then to the
   // next start or end (`cut`), each edit says whether the IME still composes, as in the message boxes (chat-composer.js).
-  const again = (h, e) => { if (h?.cut) h.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
+  const again = (h, e) => {
+    if (!h) return;
+    if (h.cut) h.composing = !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+    else if (!h.composing && e.isComposing && e.inputType !== "insertFromComposition") h.composing = true;
+  };
   const onLeave = (e) => {
     const el = field(e), h = el && histories.get(el);
     if (!h?.composing) return;
