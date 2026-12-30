@@ -213,18 +213,19 @@ export function measureInstructions(cwd: string, backend: string, home?: string,
     for (const dir of dirs) first(dir, ["AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".claude/CLAUDE.md"]);
     const mem = add(cwd, ".agents/memory/MEMORY.md");
     if (mem) mem.row.memory = true;
-  } else if (backend === "opencode" || backend === "opencode2") {
+  } else if (backend === "opencode") {
+    // 1.x selects one filename family across the project.
     if (home) first(home, ["AGENTS.md"], true);
     const start = rows.length;
-    if (backend === "opencode") {
-      for (const name of ["AGENTS.md", "CLAUDE.md", "CONTEXT.md"]) {
-        for (const dir of dirs) add(dir, name);
-        if (rows.length > start) break;
-      }
-    } else {
-      for (const dir of dirs) first(dir, ["AGENTS.md", "CLAUDE.md"]);
-      for (const row of rows) row.budgets = [budget(row.bytes, 512 * 1024, "bytes", "skip")];
+    for (const name of ["AGENTS.md", "CLAUDE.md", "CONTEXT.md"]) {
+      for (const dir of dirs) add(dir, name);
+      if (rows.length > start) break;
     }
+  } else if (backend === "opencode2") {
+    // 2.x selects per directory and skips oversized files.
+    if (home) first(home, ["AGENTS.md"], true);
+    for (const dir of dirs) first(dir, ["AGENTS.md", "CLAUDE.md"]);
+    for (const row of rows) row.budgets = [budget(row.bytes, 512 * 1024, "bytes", "skip")];
   }
   return rows;
 }
