@@ -1510,6 +1510,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
     // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
     let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
+    // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
+    // to the first real dismiss signal (visualViewport resize/scroll movement, or tap release/click) instead of a fixed delay.
+    let dropWait = false, dropOnUp = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false, tapDown = false;
+    const clearDropWait = () => { if (dropTimer && typeof clearTimeout === "function") clearTimeout(dropTimer); dropTimer = 0; dropWait = false; dropOnUp = false; };
+    const releaseDrop = () => { if (!dropWait) return; clearDropWait(); dropped = true; lift.drop(); };
+    const armDrop = (vh, top) => {
+      if (dropWait) return;
+      dropWait = true; dropOnUp = tapDown; dropBaseH = vh; dropBaseTop = top;
+      if (typeof setTimeout === "function") dropTimer = setTimeout(releaseDrop, TAP_MS);
+    };
     const PAN_SETTLE_MS = 120;
     const clearPan = () => { if (panTimer && typeof clearTimeout === "function") clearTimeout(panTimer); panTimer = 0; panLast = 0; };
     // M-5923: in box/chat modes, calling window.scrollTo(0, 0) while iOS is mid-pan collides with UIKit's pan animation and
@@ -1532,7 +1542,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); clearPan(); lift.drop(); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); clearPan(); clearDropWait(); dropped = false; lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1619,7 +1629,15 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       el.style.removeProperty("transform");
       const covered = typingNow && tallest - fitH > KEYBOARD_MIN_PX;       // a keyboard is there, or on its way
       if (still && covered) el.setAttribute?.("data-kb-still", ""); else el.removeAttribute?.("data-kb-still");
-      if (up && covered) lift.raise(up, fitH, tallest - fitH, now() < coming); else lift.drop();
+      if (up && covered) { dropped = false; clearDropWait(); lift.raise(up, fitH, tallest - fitH, now() < coming); }
+      else if (dropWait) {
+        const vh = Math.round(viewHeight(false));
+        if (!left || tallest - vh <= KEYBOARD_MIN_PX || vh > dropBaseH + NUDGE_PX || top !== dropBaseTop) releaseDrop();
+      } else if (still && left && !dropped && tapAt && now() - tapAt < TAP_MS && tallest - Math.round(viewHeight(false)) > KEYBOARD_MIN_PX) {
+        armDrop(Math.round(viewHeight(false)), top);
+      } else {
+        dropped = true; lift.drop();
+      }
       if (!still) unpan(top);
       else if (kbMoveStore.get().mode !== "native") settlePan(top, !typingNow || tallest - Math.round(viewHeight(typingNow)) > KEYBOARD_MIN_PX);
     };
@@ -1697,8 +1715,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } took = false; };
-    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
+    const tapped = (e) => {
+      if (e?.type === "pointerup") { tapDown = false; if (dropOnUp) { tapAt = 0; releaseDrop(); return; } }
+      else if (e?.type === "pointerdown") tapDown = true;
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
+      took = false;
+    };
+    const untapped = () => { tapDown = false; tapAt = 0; releaseDrop(); if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
@@ -1711,7 +1734,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
       coming = now() + FOLLOW_MS; follow(); check();
     };
-    const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else { tapAt = 0; releaseDrop(); } };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
@@ -1802,6 +1825,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
       coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
@@ -1837,6 +1861,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true); document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       offDrawer();
+      clearDropWait();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
