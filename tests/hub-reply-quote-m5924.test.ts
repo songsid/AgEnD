@@ -45,7 +45,6 @@ it.each(["group", "direct"] as const)("%s: a reply keeps what it answers: in the
   const reply = await w.send("My reply", first.id), stored = (await w.read()).find(m => m.id === reply.id);
   const pg = page({ storage: { agend_tour_done: "1" } });
   try {
-    // @ts-expect-error — a JS module of the app, with no types
     const { toThreadMessages } = await import("/ui/js/hub-room-thread.js");
     const drawn = toThreadMessages(await w.read(), { meId: w.me, ids: new Map(), direct: kind === "direct" }).find((m: any) => m.roomMessage === reply.id);
     expect({ sent: reply.replyTo, stored: stored?.replyTo, quote: drawn?.replyTo?.text }).toEqual({ sent: first.id, stored: first.id, quote: "The first message" });
