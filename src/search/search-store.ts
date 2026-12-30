@@ -85,9 +85,9 @@ export const MASK_MARGIN = 16_000;
 const SCHEMA_VERSION = "1";
 const SNIPPET_BEFORE = 60, SNIPPET_AFTER = 120;
 
-/** The terms of a query: whitespace-split, lower-cased, deduplicated; long (3+ characters) and short ones apart. */
+/** The terms of a query: split on whitespace and control characters (a NUL ends SQLite's reading of a term, M-5934), lower-cased, deduplicated; long (3+ characters) and short ones apart. */
 export function parseQuery(q: string): { long: string[]; short: string[] } {
-  const terms = [...new Set(String(q ?? "").slice(0, QUERY_MAX_CHARS).toLowerCase().split(/\s+/).filter(Boolean))].slice(0, QUERY_MAX_TERMS);
+  const terms = [...new Set(String(q ?? "").slice(0, QUERY_MAX_CHARS).toLowerCase().split(/[\s\p{Cc}]+/u).filter(Boolean))].slice(0, QUERY_MAX_TERMS);
   const len = (t: string) => [...t].length;
   return { long: terms.filter(t => len(t) >= 3), short: terms.filter(t => len(t) < 3) };
 }
