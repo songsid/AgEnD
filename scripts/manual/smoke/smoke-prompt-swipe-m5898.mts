@@ -21,11 +21,11 @@ try {
       room: Math.round(box.height), keeps: { question: keeps(q), card: keeps(card), list: keeps(list) }, at: { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + 26) } }; })()`;
   const touch = !process.env.PW_ENGINE || process.env.PW_ENGINE === "chromium";
   for (const how of touch ? ["touch", "wheel"] : ["wheel"]) for (const count of [2, 1]) {
-    fm.pendingNonceButtons.delete("m5898-second"); if (count === 2) fm.pendingNonceButtons.set("m5898-second", { ...first[1], web: { ...first[1].web } });
+    fm.pendingNonceButtons.delete("m5898-second"); if (count === 2) fm.pendingNonceButtons.set("m5898-second", { ...first[1], nonce: "m5898-second", web: { ...first[1].web } });
     const { page, ctx } = await fx.page({ device: how === "touch" ? "phone" : "desk", theme: "light", lang: "en" }, { path: "/ui/chat/" + agent }), errors: string[] = [];
     page.on("pageerror", (e: Error) => errors.push(e.message)); page.setDefaultTimeout(10_000);
     await page.setViewportSize({ width: 390, height: 412 }); await page.reload(); await mounted(page, 20_000);
-    await page.locator(".prompts .acts .btn").first().waitFor();
+    await page.locator(`.prompts > .prompt:nth-child(${count}) .acts .btn`).first().waitFor();   // both cards are there, or the check fails
     await page.evaluate(`document.querySelector(".shell").classList.add("kb-open")`); await page.waitForTimeout(400);
     const cdp = how === "touch" ? await ctx.newCDPSession(page) : null, start = await page.evaluate(LOOK) as any, { x, y } = start.at;
     // One swipe up from the same place, on the first card's question. A browser gives a whole swipe to one scroller, so the next one needs a new swipe.
@@ -37,7 +37,7 @@ try {
       } else { await page.mouse.move(x, y); await page.mouse.wheel(0, 160); await page.waitForTimeout(750); }
     };
     let now = start, lastSeen = false, swipes = 0;
-    const there = () => count === 2 ? now.nextTop < now.room - 30 : now.lastSeen;
+    const there = () => count === 2 ? now.nextTop !== null && now.nextTop < now.room - 30 : now.lastSeen;
     while (swipes < 10 && !there()) { await swipe(); swipes++; now = await page.evaluate(LOOK); lastSeen ||= now.lastSeen; }
     const name = `${how}, ${count === 2 ? "two cards" : "one card"}`;
     check(`${name}: the first card is taller than the list`, start.cards === count && start.cardOver > 1 && start.list === 0 && !start.lastSeen, start);
