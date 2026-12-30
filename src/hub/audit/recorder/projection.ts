@@ -7,6 +7,7 @@
  * same code, and the code opens nothing. People leave as codes of their own (people.ts).
  */
 import { createHmac } from "node:crypto";
+import type { DenialRow } from "../denials.js";
 import { isId, type AuditActorKind, type AuditClass, type AuditEvent, type AuditTargetKind } from "./protocol.js";
 
 /** A row of `hub_audit`, without the columns nobody here may read (content_ref, the hashes). */
@@ -126,7 +127,7 @@ export function projectChainRow(row: ChainRow, codes: AuditCodes, drop: (field: 
   return {
     sequence: row.sequence, at: Math.max(0, row.at), class: group ?? "admin", action, result: (RESULT.includes(row.result) ? row.result : (drop("result"), "held")) as AuditEvent["result"], reason,
     actorKind, actor, targetKind, target, room: own(row.room_id), fleet: own(row.fleet_id),
-    operation: isPlaceholder(row.request_id) ? null : codes.of("operation", row.request_id), flow: row.message_id === null ? null : codes.of("flow", row.message_id), affected: 1,
+    operation: isPlaceholder(row.request_id) ? null : codes.of("operation", row.request_id), flow: row.message_id === null ? null : codes.of("flow", row.message_id), affected: 1, last: null, network: null,
   };
 }
 /** What stands in a request id's place when there was no request. */
@@ -144,6 +145,13 @@ export function projectPendingRow(row: PendingRow, codes: AuditCodes, drop: (fie
   return {
     sequence: row.sequence, at: Math.max(0, row.at), class: group ?? "admin", action: ACTION.test(row.action) ? row.action : "unlisted", result: "completed", reason: word, actorKind, actor: who,
     // Whose sign-in or browser it was says more than an id nobody can look up.
-    targetKind: whom && !thing ? "person" : kind, target: thing ?? whom, room: null, fleet: null, operation: null, flow: null, affected: Math.max(1, row.affected),
+    targetKind: whom && !thing ? "person" : kind, target: thing ?? whom, room: null, fleet: null, operation: null, flow: null, affected: Math.max(1, row.affected), last: null, network: null,
   };
+}
+
+/** Closed lists already (audit/denials.ts); the account it was about, when the directory knew one, leaves as its code. */
+export function projectDenial(row: DenialRow, codes: AuditCodes): AuditEvent {
+  const target = row.person === null ? null : codes.person(row.person);
+  return { sequence: row.sequence, at: row.at, class: "refused", action: `refused.${row.channel}`, result: "denied", reason: row.reason, actorKind: "unknown", actor: null,
+    targetKind: target ? "person" : null, target, room: null, fleet: null, operation: null, flow: null, affected: row.count, last: row.last, network: row.network };
 }

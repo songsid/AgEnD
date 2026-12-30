@@ -45,6 +45,8 @@ export interface HubContentStore {
 export interface HubHttpDeps {
   /** M-5838: an address without a gate was reached from a public network address while a gate is on. Once per address and mount. */
   internalAddressFromOutside?(origin: string): void;
+  /** M-5864: counts a refused attempt by a stranger; absent when no recorder runs. */
+  denied?: import("../audit/denials.js").HubDenied;
   /** M-5856: standalone private file (0600) for rolling 24h external-address usage counts; omitted in memory-only tests. */
   externalUsageFile?: string;
   /** M-5856: an external address crossed a 1-hour spike threshold or the Hub-wide hourly external code cap hit. */

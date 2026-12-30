@@ -52,7 +52,7 @@ async function bytes(req: IncomingMessage, contentType: string, maximum = 24 * 1
   try { return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); } catch { throw new HubProtocolError("invalid"); }
 }
 /** Returns false for protected browser/admin routes; they stay inside createHubHttp's ordinary Origin/CSRF gate. */
-export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, service: HubCompanyJoin, surface: "browser" | "machine" = "browser", log?: CompanyJoinLog): boolean {
+export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, service: HubCompanyJoin, surface: "browser" | "machine" = "browser", log?: CompanyJoinLog, denied?: HubDenied): boolean {
   const path = req.url ?? "", machine = /^\/hub\/v1\/join\/(challenge|push|status|redeem|ack|cancel|tombstone)$/.exec(path);
   // M-4266: the Fleet's operation id, once the body names one (a uuid; never anything else from the body).
   let operationId: string | undefined;
@@ -61,6 +61,9 @@ export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, ser
     if (!answer) return;
     // A pending request the Hub keeps (an offer or a limit it waits on) is not a refusal of the request itself.
     if (answer.code === "offer-pending") return;
+    if (answer.status < 500) try {
+      denied?.({ channel: "join", reason: answer.status === 403 ? "denied" : answer.status === 429 ? "limited" : answer.code === "invalid" ? "invalid" : "other", network: auditNetworkOf(req) });
+    } catch { /* noting it never changes the answer */ }
     logCompanyJoinRefusal(log, { step: machine?.[1] ?? (path === "/hub/join/open" ? "open" : path === "/hub/v1/join/metadata" ? "metadata" : "other"),
       status: answer.status, code: answer.code, ...(error instanceof HubProtocolError || error instanceof CompanyJoinLimit ? {} : { error: error instanceof Error ? error.constructor.name : typeof error }),
       ...(operationId ? { operationId } : {}) });

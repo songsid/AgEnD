@@ -813,7 +813,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") {
         const b = await body();
         const signInOrigin = deviceGate.gatedAddress(req) ?? req.headers.origin;
-        const out = await sessions.signIn(b.login, b.password, signInOrigin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)));
+        const out = await sessions.signIn(b.login, b.password, signInOrigin, readNamedCookie(req.headers.cookie, hubDeviceCookieName(deps.config.hubId)),
+          deps.denied && ((reason, person) => deps.denied!({ channel: "sign-in", reason, network: auditNetworkOf(req), ...(person ? { person } : {}) })));
         deviceGate.recordSignIn(typeof signInOrigin === "string" ? signInOrigin : null, req);
         const { csrf: token, ...view } = out.view;
         const roleCtx = deps.roleAdmin ? sessions.context({headers:{cookie:`${hubCookieName(deps.config.hubId)}=${out.token}`}} as IncomingMessage) : null;
@@ -2364,6 +2365,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     // own "Hub HTTP unavailable" line with its cause.
     try {
       const status = res.statusCode;
+      if (deps.denied && req && !askedBy.get(req)) {
+        // Nobody proved who they are. The sign-in itself notes its own refusals; a signed-out page asking again is none.
+        const crossSite = e instanceof HttpError && e.code === "cross-site", reason = crossSite ? "cross-site" as const : status === 403 ? "denied" as const : status === 429 ? "limited" as const : null;
+        if (reason && (crossSite || path !== "/hub/v1/session")) deps.denied({ channel: "web", reason, network: auditNetworkOf(req) });
+      }
       if (status < 400 || (status === 503 && e instanceof HubProtocolError)) return;
       const route = routePattern(path), person = personTag(req ? askedBy.get(req) : undefined), cause = causeOf(e);
       refusalLog(status >= 500 ? "warn" : "info", "Hub HTTP refused", { method, route, status, cause, ...(person ? { person } : {}) },
@@ -2405,7 +2411,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     try { url = new URL(req.url ?? "/", "http://hub.invalid"); } catch { return false; }
     const path = url.pathname, method = req.method ?? "GET";
     if(mcp.handle(req,res,url))return true;
-    if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log)) return true;
+    if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log, deps.denied)) return true;
     if (path.startsWith("/hub/v1/")) {
       countHubRequest(path, method, url.searchParams.get("v") === "2");
       // Fixed labels only. Raw paths can contain names, ids or arbitrary input.

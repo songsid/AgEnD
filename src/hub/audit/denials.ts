@@ -1,0 +1,111 @@
+/**
+ * M-5864: refused attempts by strangers, as summaries. Anybody who can reach the Hub can cause these, as many as they
+ * like, so nothing here writes to the Hub's database, waits, or grows: ten seconds of attempts become one row for each
+ * channel, reason, kind of network and known account, with the first and last time and how many.
+ *
+ * Never kept: the name somebody typed, an address or a part of one, a header, a path. An account is named only when the
+ * directory itself chose it for the attempt; noting an attempt costs the same either way, so an answer's time says nothing.
+ *
+ * A page left open in a browser that is signed out, or that has no device pass, isn't an attempt and isn't noted.
+ */
+import { randomUUID } from "node:crypto";
+import { personKeyString } from "../directory/index.js";
+import { isPrivateAddress, isPublicAddress } from "../device-gate/address.js";
+import type { PersonKey } from "../types.js";
+import { AUDIT_NETWORKS, type AuditNetwork } from "./recorder/protocol.js";
+
+/** Where, and every reason there is. */
+export const DENIAL_REASONS = Object.freeze({
+  "sign-in": ["credentials", "limited", "busy", "other-account", "no-device"],
+  "device-code": ["wrong", "ended", "limited", "unknown-name", "no-address"],
+  "address": ["names", "cloudflare", "unlisted", "cross-site"],
+  "web": ["cross-site", "denied", "limited"],
+  "app": ["denied"],
+  "join": ["denied", "limited", "invalid", "other"],
+  "pairing": ["denied", "busy", "malformed"],
+  "member-link": ["denied", "busy", "malformed"],
+} as const);
+export type DenialChannel = keyof typeof DENIAL_REASONS;
+export type DenialReason<C extends DenialChannel = DenialChannel> = (typeof DENIAL_REASONS)[C][number];
+export const DENIAL_CHANNELS = Object.freeze(Object.keys(DENIAL_REASONS) as DenialChannel[]);
+
+/** `cloudflare`: a tunnel near the Hub handed it on, or says so; whoever can reach the Hub from the office can claim it. */
+export function auditNetworkOf(req: { readonly headers: Readonly<Record<string, unknown>>; readonly socket?: { readonly remoteAddress?: string } }): AuditNetwork {
+  const from = req.socket?.remoteAddress;
+  if (isPublicAddress(from)) return "public";
+  if (!isPrivateAddress(from)) return "unknown";
+  if (req.headers["cf-connecting-ip"] !== undefined) return "cloudflare";
+  return /^(?:::ffff:)?127\.|^::1$/i.test(from!) ? "this-computer" : "office";
+}
+
+export interface HubDenial<C extends DenialChannel = DenialChannel> {
+  readonly channel: C;
+  readonly reason: DenialReason<C>;
+  readonly network: AuditNetwork;
+  /** The account the directory chose. Never a name from the request. */
+  readonly person?: PersonKey;
+}
+export type HubDenied = <C extends DenialChannel>(denial: HubDenial<C>) => void;
+
+export interface DenialRow {
+  readonly sequence: number; readonly at: number; readonly last: number; readonly count: number;
+  readonly channel: DenialChannel; readonly reason: string; readonly network: AuditNetwork; readonly person: string | null;
+}
+/**
+ * Rows of ten seconds. The channels where an account can be known have room for many; the others have room for every
+ * reason and network there is, so a flood of one never takes another's. What finds no room is counted in one row of its
+ * channel, reason `overflow`.
+ */
+export const DENIAL_LIMITS = Object.freeze({ bucketMs: 10_000, queue: 4_096, keys: Object.freeze({ "sign-in": 512, "device-code": 256 } as Partial<Record<DenialChannel, number>>), others: 32 });
+
+type Count = { at: number; last: number; count: number; readonly channel: DenialChannel; readonly reason: string; readonly network: AuditNetwork; readonly person: string | null };
+export class HubDenials {
+  /** One life of these numbers: a Hub that starts again starts a new one. */
+  readonly generation = randomUUID();
+  private readonly open = new Map<string, Count>();
+  private readonly used = new Map<DenialChannel, number>();
+  private queue: DenialRow[] = [];
+  private sequence = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private closed = false;
+  /** Everything up to here is recorded. */
+  recordedTo = 0;
+  constructor(private readonly ready: () => void, private readonly now: () => number = Date.now) {}
+
+  readonly note: HubDenied = denial => {
+    if (this.closed || !(DENIAL_REASONS[denial.channel] as readonly string[] | undefined)?.includes(denial.reason)) return;
+    const person = denial.person ? personKeyString(denial.person) : null;
+    this.add(denial.channel, denial.reason, AUDIT_NETWORKS.includes(denial.network) ? denial.network : "unknown", person);
+  };
+  private add(channel: DenialChannel, reason: string, network: AuditNetwork, person: string | null): void {
+    const key = `${channel}\n${reason}\n${network}\n${person ?? ""}`, at = this.now(), known = this.open.get(key);
+    if (known) { known.count++; known.at = Math.min(known.at, at); known.last = Math.max(known.last, at); return; }
+    if (reason !== "overflow") {
+      const used = this.used.get(channel) ?? 0;
+      if (used >= (DENIAL_LIMITS.keys[channel] ?? DENIAL_LIMITS.others)) return this.add(channel, "overflow", "unknown", null);
+      this.used.set(channel, used + 1);
+    }
+    this.open.set(key, { at, last: at, count: 1, channel, reason, network, person });
+    if (!this.timer) { this.timer = setTimeout(() => { this.timer = null; this.settle(); }, DENIAL_LIMITS.bucketMs); this.timer.unref?.(); }
+  }
+  /**
+   * The ten seconds are over. With the queue full (the recorder has been stopped for long) the newest rows are left out;
+   * their numbers are used all the same, so the record shows that they are missing.
+   */
+  private settle(): void {
+    for (const count of this.open.values()) {
+      const sequence = ++this.sequence;
+      if (this.queue.length < DENIAL_LIMITS.queue) this.queue.push({ sequence, ...count });
+    }
+    this.open.clear(); this.used.clear();
+    this.ready();
+  }
+  rows(after: number, limit: number): DenialRow[] {
+    const start = this.queue.findIndex(row => row.sequence > after);
+    return start < 0 ? [] : this.queue.slice(start, start + limit);
+  }
+  recorded(to: number): void { this.recordedTo = to; this.queue = this.queue.filter(row => row.sequence > to); }
+  waiting(): { rows: number; oldestAt: number | null } { return { rows: this.queue.length, oldestAt: this.queue[0]?.at ?? null }; }
+  /** What was noted since is not kept: the record shows from when to when that may be so. */
+  close(): void { this.closed = true; if (this.timer) clearTimeout(this.timer); this.timer = null; this.open.clear(); }
+}
