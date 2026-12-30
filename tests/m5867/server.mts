@@ -30,7 +30,7 @@ if (!again && mode !== "off" && !dir.endsWith("fail")) { const { HubAuditRecord 
   const path = join(home, "hub/audit/record.sqlite"); new Database(path).close(); chmodSync(path, 0o600); let clock = 0; const record = new HubAuditRecord(path, () => clock), from = realNow() - 20 * 3_600_000; for (let i = 0; i < 1_560; i++) { clock = from + i * 45_000; const a = record.accept(batch(i + 1, clock)); if (a.t !== "ack") throw Error(JSON.stringify(a)); } record.close(); }
 const cfg = (yaml.load(readFileSync(join(home, "fleet.yaml"), "utf8")) as any).hub, logs: string[] = [];
 let deps: any; const refused = new Set<string>();
-const create = createHubServerFactory({ home, createDirectory: () => directory, report: (code: string, detail: string) => logs.push(`report ${code} ${detail}`), log: (level: string, message: string) => { if (logs.length < 500) logs.push(`${level} ${message}`); },
+const create = createHubServerFactory({ home, createDirectory: () => directory, report: (code: string, detail: string) => logs.push(`report ${code} ${detail}`), log: (level: string, message: string, meta?: unknown) => { if (logs.length < 2_000) logs.push(`${level} ${message} ${JSON.stringify(meta ?? null)}`); },
   auditRecorder: mode !== "off", components: { http: async () => ({ roleSettingsV1: true, migrations: entry.migrations, createHubHttp(value: any) {
     // The export's own permission needs a role of its own; here whoever administers the Hub has it, and only that is changed.
     const m = value.management; deps = m ? { ...value, management: Object.assign(Object.create(m), { require: (ctx: any, right: string) => refused.has(right) ? Promise.reject(new HubProtocolError("denied")) : m.require(ctx, right.startsWith("audit.") ? "hub.admin" : right) }) } : value;

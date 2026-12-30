@@ -9,13 +9,13 @@ const { default: Database } = await import(join(repo, "node_modules/better-sqlit
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms)); let bad = 0; const said: any[] = [];
 const check = (name: string, ok: boolean, detail: unknown) => { if (!ok) bad++; said.push([name, ok, detail]); console.log(`${ok ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(detail)}`); };
 const MARK = { password: "SECRET-MARKER-password", login: "stranger-marker-login", text: "PRIVATE-MARKER-text", header: "PRIVATE-MARKER-header", path: "private-marker-path" };
-const start = (mode: string, again: boolean) => open({ repo, out, core, name: "fail", mode, people: 200, rooms: 4, again });
+const start = (mode: string, again: boolean) => open({ repo, out, core, name: "fail", mode, people: 200, rooms: 20, again });
 let hub: Hub = await start("on", false), n = 0; const secrets = new Set<string>(), home = hub.info.home as string, auditDir = join(home, "hub/audit"), RECORD = join(auditDir, "record.sqlite");
 const statuses: Record<string, number> = {};
 async function busy(ms: number, perSecond = 12): Promise<void> {
   const end = performance.now() + ms, all: Promise<void>[] = [];
   while (performance.now() < end) { const k = n++ % 40, who = hub.users[k], h = hub, kind = n % 10;
-    const go = kind === 0 ? h.call(null, "POST", "/hub/v1/session", { login: MARK.login, password: MARK.password }, { "User-Agent": MARK.header }) : kind === 1 ? h.call(h.admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [], teams: [] }) : h.call(who, "POST", `/hub/v1/rooms/${h.rooms[k % 4]}/messages`, { text: `${MARK.text} ${n}`, mentions: [], idempotencyKey: randomUUID() }, { "User-Agent": MARK.header });
+    const go = kind === 0 ? h.call(null, "POST", "/hub/v1/session", { login: MARK.login, password: MARK.password }, { "User-Agent": MARK.header }) : kind === 1 ? h.call(h.admin, "PUT", "/hub/v1/admin/rooms/creators", { people: [], teams: [] }) : h.call(who, "POST", `/hub/v1/rooms/${h.rooms[k % 20]}/messages`, { text: `${MARK.text} ${n}`, mentions: [], idempotencyKey: randomUUID() }, { "User-Agent": MARK.header });
     all.push(go.then(r => { const key = `${kind === 0 ? "refused" : kind === 1 ? "admin" : "message"} ${r.status}`; statuses[key] = (statuses[key] ?? 0) + 1; }, () => { statuses.broken = (statuses.broken ?? 0) + 1; })); await sleep(1000 / perSecond); }
   await Promise.all(all); for (const u of [...hub.users, hub.admin]) secrets.add(String(u.cookie).split("=").slice(1).join("="));
 }
@@ -41,8 +41,13 @@ for (let i = 0; i < 3; i++) { const { recorderPid } = await hub.ask("stats"); co
 { const pid = (await hub.ask("stats")).recorderPid; chmodSync(RECORD, 0o400); process.kill(pid, "SIGKILL"); const before = { ...statuses }; await busy(8_000); const during = await hub.ask("stats"); const news = Object.keys(statuses).filter(k => !(k in before));
   check("record can't be written: the Hub goes on, events wait", !news.length && Object.values(during.status.waiting).some((w: any) => w.rows > 0), { new: news, running: during.status.running, problem: during.status.problem, waiting: during.status.waiting });
   chmodSync(RECORD, 0o600); s = await settled(330_000); c = compare(); check("record can be written again: it catches up", whole(c), { ...s, rows: c.rows, events: c.events, gaps: c.gaps }); }
-// 4. The Hub's clock jumps.
-for (const [name, ms] of [["one hour ahead", 3_600_000], ["back again", 0], ["two hours behind", -7_200_000], ["right again", 0]] as const) { const before = digest(); await hub.ask("clock", ms); hub.admin = await hub.signIn(hub.info.admin); for (let i = 0; i < 40; i++) hub.users[i] = await hub.signIn(`user${40 + (n++ % 160)}`); const users = hub.users; hub.users = users.map(() => hub.admin); await busy(3_000); hub.users = users; s = await settled(); c = compare(); check(`clock ${name}: nothing missing, nothing deleted`, whole(c) && prefix(before.rows) === before.sha, { rows: c.rows, events: c.events, gaps: c.gaps, ...s }); }
+// 4. The Hub's clock jumps. A Hub without the recorder goes through the same, to tell what is the recorder's doing.
+{ const plain = await open({ repo, out, core, name: "plain", mode: "off", people: 200, rooms: 20 });
+  const tries = async (h: Hub, login: string) => ({ signIn: (await h.call(null, "POST", "/hub/v1/session", { login, password: `test-${login}` })).status, message: (await h.call(h.users[1], "POST", `/hub/v1/rooms/${h.rooms[1]}/messages`, { text: "x", mentions: [], idempotencyKey: randomUUID() })).status });
+  let k = 60; for (const [name, ms] of [["one hour ahead", 3_600_000], ["back again", 0], ["two hours behind", -7_200_000], ["right again", 0]] as const) {
+    const before = digest(); for (const h of [hub, plain]) await h.ask("clock", ms); await sleep(500); const login = `user${k++}`, on = await tries(hub, login), off = await tries(plain, login); await busy(3_000); s = await settled(); c = compare();
+    check(`clock ${name}: nothing missing, nothing deleted, answers as without the recorder`, whole(c) && prefix(before.rows) === before.sha && JSON.stringify(on) === JSON.stringify(off), { on, off, rows: c.rows, events: c.events, gaps: c.gaps, ...s }); }
+  console.log(`plain logs ${JSON.stringify((await plain.ask("logs")).logs.filter((l: string) => !l.includes('"status":403')).slice(-8))}`); console.log(`logs ${JSON.stringify((await hub.ask("logs")).logs.filter((l: string) => !l.includes('"status":403')).slice(-20))}`); await plain.ask("end"); }
 console.log(`statuses ${JSON.stringify(statuses)}`);
 // 5. Search and export, then the search for what must not be there.
 const day = () => ({ from: Date.now() - DAY, to: Date.now() }), post = (path: string, body: unknown) => hub.call(hub.admin, "POST", path, body);
