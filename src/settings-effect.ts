@@ -40,6 +40,7 @@ import { parseHubRetention } from "./hub-retention-policy.js";
 import { parseAuditAddresses } from "./hub-audit-addresses-policy.js";
 import { parseHubMembership } from "./hub-membership-settings.js";
 import { parseHubRoomHistory } from "./hub-room-history-settings.js";
+import { parseHubAccountRecognition } from "./hub-account-recognition-settings.js";
 import { CLOCK_COMMANDS, hostClockSupported, isClockMethod } from "./host-clock.js";
 import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type SettingsSummaryLine, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { isConnectorMutation } from "./connector-settings.js";
@@ -67,6 +68,8 @@ export interface SettingsEffectContext {
   hubBrowserCertificate?(input: unknown, binding: string): HubBrowserCertificateProposal;
   hubMembership?(): { enabled: boolean };
   hubRoomHistory?(): { enabled: boolean };
+  /** M-5947: the current pairing's switch as Settings shows it; null: no Hub membership runs. */
+  hubAccountRecognition?(): { on: boolean; available: boolean; binding: string; hub: { name: string }; account: string } | null;
   hubPilotTrust?(): { enabled: boolean };
   hubExposure?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-4183 S-322: a held change to this Fleet's shared agents on the Hub (grants, extends, resume, findable on, previous list). */
@@ -82,6 +85,8 @@ export interface SettingsEffectContext {
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
 /** M-4267: Settings' Sync time now (src/host-clock.ts). */
 export const LOCAL_PANE_ROOT_PATH = "/api/settings/local-pane-root";
+/** M-5947: only an administrator on this Fleet's own dashboard proposes it (settings-http-confirmation.ts). */
+export const HUB_ACCOUNT_RECOGNITION_PATH = "/api/settings/hub/account-recognition";
 export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
 /**
@@ -95,7 +100,7 @@ export const isCliInstallPath = (path: string): boolean => HOST_CLI_PATHS.has(pa
 export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "POST" && path === "/api/settings/request-context") return true;
   if (method === "POST" && /^\/api\/hub\/member\/company-join\/(start|resume|repair-trust|reconnect|remove)$/.test(path)) return true;
-  if (method === "PUT" && (path === "/api/settings/hub/membership" || path === "/api/settings/hub/pilot-trust" || path === "/api/settings/hub/room-history")) return true;
+  if (method === "PUT" && (path === "/api/settings/hub/membership" || path === "/api/settings/hub/pilot-trust" || path === "/api/settings/hub/room-history" || path === HUB_ACCOUNT_RECOGNITION_PATH)) return true;
   if (method === "POST" && path === "/api/settings/hub/browser-certificate/apply") return true;
   if (method === "PUT" && (path === "/api/settings/hub/retention" || path === "/api/settings/hub/audit-addresses")) return true;
   if (method === "PUT" && (path === "/api/settings/hub/run" || path === "/api/settings/hub/preview")) return true;   // #3451 (M-2682)
@@ -311,6 +316,17 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const next = parseHubMembership(body), previous = context.hubPilotTrust();
     const diff = settingsChangeDiff({ fleet: { hub_member: { pilot_trust: previous.enabled } } }, { fleet: { hub_member: { pilot_trust: next.enabled } } }, { operation });
     return { diff: diff ? { ...diff, section: "access", ...settingsSummary([translatedSummary(next.enabled ? "hub.pilotTrust.enable" : "hub.pilotTrust.disable")]), affectedConnections: [], authority: HUB_AUTHORITY } : null };
+  }
+  if (path === HUB_ACCOUNT_RECOGNITION_PATH) {
+    const now = context.hubAccountRecognition?.();
+    if (method !== "PUT" || !cfg || !now) throw new SettingsConfirmationError(503, "unavailable");
+    let next: ReturnType<typeof parseHubAccountRecognition>;
+    try { next = parseHubAccountRecognition(body); } catch { throw new SettingsConfirmationError(400, "invalid_hub_account_recognition"); }
+    if (next.enabled && (!now.available || next.binding !== now.binding)) throw new SettingsConfirmationError(409, "unavailable");
+    const diff = settingsChangeDiff({ fleet: { hub_member: { account_recognition: now.on } } }, { fleet: { hub_member: { account_recognition: next.enabled } } }, { operation });
+    return { diff: diff ? { ...diff, section: "access", ...settingsSummary(next.enabled
+      ? [translatedSummary("hub.accountRecognition.enable", now.hub.name, now.account), translatedSummary("hub.accountRecognition.notice")] : [translatedSummary("hub.accountRecognition.disable")]),
+      affectedConnections: [], authority: HUB_AUTHORITY } : null };
   }
   if (path === "/api/settings/hub/room-history") {
     if (method !== "PUT" || !cfg || !context.hubRoomHistory) throw new SettingsConfirmationError(503, "unavailable");

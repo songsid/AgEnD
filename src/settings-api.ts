@@ -36,6 +36,7 @@ import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switch
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { RUNNING_AGEND_VERSION } from "./web-update.js";
 import { hubMembershipSettings, parseHubMembership } from "./hub-membership-settings.js";
+import { parseHubAccountRecognition } from "./hub-account-recognition-settings.js";
 import { hubRoomHistorySettings, parseHubRoomHistory } from "./hub-room-history-settings.js";
 import { evaluateWebRequest } from "./web-auth.js";
 import { redactInlineSecrets, restoreRedactedSecrets } from "./settings-redaction.js";
@@ -257,6 +258,7 @@ export interface SettingsApiContext extends AppShellContext {
   requestContextControl?: RequestContextControlHost;
   chatArchiveFiles?(): ChatArchiveFilesControl | null;
   hubFleetUpdates?(): import("./hub/member/updates.js").HubMemberUpdates | null;
+  hubAccountRecognition?(): import("./hub/member/recognition-consent.js").HubAccountRecognitionConsent | null;
   /** M-4267: the Hub's time minus this computer's (ms), measured on the member link while it is up. */
   hubClockOffsetMs?(): number | undefined;
   /** M-4267: this computer's clock, as Settings reads and syncs it (tests: a fake host). Default: the real one. */
@@ -805,6 +807,37 @@ export function handleSettingsRequest(
   // #2667: validated with the ClassicBot rooms there are now — a guest grant naming one is not an unknown name.
   const validateFleet = (config: unknown) => validateFleetConfig(config, { rooms: ctx.classicRoomNames?.() ?? [] });
   const method = req.method ?? "GET";
+
+  // M-5947: whose Hub account agents recognize. This Fleet's own dashboard only (never a public link); on waits for the
+  // confirmation gate, off applies at once and needs no Hub.
+  if (path === "/api/settings/hub/account-recognition") {
+    if (gatewayRequestContext(req)) { json(res, 403, { error: "local_only" }, true); return true; }
+    const consent = ctx.hubAccountRecognition?.() ?? null;
+    if (method === "GET") {
+      const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+      if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") { json(res, 403, { error: "admin_required" }, true); return true; }
+      json(res, consent ? 200 : 404, consent ? { ok: true, ...consent.view() } : { error: "unavailable" }, true); return true;
+    }
+    if (method !== "PUT") { json(res, 405, { error: "method_not_allowed" }, true); return true; }
+    const execution = settingsRequestExecution(req);
+    let allowed = false; try { allowed = !!execution && settingsRequestLocalAdmin(req); } catch { /* stale */ }
+    if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }, true); return true; }
+    if (!consent) { json(res, 404, { error: "unavailable" }, true); return true; }
+    readBody(req, 1024).then(bytes => {
+      let input: ReturnType<typeof parseHubAccountRecognition>;
+      try { input = parseHubAccountRecognition(JSON.parse(bytes.toString("utf8"))); }
+      catch { json(res, 400, { ok: false, error: "invalid_hub_account_recognition" }, true); return; }
+      try {
+        execution.assert();
+        const view = settingsWrite(req, () => {
+          if (!settingsRequestLocalAdmin(req) || ctx.hubAccountRecognition?.() !== consent) throw Error("unavailable");
+          return consent.set(input.enabled, input.binding);
+        });
+        json(res, 200, { ok: true, ...view }, true);
+      } catch { json(res, 409, { ok: false, error: "unavailable" }, true); }
+    }).catch(() => json(res, 400, { ok: false, error: "invalid_hub_account_recognition" }, true));
+    return true;
+  }
 
   const updateConsent = path === "/api/settings/hub/update-consent";
   const updateRequest = path.match(/^\/api\/settings\/hub\/fleet-updates\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/cancel)?$/);

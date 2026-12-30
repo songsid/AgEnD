@@ -21,6 +21,7 @@ import { hq } from "./hub-quick-strings.js";
 import { hp } from "./hub-pairing-progress-strings.js";
 import { hpf, pairingCodeState, pairingFailure } from "./hub-pairing-form-strings.js";
 import { HubUpdateConsent } from "./settings-hub-updates.js";
+import { HubAccountRecognition } from "./settings-hub-recognition.js";
 import { timeText } from "/assets/clock-text.js";
 import { HubOwnerDetail, OwnerRowPending, OwnerRowSharing, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
 import { ow } from "./settings-hub-owner-strings.js";
@@ -227,6 +228,8 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
     ${p && p.state === "paired" ? html`<${HubExposures} key=${`${p.binding}|${p.hub.hubId}|${p.hub.fingerprint?.digest}|${safeWebOrigin(p)}`} client=${client} pairing=${p} />` : null}
     ${/* M-3145 (versions spec §4.1): under Shared agents, the owner's switch for updates started by this Hub's administrator. */ ""}
     ${p && p.state === "paired" ? html`<${HubUpdateConsent} client=${client} hubName=${p.hub.name || p.hub.memberOrigin || ""} />` : null}
+    ${/* M-5947: whether agents are told that a question comes from the account that connected this Fleet. */ ""}
+    ${p && p.state === "paired" && !client.stub ? html`<${HubAccountRecognition} pairingKey=${`${p.binding}|${p.link}`} />` : null}
   </${Frame}>`;
 }
 
