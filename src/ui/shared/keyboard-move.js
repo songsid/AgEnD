@@ -85,12 +85,21 @@ export function createLift() {
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const { run } of runs.splice(0)) run.cancel?.(); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
-  // M-5923 PR 2: start fill:"backwards" animations synchronously (no rAF deferral) so --kb-lift never paints a 1-frame flash
-  // before the animation attaches.
+  // M-5923 PR 2: attach fill:"backwards" animations synchronously so --kb-lift never paints a 1-frame flash before the
+  // animation starts, and align startTime on the next rAF when document.timeline.currentTime is fresh (sync reads lag by
+  // up to a frame in WebKit and shift the box 20–30 px ahead of the keyboard).
   const slide = (ways, timing, since = 0) => {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
-    const go = () => {
+    const made = [];
+    const attach = () => {
+      for (const [el, places] of ways) {
+        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
+        runs.push({ el, run: mine }); made.push(mine);
+        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
+      }
+    };
+    const pin = () => {
       // One start for all, set outright on open: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
       // And one for the whole opening: worked out anew when the real height came, it was some ms off (the two clocks are read
       // at different moments) and the box jumped 25 px ahead of the keyboard.
@@ -99,13 +108,10 @@ export function createLift() {
       frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
       const start = since ? (began != null ? began : typeof line === "number" ? line - gone : null) : null;
       if (since) began = start;
-      for (const [el, places] of ways) {
-        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
-        if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
-        runs.push({ el, run: mine }); mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
-      }
+      for (const mine of made) { if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone; }
     };
-    go();
+    attach();
+    if (since && began == null) frame = requestAnimationFrame(pin); else pin();
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = () => {
@@ -119,7 +125,7 @@ export function createLift() {
   const rise = () => {
     const ways = all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
-    if (!frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
+    if (going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
     slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened);
   };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.

@@ -542,17 +542,25 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
   });
 
   it("M-5923 PR 2: opening animation attaches synchronously on focus with no 1-frame --kb-lift flash", async () => {
-    const p = await phone("chat"), f = p.field("#box");
-    const T = { pointerType: "touch" };
-    let animCount = 0;
-    for (const id of ["#dock", "#latest", "#scroller"]) {
-      p.q(id).animate = () => { animCount++; return { cancel() {}, onfinish: null, startTime: null }; };
-    }
-    fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
-    f.el.focus(); fire(f.el, "focusin");
-    // Checked synchronously right after focusin, BEFORE any requestAnimationFrame runs.
-    expect(p.q("#dock").style["--kb-lift"]).toBe("337px");
-    expect(animCount, "all 3 fill:backwards animations attached synchronously").toBe(3);
+    const p = await phone("chat"), f = p.field("#box"), doc = (globalThis as any).document;
+    const had = Object.getOwnPropertyDescriptor(doc, "timeline"), line = { currentTime: 4000 };
+    Object.defineProperty(doc, "timeline", { configurable: true, value: line });
+    try {
+      const T = { pointerType: "touch" };
+      const made: Array<{ startTime: number | null }> = [];
+      for (const id of ["#dock", "#latest", "#scroller"]) {
+        p.q(id).animate = () => { const r = { cancel() {}, onfinish: null, startTime: null as number | null }; made.push(r); return r; };
+      }
+      fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
+      f.el.focus(); fire(f.el, "focusin");
+      // Checked synchronously right after focusin, BEFORE any requestAnimationFrame runs.
+      expect(p.q("#dock").style["--kb-lift"]).toBe("337px");
+      expect(made.length, "all 3 fill:backwards animations attached synchronously").toBe(3);
+      expect(made.map((r) => r.startTime), "startTime waits for rAF so document.timeline.currentTime is fresh").toEqual([null, null, null]);
+      line.currentTime = 4016;
+      await p.wait(40);
+      expect(made.every((r) => typeof r.startTime === "number" && r.startTime > 4000), "pinned on fresh rAF timeline").toBe(true);
+    } finally { if (had) Object.defineProperty(doc, "timeline", had); else delete doc.timeline; }
   });
 
   it("M-5923 PR 2: way() defaults to 60 steps (61 keyframes, finer than 120 Hz frames)", async () => {

@@ -235,7 +235,7 @@ export const CASES = [
   { id: "no-first-frame-flash", refs: ["M-5923"], what: "Deferring fill:backwards WAAPI attachment to requestAnimationFrame left a 1-frame window where --kb-lift jumped the box ahead of the keyboard.",
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923 PR 2: opening animation attaches synchronously on focus with no 1-frame --kb-lift flash"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
-    revert: { file: "src/ui/shared/keyboard-move.js", from: "    go();\n  };", to: "    frame = requestAnimationFrame(go);\n  };" } },
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "    attach();\n    if (since && began == null) frame = requestAnimationFrame(pin); else pin();", to: "    frame = requestAnimationFrame(() => { attach(); pin(); });" } },
   { id: "dense-motion-keyframes", refs: ["M-5923"], what: "24 keyframes over 350 ms (14.6 ms/step) was coarser than 120 Hz ProMotion's 8.33 ms frame interval; 60 steps (61 keyframes) keeps every step sub-frame.",
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923 PR 2: way() defaults to 60 steps (61 keyframes, finer than 120 Hz frames)"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
