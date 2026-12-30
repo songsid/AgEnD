@@ -88,13 +88,13 @@ export class RecorderAddresses {
       return events.flatMap(event => get.all(event.id, event.at) as FoundAddress[]);
     });
   }
-  /** One step: those of events up to `event`, which go next, and those stored before `recordedBefore`, whatever became of their event. True when there may be more. */
-  forget(event: number, recordedBefore: number): boolean {
+  /** One step: those of events up to `event`, which go next, and those stored before `recordedBefore`, whatever became of their event. True when there may be more; null when it failed, so that nobody takes that for done. */
+  forget(event: number, recordedBefore: number): boolean | null {
     return this.use(db => {
       const first = db.prepare("DELETE FROM addresses WHERE (event, nr) IN (SELECT event, nr FROM addresses WHERE event<=? ORDER BY event, nr LIMIT ?)").run(event, STEP).changes;
       const old = db.prepare("DELETE FROM addresses WHERE (event, nr) IN (SELECT event, nr FROM addresses WHERE recorded_at<? ORDER BY recorded_at LIMIT ?)").run(recordedBefore, STEP).changes;
       return first === STEP || old === STEP;
-    }) ?? false;
+    });
   }
   /** Addresses that couldn't be stored since this was last asked. */
   lost(): number { const gone = this.gone; this.gone = 0; return gone; }

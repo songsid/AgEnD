@@ -147,11 +147,12 @@ export interface RecorderFound {
  * code last used before this day (days since 1970) is in no event any more. `held`: no cleaning up until the computer's
  * clock has gone on evenly for a day. `daysLeft`: the disk is full in so many days, before old events make room for new ones;
  * null when it lasts, or when nobody can tell yet. `tight`: the classes that have used most of their room. `lost`: addresses
- * that couldn't be stored since the last answer.
+ * that couldn't be stored since the last answer. `stuck`: addresses that were due couldn't be deleted; the next step tries
+ * again, also those of events that are gone.
  */
 export interface RecorderKept {
   readonly t: "kept"; readonly n: number; readonly out: readonly AuditClass[]; readonly more: boolean;
-  readonly since: number | null; readonly unused: number; readonly held: boolean;
+  readonly since: number | null; readonly unused: number; readonly held: boolean; readonly stuck: boolean;
   readonly daysLeft: number | null; readonly tight: readonly AuditClass[]; readonly lost: number;
 }
 
@@ -258,7 +259,7 @@ export function readRecorderAnswer(value: unknown): RecorderToHub | null {
     && value.cursors.length <= AUDIT_SOURCES.length && value.cursors.every(isCursor) && new Set(value.cursors.map(cursor => (cursor as RecorderCursor).source)).size === value.cursors.length) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "reason"]) && value.t === "failed" && among(["path", "newer", "storage"], value.reason)) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "n", "out"]) && value.t === "ack" && isCount(value.n, 1) && isOut(value.out)) return value as unknown as RecorderToHub;
-  if (shape(value, ["t", "n", "out", "more", "since", "unused", "held", "daysLeft", "tight", "lost"]) && value.t === "kept" && isCount(value.n, 1) && isOut(value.out) && typeof value.more === "boolean"
+  if (shape(value, ["t", "n", "out", "more", "since", "unused", "held", "stuck", "daysLeft", "tight", "lost"]) && value.t === "kept" && typeof value.stuck === "boolean" && isCount(value.n, 1) && isOut(value.out) && typeof value.more === "boolean"
     && nullOr(value.since, since => isCount(since, 0)) && isCount(value.unused, 0) && typeof value.held === "boolean"
     && nullOr(value.daysLeft, days => isCount(days, 0)) && isOut(value.tight) && isCount(value.lost, 0)) return value as unknown as RecorderToHub;
   if (shape(value, ["t", "n", "high", "rows", "after", "since", "gaps", "moreGaps", "addresses"]) && value.t === "found" && isCount(value.n, 1) && isCount(value.high, 0) && nullOr(value.after, isPlace)

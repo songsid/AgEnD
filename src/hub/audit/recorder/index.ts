@@ -69,9 +69,12 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     // Turning needs its turn: the second waits until the first has deleted what it had to.
     let turning: Promise<unknown> = Promise.resolve(), closed = false;
     const round = setInterval(() => {
-      // A recorder that has been down for a day cleans nothing up: when an address may have become too old, all of them go.
+      // Nothing cleaned up for a day, because the recorder was down or couldn't: when an address may have become too old, all of them go.
       const since = addresses.since;
-      if (since !== null && supervisor.uncleanedMs() > DAY_MS && now() - since > keep * DAY_MS) { addresses.renew(); denials.keepAddresses(true); deleting = true; }
+      if (since !== null && supervisor.uncleanedMs() > DAY_MS && now() - since > keep * DAY_MS) {
+        try { addresses.renew(); denials.keepAddresses(true); deleting = true; }
+        catch { options.log("warn", "Full addresses that may be too old could not be deleted from the Hub's audit record; trying again"); }
+      }
       note();
       if (deleting) turning = turning.then(clear);
     }, ROUND_MS);
@@ -85,11 +88,14 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
         const actor = hostAuditActor(by);
         const done = turning.then(async () => {
           let turned = false;
+          note();
           apply(() => {
             const before = addresses.view();
             if (closed || !options.noteAddresses) throw new Error("unavailable");
             if (before.revision !== revision) throw new Error("conflict");
             if (before.on === on) return;
+            // One note is kept, not two: who turned it off, and when, is written before it can be turned on again.
+            if (on && addresses.unnoted()) throw new Error("unavailable");
             if (on) options.noteAddresses(true, actor, now());
             addresses.set(on, on ? null : JSON.stringify(actor)); turned = true;
           });

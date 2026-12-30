@@ -15,7 +15,7 @@ import { startHubAuditRecorder } from "../src/hub/audit/recorder/index.js";
 import { HubAuditPeople } from "../src/hub/audit/recorder/people.js";
 import { isRecorderBatch, type AuditEvent, type EventAddress, type RecorderBatch, type RecorderFound } from "../src/hub/audit/recorder/protocol.js";
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
-import { createHubAuditSearch } from "../src/hub/audit/search.js";
+import { auditFromOf, createHubAuditSearch } from "../src/hub/audit/search.js";
 import { HubProtocolError } from "../src/hub/validation.js";
 
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-8000-0000000000aa", E1 = "00000000-0000-4000-8000-0000000000e1", E2 = "00000000-0000-4000-8000-0000000000e2";
@@ -92,6 +92,17 @@ describe("in the recorder", () => {
     const bytes = readFileSync(join(x.home, addressFile(E1))); expect(bytes.includes("203.0.113.9\u0000") || bytes.includes("203.0.113.9")).toBe(false); expect(bytes.includes("203.0.113.10")).toBe(true);
     expect(x.find()).toMatchObject({ rows: [{ id: 2 }], addresses: [{ id: 2 }] });
   });
+  it("a cleaning up that fails is said each time, holds up no event, and what is left goes once it works again (#6201 review)", () => {
+    const x = session(), path = join(x.home, addressFile(E1)); x.put([event(1)], [from(1, "203.0.113.9")]);
+    // Every half day as in life, so that no jump of the clock holds it up. All that was said about addresses in that time.
+    const days = (n: number) => { const said = new Set<boolean>(); for (const until = x.w.now + n * DAY; x.w.now < until;) { x.w.now += DAY / 2; let kept; do { kept = x.keep() as { more: boolean; stuck: boolean }; said.add(kept.stuck); } while (kept.more); } return [...said]; };
+    expect(days(89)).toEqual([false]);
+    const other = new Database(path); other.exec("CREATE TRIGGER stays BEFORE DELETE ON addresses BEGIN SELECT RAISE(ABORT, 'no'); END"); other.close();
+    days(4); expect(x.find()).toMatchObject({ rows: [] }); expect(days(1)).toEqual([true]);
+    const whole = readFileSync(path); expect(whole.includes("203.0.113.9")).toBe(true); writeFileSync(path, "not a database at all, but long enough to be looked at"); expect(days(2)).toEqual([true]);
+    writeFileSync(path, whole); const back = new Database(path); back.exec("DROP TRIGGER stays"); back.close();
+    expect(days(1)).toEqual([false]); expect(readFileSync(path).includes("203.0.113.9")).toBe(false);
+  });
   it("a file that can't be used never costs an event, and is counted", () => {
     const home = folder(); mkdirSync(join(home, "hub/audit"), { recursive: true, mode: 0o700 }); chmodSync(join(home, "hub"), 0o700); writeFileSync(join(home, addressFile(E1)), "not a database at all, but long enough to be looked at", { mode: 0o600 });
     const x = session(E1, home); expect(x.put([event(1)], [from(1, "203.0.113.9")])).toMatchObject({ t: "ack" }); expect(x.find()).toMatchObject({ rows: [{ id: 1 }], addresses: null });
@@ -152,14 +163,47 @@ describe("the switch", () => {
     expect(await going).toMatchObject({ on: false, revision: 3, deleting: false }); expect(files(home)).toEqual([]); expect(await look()).toMatchObject({ rows: [{ action: "session.signed-in" }], addresses: null });
     expect(notes).toEqual([[true, { kind: "local-host" }], [false, { kind: "local-host" }]]); expect(logs.join()).not.toContain("203.0.113");
     // Off doesn't wait for the audit; the audit gets it later. On does.
-    await r.addresses.turn(true, 3, host); w.fails = true; expect(await r.addresses.turn(false, 4, host)).toMatchObject({ on: false }); await expect(r.addresses.turn(true, 5, host)).rejects.toThrow("full"); expect(r.addresses.read().on).toBe(false);
+    await r.addresses.turn(true, 3, host); w.fails = true; expect(await r.addresses.turn(false, 4, host)).toMatchObject({ on: false }); await expect(r.addresses.turn(true, 5, host)).rejects.toThrow("unavailable"); expect(r.addresses.read().on).toBe(false);
     w.fails = false; await r.close(); expect(notes).toHaveLength(3); r = start(); expect(notes).toHaveLength(4);
     // A file from a Hub that ended in between goes at the next start.
     await r.close(); writeFileSync(join(home, addressFile(E2)), "x", { mode: 0o600 }); r = start(); expect(files(home)).toEqual([]);
   });
 });
 
+describe("the switch, when something fails (#6201 review)", () => {
+  function hub() {
+    vi.useFakeTimers({ now: T0 });
+    const home = folder(), db = new Database(":memory:"); undo.push(() => db.close()); applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
+    const w = { now: T0, fails: false }, notes: unknown[] = [], logs: string[] = [];
+    // No recorder process at all: what the Hub does by itself.
+    const r = startHubAuditRecorder({ home, db, contentKey: Buffer.alloc(32, 7), now: () => w.now, days: () => 90, start: () => { throw new Error("no process"); }, log: (_l, m) => { logs.push(m); },
+      noteAddresses: (on, actor, at) => { if (w.fails) throw new Error("full"); notes.push([on, actor, at]); } })!;
+    const people = new Database(join(home, "hub/audit/people.sqlite")); undo.push(() => { people.close(); return r.close(); });
+    return { r, w, home, notes, logs, people, epoch: () => people.prepare("SELECT epoch FROM audit_addresses").pluck().get() as string };
+  }
+  it("too old, and a new file can't be started: the Hub goes on, keeps the one it has, and does it the next time", async () => {
+    const x = hub(); await x.r.addresses.turn(true, 1, null); const first = x.epoch(); writeFileSync(join(x.home, addressFile(first)), "203.0.113.9", { mode: 0o600 });
+    x.people.exec("CREATE TRIGGER stays BEFORE UPDATE OF epoch ON audit_addresses BEGIN SELECT RAISE(ABORT, 'no'); END");
+    x.w.now += 91 * DAY; await vi.advanceTimersByTimeAsync(DAY + 1_200_000);
+    expect(x.epoch()).toBe(first); expect(files(x.home)).toHaveLength(1); expect(x.r.addresses.read()).toMatchObject({ on: true, revision: 2 }); expect(x.logs.filter(m => /too old could not be deleted/.test(m)).length).toBeGreaterThan(0);
+    x.people.exec("DROP TRIGGER stays"); await vi.advanceTimersByTimeAsync(600_000);
+    expect(x.epoch()).not.toBe(first); expect(files(x.home)).toEqual([]); expect(x.r.addresses.read()).toMatchObject({ on: true, revision: 2, deleting: false });
+  });
+  it("who turned it off, and when, is noted before it can be turned on again", async () => {
+    const x = hub(), OFF_AT = T0 + 5_000; await x.r.addresses.turn(true, 1, null);
+    x.w.now = OFF_AT; x.w.fails = true; expect(await x.r.addresses.turn(false, 2, { who: "phone" })).toMatchObject({ on: false, revision: 3 });
+    x.w.now += 5_000; await expect(x.r.addresses.turn(true, 3, null)).rejects.toThrow("unavailable"); expect(x.r.addresses.read()).toMatchObject({ on: false, revision: 3 });
+    x.w.fails = false; expect(await x.r.addresses.turn(true, 3, null)).toMatchObject({ on: true, revision: 4 });
+    expect(x.notes).toEqual([[true, { kind: "local-host" }, T0], [false, { kind: "local-host", via: "link", who: "phone" }, OFF_AT], [true, { kind: "local-host" }, OFF_AT + 5_000]]);
+  });
+});
+
 describe("who sees them", () => {
+  it("only an address that is stored counts as one: a number of dropped ones says nothing to who isn't a Hub administrator (#6201 review)", () => {
+    const row = (id: number, seen: string | null, why: "limit" | "more" | null) => ({ id, seen, told: null, count: 2, why }), found = { addresses: [row(1, null, "limit"), row(2, null, "limit"), row(2, "203.0.113.9", null)] };
+    expect([1, 2, 3].map(id => auditFromOf(found, id, false))).toEqual([null, "hidden", null]);
+    expect([1, 2, 3].map(id => auditFromOf(found, id, true))).toEqual([{ list: [], more: 0, dropped: 2 }, { list: [{ seen: "203.0.113.9", told: null, count: 2 }], more: 0, dropped: 2 }, null]);
+  });
   const anna = { realm: "corp", objectId: "00000001-0000-4000-8000-000000000000" };
   function world() {
     const people = new HubAuditPeople(new Database(":memory:")); undo.push(() => people.close());

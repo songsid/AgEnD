@@ -438,7 +438,7 @@ describe("the recorder's process, supervised", () => {
 });
 
 describe("cleaning up (M-5865)", () => {
-  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, daysLeft: null, tight: [], lost: 0, ...over }) : good(c, m);
+  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, stuck: false, daysLeft: null, tight: [], lost: 0, ...over }) : good(c, m);
   const keeps = (s: ReturnType<typeof supervised>) => s.sent().filter(m => m.t === "keep");
   it("comes after the events, goes on while there is more, and then once an hour", async () => {
     vi.useFakeTimers();
@@ -466,6 +466,14 @@ describe("cleaning up (M-5865)", () => {
     s.supervisor.start(); await vi.advanceTimersByTimeAsync(3 * 3_600_000);
     expect(s.log.mock.calls.filter(([level, message]) => level === "warn" && /clock jumped/.test(message))).toHaveLength(1);
     expect(s.supervisor.status().cleaningHeld).toBe(true);
+  });
+  it("a round that could not delete addresses doesn't count as cleaned up: said once, and the time goes on until one could (#6201 review)", async () => {
+    vi.useFakeTimers();
+    let stuck = false; const s = supervised((c, m) => kept({ stuck })(c, m), { days: () => 90 }), hours = 3_600_000;
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(30 * hours); expect(s.supervisor.uncleanedMs()).toBeLessThan(1.1 * hours);
+    stuck = true; await vi.advanceTimersByTimeAsync(30 * hours); expect(s.supervisor.uncleanedMs()).toBeGreaterThan(29 * hours);
+    expect(s.log.mock.calls.filter(([level, message]) => level === "warn" && /could not be deleted/.test(message))).toHaveLength(1);
+    stuck = false; await vi.advanceTimersByTimeAsync(2 * hours); expect(s.supervisor.uncleanedMs()).toBeLessThan(1.1 * hours);
   });
   it("warns once before the disk is full, and about each kind that is short of room", async () => {
     vi.useFakeTimers();

@@ -102,6 +102,7 @@ export class HubAuditSupervisor {
   private waiters: (() => void)[] = [];
   /** When a round of cleaning up last came to its end, on the clock that only goes forward. */
   private keptAt = performance.now();
+  private stuck = false;
   private since: number | null = null;
   private held = false;
   private daysLeft: number | null = null;
@@ -148,7 +149,7 @@ export class HubAuditSupervisor {
     for (const find of all) { clearTimeout(find.late); find.fail(new HubAuditRecorderBusy()); }
   }
   private wanted(): string | null { return this.options.addresses?.() ?? null; }
-  /** Since how long nothing has been cleaned up, as events and addresses would have to be. */
+  /** Since how long addresses haven't been cleaned up: no round finished, or none could delete them. */
   uncleanedMs(): number { return performance.now() - this.keptAt; }
   /** No process holds another address file than the one there should be. One that doesn't answer is ended. */
   async settled(): Promise<void> {
@@ -275,8 +276,12 @@ export class HubAuditSupervisor {
       if (answer.held && answer.since !== null && this.now() - answer.since > 86_400_000) this.tell("warn", "The Hub was off for more than a day, or this computer's clock jumped; its audit record deletes nothing for the next day");
     }
     if (answer.lost) this.tell("warn", "Some full addresses could not be stored in the Hub's audit record; their events are there", { count: answer.lost });
+    if (answer.stuck !== this.stuck) {
+      this.stuck = answer.stuck;
+      if (answer.stuck) this.tell("warn", "Full addresses that are due could not be deleted from the Hub's audit record; trying again");
+    }
     if (answer.more) return;
-    this.keptAt = performance.now();
+    if (!answer.stuck) this.keptAt = performance.now();
     this.daysLeft = answer.daysLeft; this.tight = answer.tight;
     const soon = answer.daysLeft !== null && answer.daysLeft <= WARN_DAYS, short = [soon ? "disk" : "", ...answer.tight].join();
     if (short !== this.short) {

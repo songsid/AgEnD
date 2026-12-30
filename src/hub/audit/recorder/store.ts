@@ -291,6 +291,12 @@ export class HubAuditRecord {
       .run(oldest === null ? today : Math.min(today, auditDay(oldest)), RECORDER_CLEANING.rows).changes;
     if (gone) db.prepare("UPDATE audit_keep SET from_day=0 WHERE from_day=(SELECT MIN(from_day) FROM audit_keep)").run();
   }
+  /** One step for the addresses of events up to `next`, which go now, or else of those that are gone; and for any that is older than an event can be. */
+  private forgetAddresses(today: number, next: number | null): boolean | null {
+    if (!this.addresses) return false;
+    const oldest = next === null ? this.db.prepare("SELECT MIN(id) FROM audit_events").pluck().get() as number | null : null;
+    return this.addresses.forget(next ?? (oldest === null ? this.newest() : oldest - 1), (today - this.longest()) * DAY_MS);
+  }
   private clean(days: number): Omit<RecorderKept, "t" | "n" | "out" | "lost"> {
     const db = this.db, now = this.now(), today = auditDay(now);
     const latest = db.prepare("SELECT from_day AS day, days FROM audit_keep ORDER BY from_day DESC LIMIT 1").get() as { day: number; days: number } | undefined;
@@ -310,16 +316,16 @@ export class HubAuditRecord {
       const first = db.prepare("SELECT MIN(at) FROM (SELECT * FROM (SELECT recorded_at AS at FROM audit_events ORDER BY id LIMIT 1) UNION ALL SELECT * FROM (SELECT recorded_at FROM audit_gaps WHERE open=0 ORDER BY id LIMIT 1))").pluck().get() as number | null;
       state.run = today; state.until = first === null ? null : auditDay(first) + RECORDER_CLEANING.days - 1;
     }
-    let more = false;
+    let more = false, stuck = false;
     if (!held && state.until !== null) {
       const segments = db.prepare("SELECT from_day AS day, days FROM audit_keep ORDER BY from_day DESC").all() as { day: number; days: number }[];
       const until = state.until, over = (at: number): boolean => { const day = auditDay(at); return day <= until && day + segments.find(s => s.day <= day)!.days < today; };
       const old = (rows: { id: number; at: number; class: string }[]) => { const end = rows.findIndex(row => !over(row.at)); return end < 0 ? rows : rows.slice(0, end); };
       const events = old(db.prepare("SELECT id, recorded_at AS at, class FROM audit_events ORDER BY id LIMIT ?").all(RECORDER_CLEANING.rows) as { id: number; at: number; class: string }[]);
       const gaps = events.length ? [] : old(db.prepare("SELECT id, recorded_at AS at, reason AS class FROM audit_gaps WHERE open=0 ORDER BY id LIMIT ?").all(RECORDER_CLEANING.rows) as { id: number; at: number; class: string }[]);
-      // Addresses go first, those of events that are gone already too, and any that is older than an event can be.
-      const oldest = db.prepare("SELECT MIN(id) FROM audit_events").pluck().get() as number | null;
-      const waits = this.addresses?.forget(events.length ? events.at(-1)!.id : oldest === null ? this.newest() : oldest - 1, (today - this.longest()) * DAY_MS) ?? false;
+      // Addresses go first. When that fails the events go all the same: how long they stay doesn't depend on another file.
+      const waits = this.forgetAddresses(today, events.at(-1)?.id ?? null);
+      stuck = waits === null;
       if (waits) events.length = gaps.length = 0;
       if (events.length) {
         db.prepare("DELETE FROM audit_events WHERE id<=?").run(events.at(-1)!.id);
@@ -329,7 +335,11 @@ export class HubAuditRecord {
       if (events.length || gaps.length) db.prepare(`INSERT INTO audit_cleaned(day, events, gaps, gone_day) VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET events=events+excluded.events, gaps=gaps+excluded.gaps, gone_day=excluded.gone_day`)
         .run(today, events.length, gaps.length, state.gone ?? 0);
       // Then a look at the gaps, and at what is behind them, too.
-      more = waits || events.length > 0 || gaps.length > 0;
+      more = waits === true || events.length > 0 || gaps.length > 0;
+    } else if (!held) {
+      // No events to clean up, but addresses may be left from a time when they couldn't be deleted.
+      const waits = this.forgetAddresses(today, null);
+      stuck = waits === null; more = waits === true;
     }
     if (!held && !more) {
       more = db.prepare(`DELETE FROM audit_sources WHERE id IN (SELECT id FROM audit_sources WHERE id NOT IN (SELECT MAX(id) FROM audit_sources GROUP BY source)
@@ -342,7 +352,7 @@ export class HubAuditRecord {
     const start = db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null, oldest = db.prepare("SELECT MIN(recorded_at) FROM audit_events").pluck().get() as number | null;
     // No event has a code that was last used before the oldest one was stored, nor before today with none left. The day a
     // code was used and the day its event was stored can be two, around midnight.
-    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: this.since(), unused: held || more ? 0 : Math.max(0, (oldest === null ? today : Math.min(today, auditDay(oldest))) - 1) };
+    return { more, held, stuck, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: this.since(), unused: held || more ? 0 : Math.max(0, (oldest === null ? today : Math.min(today, auditDay(oldest))) - 1) };
   }
   /** The highest number an event has had. */
   newest(): number { return (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='audit_events'").pluck().get() as number | undefined) ?? 0; }

@@ -49,7 +49,8 @@ export type AuditAddressesShown = "off" | "hidden" | "shown" | "unreadable";
 export function auditFromOf(found: Pick<RecorderFound, "addresses">, id: number, administrator: boolean): AuditFrom | null {
   const some = (found.addresses ?? []).filter(a => a.id === id);
   if (!some.length) return null;
-  if (!administrator) return "hidden";
+  // Only what is stored: a number of attempts whose address was left out is nothing they could ask an administrator for.
+  if (!administrator) return some.some(a => a.seen !== null) ? "hidden" : null;
   const sum = (why: "more" | "limit") => some.reduce((n, a) => a.why === why ? n + a.count : n, 0);
   return { list: some.flatMap(({ seen, told, count }) => seen === null ? [] : [{ seen, told, count }]), more: sum("more"), dropped: sum("limit") };
 }

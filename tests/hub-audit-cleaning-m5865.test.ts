@@ -147,7 +147,7 @@ describe("a step", () => {
     expect(taken.every(some => some > 0 && some <= RECORDER_CLEANING.rows), taken.join()).toBe(true); expect(sources()).toBe(2); expect(rows()).toBe(2);
   });
   it("answers in a closed shape", () => {
-    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, daysLeft: null, tight: [], lost: 0 };
+    const kept = { t: "kept", n: 1, out: [], more: false, since: null, unused: 0, held: false, stuck: false, daysLeft: null, tight: [], lost: 0 };
     expect(readRecorderAnswer(kept)).toEqual(kept); expect(encodeFrame(kept as RecorderKept).length).toBeGreaterThan(4);
     for (const bad of [{ since: -1 }, { unused: null }, { held: 1 }, { more: "no" }, { out: ["admin"] }, { daysLeft: -1 }, { tight: ["admin"] }, { extra: 1 }]) expect(readRecorderAnswer({ ...kept, ...bad }), JSON.stringify(bad)).toBeNull();
   });
