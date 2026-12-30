@@ -32,6 +32,11 @@ describe("the page",()=>{
   expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub's computer");expect(m.text()).toContain("Hub renamed");
   expect(m.text()).toContain("and is up to date");expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
  });
+ it("of a flood of refused attempts it says that only their number is known, of other events that there was no space",async()=>{
+  const gap=(kind:string)=>({reason:"shed",class:kind,from:T0-DAY,until:T0,missing:5213}),m=await mount(async()=>answer([],{},{gaps:[gap("refused"),gap("activity")]}));
+  expect(m.text()).toMatch(/The space for refused attempts was used up\. Only how many there were is known: [^·]* · 5,213 events/);
+  expect(m.text()).toMatch(/Not recorded because there was no space \(Agents, rooms\): [^·]* · 5,213 events/);
+ });
  it("says nothing matches only when nothing is missing",async()=>{
   expect((await mount(async()=>answer([]))).text()).toContain("Nothing is missing from this period");
   const gap={reason:"restored",class:null,from:null,until:T0,missing:4},m=await mount(async()=>answer([],{},{gaps:[gap]}));
