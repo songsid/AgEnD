@@ -22,10 +22,10 @@ register("subTopic", {
     readOnly: "Read-only", readOnlyHint: "This agent can read files only in its own folder. It can't change files or run commands.",
     readOnlyDisabled: "This CLI can't be locked to read-only yet.",
     account: "Account for the new agent: {0}", cliDefault: "CLI default account",
-    emptyFolder: "New empty folder", unusedFolder: "Let it read an existing folder",
-    referenceHint: "The agent starts in its own new folder and can read the folder you choose. Your files stay where they are.",
+    emptyFolder: "New empty folder", existingFolder: "Let it use an existing folder", folderPath: "Folder path",
+    referenceHint: "The new agent starts in its own new folder and can also work in the folder you choose. Nothing is moved or copied.",
     referenceAsk: "Claude Code will ask you to approve this folder in Needs you. It asks again each time this agent starts.",
-    referenceWarning: "Claude Code can read, edit and run files here. Skills, commands, agents and Git settings in this folder can run commands. Only approve a folder you trust.",
+    referenceWarning: "It can change files and run commands in that folder.",
     referenceCancelled: "Folder access was declined or timed out. The sub-topic is still open.",
     noReference: "Not available for this CLI yet.", carry: "Settings to carry over",
     tools: "Tool set", instructions: "Agent instructions", connectors: "AgEnD connectors",
@@ -71,10 +71,10 @@ register("subTopic", {
     readOnly: "唯讀", readOnlyHint: "這個 Agent 只能讀取自己資料夾裡的檔案，不能修改檔案或執行指令。",
     readOnlyDisabled: "這個 CLI 還不能鎖成唯讀。",
     account: "新 Agent 使用的帳號：{0}", cliDefault: "CLI 預設帳號",
-    emptyFolder: "新的空白資料夾", unusedFolder: "讓它讀取現有資料夾",
-    referenceHint: "Agent 會在自己的新資料夾裡啟動，並能讀取你選的資料夾，檔案都會留在原處。",
+    emptyFolder: "新的空白資料夾", existingFolder: "讓它使用現有資料夾", folderPath: "資料夾路徑",
+    referenceHint: "新 Agent 會在自己的新資料夾裡開始，也能在你選的資料夾裡工作。不會搬移或複製任何檔案。",
     referenceAsk: "Claude Code 會在「等你處理」中請你確認是否允許使用這個資料夾。這個 Agent 每次啟動都會再問一次。",
-    referenceWarning: "Claude Code 可以讀取、編輯及執行這裡的檔案。資料夾中的技能、指令、Agent 和 Git 設定都可能執行指令。請只允許使用你信任的資料夾。",
+    referenceWarning: "它可以在那個資料夾裡修改檔案和執行指令。",
     referenceCancelled: "你拒絕了資料夾存取要求，或等待確認逾時。子主題仍然開啟。",
     noReference: "這個 CLI 目前還不能使用這個選項。", carry: "要沿用的設定",
     tools: "工具組", instructions: "Agent 指示", connectors: "AgEnD 連接器",
@@ -567,10 +567,11 @@ function ConversionDialog({ child }) {
       <label class="field">${ts("handoff")}<textarea rows="5" maxLength="16384" value=${summary} onInput=${e => setSummary(e.target.value)}></textarea>
         <small class="note">${ts("handoffHint")}</small></label>
       ${source.canReference && !readOnly ? html`<label class="field">${ts("folder")}<select value=${existing ? "existing" : "empty"} onChange=${e => { setExisting(e.target.value === "existing"); setError(""); }}>
-        <option value="empty">${ts("emptyFolder")}</option><option value="existing">${ts("unusedFolder")}</option></select></label>`
+        <option value="empty">${ts("emptyFolder")}</option><option value="existing">${ts("existingFolder")}</option></select></label>`
         : html`<p>${ts("emptyFolder")}</p>`}
-      ${existing && html`<label class="field">${ts("unusedFolder")}<input value=${path} onInput=${e => { setPath(e.target.value); setError(""); }} />
-        <small class="note">${ts("referenceHint")} ${ts("referenceAsk")} ${ts("referenceWarning")}</small></label>`}
+      ${existing && html`<label class="field">${ts("folderPath")}<input value=${path} onInput=${e => { setPath(e.target.value); setError(""); }} />
+        <small class="note">${ts("referenceHint")} ${ts("referenceAsk")}</small></label>`}
+      ${existing && html`<p class="note warn">${ts("referenceWarning")}</p>`}
       <p>${ts("account", source.account || ts("cliDefault"))}</p>
       <h3>${ts("carry")}</h3>
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
