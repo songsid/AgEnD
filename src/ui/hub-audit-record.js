@@ -100,23 +100,23 @@ export function AuditRecord({client,onRoles,exports=false}){
  useEffect(()=>{search(auditQuestion(CHOICE,Date.now()));return()=>{epoch.current++;};},[client]);
  const submit=e=>{e.preventDefault();if(still)return;const question=auditQuestion(choice,Date.now());if(!question){setError(BAD_DATES);return;}search(question);};
  const set=key=>e=>setChoice({...choice,[key]:e.target.value});
- const pick=(key,options)=>html`<label class="field"><span>${w(key)}</span><select value=${choice[key]} disabled=${still} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
+ const pick=(key,options)=>html`<label class=${`field hub-audit-${key}`}><span>${w(key)}</span><select value=${choice[key]} disabled=${still} onChange=${set(key)}>${options.map(([value,label])=>html`<option key=${value} value=${value}>${label}</option>`)}</select></label>`;
  const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&(page.coverage.gaps.length>0||!page.coverage.running||page.coverage.waiting>0);
  return html`<section class="hub-role-audit-page"><div class="hub-card-head"><h2>${w("title")}</h2><button type="button" class="btn" onClick=${onRoles}>${w("roleList")}</button></div>
   <p class="note">${w("lead")}</p><${Notices} client=${client}/>
-  <form class=${`hub-role-audit-filters hub-audit-filters${choice.period==="own"?" is-own":""}`} onSubmit=${submit}>
+  <form class=${`hub-role-audit-filters hub-audit-filters${asked?.operation?" hub-audit-filters-off":""}`} onSubmit=${submit}>
    ${pick("period",[...PERIODS.map(([key])=>[key,w(key)]),["own",w("own")]])}
    ${choice.period==="own"?["from","to"].map(key=>html`<label class="field" key=${key}><span>${w(key)}</span><input type="date" value=${choice[key]} disabled=${still} onInput=${set(key)}/></label>`):null}
    ${pick("kind",listed(KINDS))}${pick("result",listed(RESULTS))}${pick("person",[["",w("all")],...people])}
    <button type="submit" class="btn" disabled=${still}>${w("apply")}</button>
   </form>
   <p class="note">${w("about",zone())}</p>
-  ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${error==="failed"&&!page?html`<${ErrorState} message=${w("failed")} onRetry=${()=>search(asked)}/>`:error?html`<p class="err" role="alert">${w(error)}</p>`:null}
   ${!page&&!error?html`<${Skeleton} variant="rows" lines=${4}/>`:null}
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
   ${page?.addresses==="unreadable"?html`<p class="note">${w("unreadable")}</p>`:null}
   ${exports?html`<${AuditExport} client=${client} question=${page?asked:null} disabled=${busy}/>`:null}
+  ${asked?.operation?html`<p class="hub-audit-one"><span>${w("sameOn")}</span> <button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>search(auditQuestion(choice,Date.now())??auditQuestion(CHOICE,Date.now()))}>${w("clear")}</button></p>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}${auditFromLines(row.from).map(line=>html`<small class="hub-audit-about hub-audit-from" key=${line}>${line}</small>`)}</td>
     <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
