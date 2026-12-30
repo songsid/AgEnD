@@ -46,7 +46,7 @@ import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./
 import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
-import { pendingConversions } from "./sub-topic-conversion.js";
+import { fleetConversionFolder, launchReference, pendingConversions } from "./sub-topic-conversion.js";
 import { SubTopicController, type SubTopicHost } from "./sub-topic-controller.js";
 import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
@@ -21454,11 +21454,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             && !this.waitsForPerson(name) && this.getInstanceInteraction(name)?.phase !== "waiting"
             && (!this.daemons.has(name) || this.lifecycle.isPaused(name) || this.getInstanceExecutionState(name) === "idle");
         },
+        folder: (selected, previous, ownNonce) => fleetConversionFolder(selected, this.fleetConfig!,
+          [getAgendHome(), this.dataDir], previous, ownNonce),
         launch: plan => new Promise<boolean>(resolve => {
           this.lifecycle.handleCreate({ topic_name: plan.name, backend: plan.settings.backend },
             (value, error) => {
               const made = value as { name?: string; status?: string } | null;
-              resolve(!error && made?.name === plan.name && made.status !== "already_exists");
+              const created = this.fleetConfig?.instances[plan.name];
+              resolve(!error && made?.name === plan.name && made.status !== "already_exists"
+                && (!plan.settings.conversion_reference || (!!created && launchReference(created) === plan.settings.conversion_reference.path)));
             }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false, plan)
             .catch(() => resolve(false));
         }),
@@ -30235,8 +30239,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const requiresAdmin = remoteCardRequiresAdmin(card);
     // Classic rooms may include people outside the fleet. Keep their generic parked notice; the full CLI dialog
     // and its approval live only on the existing admin dashboard, never in that room or an assumed-private General.
+    // A session folder is private, including its path. Only a verified administrator on
+    // the dashboard can answer. Nothing is posted to a room or accepted as a typed reply.
+    const reference = card.kind === "question" && card.identity.startsWith("claude-reference:");
+    const referenceAudience = (actor: ContactPerson | null) => !!actor
+      && this.worlds.get(actor.adapterId)?.adapter.type === actor.platform && this.isFleetAdmin(actor.userId, actor.adapterId);
     const privateDashboard = requiresAdmin && this.classicChannels?.getChannelIdByInstance(instanceName) !== undefined;
-    const ownPlace = privateDashboard ? null : this.remoteCardPlace(instanceName);
+    const ownPlace = privateDashboard || reference ? null : this.remoteCardPlace(instanceName);
     const acp = card.kind === "question" && card.acpPermission;
     const child = this.fleetConfig?.instances[instanceName];
     const sub = !ownPlace && !privateDashboard && !acp && child?.topic_id == null && subTopicOf(child)?.state === "open";
@@ -30254,7 +30263,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         && actor.adapterId === world.id && actor.platform === world.adapter.type
         && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
     };
-    const place = ownPlace ?? (privateDashboard || acp || sub
+    const place = ownPlace ?? (reference || privateDashboard || acp || sub
       ? { adapter: WEB_ONLY_PROMPT_SINK, adapterId: "web", chatId: "web" } : null);
     if (!place) {
       this.logger.warn({ instanceName }, "A card is waiting on screen but the instance has no place to post it — the parked notice stands");
@@ -30273,7 +30282,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const prompt = remoteCardPrompt(instanceName, shown, this.shownInstanceName(instanceName), !!handed && handed.total > 0 && handed.done === handed.total);
     let dashboardOnly = false;
     const limit = chatLimit(place.adapter.type);
-    if (card.kind === "question" && requiresAdmin && (card.approval || card.acpPermission) && (card.acpOverflow || Number.isFinite(limit))) {
+    if (!reference && card.kind === "question" && requiresAdmin && (card.approval || card.acpPermission) && (card.acpOverflow || Number.isFinite(limit))) {
       const tooLong = (step: Parameters<typeof remoteCardChatView>[1]) => {
         const view = remoteCardChatView(prompt, step);
         const rendered = this.renderPlaces(place.adapterId, view.message, place.threadId ? { threadId: place.threadId } : undefined);
@@ -30297,7 +30306,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       chat: { view: step => remoteCardChatView(prompt, step), move: (at, action, now) => remoteCardChatMove(prompt, at, action, now) }, ...(prompt.view ? { view: prompt.view } : {}),
       expiredText: t(card.kind === "question" && card.acpPermission ? "card.permission_expired" : "card.expired", instanceName), timeoutMs: REMOTE_CARD_TIMEOUT_MS,
       extra: { remoteCard: { identity: card.identity, kind: card.kind, options: shown.kind === "question" ? shown.options.map(o => ({ n: o.n, title: o.title })) : [],
-        ...(sub ? { dashboardAudience } : {}),
+        ...(reference ? { dashboardAudience: referenceAudience } : sub ? { dashboardAudience } : {}),
         requiresAdmin, ownerAdapterId: this.getInstanceAdapterId(instanceName), humanOnly: card.kind === "question" && card.humanOnly === true,
         ...(card.kind === "question" && card.policyRecourse ? { policyRecourse: true as const } : {}),
         ...(dashboardOnly ? { dashboardOnly: true as const } : {}),
@@ -30398,7 +30407,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const action = remoteCardAction(claimed.action.replace(/^yes-/, "opt-"), this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
-    await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked });
+    const verified = () => this.webPromptClicks.has(data)
+      && claimed.entry.remoteCard?.dashboardAudience?.(this.verifiedPromptActor(data)) === true;
+    const outcome = await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked, verified });
+    if (claimed.entry.remoteCard?.identity.startsWith("claude-reference:") && outcome.outcome !== "answered") {
+      this.webPromptClaims.delete(data);
+      data.ack?.(t("card.stale", claimed.entry.instanceName));
+    }
     return true;
   }
 
@@ -30444,10 +30459,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * or stopped part-way — it is posted again, so it can still be answered from here.
    */
   private async answerRemoteCardFor(entry: NonceButtonEntry, action: RemoteCardAction | null, who: string, messageId: string,
-    { editClicked, typedReply }: { editClicked?: (text: string) => Promise<void>; typedReply?: boolean }): Promise<void> {
+    { editClicked, typedReply, verified }: { editClicked?: (text: string) => Promise<void>; typedReply?: boolean; verified?: () => boolean }): Promise<RemoteCardOutcome> {
     if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
-    const daemon = this.daemons.get(entry.instanceName);
     const card = entry.remoteCard;
+    const daemon = card?.identity.startsWith("claude-reference:")
+      ? this.lifecycle.folderAnswerTarget(entry.instanceName, card.identity) ?? this.daemons.get(entry.instanceName)
+      : this.daemons.get(entry.instanceName);
     let outcome: RemoteCardOutcome;
     if (!card || !action) outcome = { outcome: "refused", reason: "malformed" };
     // The worker may have moved since posting. Its owner is distinct from the private dashboard's display sink.
@@ -30455,7 +30472,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     else if (card.requiresAdmin && card.ownerAdapterId !== this.getInstanceAdapterId(entry.instanceName)) outcome = { outcome: "stale" };
     else if (!daemon?.answerRemoteCard) outcome = { outcome: "stale" };
     else {
-      try { outcome = await daemon.answerRemoteCard(card.identity, action); }
+      try {
+        outcome = card.identity.startsWith("claude-reference:")
+          ? verified?.() ? await daemon.answerRemoteCard(card.identity, action, verified) : { outcome: "refused", reason: "verified-admin" }
+          : await daemon.answerRemoteCard(card.identity, action);
+      }
       catch (err) {
         this.logger.warn({ err: (err as Error)?.message, instanceName: entry.instanceName }, "Answering a card from the chat failed");
         outcome = { outcome: "stopped", step: "error" };
@@ -30470,6 +30491,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       includeChatDecision: typedReply ? false : undefined,
     }, editClicked);
     if (outcome.outcome === "refused" || outcome.outcome === "stopped") daemon?.repostRemoteCard?.();
+    return outcome;
   }
 
   // ── Cancel button ────────────────────────────────────────────────────

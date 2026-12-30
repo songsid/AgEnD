@@ -25,7 +25,7 @@
           "getContextUsage", "getSessionId", "probeCLIEnv", "updateClaudeJson"],
         "surfaces": { "getStartupDialogs": "dialog", "getRuntimeDialogs": "dialog", "getReadyPattern": "idle-busy", "getBusyPattern": "idle-busy",
           "CLAUDE_BOX_RULE": "input-box", "CLAUDE_CONFIRM_FOOTER": "dialog", "THEME_TITLE": "onboarding", "THEME_BELOW_ROW": "onboarding",
-          "BYPASS_TITLE": "trust", "CLAUDE_BYPASS_DIALOG_PATTERN": "trust", "CLAUDE_DANGEROUS_COMMAND_PROMPT": "approval",
+          "additionalFolderDialog": "approval", "BYPASS_TITLE": "trust", "CLAUDE_BYPASS_DIALOG_PATTERN": "trust", "CLAUDE_DANGEROUS_COMMAND_PROMPT": "approval",
           "DANGER_OPTION_ROW": "approval", "DANGER_FOOTER": "approval", "claudeCommandRequestIdentity": "approval", "CLAUDE_AUTO_DENY_COUNTDOWN": "approval",
           "CLAUDE_BACKGROUND_WORK_EXIT": "exit", "quitBlockedByDialog": "exit", "CLAUDE_LIVE_TAIL": "idle-busy" },
         "retired": { "COLD_RESUME_SUMMARY_DESCRIPTION": "2.1.330" } },

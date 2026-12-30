@@ -37,6 +37,7 @@ import { join, basename, dirname, resolve, sep as pathSep } from "node:path";
 import { access, unlink, rm } from "node:fs/promises";
 import { ownWorkspace, checkWorkspace, WORKSPACE_REFUSAL } from "./sub-topic-workspace.js";
 import { readOnlyWorkspaceExcludesHome } from "./classic-cli-guard.js";
+import { fleetConversionFolder, launchReference } from "./sub-topic-conversion.js";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
@@ -718,6 +719,13 @@ export async function verifyClaudeQuotaStatus(
 export const WAKE_UNSUPERVISED_ERROR = "The agent's CLI has stopped and won't restart by itself. Restart the agent instead.";
 
 export class InstanceLifecycle {
+  // A pending conversion is not a running agent. Expose only the exact startup card to the answer path.
+  private readonly folderStarts = new Map<string, Daemon>();
+  folderAnswerTarget(name: string, identity: string) {
+    const runner = this.folderStarts.get(name);
+    return runner?.currentRemoteCardIdentity() === identity ? runner : undefined;
+  }
+
   readonly readOnlyHolds = new Map<string, number>();
   /** Active daemon processes: instanceName → Daemon */
   readonly daemons = new Map<string, InstanceRunner>();
@@ -2397,6 +2405,15 @@ export class InstanceLifecycle {
     published?: (daemon: InstanceRunner) => void,
     requestContextStart?: RequestContextStartPreparation,
   ): Promise<void> {
+    const reference = config.conversion_reference && { ...config.conversion_reference };
+    const referenceCurrent = () => {
+      const fleet = this.ctx.fleetConfig, live = fleet?.instances[name];
+      return !!reference && !!fleet && !!live && live.agent_nonce === reference.nonce
+        && launchReference(live) === reference.path && launchReference(config) === reference.path
+        && live.conversion_reference?.dev === reference.dev && live.conversion_reference?.ino === reference.ino
+        && !!fleetConversionFolder(reference.path, fleet, [getAgendHome(), this.ctx.dataDir], undefined, reference.nonce);
+    };
+    if ((reference || this.ctx.fleetConfig?.instances[name]?.conversion_reference) && !referenceCurrent()) throw Error("conversionFolder");
     if ((config.workspace_read_only !== undefined && config.workspace_read_only !== false) || this.ctx.fleetConfig?.instances[name]?.workspace_read_only) {
       if (config.workspace_read_only !== true || process.platform !== "linux" || process.arch !== "x64"
         || config.runtime || config.cli_adapter && config.cli_adapter !== "tmux"
@@ -2529,6 +2546,7 @@ export class InstanceLifecycle {
           this.ctx.stormWindow,
           this.ctx.backendOutage,
         );
+        if (reference) runner.referenceCurrent = referenceCurrent;
         if (config.workspace_read_only) runner.on("read_only_hold", (held: boolean) => {
           if (held) this.readOnlyHolds.set(name, Date.now());
           else this.readOnlyHolds.delete(name);
@@ -2655,7 +2673,25 @@ export class InstanceLifecycle {
     // before the handlers below exist and before this daemon is registered;
     // hold it and deliver it once both are true.
     (daemon as IncidentEventSource).holdStartupIncidents?.();
-    await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined);
+    if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined);
+    else {
+      const post = ({ card }: { card: import("./backend/types.js").RemoteCard }) => {
+        if (!card.identity.startsWith("claude-reference:") || !referenceCurrent()) return;
+        void this.ctx.postRemoteCard?.(name, card).then(() => {
+          if (!this.folderAnswerTarget(name, card.identity)) this.ctx.retireRemoteCard?.(name, card.identity);
+        }).catch(() => this.ctx.logger.warn({ name }, "Failed to post folder access card"));
+      };
+      const retire = ({ identity }: { identity: string }) => this.ctx.retireRemoteCard?.(name, identity);
+      this.folderStarts.set(name, daemon);
+      daemon.on("remote_card", post);
+      daemon.on("remote_card_gone", retire);
+      try { await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, check); }
+      finally {
+        daemon.off("remote_card", post);
+        daemon.off("remote_card_gone", retire);
+        if (this.folderStarts.get(name) === daemon) this.folderStarts.delete(name);
+      }
+    }
     // Publication fence (Phase 2a): the spawn cannot be cancelled, so a stop or
     // restart requested meanwhile has been waiting behind this transition. A
     // superseded start must not register, signal ready, or keep its window.

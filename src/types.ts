@@ -172,6 +172,8 @@ export interface InstanceConfig {
    * with that agent's nonce at the time. Written only at a create's commit; never from tool args or Settings.
    */
   agent_nonce?: string;
+  /** Owner-selected additional directory for a converted agent. Never its cwd. */
+  conversion_reference?: { path: string; dev: string; ino: string; nonce: string };
   created_by?: string;
   creator_nonce?: string;
   /**

@@ -5,10 +5,11 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFleetConfig } from "../src/config.js";
+import { additionalFolderDialog } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
 import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
@@ -930,5 +931,128 @@ describe("conversion uses an independent private instance", () => {
     expect(await host.conversion.rollback(name, nonce)).toBe(true);
     expect(fm.fleetConfig.instances[name]).toBeUndefined();
     expect(fm.fleetConfig.instances.dev).toEqual(parent);
+  });
+
+  it("leaves an existing folder intact on start failure", async () => {
+    const { fm, dataDir } = fleet();
+    const folder = mkdtempSync(join(tmpdir(), "curated-")); dirs.push(folder);
+    const { readFileSync, readdirSync } = await import("node:fs");
+    writeFileSync(join(folder, "README"), "preserved");
+    const host = fm.subTopicHost();
+    vi.mocked(fm.lifecycle.start).mockRejectedValueOnce(new Error("start failed"));
+    vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+    const name = "converted", nonce = "test-nonce";
+    const folderId = host.conversion.folder(folder);
+    expect(folderId).toBeTruthy();
+    const settings = { agent_nonce: nonce, skipPermissions: false, backend: "claude-code",
+      conversion_reference: { path: folderId.path, dev: String(folderId.dev), ino: String(folderId.ino), nonce } };
+    expect(await host.conversion.launch({ name, nonce, settings, current: () => true })).toBe(false);
+    expect(fm.lifecycle.start).toHaveBeenCalledWith(name, expect.objectContaining({
+      working_directory: join(dataDir, "workspaces", name), conversion_reference: settings.conversion_reference,
+    }), true);
+    expect(await host.conversion.rollback(name, nonce)).toBe(true);
+    expect(fm.fleetConfig.instances[name]).toBeUndefined();
+    expect(readdirSync(folder)).toEqual(["README"]);
+    expect(readFileSync(join(folder, "README"), "utf8")).toBe("preserved");
+  });
+});
+
+describe("Claude session folder approval", () => {
+  const pane = readFileSync(join(__dirname, "fixtures", "claude-2.1.358-add-dir-dialog.pane.txt"), "utf8");
+  const dialog = additionalFolderDialog("/tmp/reference", "launch");
+  const identity = dialog.remoteCard!(pane)!.identity;
+  function relay() {
+    const keys: string[] = [];
+    const state = { pane, current: true, admin: true };
+    const daemon = Object.assign(Object.create(Daemon.prototype), {
+      folderRequest: { identity, current: () => state.current },
+      runtimeDialogs: () => [dialog],
+      logger: { info: vi.fn() },
+      paneWriteLock: { run: (fn: () => unknown) => fn() },
+      tmux: {
+        capturePane: async () => state.pane,
+        sendSpecialKey: async (key: string) => {
+          keys.push(key);
+          state.pane = key === "Down" ? pane.replace("❯ No", "  No").replace("   Yes", " ❯ Yes") : "";
+          return true;
+        },
+      },
+    });
+    const click = (n: number) => daemon.answerRemoteCard(identity, { kind: "option", n }, () => state.admin);
+    return { daemon, keys, state, click };
+  }
+
+  it("keeps the folder private and refuses a dashboard click after admin revocation", async () => {
+    const { fm } = fleet();
+    const actor = { platform: "telegram", adapterId: "owner", userId: "1" };
+    fm.worlds.set("owner", { adapter: { type: "telegram" } });
+    const admin = vi.spyOn(fm, "isFleetAdmin").mockReturnValue(true);
+    const send = vi.spyOn(fm, "remoteCardPlace");
+    try {
+      await fm.postRemoteCard("dev", { ...dialog.remoteCard!(pane), approval: true });
+      expect(send).not.toHaveBeenCalled();
+      expect(fm.projectWebPrompts({ actor: null })).toEqual([]);
+      const [card] = fm.projectWebPrompts({ actor });
+      expect(card.kind).toBe("answer");
+      expect(JSON.stringify(card)).toContain("/tmp/reference");
+      admin.mockReturnValue(false);
+      expect(fm.projectWebPrompts({ actor })).toEqual([]);
+      const click = await fm.clickWebPrompt("dev", card.nonce, card.actions[0].id, undefined, true, undefined, undefined, () => ({ actor }));
+      expect(click.status).toBe(409);
+    } finally { fm.retireRemoteCard("dev", identity); }
+  });
+
+  it("holds an unanswered menu until timeout and stops only the pending launch", async () => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, keys } = relay();
+      daemon.folderRequest = undefined;
+      daemon.referenceCurrent = () => true;
+      daemon.trackRemoteCard = vi.fn();
+      daemon.killProcessTree = vi.fn();
+      daemon.tmux.killWindow = vi.fn();
+      const stopped = expect(daemon.confirmReferenceStart()).rejects.toThrow("referenceCancelled");
+      await vi.advanceTimersByTimeAsync(121_000);
+      await stopped;
+      expect(daemon.tmux.killWindow).toHaveBeenCalledOnce();
+      expect(daemon.folderRequest).toBeUndefined();
+      expect(keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps the settled No row selected until a verified click for this launch", async () => {
+    expect(dialog).toMatchObject({ keys: [], humanOnly: true, holdOnly: true });
+    expect(dialog.remoteCard!(pane)).toMatchObject({ cursor: 0, humanOnly: true, webOnly: true, noSkip: true });
+    const { daemon, keys, state, click } = relay();
+    const yes = { kind: "option", n: 2 };
+    expect(await daemon.answerRemoteCard(identity, yes)).toEqual({ outcome: "stale" });
+    expect(await daemon.answerRemoteCard("claude-reference:old", yes, () => true)).toEqual({ outcome: "stale" });
+    state.admin = false;
+    expect(await click(2)).toEqual({ outcome: "stale" });
+    state.admin = true;
+    state.current = false;
+    expect(await click(2)).toEqual({ outcome: "stale" });
+    state.current = true;
+    for (const wrong of [pane.replace("/tmp/reference", "/tmp/reference2"), pane.replace("Learn more", "Trust forever"), ""]) {
+      state.pane = wrong;
+      expect(await click(2)).toEqual({ outcome: "stale" });
+    }
+    expect(keys).toEqual([]);
+  });
+
+  it("rechecks the administrator after moving the cursor and before Enter", async () => {
+    const { daemon, keys } = relay();
+    const result = await daemon.answerRemoteCard(identity, { kind: "option", n: 2 }, () => !keys.length);
+    expect(result.outcome).toBe("stopped");
+    expect(keys).toEqual(["Down"]);
+    expect(daemon.folderRequest.answer).toBeUndefined();
+  });
+
+  it.each([1, 2])("relays the verified choice %i just once", async n => {
+    const { daemon, keys, click } = relay();
+    expect(await click(n)).toEqual({ outcome: "answered" });
+    expect(daemon.folderRequest.answer).toBe(n);
+    expect(await click(n)).toEqual({ outcome: "stale" });
+    expect(keys).toEqual(n === 1 ? ["Enter"] : ["Down", "Enter"]);
   });
 });

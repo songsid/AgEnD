@@ -78,6 +78,7 @@ import { resolveToolSet, toolsFor } from "./tool-permissions.js";
 import { TOOLS } from "./channel/mcp-tools.js";
 import { dashboardAccessProblem, dashboardFeaturesOff, withoutFeatures } from "./dashboard-permissions.js";
 import { getAgendHome } from "./paths.js";
+import { launchReference } from "./sub-topic-conversion.js";
 import { legacyTmuxSocket, tmuxSocket } from "./tmux-binary.js";
 import { migrateLegacyWindow, tagWindowId } from "./tmux-legacy.js";
 import { scopedFleetConfigEnvironment } from "./web-experimental.js";
@@ -1722,6 +1723,9 @@ export class Daemon extends EventEmitter {
   private remoteCardReadAt = -Infinity;
   /** #2675: an answer from the chat is being keyed in (one at a time). */
   private remoteCardAnswering = false;
+  referenceCurrent?: () => boolean;
+  private folderRequest?: { identity: string; answer?: number; current(): boolean };
+
   /**
    * #1691: the prompt at the bottom of the pane that no backend table knows — its block, since when (performance.now)
    * it has been unchanged, and whether that has lasted UNRECOGNISED_PROMPT_STABLE_MS. Updated by the runtime scan.
@@ -3614,7 +3618,7 @@ export class Daemon extends EventEmitter {
     const autoPauseMinutes = isGeneral ? 0 : (typeof config.auto_pause_after === "number" ? config.auto_pause_after : 0); // default: disabled
     // Use the normal idle/lease checks and wake-on-delivery path, independent of inherited settings.
     const child = subTopicOf(config);
-    // A converted agent starts fresh even if the CLI remembers an older session for the same path.
+    // Even an unoccupied curated folder can contain an older CLI conversation.
     if (config.agent_nonce && existsSync(join(instanceDir, "conversion-fresh"))) this.skipResume = true;
     const inbound = readLastInboundAt(instanceDir);
     this.autoPauseController = new AutoPauseController(
@@ -12852,7 +12856,12 @@ export class Daemon extends EventEmitter {
    * #2675: answer the card on screen from the chat, as the person chose: only while it is the card they saw
    * (`identity`), on a verified cursor, under the pane write lock (remote-card-answer.ts). Never logs the answer.
    */
-  async answerRemoteCard(identity: string, action: RemoteCardAction): Promise<RemoteCardOutcome> {
+  async answerRemoteCard(identity: string, action: RemoteCardAction, verified?: () => boolean): Promise<RemoteCardOutcome> {
+    const folder = this.folderRequest;
+    const reference = identity.startsWith("claude-reference:");
+    const allowed = () => !reference ? !this.folderRequest : (!!folder && this.folderRequest === folder && folder.identity === identity
+      && folder.answer === undefined && folder.current() && verified?.() === true);
+    if (!allowed() || reference && (action.kind !== "option" || ![1, 2].includes(action.n))) return { outcome: "stale" };
     const tmux = this.tmux;
     const readers = this.runtimeDialogs().filter(dialog => dialog.remoteCard || dialog.remoteCardStyled);
     if (!tmux || readers.length === 0) return { outcome: "stale" };
@@ -12876,7 +12885,7 @@ export class Daemon extends EventEmitter {
           }
           return answerScreen = await tmux.capturePane().catch(() => null);
         },
-        key: key => this.tmux !== tmux || answerScreen === null ? Promise.resolve(false) : (key === "Space" || key === "q") ? (this.nativePaneLifecycle ? tmux.sendKeys(key === "q" ? "q" : " ", { kind: "dialog", screen: answerScreen }) : tmux.sendKeys(key === "q" ? "q" : " ")) : (this.nativePaneLifecycle ? tmux.sendSpecialKey(key, undefined, { kind: "dialog", screen: answerScreen }) : tmux.sendSpecialKey(key)),
+        key: key => !allowed() || this.tmux !== tmux || answerScreen === null ? Promise.resolve(false) : (key === "Space" || key === "q") ? (this.nativePaneLifecycle ? tmux.sendKeys(key === "q" ? "q" : " ", { kind: "dialog", screen: answerScreen }) : tmux.sendKeys(key === "q" ? "q" : " ")) : (this.nativePaneLifecycle ? tmux.sendSpecialKey(key, undefined, { kind: "dialog", screen: answerScreen }) : tmux.sendSpecialKey(key)),
         paste: text => this.tmux !== tmux || answerScreen === null ? Promise.resolve(false) : this.nativePaneLifecycle ? tmux.pasteBuffer(text, { proof: { kind: "dialog", screen: answerScreen } }) : tmux.pasteBuffer(text),
         sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => performance.now(),
@@ -12889,6 +12898,7 @@ export class Daemon extends EventEmitter {
         }
         return null;
       }, identity, action);
+      if (reference && folder && action.kind === "option" && outcome.outcome === "answered" && allowed()) folder.answer = action.n;
       this.logger.info({ action: action.kind, ...outcome }, "Answered a card from the chat");
       return outcome;
     } finally {
@@ -16708,7 +16718,9 @@ export class Daemon extends EventEmitter {
       model: this.modelOverride ?? this.config.model,
       effort: (this.config as InstanceConfig & { effort?: string }).effort,
       kiroUi: this.config.kiro_ui,
-      skipResume: this.skipResume,
+      skipResume: this.skipResume || !!this.config.conversion_reference,
+      ...(forLaunch && !this.classicRestriction && this.config.conversion_reference
+        ? { conversionReference: launchReference(this.config) } : {}),
       ...(this.cliRepairSessionId ? { resumeSessionId: this.cliRepairSessionId } :
         this.safeguardHold && !this.safeguardHold.paneOnly ? { resumeSessionId: this.safeguardHold.session } : {}),
       instructions,
@@ -16997,7 +17009,7 @@ export class Daemon extends EventEmitter {
     // A crash-loop-resume boot should attempt resume even though skipResume is false:
     // bootCrashLoopResume set at boot means we had a crash loop but try resume first.
     const priorHold = this.safeguardHold;
-    const attemptedResume = !this.skipResume;
+    const attemptedResume = !this.skipResume && !this.config.conversion_reference;
     // A resume launch may get a longer budget than a fresh one (kiro: the
     // conversation must come back from the backend before anything paints).
     const resumeBudget = attemptedResume ? this.startupBudgetFor(true) : undefined;
@@ -17584,6 +17596,53 @@ export class Daemon extends EventEmitter {
     } catch { /* process group may not exist or already dead */ }
   }
 
+  /** A menu disappearing is not consent: No also opens a composer. Keep delivery blocked
+   * until the decision belongs to this launch and the CLI is back at an empty input box. */
+  private async confirmReferenceStart(): Promise<void> {
+    const tmux = this.tmux, spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
+    const deadline = performance.now() + 120_000;
+    const owned = () => this.tmux === tmux && spawn === this.spawnGeneration && fence === this.launchFenceEpoch
+      && !this.startupAborted && !this.deliveryWritesStopping;
+    const current = () => owned() && performance.now() < deadline && this.referenceCurrent?.() === true;
+    let request: typeof this.folderRequest;
+    let clean = 0;
+    try {
+      while (tmux && current()) {
+        this.startupAdmission?.();
+        const readAt = performance.now();
+        const pane = await tmux.capturePane();
+        if (!current()) break;
+        const dialog = this.runtimeDialogs().find(d => d.humanOnly && Daemon.dialogMatches(d, pane));
+        const card = dialog?.remoteCard?.(pane);
+        if (card?.identity.startsWith("claude-reference:") && dialog) {
+          if (request && request.identity !== card.identity) throw Error("conversionFolder");
+          if (!request) this.folderRequest = request = { identity: card.identity, current };
+          this.trackRemoteCard(dialog, pane, readAt, card);
+          clean = 0;
+        } else if (this.backend?.readInputRow?.(pane)?.text === "" && !this.remoteCardAnswering) {
+          if (request?.answer !== 2) throw Error("referenceCancelled");
+          if (++clean >= 2) {
+            this.firstDeliveryDelay.recordReady();
+            return;
+          }
+        } else clean = 0;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      throw Error("referenceCancelled");
+    } catch (error) {
+      if (tmux && owned()) {
+        await this.killProcessTree("SIGTERM", "folder access not confirmed");
+        if (owned()) await tmux.killWindow();
+      }
+      throw error;
+    } finally {
+      if (request && this.folderRequest === request) {
+        this.folderRequest = undefined;
+        if (this.remoteCardShown?.identity === request.identity) this.trackRemoteCard(null, "", performance.now());
+      }
+    }
+  }
+
   /**
    * Spawn a CLI window and verify it reaches a ready state.
    * Uses control mode to wait for output, then checks pane content.
@@ -17614,6 +17673,7 @@ export class Daemon extends EventEmitter {
     // ready CLI (start, recovery, wake) switches it to this instance's own agent here, while the spawn still holds
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
+    if (ready && this.config.conversion_reference) await this.confirmReferenceStart();
     if (ready && this.config.workspace_read_only) {
       if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {
         this.emit("read_only_hold", true);
@@ -17973,6 +18033,7 @@ export class Daemon extends EventEmitter {
     const admit = () => {
       this.startupAdmission?.();
       this.assertClassicRestrictionLaunch(restrictionStamp);
+      if (this.config.conversion_reference && !this.referenceCurrent?.()) throw Error("conversionFolder");
       if (repairAdmission && !repairAdmission(expectedAttempt)) throw new Error("CLI repair superseded by another launch, pause or stop");
     };
     this.assertSessionOomAdmission();
@@ -17983,6 +18044,8 @@ export class Daemon extends EventEmitter {
       || this.config.agent_mode === "cli" || this.config.skipPermissions !== false
       || !readOnlyWorkspaceExcludesHome(this.config.working_directory, getAgendHome()))) throw Error("read_only_unavailable");
     const backendConfig = this.buildBackendConfig(true);
+    if (this.config.conversion_reference && (!backendConfig.conversionReference || !this.referenceCurrent?.()
+        || this.backend?.binaryName !== "claude")) throw Error("conversionFolder");
     if (this.classicRestrictionFailed) throw Error("Restricted room policy is unavailable");
 
     // A compatibility refusal is not a failed resume: no configuration, pin, history or pane may change.
@@ -18189,6 +18252,8 @@ export class Daemon extends EventEmitter {
     // Dismiss confirmation dialogs and verify CLI reached prompt.
     // With remain-on-exit, isWindowAlive() returns true even for dead panes,
     // but a startup crash would already be caught by waitForOutput/waitForIdle above.
+    // Wait for a person outside the shared spawn gate. Never send startup dismissal keys to this menu.
+    if (backendConfig.conversionReference) return true;
     return this.finishStartupScan(STARTUP_DIALOG_BUDGET_MS);
   }
 
