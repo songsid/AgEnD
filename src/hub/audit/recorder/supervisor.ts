@@ -219,7 +219,8 @@ export class HubAuditSupervisor {
         if (!this.due.has(source)) continue;
         const batch = this.options.handover.next(source);
         if (batch) {
-          this.took = performance.now() - began; if (source !== "denials") this.last = source;
+          this.took = performance.now() - began;
+          if (source !== "denials") this.last = source;
           if (!batch.full) this.due.delete(source);   // now, not with the answer: what comes in between is due again
           this.send(batch);
           return;
