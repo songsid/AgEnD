@@ -17,6 +17,10 @@ export interface HubAuditRecorder {
   /** What every administrator has to be told about how long events stay (for the audit page, M-5866). */
   readonly notices: Pick<HubAuditNotices, "open" | "seen">;
   status(): HubAuditRecorderStatus;
+  /** A page of the record (M-5866). Whoever asks has checked who may. */
+  find: HubAuditSupervisor["find"];
+  /** Who a code is, and which code somebody has. */
+  readonly people: Pick<HubAuditPeople, "personOf" | "codeOf">;
   close(): Promise<void>;
 }
 /** Starts beside the Hub. Null when it can't: the Hub runs without a recorder, and says so in its log. */
@@ -34,6 +38,8 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
       recordedTo: source => handover.recordedTo(source) ?? 0,
       denied: denials.note, notices,
       status: () => supervisor.status(),
+      find: (filter, high, after) => supervisor.find(filter, high, after),
+      people: opened,
       close: async () => { quiet(); denials.close(); try { await supervisor.close(); } finally { opened.close(); } },
     };
   } catch (error) {

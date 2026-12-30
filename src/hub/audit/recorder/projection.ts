@@ -53,14 +53,18 @@ export function auditClassOf(action: string): AuditClass | null {
 }
 
 /** Actions whose reason isn't a word: whose id it is, or that it stays behind on purpose. */
-const REASONS: Readonly<Record<string, AuditTargetKind | "stays" | "person">> = Object.freeze({
+const REASONS: Readonly<Record<string, AuditTargetKind | "stays" | "person" | "filters">> = Object.freeze({
   "device.registered": "device", "device.removed": "device", "team.created": "team", "team.updated": "team", "team.deleted": "team",
   "preview-share.created": "share", "preview-share.stopped": "share",
   "person.directory-checked": "person", "person.eligibility-changed": "person",
+  "audit.search": "filters",
   "audit.gap": "stays", "audit.purge": "stays", "browser-certificate.selected": "stays", "device.cap-updated": "stays", "hub.settings.rename": "stays", "hub.update.check": "stays",
   "hub.update.outcome": "stays", "retention.changed": "stays", "role.assignment-expired": "stays", "session.limits-updated": "stays", "settings.directory-mount-ready": "stays",
   "member-origin.pending": "stays", "member-origin.confirmed": "stays", "web-origin.updated": "stays", "external-agent.rules-saved": "stays", "external-agent.rules-cleared": "stays",
 });
+/** What a search of the record was narrowed by: which kinds of filter, never what for. */
+export const AUDIT_FILTER_WORDS = Object.freeze(["class", "action", "result", "person", "target", "fleet", "operation"] as const);
+const FILTERS = /^(?:all|(?:class|action|result|person|target|fleet|operation)(?:-(?:class|action|result|person|target|fleet|operation)){0,6})$/;
 /** Families whose reason is a hash, a version or a receipt. */
 const STAY_BEHIND = /^(?:role|hub\.update|hub\.web-address|hub\.member-address)\.|^settings\.[a-z-]+-committed$/;
 /** Every word a reason may be. The part before a colon counts; what follows it never leaves. */
@@ -116,6 +120,7 @@ export function projectChainRow(row: ChainRow, codes: AuditCodes, drop: (field: 
   if (text) {
     const colon = text.indexOf(":"), word = colon < 0 ? text : text.slice(0, colon);
     if (rule === "stays") { /* known, and not for the record */ }
+    else if (rule === "filters") { if (FILTERS.test(text)) reason = text; else drop("reason"); }
     else if (rule === "person") {
       if (REASON_WORDS.has(word)) reason = word; else drop("reason");
       about("person", person(colon < 0 ? null : text.slice(colon + 1)));
