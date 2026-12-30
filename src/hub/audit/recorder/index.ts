@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { onHubAuditSignal } from "../signal.js";
 import { hostAuditActor } from "../host-actor.js";
 import { HubAuditAddresses, sweepAuditAddresses, type AuditAddressLookup, type HubAuditAddressesControl, type HubAuditAddressesView } from "../addresses.js";
+import { keepAddressesOff } from "../address-off.js";
 import { HubDenials, type HubDenied } from "../denials.js";
 import { HubAuditHandover } from "./handover.js";
 import { HubAuditNotices } from "./notices.js";
@@ -41,6 +42,10 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
   try {
     const opened = people = HubAuditPeople.open(options.home, options.now);
     const now = options.now ?? Date.now, addresses = new HubAuditAddresses(opened.db, now);
+    const keepOff = (start = false): void => {
+      if (!keepAddressesOff(options.home, addresses, start, now)) options.log("warn", "Whether full addresses are turned off could not be saved for going back to an earlier version; trying again");
+    };
+    keepOff(true);
     let deleting = !sweepAuditAddresses(options.home, addresses.epoch);
     const denials = new HubDenials(() => supervisor.wake(), options.now);
     denials.keepAddresses(addresses.epoch !== null);
@@ -78,6 +83,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
         try { addresses.renew(); denials.keepAddresses(true); deleting = true; }
         catch { options.log("warn", "Full addresses that may be too old could not be deleted from the Hub's audit record; trying again"); }
       }
+      keepOff();
       note();
       if (deleting) turning = turning.then(clear);
     }, ROUND_MS);
@@ -103,6 +109,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
             addresses.set(on, on ? null : JSON.stringify(actor)); turned = true;
           });
           if (!turned) return view();
+          keepOff();
           denials.keepAddresses(on);
           for (const listener of listeners) try { listener(); } catch { /* what it ends looks at the switch by itself as well */ }
           note();

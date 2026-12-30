@@ -17,6 +17,8 @@ import { isRecorderBatch, type AuditEvent, type EventAddress, type RecorderBatch
 import { RecorderSession } from "../src/hub/audit/recorder/session.js";
 import { auditFromOf, createHubAuditSearch } from "../src/hub/audit/search.js";
 import { HubProtocolError } from "../src/hub/validation.js";
+import { restoreHome } from "../src/update-restore.js";
+import { takeSnapshot } from "../src/update-snapshot.js";
 
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-8000-0000000000aa", E1 = "00000000-0000-4000-8000-0000000000e1", E2 = "00000000-0000-4000-8000-0000000000e2";
 const undo: (() => unknown)[] = [];
@@ -167,6 +169,52 @@ describe("the switch", () => {
     w.fails = false; await r.close(); expect(notes).toHaveLength(3); r = start(); expect(notes).toHaveLength(4);
     // A file from a Hub that ended in between goes at the next start.
     await r.close(); writeFileSync(join(home, addressFile(E2)), "x", { mode: 0o600 }); r = start(); expect(files(home)).toEqual([]);
+  });
+});
+
+describe("the switch, after AgEnD went back to an earlier version (#6201 review)", () => {
+  const MARK = "hub/audit/address-switch-off.json", gone = { proveWritersGone: () => ({ ok: true as const }) };
+  /** The home of a Hub without a recorder process; `run` starts it, does something, and ends it. */
+  function world() {
+    const root = folder(), home = join(root, "home"), attempt = join(root, "attempt"); mkdirSync(home, { mode: 0o700 }); mkdirSync(attempt);
+    const w = { now: T0 }, notes: unknown[] = [], logs: string[] = [];
+    const run = async <T>(work: (r: NonNullable<ReturnType<typeof startHubAuditRecorder>>) => T | Promise<T>): Promise<T> => {
+      const db = new Database(":memory:"); applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
+      const r = startHubAuditRecorder({ home, db, contentKey: Buffer.alloc(32, 7), now: () => w.now, days: () => 90, start: () => { throw new Error("no process"); }, log: (_l, m) => { logs.push(m); },
+        noteAddresses: (on, actor, at) => { notes.push([on, actor, at]); } })!;
+      try { return await work(r); } finally { await r.close(); db.close(); }
+    };
+    const turn = (on: boolean, who: { who: string } | null = null) => run(r => r.addresses.turn(on, r.addresses.read().revision, who));
+    const update = () => { const s = takeSnapshot(home, attempt, gone); if (!s.ok) throw new Error(s.reason); };
+    return { home, w, notes, logs, run, turn, read: () => run(r => r.addresses.read()), update, back: () => expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }) };
+  }
+  it("turned off after the update: it stays off, and the audit gets to know again who did it and when", async () => {
+    const x = world(); await x.turn(true); x.update(); const OFF_AT = x.w.now += 5_000; await x.turn(false, { who: "phone" });
+    x.notes.length = 0; x.w.now += DAY; x.back();
+    expect(await x.read()).toEqual({ on: false, revision: 4, changedAt: OFF_AT, deleting: false }); expect(files(x.home)).toEqual([]);
+    expect(x.notes).toEqual([[false, { kind: "local-host", via: "link", who: "phone" }, OFF_AT]]);
+    expect(await x.read(), "and the next time").toMatchObject({ on: false, revision: 4 }); expect(x.notes).toHaveLength(1);
+    expect(await x.turn(true), "it can be turned on again").toMatchObject({ on: true, revision: 5 }); expect(existsSync(join(x.home, MARK))).toBe(false); expect(await x.read()).toMatchObject({ on: true, revision: 5 });
+    expect(x.logs.filter(m => /going back/.test(m))).toEqual([]);
+  });
+  it("in every other order it is as it was at the update", async () => {
+    const on = world(); await on.turn(true); on.update(); on.back(); expect(await on.read()).toMatchObject({ on: true });
+    const again = world(); await again.turn(true); again.update(); await again.turn(false); await again.turn(true); again.back(); expect(await again.read()).toMatchObject({ on: true });
+    const later = world(); await later.turn(true); await later.turn(false); later.update(); await later.turn(true); later.back(); expect(await later.read()).toMatchObject({ on: false });
+    const never = world(); await never.read(); never.update(); await never.turn(true); never.back(); expect(await never.read()).toMatchObject({ on: false, changedAt: null });
+  });
+  it("a mark nobody can read says off; one left from before it was turned on again says nothing", async () => {
+    const x = world(); await x.turn(true); await x.turn(false); const mark = readFileSync(join(x.home, MARK), "utf8"); expect(statSync(join(x.home, MARK)).mode & 0o777).toBe(0o600);
+    await x.turn(true); writeFileSync(join(x.home, MARK), mark); expect(await x.read()).toMatchObject({ on: true, revision: 4 }); expect(existsSync(join(x.home, MARK))).toBe(false);
+    writeFileSync(join(x.home, MARK), "{"); expect(await x.read()).toMatchObject({ on: false, revision: 5, changedAt: T0 }); expect(JSON.parse(readFileSync(join(x.home, MARK), "utf8"))).toMatchObject({ revision: 5 });
+  });
+  it("turning it off never waits for the mark: it is said, and made later", async () => {
+    vi.useFakeTimers({ now: T0 }); const x = world(); await x.turn(true);
+    await x.run(async r => {
+      mkdirSync(join(x.home, MARK));
+      expect(await r.addresses.turn(false, 2, null)).toMatchObject({ on: false, revision: 3 }); expect(x.logs.filter(m => /going back/.test(m))).toHaveLength(1);
+      rmSync(join(x.home, MARK), { recursive: true }); await vi.advanceTimersByTimeAsync(600_000); expect(JSON.parse(readFileSync(join(x.home, MARK), "utf8"))).toMatchObject({ revision: 3 });
+    });
   });
 });
 

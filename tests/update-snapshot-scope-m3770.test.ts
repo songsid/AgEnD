@@ -33,7 +33,7 @@ describe("M-3770 §5.1: the scope", () => {
       ["fleet.lock.reclaim", "runtime"], [".update.lock", "runtime"], [".service.lock", "runtime"], [".update.lock.reclaim", "runtime"], ["tunnel.lease", "runtime"], ["web.token", "runtime"], ["view.token", "runtime"],
       [".state-lease.sqlite", "lease"], [".state-lease.sqlite-journal", "lease"],
       ["instances/a/muse-xdg", "user-state"], ["instances/a/muse-xdg/opencode", "user-state"], ["instances/a/muse-xdg/auth.json", "user-state"],
-      ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "user-state"], ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite-journal", "user-state"],
+      ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "user-state"], ["hub/audit/address-switch-off.json", "user-state"], ["hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite-journal", "user-state"],
     ];
     for (const [rel, kind] of cases) expect(classify(rel), rel).toMatchObject({ included: false, kind });
   });

@@ -147,6 +147,11 @@ function build(snapshot: string, u: string, dst: string, manifest: SnapshotManif
  * `replaced/` stay in `attemptDir` (the go-back's own work directory, which the caller creates).
  */
 export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps, opts: { snapshotFrom?: string } = {}): RestoreResult {
+  // M-5866: full IP addresses aren't in the snapshot, and the version gone back to may never delete them. They go first of
+  // all, so that they are gone however the restore ends, also by hand; the retry tries again. A Hub that still runs loses
+  // nothing but them: deleting needs no lease.
+  const stuck = deleteAuditAddresses(home);
+  if (stuck) return { ok: false, manual: false, reason: stuck };
   const io = deps.io ?? defaultRestoreIo;
   const source = opts.snapshotFrom ?? attemptDir;
   const snapshot = join(source, SNAPSHOT_DIR), replaced = join(attemptDir, REPLACED_DIR), logPath = join(attemptDir, RESTORE_LOG);
@@ -169,11 +174,6 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   }
 
   try {
-    // M-5866: full IP addresses aren't in the snapshot, and the version gone back to may never delete them. They go before
-    // anything moves, so that they are gone however the restore ends, manual recovery included; the retry tries again.
-    const stuck = deleteAuditAddresses(home);
-    if (stuck) throw new Retryable(stuck);
-
     // ── The plan: written once, durable before anything moves ──
     let header: Header, logged: LogLine[];
     let text: string | null = null;

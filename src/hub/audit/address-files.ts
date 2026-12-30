@@ -7,6 +7,8 @@ import { join } from "node:path";
 
 const FOLDER = "hub/audit";
 const NAME = /^addresses-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.sqlite(?:-journal|-wal|-shm)?$/;
+/** Says that the switch was turned off (address-off.ts). */
+export const ADDRESS_OFF_FILE = `${FOLDER}/address-switch-off.json`;
 export const addressFileOf = (epoch: string): string => `${FOLDER}/addresses-${epoch}.sqlite`;
 /** Of a path relative to the home. */
 export const isAuditAddressFile = (rel: string): boolean => rel.startsWith(`${FOLDER}/`) && NAME.test(rel.slice(FOLDER.length + 1));
