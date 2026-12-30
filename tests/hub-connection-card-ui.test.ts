@@ -255,6 +255,7 @@ describe("M-2921: the connected and held card (spec 1.1 / 1.3)", () => {
     expect(lines(f.p)).toEqual({ pauseLine: w.pause, removeLine: w.remove, revokeLine: w.revoke });
     expect(f.p.root.querySelector(".hub-connection-settings .hub-end-line").textContent).toBe(w.revoke);
     f.c.disconnect.mockResolvedValue({ ok: false });
+    (globalThis as any).confirm = undefined;   // this test answers the question itself (app-harness.ts)
     fire(button(f.p, w.button), "click"); await until(() => asks.confirmStore.get().queue.length);
     const ask = asks.confirmStore.get().queue[0];
     expect([ask.message, ask.confirmLabel, ask.danger]).toEqual([w.ask, w.button, true]);
