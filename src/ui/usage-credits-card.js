@@ -25,7 +25,7 @@ register("ucard", {
     showRaw: "看 Claude 原文",
     confirmTitle: "讓 {0} 繼續用 {1}？", confirmTitlePicker: "讓 {0} 改用 {1}？",
     confirmMessage: "{0} 之後的回覆可能會另外從用量點數扣款（不在方案內）。", confirmLabel: "繼續（用點數）",
-    upgradeTitle: "要升級 {0} 的 Claude 方案嗎？", upgradeMessage: "較高的方案費用也較高，而且會套用到 {0} 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 所在的電腦打開升級網頁。", upgradeLabel: "前往升級",
+    upgradeTitle: "要升級 {0} 的 Claude 方案嗎？", upgradeMessage: "較高的方案費用也較高，而且會套用到 {0} 使用的整個 Claude 帳號。Claude Code 可能會在 AgEnD 電腦打開升級網頁。", upgradeLabel: "前往升級",
   },
 });
 const tu = (k, ...a) => t(`ucard.${k}`, ...a);

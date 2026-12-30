@@ -396,7 +396,7 @@ export const SETUP_FORM_HTML = `<!DOCTYPE html>
     if (pageClosed) return;                       // a late pending list or commit answer: the page stays closed
     const generation = ++pollGeneration;
     freezeFields(true); $("finish").disabled = true;
-    // #2650 item 1: the page asks; a person at the computer running AgEnD approves. Nothing on this page can.
+    // #2650 item 1: the page asks; a person at the AgEnD computer approves. Nothing on this page can.
     const ask = () => finishSay("msg", "approveHost", pendingId);
     ask();
     let misses = 0;

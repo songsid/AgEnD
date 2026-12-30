@@ -144,7 +144,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-audit-record.js", "hub-audit-words.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -2124,6 +2124,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method === "POST") {
         csrf(); const b = await body();
         const files = b.files === undefined ? [] : Array.isArray(b.files) && b.files.length <= 10 ? b.files.map(uuid) : (() => { throw new HubProtocolError("invalid"); })();
+        // M-5924: what a reply answers: a message, or an answer (`<id>:answer`), of this chat.
+        const replyTo = b.replyTo === undefined ? undefined
+          : typeof b.replyTo === "string" && b.replyTo.length <= 43 ? uuid(b.replyTo.replace(/:answer$/, "")) + (b.replyTo.endsWith(":answer") ? ":answer" : "")
+          : (() => { throw new HubProtocolError("invalid"); })();
         if (b.mentions !== undefined && (!Array.isArray(b.mentions) || b.mentions.length > 64)) throw new HubProtocolError("invalid");
         if (b.mentions?.length) {
           // M-3604: the shared room composer names the room's own agent when the text @-mentions it ("@Desk …"). In a 1:1
@@ -2133,11 +2137,11 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         }
         const finishTiming = core.sendTiming?.start("submit");
         try {
-        const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files));
+        const receipt = await guard(() => rooms.ask(ctx, roomId, uuid(b.idempotencyKey), typeof b.text === "string" ? b.text : "", files, replyTo));
         const session = signedIn(), author = personKeyString(session.person);
         groupRooms.publish({ type: "message.added", roomId, data: { roomId, messageId: receipt.messageId }, audiencePerson: author });
         return send(res, 200, { id: receipt.messageId, roomId, at: receipt.at, author: { kind: "person", id: author, name: session.displayName },
-          text: typeof b.text === "string" ? b.text : "", mentions: [], idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
+          text: typeof b.text === "string" ? b.text : "", mentions: [], ...(replyTo ? { replyTo } : {}), idempotencyKey: b.idempotencyKey, receiptStage: receipt.stage, receipt });
         } finally { finishTiming?.(); }
       }
       throw new HttpError(405, "method");

@@ -2281,6 +2281,10 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     // global config says. Codex before 0.159 ignores the key with a startup
     // warning ("`features.instant_interrupt` is ignored"); nothing else.
     cmd += " -c features.instant_interrupt=false";
+    // M-5929: no automatic install of an MCP server that a skill names. Only for launches without approvals: with them,
+    // Codex asks the person first, and this switch would take that question away. Keep it with the overrides above: on its
+    // own it makes Codex stop at a question at start (measured on 0.180).
+    if (config.skipPermissions !== false) cmd += " -c features.skill_mcp_dependency_install=false";
     // CODEX_HOME is the only Codex-supported way to isolate the complete base
     // config. A profile only layers over the shared config and would therefore
     // still load every globally registered AgEnD MCP server.

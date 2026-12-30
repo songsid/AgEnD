@@ -37,6 +37,8 @@ type Room = { id: string; asker: string; exposure_id: string; grant_id: string; 
 export interface HubButtonQuestion {
   roomId: string; asker: PersonKey; idempotencyKey: string; text: string; requestId: string;
   actor: HubAuditRecord["actor"];
+  /** M-5924: a typed question's reply reference; checked against the room before it is stored. */
+  replyTo?: string;
   /** Server-only operation proof, never accepted from an HTTP or member DTO. */
   grantProof?: HubGrantSubjectProof;
 }

@@ -73,7 +73,7 @@ describe("M-3770 1.6: the fix buttons", () => {
     fixButton().click();
     await vi.waitFor(() => expect(fixes().length).toBe(1)); await settle(10);
     expect(shown().slice(before)).toEqual([]);
-    expect(machine()!.querySelector(".uc-fix-refused")?.textContent).toBe("AgEnD couldn't turn it on by itself. Run the command above in a terminal on the computer AgEnD runs on.");
+    expect(machine()!.querySelector(".uc-fix-refused")?.textContent).toBe("AgEnD couldn't turn it on by itself. Run the command above in a terminal on the AgEnD computer.");
     expect([...machine()!.querySelectorAll(".uc-cmd")].map((e: any) => e.textContent)).toEqual(["sudo loginctl enable-linger example"]);
     expect(fixButton()).toBeUndefined();
     expect(machine()!.querySelector(".uc-fix-hint")).toBeNull();
@@ -93,7 +93,7 @@ describe("M-3770 1.6: the fix buttons", () => {
     const how = machine()!.querySelector("details.uc-how") as any;
     expect(how?.querySelector("summary")?.textContent).toBe("How to fix");
     expect([...how.querySelectorAll(".uc-cmd")].map((e: any) => e.textContent)).toEqual(["agend install"]);
-    expect(how.textContent).toContain("In a terminal on the computer AgEnD runs on, run agend install as the same user (no sudo). AgEnD restarts as a service: every agent stops briefly and comes back on its own.");
+    expect(how.textContent).toContain("In a terminal on the AgEnD computer, run agend install as the same user (no sudo). AgEnD restarts as a service: every agent stops briefly and comes back on its own.");
     expect(machine()!.querySelectorAll("details.uc-how").length).toBe(1);
     expect(uc.fixFor({ id: "P3", ok: false, code: "linger-off" })).toBe("linger");
     expect(uc.fixFor({ id: "P3", ok: false, code: "not-service" })).toBe("service");

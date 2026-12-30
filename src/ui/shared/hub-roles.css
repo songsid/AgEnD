@@ -104,6 +104,25 @@
 .hub-role-review li > small { display:block; }
 .hub-role-review details > summary { cursor:pointer; padding:var(--s-2) 0; }
 .hub-role-audit-filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) auto; gap:var(--s-3); align-items:end; margin:var(--s-4) 0; }
+/* M-5866: the audit record. */
+.hub-audit-filters { display:flex; flex-wrap:wrap; }
+.hub-audit-filters > .field { flex:1 1 8rem; min-width:0; }
+/* Its choices are the longest: what was chosen has to be readable without opening the list. */
+.hub-audit-filters > .hub-audit-kind { flex:2 1 17rem; }
+/* While one action is shown. Not by the fields' own disabled state: that comes and goes with every search. */
+.hub-audit-filters-off { opacity:.55; }
+.hub-audit-coverage { display:grid; gap:var(--s-3); margin:var(--s-4) 0; }
+.hub-audit-warn { --lbar-color:var(--warn); background:var(--warn-bg); padding:var(--s-3) var(--s-4); }
+.hub-audit-warn ul { padding-inline-start:var(--s-4); }
+.hub-audit-warn li + li { margin-top:var(--s-2); }
+/* How long events stay is information, not a caution. */
+.hub-audit-notice { display:flex; gap:var(--s-3); align-items:center; justify-content:space-between; margin-top:var(--s-3); background:var(--surface-2); padding:var(--s-3) var(--s-4); border-radius:var(--r-md); }
+.hub-audit-notice > .btn { flex:none; white-space:nowrap; }
+.hub-audit-about { display:block; color:var(--text-2); }
+/* Always on its own line, its words starting where the event's do. */
+.hub-role-audit .hub-audit-same { display:flex; width:fit-content; max-width:100%; border-inline-width:0; padding-inline:0; text-align:start; }
+/* The times are what people run down: one line each. */
+.hub-role-audit-when { white-space:nowrap; }
 .hub-role-audit-values { margin-top:var(--s-3); }
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
@@ -128,6 +147,8 @@
  .hub-role-panel .dlg-head { border-bottom:1px solid var(--border); }
  .hub-role-panel .dlg-actions { border-top:1px solid var(--border); }
  .hub-role-audit-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .hub-audit-filters { display:grid; }
+ .hub-audit-filters > :is(.btn,.hub-audit-period,.hub-audit-kind) { grid-column:1/-1; }
  .hub-role-audit tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--s-2) var(--s-3); }
  .hub-role-audit-action { grid-column:1/-1; grid-row:1; }
  .hub-role-audit-who { grid-column:1; grid-row:2; color:var(--text-2); font-size:var(--fs-sm); }

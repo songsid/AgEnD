@@ -66,7 +66,9 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `tall-jitter-snaps-rise` | M-5923 | A small height jitter mid-rise stopped the animation and returned early when the lift was unchanged, snapping the box and chat without animating. |
 | `close-pinned-starttime` | M-5923 | Pinning the close animation's `startTime` before paint turned any commit stall into a single-frame teleport on dismiss. |
 | `close-duration-match` | M-5923 | Closing ran for the full 350 ms opening spring instead of matching iOS's ~167 ms keyboard dismiss, leaving the box gliding down after the keyboard had gone. |
-| `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, freezing the box and chat for 2–3 frames while the keyboard fell. |
+| `close-tapqueue-delay` | M-5923 | Tapping non-interactive chat space to dismiss the keyboard waited in `tapQueue` until `click`, blocking viewport-driven dismissal while interactive controls still wait for `click`. |
+| `close-start-alignment` | M-5923 | Starting `drop()` on `focusout` while a touch tap was still in flight ran ahead of iOS's keyboard dismiss and tucked the box behind the keyboard; aligning to the first `visualViewport` movement or tap release keeps it above the keyboard. |
+| `close-gentle-curve` | M-5923 | Running the steep opening spring `way()` over 200 ms dropped over half the distance in the first quarter and slipped behind the falling keyboard; `closeWay()` uses a smooth S-curve over `CLOSE_MS` (170 ms). |
 | `follow-memoized-writes` | M-5923 | The 800 ms `follow()` loop rewrote shell height, `--view-h`, and `data-kb-*` attributes on every frame even when unchanged, dirtying styles per tick. |
 | `raise-read-before-write` | M-5923 | `raise()` interleaved DOM writes with `getBoundingClientRect()` reads and polled `refit()` on every `follow()` tick even while `ResizeObserver` was already watching. |
 | `steady-kb-layers` | M-5923 | Without steady `data-kb-move` layer hints on phones, WebKit promoted `.dock`/`.scroller`/`.composer-box` cold and toggled `.chat-main` `overflow: clip` mid-tap. |

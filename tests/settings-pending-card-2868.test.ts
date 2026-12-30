@@ -158,7 +158,7 @@ describe("confirm with the authenticator code (web-only fleet, this computer or 
     fire(c.p.root.querySelector(".pending-card form.pending-code")!, "submit"); await settle(6);
     expect(c.text()).toContain(words);
   });
-  it("over a link (on_host): no field — confirm from the computer running AgEnD; never a host command", async () => {
+  it("over a link (on_host): no field — confirm from the AgEnD computer; never a host command", async () => {
     const c = await withCode({ __status: 200 }, "en", "on_host");
     expect([!!c.p.root.querySelector(".pending-code-input"), c.text()]).toEqual([false, expect.stringContaining("A change that opens a public link can't be confirmed over a link.")]);
     let outside = c.p.root.querySelector(".pending-card")!.textContent ?? "";
@@ -168,7 +168,7 @@ describe("confirm with the authenticator code (web-only fleet, this computer or 
   it("no authenticator set up (your own switch asks for a code): says so, no link — set it up again on the AgEnD computer or turn your switch off there", async () => {
     const c = await withCode({ __status: 200 }, "zh-TW", "not_set_up");
     expect(c.text()).toContain("你目前在這台裝置還無法直接確認這項變更。");
-    expect(c.text()).toContain("你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到執行 AgEnD 的那台電腦");
+    expect(c.text()).toContain("你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到 AgEnD 電腦");
     expect(c.p.root.querySelector(".pending-code-setup a"), "no link to a page that cannot set it up").toBeNull();
   });
 });
@@ -209,7 +209,7 @@ describe("one next step, by state", () => {
     const c = await card(view({ confirmation: NOCHAT, totp: "not_set_up" }));
     const text = shown(c);
     expect(text).toContain("This device can't confirm this change yet.");
-    expect(text).toContain("You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the computer running AgEnD (Settings → Access & security), or turn that switch off there.");
+    expect(text).toContain("You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the AgEnD computer (Settings → Access & security), or turn that switch off there.");
     expect(text).not.toContain("Apply now");               // nothing here can press it: never mentioned as a step
     expect(text).not.toContain("agend settings confirm");
     expect(c.p.root.querySelector(".pending-code-setup a"), "no link to a page that cannot set it up").toBeNull();
@@ -258,7 +258,7 @@ describe("one next step, by state", () => {
     const setup = await card(view({ confirmation: NOCHAT, totp: "not_set_up" }), undefined, "zh-TW");
     expect(shown(setup)).toContain("你目前在這台裝置還無法直接確認這項變更。");
     expect(setup.p.root.querySelector(".pending-code-setup a")).toBeNull();
-    expect(fold(setup, "其他確認方式").textContent).toContain("到執行 AgEnD 的那台電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。");
+    expect(fold(setup, "其他確認方式").textContent).toContain("到 AgEnD 電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。");
   });
 });
 

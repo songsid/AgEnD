@@ -65,13 +65,18 @@ const GAP_PX = 8;                                    // between the message box 
 // How an iPhone's keyboard comes, measured frame by frame in the user's screen recordings (iOS 27, 60 frames a second; five
 // openings, and the same in a native app): it starts 80 to 110 ms after the focus ring is seen, which is up to a frame after the tap, and then follows a critically
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.
-// On close, iOS dismisses the keyboard in ~150–180 ms (M-5923: CLOSE_MS matches that instead of trailing 150+ ms after).
-// M-5923 PR 2: 60 steps (~5.8 ms/step over 350 ms, ~3.3 ms/step over 200 ms) is finer than 120 Hz ProMotion's 8.33 ms frame.
-export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 200, FIX_MS = 120, WAY_STEPS = 60;
+// On close, iOS dismisses the keyboard with a smooth S-curve in ~140–180 ms (M-5923: closeWay + CLOSE_MS matches that
+// instead of the steep opening spring, which dived behind the keyboard, or 350 ms, which trailed after the keyboard had gone).
+// M-5923 PR 2: 60 steps (~5.8 ms/step over 350 ms, ~2.8 ms/step over 170 ms) is finer than 120 Hz ProMotion's 8.33 ms frame.
+export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 170, FIX_MS = 120, WAY_STEPS = 60;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
 export function way(px, keyboard, up, steps = WAY_STEPS) {
   return Array.from({ length: steps + 1 }, (_, i) => { const left = toGo(i / steps * SPRING_MS), hidden = keyboard * (up ? left : 1 - left); return Math.max(0, Math.round((px - hidden) * 10) / 10); });
+}
+/** The box's way back down as the keyboard dismisses: smooth S-curve (smoothstep) matching iOS's dismiss, keeping chat locked to box. */
+export function closeWay(px, keyboard, steps = WAY_STEPS) {
+  return Array.from({ length: steps + 1 }, (_, i) => { const u = i / steps, gone = u * u * (3 - 2 * u); return Math.max(0, Math.round((px - keyboard * gone) * 10) / 10); });
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
@@ -180,7 +185,7 @@ export function createLift() {
     /** Back to its own place, with the keyboard; `now`: at once (the page is going, or came back). */
     drop(now = false) {
       if (!on) return;
-      const ways = all(way(px, px, false), way(chat, px, false)), moved = px > 0; free(); on = null; px = 0; chat = 0;
+      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(); on = null; px = 0; chat = 0;
       if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });
     },
   };

@@ -991,11 +991,11 @@ register("pendingHost", {
     // AGEND-118: the one next step this device can take, by state; the other ways are folded under "Other ways to confirm".
     applyLead: "Press Apply now to confirm this change from this browser.", applyRefused: "This browser can't apply it here now. Use one of the other ways to confirm.",
     cantHere: "This device can't confirm this change yet.",
-    setupLead: "You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the computer running AgEnD (Settings → Access & security), or turn that switch off there.",
-    onHost: "A change that opens a public link can't be confirmed over a link. Confirm it from a direct connection, or in the browser on the computer running AgEnD.",
+    setupLead: "You asked for your authenticator code to confirm changes from other devices, but your authenticator app is gone. Set it up again on the AgEnD computer (Settings → Access & security), or turn that switch off there.",
+    onHost: "A change that opens a public link can't be confirmed over a link. Confirm it from a direct connection, or in the browser on the AgEnD computer.",
     hostOnly: "Only the AgEnD computer can confirm changes here: “Only the AgEnD computer can authorize” is turned on. Confirm it in the browser on that computer.",
     more: "Other ways to confirm",
-    moreHost: "On the computer running AgEnD, open AgEnD in its own browser and press Apply now on this card.",
+    moreHost: "On the AgEnD computer, open AgEnD in its own browser and press Apply now on this card.",
   },
   "zh-TW": {
     requestContextFloor: "開啟後就不能再降回舊版 AgEnD。",
@@ -1023,11 +1023,11 @@ register("pendingHost", {
     codeChanged: "這項變更已不是這裡顯示的內容，請重新整理頁面再確認一次。",
     applyLead: "按「立即套用」，就能在這個瀏覽器確認這項變更。", applyRefused: "這個瀏覽器現在無法直接套用，請改用其他確認方式。",
     cantHere: "你目前在這台裝置還無法直接確認這項變更。",
-    setupLead: "你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到執行 AgEnD 的那台電腦，在「設定 → 存取與安全」重新設定，或在那裡關閉這個開關。",
-    onHost: "會開放公開連結的變更無法透過連結確認。請改用直接連線，或在執行 AgEnD 的那台電腦的瀏覽器中確認。",
+    setupLead: "你開啟了「從其他裝置確認變更時要我的驗證碼」，但你的驗證器 App 已經不見了。請到 AgEnD 電腦，在「設定 → 存取與安全」重新設定，或在那裡關閉這個開關。",
+    onHost: "會開放公開連結的變更無法透過連結確認。請改用直接連線，或在 AgEnD 電腦的瀏覽器中確認。",
     hostOnly: "目前只有 AgEnD 電腦能確認變更（已開啟「只有 AgEnD 電腦可以授權」）。請到那台電腦的瀏覽器確認。",
     more: "其他確認方式",
-    moreHost: "到執行 AgEnD 的那台電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。",
+    moreHost: "到 AgEnD 電腦，用它自己的瀏覽器開啟 AgEnD，在這張卡上按「立即套用」。",
   },
 });
 /**
@@ -1512,6 +1512,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift();
     let appliedEl = null, appliedH = -1, appliedLeft = null, appliedClosing = false, appliedStill = false;
     const resetApplied = () => { appliedEl = null; appliedH = -1; appliedLeft = null; appliedClosing = false; appliedStill = false; };
+    // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
+    // to the first real dismiss signal (visualViewport resize/scroll movement, or tap release/click) instead of a fixed delay.
+    let dropWait = false, dropOnUp = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false, tapDown = false;
+    const clearDropWait = () => { if (dropTimer && typeof clearTimeout === "function") clearTimeout(dropTimer); dropTimer = 0; dropWait = false; dropOnUp = false; };
+    const releaseDrop = () => { if (!dropWait) return; clearDropWait(); dropped = true; lift.drop(); };
+    const armDrop = (vh, top) => {
+      if (dropWait) return;
+      dropWait = true; dropOnUp = tapDown; dropBaseH = vh; dropBaseTop = top;
+      if (typeof setTimeout === "function") dropTimer = setTimeout(releaseDrop, TAP_MS);
+    };
     const PAN_SETTLE_MS = 120;
     const clearPan = () => { if (panTimer && typeof clearTimeout === "function") clearTimeout(panTimer); panTimer = 0; panLast = 0; };
     // M-5923: in box/chat modes, calling window.scrollTo(0, 0) while iOS is mid-pan collides with UIKit's pan animation and
@@ -1534,7 +1544,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); lift.drop(); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; lift.drop(); still = false; closingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1636,7 +1646,15 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         appliedStill = wantStill;
       }
       appliedEl = el;
-      if (up && covered) lift.raise(up, fitH, tallest - fitH, now() < coming); else lift.drop();
+      if (up && covered) { dropped = false; clearDropWait(); lift.raise(up, fitH, tallest - fitH, now() < coming); }
+      else if (dropWait) {
+        const vh = Math.round(viewHeight(false));
+        if (!left || tallest - vh <= KEYBOARD_MIN_PX || vh > dropBaseH + NUDGE_PX || top !== dropBaseTop) releaseDrop();
+      } else if (still && left && !dropped && tapAt && now() - tapAt < TAP_MS && tallest - Math.round(viewHeight(false)) > KEYBOARD_MIN_PX) {
+        armDrop(Math.round(viewHeight(false)), top);
+      } else {
+        dropped = true; lift.drop();
+      }
       if (!still) unpan(top);
       else if (kbMoveStore.get().mode !== "native") settlePan(top, !typingNow || tallest - Math.round(viewHeight(typingNow)) > KEYBOARD_MIN_PX);
     };
@@ -1714,8 +1732,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; } took = false; };
-    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
+    const tapped = (e) => {
+      if (e?.type === "pointerup") { tapDown = false; if (dropOnUp) { tapAt = 0; releaseDrop(); return; } }
+      else if (e?.type === "pointerdown") tapDown = true;
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
+      took = false;
+    };
+    const untapped = () => { tapDown = false; tapAt = 0; releaseDrop(); if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
@@ -1728,7 +1751,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
       coming = now() + FOLLOW_MS; follow(); check();
     };
-    const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else { tapAt = 0; releaseDrop(); } };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
@@ -1819,6 +1842,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
       coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
@@ -1854,6 +1878,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true); document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       offDrawer();
+      clearDropWait();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

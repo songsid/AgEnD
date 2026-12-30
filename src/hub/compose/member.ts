@@ -12,7 +12,7 @@ import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import { HUB_TEST_QUESTION_CAPABILITY } from "../test-question-model.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
-import { HubDirectRooms } from "../member/direct-rooms.js";
+import { HubDirectRooms, HubReceivedQuestions } from "../member/direct-rooms.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "../direct-posts-model.js";
 import {HubMemberAgentIntro} from "../member/agent-intro.js";
 import { createHubMemberOwnerApi, HubMemberOwnerManage } from "../member/owner-manage.js";
@@ -63,7 +63,7 @@ import { createQuotaPublisher } from "../member/quota.js";
 import { HubFileVersionFloor } from "../version-floor.js";
 import type { HubAuditRecord, HubServerFrame } from "../types.js";
 import { EMPTY_VIEW_SOURCE, type HubViewSource } from "./views.js";
-import { HUB_REPRESENTATIVE_MIGRATION, HubAskerNames, HubRepresentativeExecution, type HubReportOutcome, type HubRepresentativeDelivery } from "../representative.js";
+import { HUB_REPRESENTATIVE_MIGRATION, HubAskerNames, HubRepliedMessages, HubRepresentativeExecution, type HubReportOutcome, type HubRepresentativeDelivery } from "../representative.js";
 import { HUB_PROVIDER_SETUP_REASONS, hubProviderSetupReason, type HubProviderSetupReason } from "../execution/provider-setup.js";
 import { HubMemberUpdates, HUB_MEMBER_UPDATES_MIGRATION, type MemberUpdatesOptions } from "../member/updates.js";
 import { IDLE_UPDATE_MIGRATION } from "../../update-idle.js";
@@ -406,6 +406,8 @@ export function createMemberReceive(deps: {
   policyWaiting?(messageId: string): boolean;
   ownerWaiting?(messageId: string, exposureId: string): boolean;
   askerNames?: Pick<HubAskerNames, "remember">;
+  /** M-5925: likewise the message a 1:1 question replies to. */
+  repliedTo?: Pick<HubRepliedMessages, "remember">;
   /** M-3887 S3: see HubMemberFactoryOptions.hubRestarting. */
   accessPending?(item: { id: string; since: number } | null, origin?: string): void;
   /** S-699: the Fleet's agents (as the Hub names them) that leave room questions unanswered; the whole list each time. */
@@ -419,7 +421,9 @@ export function createMemberReceive(deps: {
       seen(deps.sawText, frame.payload);
       // M-3594: the Hub's display name for the asker stays in memory only. The journal keeps the question exactly as an older
       // build parses it (its strict schema would refuse the field after a rollback).
-      const { askerName, ...question } = frame.payload;
+      // M-5925: so does the message it replies to.
+      const { askerName, repliedTo, ...question } = frame.payload;
+      if (repliedTo !== undefined) deps.repliedTo?.remember(question.identity.messageId, repliedTo);
       if (askerName !== undefined) deps.askerNames?.remember(question.identity.messageId, askerName);
       let receipt: import("../types.js").HubReceipt;
       try { receipt = await deps.admission.admit(question); }
@@ -666,8 +670,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       teardown.add("Hub display metadata", stopDisplay);
       // M-3125: one file handler for the 1:1 representative and the room asks (the inbox and the reply rule are the same).
       const memberFiles = options.representative.files ? new HubMemberFiles(options.representative.files) : undefined;
-      const askerNames = new HubAskerNames();
-      const directRooms = new HubDirectRooms(db);
+      const askerNames = new HubAskerNames(), repliedMessages = new HubRepliedMessages();
+      const directRooms = new HubDirectRooms(db), received = new HubReceivedQuestions(db);
       const decisions = new OwnerQuestionDecisions(db, now);
       decisions.pruneForgottenQuestions();
       let ownerExpiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -737,7 +741,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         db,hubId,
         journal,
-        askerName: (messageId) => askerNames.get(messageId),directRooms,
+        askerName: (messageId) => askerNames.get(messageId), repliedTo: (messageId) => repliedMessages.get(messageId), received, directRooms,
         binding,
         localExposure: (id) => exposures.localExposure(id),
         agentToken: (agent) => options.representative.agentToken(agent),
@@ -993,7 +997,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         try { completeRelocationPin(options.home, profile, profileDigest, webNow(), live, trust); }
         catch (err) { options.log("warn", "A company pin left behind by a relocation was not completed", { error: (err as Error).message }); }
       }
-      const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, askerNames,
+      const receive = createMemberReceive({ ownerWaiting: (id, exposureId) => decisions.isWaiting("direct", id, exposureId), policyWaiting: id => service.policyWaiting(id), admission, journal, live, log: options.log, notices, sawText: options.sawText, repliedTo: repliedMessages, askerNames,
         publicationRefused: (requestId, code) => sender.refused(requestId, code),
         accessPending: first => options.accessPending?.(first, webNow()),
         agentOf: id => exposures.localExposure(id)?.agent, roomUnanswered: agents => options.roomUnanswered?.(agents),

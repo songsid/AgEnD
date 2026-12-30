@@ -876,6 +876,11 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     roleRootApply(previewDigest) { return call("POST", "/hub/v1/roles/root-self/apply", {previewDigest}); },
     roleAudit(cursor, filters = {}) { const query = new URLSearchParams(); for (const key of ["from", "to", "person", "action"]) if (filters[key] !== undefined && filters[key] !== "") query.set(key, String(filters[key])); if (cursor) query.set("cursor", cursor); return call("GET", `/hub/v1/roles/audit${query.size ? `?${query}` : ""}`); },
     roleNotices() { return call("GET", "/hub/v1/roles/notices"); },
+    // M-5866: the audit record. What is asked goes in the body, never in the address.
+    auditRecord() { return call("GET", "/hub/v1/audit/record"); },
+    auditRecordSearch(question) { return call("POST", "/hub/v1/audit/record/search", question); },
+    auditRecordNotices() { return call("GET", "/hub/v1/audit/record/notices"); },
+    auditRecordNoticeSeen(notice) { return call("POST", `/hub/v1/audit/record/notices/${Number(notice)}/seen`, {}); },
     acknowledgeRoleNotice(noticeId) { return call("POST", `/hub/v1/roles/notices/${id(noticeId)}/ack`, {}); },
     teamSettings() { return call("GET", "/hub/v1/teams/settings"); },
     saveTeamSettings(input) { return call("PUT", "/hub/v1/teams/settings", input); },

@@ -15,6 +15,12 @@ import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage,
 
 type Kind = typeof kinds[number];
 type UnsubscribeTarget = [Kind, number];
+// Unsubscribing: one whole statement per kind. The kind picks a statement and is never a part of one (M-5934).
+const UNSUBSCRIBE_SQL: Readonly<Record<Kind, string>> = {
+  mention: "UPDATE hub_email_prefs SET mention=0,mention_rev=mention_rev+1 WHERE person=?",
+  direct: "UPDATE hub_email_prefs SET direct=0,direct_rev=direct_rev+1 WHERE person=?",
+  answer: "UPDATE hub_email_prefs SET answer=0,answer_rev=answer_rev+1 WHERE person=?",
+};
 const unsubscribePayload = z.tuple([z.string(), z.array(z.tuple([z.enum(kinds), z.number().int().nonnegative()])).min(1).max(kinds.length)]);
 type Lang = "en" | "zh-TW";
 const minute = 60_000;
@@ -178,7 +184,7 @@ export class HubEmail {
       if (!current.length) return;
       db.prepare("INSERT OR IGNORE INTO hub_email_prefs(person) VALUES(?)").run(person);
       for (const [kind] of current) {
-        db.prepare(`UPDATE hub_email_prefs SET ${kind}=0,${kind}_rev=${kind}_rev+1 WHERE person=?`).run(person);
+        db.prepare(UNSUBSCRIBE_SQL[kind]).run(person);
         db.prepare("DELETE FROM hub_email_queue WHERE person=? AND kind=?").run(person, kind);
       }
     });
