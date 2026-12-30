@@ -27,6 +27,7 @@ export class HubAuditHandover {
   private readonly pendingRows: Database.Statement;
   private readonly chainId: Database.Statement;
   private readonly pendingId: Database.Statement;
+  private readonly pendingBefore: Database.Statement;
   private readonly chainEnd: Database.Statement;
   private readonly pendingEnd: Database.Statement;
   private readonly chainOldest: Database.Statement;
@@ -40,6 +41,7 @@ export class HubAuditHandover {
     this.pendingRows = db.prepare(`SELECT ${PENDING_COLUMNS} FROM hub_audit_pending WHERE sequence > ? ORDER BY sequence LIMIT ${RECORDER_LIMITS.rows}`);
     this.chainId = db.prepare("SELECT id FROM hub_audit WHERE sequence = ?").pluck();
     this.pendingId = db.prepare("SELECT id FROM hub_audit_pending WHERE sequence = ?").pluck();
+    this.pendingBefore = db.prepare("SELECT 1 FROM hub_audit_pending WHERE sequence < ? LIMIT 1").pluck();
     this.chainEnd = db.prepare("SELECT MAX(sequence) FROM hub_audit_head").pluck();
     this.pendingEnd = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'hub_audit_pending'").pluck();
     this.chainOldest = db.prepare("SELECT at FROM hub_audit WHERE sequence > ? ORDER BY sequence LIMIT 1").pluck();
@@ -64,13 +66,17 @@ export class HubAuditHandover {
       if (!cursor) { this.at.set(source, { generation: randomUUID(), sequence: 0, mark: null, fresh: true, restored: false }); continue; }
       const end = ((source === "chain" ? this.chainEnd : this.pendingEnd).get() as number | null | undefined) ?? 0;
       const id = (source === "chain" ? this.chainId : this.pendingId).get(cursor.sequence) as string | undefined;
-      // The row itself may be gone by now (retention): its number is what is left to compare then.
-      const same = cursor.sequence <= end && (id === undefined || cursor.mark === null || this.codeOf("mark", id) === cursor.mark);
+      // The row itself may be gone by now (retention): its number is what is left to compare then. In the pending table that
+      // row is the one kept to recognise the database by. Gone, with rows before it still there, the numbers may have been
+      // given out again after a backup was put back: then those rows count as new, or they would go without being recorded.
+      const unsure = source === "pending" && id === undefined && this.pendingBefore.get(cursor.sequence) !== undefined;
+      const recognised = id !== undefined && cursor.mark !== null && this.codeOf("mark", id) === cursor.mark;
+      const same = cursor.sequence <= end && !unsure && (id === undefined || cursor.mark === null || recognised);
       this.at.set(source, same ? { generation: cursor.generation, sequence: cursor.sequence, mark: cursor.mark, fresh: false, restored: false }
         : { generation: randomUUID(), sequence: 0, mark: null, fresh: true, restored: true });
       // The answer to the last batch may have been lost with the process that waited for it. Only with the row recognised:
       // without it nobody can say that these rows are the recorded ones.
-      if (source === "pending" && same && id !== undefined) this.release(cursor.sequence);
+      if (source === "pending" && same && recognised) this.release(cursor.sequence);
     }
   }
 

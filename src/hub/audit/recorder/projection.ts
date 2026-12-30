@@ -29,7 +29,7 @@ const FAMILIES: Readonly<Record<string, AuditClass>> = Object.freeze({
   // Who may do what, settings, connections and the record itself.
   "access": "admin", "administrator": "admin", "agent-test": "admin", "audit": "admin", "browser-certificate": "admin", "company-join": "admin", "directory": "admin",
   "enrolment-code": "admin", "exposure": "admin", "external-agent": "admin", "fleet": "admin", "grant": "admin", "group-policy": "admin", "group-resource": "admin",
-  "hub": "admin", "hub-initialization": "admin", "mcp": "admin", "member": "admin", "member-origin": "admin", "owner": "admin", "pairing": "admin", "person": "admin",
+  "hub": "admin", "hub-initialization": "admin", "mcp": "admin", "member": "admin", "member-origin": "admin", "owner": "admin", "pairing": "admin", "people-index": "admin", "person": "admin",
   "preview-share": "admin", "retention": "admin", "role": "admin", "settings": "admin", "team": "admin", "web-origin": "admin",
   // Signing in, browsers and computers.
   "device": "access", "session": "access",
@@ -70,8 +70,8 @@ export const REASON_WORDS: ReadonlySet<string> = new Set([
   // What an owner asked for from their Fleet (owner-manage-model.ts).
   "extend", "grant", "intro", "previous-use", "quota", "revoke", "room-discovery", "room-remove", "sharing", "test",
   "absolute-limit", "active-to-disabled", "address-removed", "answer", "answered-together", "asker-withdrawn", "author", "authority", "automatic", "cannot-answer", "client-disconnected", "closed", "answered", "code", "device-pass-ended",
-  "directory-changed", "disabled", "disabled-to-active", "eligible", "enabled", "finished-without-answer", "first-share", "fleet-offline", "idle-limit", "language", "limits-lowered", "manager", "muted",
-  "not-eligible", "owner", "owner-close-pending", "owner-declined", "owner-stopped-sharing", "password", "paused", "personal-people-only", "policy-unavailable", "provider-unavailable", "publication-changed", "publication-refused",
+  "directory-changed", "disabled", "disabled-to-active", "eligible", "enabled", "finished-without-answer", "first-share", "fleet-offline", "idle-limit", "language", "limits-lowered", "manager", "manual", "muted",
+  "not-eligible", "off", "on", "owner", "owner-close-pending", "owner-declined", "owner-stopped-sharing", "password", "paused", "personal-people-only", "policy-unavailable", "provider-unavailable", "publication-changed", "publication-refused",
   "question", "refresh-reuse", "resumed", "room-manager", "sender", "server", "share-needs-reshare", "turned-off", "turned-on", "unmuted", "web-address-changed", "withdrawn",
 ]);
 

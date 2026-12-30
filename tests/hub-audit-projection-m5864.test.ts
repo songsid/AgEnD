@@ -26,10 +26,25 @@ function look(row: ChainRow | PendingRow) {
 describe("every action the Hub records", () => {
   const files = readdirSync(join(import.meta.dirname, "..", "src", "hub"), { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".ts") && !name.includes("recorder"));
   const named = new Set<string>();
-  for (const name of files) for (const line of readFileSync(join(import.meta.dirname, "..", "src", "hub", name), "utf8").split("\n"))
-    if (/\baction:/.test(line)) for (const m of line.slice(line.indexOf("action:")).matchAll(/["`]([a-z][a-z-]*\.(?:[a-z][a-z.-]*|\$\{))/g)) named.add(m[1]!);
+  const NAME = /["`]([a-z][a-z-]*\.(?:[a-z][a-z.-]*|\$\{))/g;
+  /** The helpers that take an action's name as an argument. */
+  const HELPER = /\b(?:audit|audited|auditRequired|auditHubRemoval|change|endOwned|note|noteHubAuditGap|record|recordHubEnding|recordRead|refusedPress)\(/g;
+  const helped = new Set<string>();
+  for (const name of files) {
+    const text = readFileSync(join(import.meta.dirname, "..", "src", "hub", name), "utf8");
+    for (const line of text.split("\n")) if (/\baction:/.test(line)) for (const m of line.slice(line.indexOf("action:")).matchAll(NAME)) named.add(m[1]!);
+    if (name.startsWith("execution")) continue;   // its events have a `kind` and a table of their own
+    for (const call of text.matchAll(HELPER)) {
+      let depth = 0, end = call.index + call[0].length - 1;
+      do { if (text[end] === "(") depth++; else if (text[end] === ")") depth--; end++; } while (depth && end < text.length);
+      for (const m of text.slice(call.index, end).matchAll(NAME)) { named.add(m[1]!); helped.add(m[1]!); }
+    }
+  }
+  it("is also read where a helper gets its name", () => {
+    for (const action of ["people-index.enabled", "people-index.disabled", "people-index.refresh-requested", "role.changed", "exposure.published", "audit.read", "pairing.owner-cancelled"]) expect(helped).toContain(action);
+  });
   it("has a class, so a new one can't slip in unnoticed", () => {
-    expect(named.size).toBeGreaterThan(120);
+    expect(named.size).toBeGreaterThan(200);
     expect([...named, ...HUB_REMOVAL_ACTIONS, ...Object.keys(HUB_PENDING_EVENTS)].filter(action => auditClassOf(action) === null)).toEqual([]);
   });
   it("has every reason of the waiting events in the list", () => {
@@ -65,7 +80,7 @@ describe("what never leaves", () => {
   it.each([
     ["file.read", "question:120:text/plain:abc", { reason: "question", target: null }, []], ["file.read", "secret name:1:x:y", { reason: "other" }, ["reason"]],
     ["hub.update.start", "2.5.0->2.5.1", { reason: null }, []], ["role.changed", "ab".repeat(32), { reason: null }, []], ["session.limits-updated", "absolute:60,idle:5", { reason: null }, []],
-    ["device.removed", ID, { reason: null, targetKind: "device", target: ID }, []], ["device.removed", SECRET, { target: null }, ["id"]],
+    ["device.removed", ID, { reason: null, targetKind: "device", target: ID }, []], ["device.removed", SECRET, { target: null }, ["id"]], ["people-index.refresh-requested", "manual", { reason: "manual", class: "admin" }, []], ["people-index.disabled", "off", { reason: "off" }, []],
     ["person.eligibility-changed", `active-to-disabled:${ANNA}`, { reason: "active-to-disabled", targetKind: "person" }, []], ["audit.gap", "session.expired:3:1:2", { reason: null }, []],
   ] as const)("%s keeps only the listed part of its reason (%s)", (action, reason_code, expected, lost) => {
     const { event, dropped } = look(chain({ action, reason_code }));
