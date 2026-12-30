@@ -6473,6 +6473,17 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 }
 /* M-5688 (keyboard-move.js, a trial): the page stays as it is under the keyboard and only the input box moves. The dock keeps
    its height meanwhile, so a draft that wraps grows the box upwards and no message moves. */
+/* M-5923 PR 2: pre-promote compositor layers and keep overflow: clip steady on phones for box/chat so opening/closing never
+   stalls on cold layer promotion or toggles overflow on .chat-main mid-tap (push and native have no data-kb-move). */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  html[data-kb-move="box"] .dock .composer-box,
+  html[data-kb-move="box"] .sidebar.fleet-side .v-filter { will-change: transform; }
+  html[data-kb-move="chat"] .chat-main { overflow: clip; }
+  html[data-kb-move="chat"] .chat-main > .dock { position: relative; z-index: 30; will-change: transform; }
+  html[data-kb-move="chat"] .chat-main > .scroller,
+  html[data-kb-move="chat"] .chat-main > .jump-dock,
+  html[data-kb-move="chat"] .sidebar.fleet-side .v-filter { will-change: transform; }
+}
 .dock .composer-box[data-kb-lifted], .chat-main > .dock[data-kb-lifted], .sidebar.fleet-side .v-filter[data-kb-lifted] { position: relative; z-index: 30; transform: translateY(calc(-1 * var(--kb-lift, 0px))); }
 /* Over a chat that stays where it is: a clear edge, and the page's own colour around the box and down to the keyboard, so that no
    half a line of a message shows in the gap. The filter's row is a solid bar. */

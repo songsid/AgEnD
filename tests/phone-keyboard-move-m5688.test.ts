@@ -62,8 +62,8 @@ describe("box: only the input box moves", () => {
     await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
-    const up = { from: "translateY(0px)", steps: 25, wait: 110, ms: 350 };
-    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 25, wait: 0, ms: 200 }]);
+    const up = { from: "translateY(0px)", steps: 61, wait: 110, ms: 350 };
+    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 61, wait: 0, ms: 200 }]);
   });
   it("the next time it goes straight to where this phone's keyboard was", async () => {
     const p = await phone("box"), f = p.field("#box");
@@ -87,7 +87,7 @@ describe("box: only the input box moves", () => {
       p.q(id).animate = (frames: any[]) => { said.push(`${id} starts for ${frames.at(-1).transform}`); return { cancel() { said.push(`${id} stopped`); }, onfinish: null, startTime: null, effect: { setKeyframes(next: any[]) { said.push(`${id} goes on to ${next.at(-1).transform}, ${next.length} steps`); } } }; };
     }
     await f.focus(); await p.wait(60); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} starts for translateY(-337px)`));
-    await p.view(500); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} goes on to translateY(-318px), 25 steps`));
+    await p.view(500); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} goes on to translateY(-318px), 61 steps`));
     expect([p.q("#dock").style["--kb-lift"], p.q("#scroller").style["--kb-lift"]]).toEqual(["318px", "318px"]);
   });
   it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
@@ -227,7 +227,7 @@ describe("the box's way", () => {
     seen.forEach((px, i) => expect(Math.abs(1140 * toGo(42 + i * 1000 / 60) - px), `frame ${i}: ${px}`).toBeLessThan(12));
     const K = 364, L = 330, up = way(L, K, true), down = way(L, K, false);
     expect([up[0], up.at(-1), down[0], down.at(-1)]).toEqual([0, L, L, 0]);
-    up.forEach((y: number, i: number) => { const edge = K * (1 - toGo(i / 24 * SPRING_MS)); expect(y, `step ${i}`).toBeCloseTo(Math.max(0, edge - (K - L)), 0); if (i) expect(y).toBeGreaterThanOrEqual(up[i - 1]); });
+    up.forEach((y: number, i: number) => { const edge = K * (1 - toGo(i / (up.length - 1) * SPRING_MS)); expect(y, `step ${i}`).toBeCloseTo(Math.max(0, edge - (K - L)), 0); if (i) expect(y).toBeGreaterThanOrEqual(up[i - 1]); });
   });
 });
 
@@ -396,5 +396,96 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     expect(push.state().height, "push still holds focusout until click").toBe("480px");
     fire(pmsg, "click"); await push.wait(30);
     expect(push.state().height, "push expands after click").toBe("844px");
+  });
+});
+
+describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash, dense keyframes)", () => {
+  it("M-5923 PR 2: follow() ticks do not rewrite unchanged shell or host styles; push still updates when height changes", async () => {
+    const p = await phone("chat"), f = p.field("#box");
+    await f.focus(); await p.view(500);
+    const shellEl = p.q(".shell"), dockEl = p.q("#dock");
+    let shellWrites = 0, hostViewWrites = 0;
+    const origShellSet = shellEl.style.setProperty.bind(shellEl.style);
+    const origShellAttr = shellEl.setAttribute.bind(shellEl);
+    const origDockSet = dockEl.style.setProperty.bind(dockEl.style);
+    shellEl.style.setProperty = (k: string, v: string) => { shellWrites++; return origShellSet(k, v); };
+    shellEl.setAttribute = (k: string, v: string) => { shellWrites++; return origShellAttr(k, v); };
+    dockEl.style.setProperty = (k: string, v: string) => { if (k === "--view-h") hostViewWrites++; return origDockSet(k, v); };
+    await p.wait(120);
+    expect([shellWrites, hostViewWrites], "zero redundant writes across follow() rAF ticks").toEqual([0, 0]);
+    await p.pg.unmount(); p.pg.restore(); mounted.pop();
+
+    // push mode non-regression: updates immediately when view height changes.
+    const push = await phone("push");
+    await push.field("#box").focus();
+    await push.view(480);
+    expect(push.state().height).toBe("480px");
+    await push.view(420);
+    expect(push.state().height).toBe("420px");
+  });
+
+  it("M-5923 PR 2: raise() batches all layout reads before DOM writes and skips per-tick refit() when ResizeObserver watches", async () => {
+    const g = globalThis as any, had = g.ResizeObserver;
+    g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    try {
+      const p = await phone("chat"), f = p.field("#box");
+      const ops: string[] = [];
+      let threadReads = 0;
+      for (const id of ["#cbox", "#scroller", "#thread"]) {
+        const el = p.q(id), orig = el.getBoundingClientRect.bind(el);
+        el.getBoundingClientRect = () => { ops.push(`read:${id}`); if (id === "#scroller" || id === "#thread") threadReads++; return orig(); };
+      }
+      for (const id of ["#dock", "#scroller", "#latest"]) {
+        const el = p.q(id), origAttr = el.setAttribute.bind(el), origProp = el.style.setProperty.bind(el.style);
+        el.setAttribute = (k: string, v: string) => { ops.push(`write:${id}:${k}`); return origAttr(k, v); };
+        el.style.setProperty = (k: string, v: string) => { ops.push(`write:${id}:${k}`); return origProp(k, v); };
+      }
+      await f.focus();
+      const firstWrite = ops.findIndex((x) => x.startsWith("write:"));
+      const readAfterWrite = ops.slice(firstWrite).filter((x) => x.startsWith("read:"));
+      expect(firstWrite, "reads ran before writes").toBeGreaterThan(0);
+      expect(readAfterWrite, "no layout read after any write in raise()").toEqual([]);
+      // Steady follow() ticks with ResizeObserver active do not poll scroller/thread rects.
+      await p.view(500);
+      threadReads = 0;
+      await p.wait(120);
+      expect(threadReads, "no per-tick refit() rect reads while ResizeObserver watches").toBe(0);
+    } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
+  });
+
+  it("M-5923 PR 2: steady data-kb-move root attribute and CSS layer rules for box and chat, absent for push and native", async () => {
+    const p = await phone(null), root = (globalThis as any).document.documentElement;
+    expect(root.getAttribute("data-kb-move")).toBe(null);
+    p.move.setKbMove("box"); expect(root.getAttribute("data-kb-move")).toBe("box");
+    p.move.setKbMove("chat"); expect(root.getAttribute("data-kb-move")).toBe("chat");
+    p.move.setKbMove("native"); expect(root.getAttribute("data-kb-move")).toBe(null);
+    p.move.setKbMove("push"); expect(root.getAttribute("data-kb-move")).toBe(null);
+    const css = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
+    expect(css).toContain('html[data-kb-move="box"] .dock .composer-box');
+    expect(css).toContain('html[data-kb-move="chat"] .chat-main { overflow: clip; }');
+    expect(css).toContain('html[data-kb-move="chat"] .chat-main > .dock { position: relative; z-index: 30; will-change: transform; }');
+  });
+
+  it("M-5923 PR 2: opening animation attaches synchronously on focus with no 1-frame --kb-lift flash", async () => {
+    const p = await phone("chat"), f = p.field("#box");
+    const T = { pointerType: "touch" };
+    let animCount = 0;
+    for (const id of ["#dock", "#latest", "#scroller"]) {
+      p.q(id).animate = () => { animCount++; return { cancel() {}, onfinish: null, startTime: null }; };
+    }
+    fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
+    f.el.focus(); fire(f.el, "focusin");
+    // Checked synchronously right after focusin, BEFORE any requestAnimationFrame runs.
+    expect(p.q("#dock").style["--kb-lift"]).toBe("337px");
+    expect(animCount, "all 3 fill:backwards animations attached synchronously").toBe(3);
+  });
+
+  it("M-5923 PR 2: way() defaults to 60 steps (61 keyframes, finer than 120 Hz frames)", async () => {
+    await phone(null);
+    const { way, SPRING_MS, WAY_STEPS } = await import("/assets/keyboard-move.js");
+    const up = way(330, 364, true);
+    expect(WAY_STEPS).toBe(60);
+    expect(up.length).toBe(61);
+    expect(SPRING_MS / (up.length - 1), "step interval under 8.33 ms for 120 Hz").toBeLessThan(8.33);
   });
 });
