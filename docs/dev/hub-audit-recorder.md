@@ -2,7 +2,8 @@
 
 A second place for the Hub's audit events, made for searching and keeping: a process of its own with a database of its own.
 It is **on** for every Hub. `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` on the Hub's computer and a restart turn it off
-([Turning it off again](#turning-it-off-again)). What it costs is under [Measured](#measured).
+([Turning it off again](#turning-it-off-again)). Any other value leaves it on;
+unless it is `1`, the Fleet's log warns. What it costs is under [Measured](#measured).
 
 ## How an event gets there
 
@@ -120,11 +121,14 @@ setting, as before.
 
 ### Turning it off again
 
-Set `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` and restart AgEnD. To go back in steps, first take away `audit.export`, then
-`audit.view`, then switch the recorder off. Both files stay as they are and nothing is deleted from them; the Hub's own
-audit goes back to its setting. Switched on again, the recorder goes on where it was, deletes nothing for a day, and records a
-gap for what the Hub has deleted meanwhile. An older AgEnD leaves a record of a newer version alone and runs without one.
-After either file was put back from a backup, the same rules apply to what is in it.
+**The start without the recorder deletes every stored full IP address** (`hub/audit/addresses-*`), because nothing would
+delete them when their time is up. Set `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` and restart AgEnD. To go back in
+steps, first take away `audit.export`, then `audit.view`, then switch the recorder off. The Audit log page then lists
+every row that `hub_audit` still has, member activity included, without the events of `hub_audit_pending` and the
+refused attempts. `record.sqlite` and `people.sqlite` stay as they are and nothing is deleted from them; the Hub's own
+audit goes back to its setting. Switched on again, the recorder goes on where it was, deletes nothing for a day, and
+records a gap for what the Hub has deleted meanwhile. An older AgEnD leaves a record of a newer version alone and runs
+without one. After either file was put back from a backup, the same rules apply to what is in it.
 
 ## Reading the record
 
