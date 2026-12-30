@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
+import { execFileSync } from "node:child_process";
 // The clock of the Hub alone can be moved; the recorder is a process of its own and keeps the real one.
 const realNow = Date.now; let ahead = 0; Date.now = () => realNow() + ahead;
 const [repo, dir, mode, many, life = "new"] = process.argv.slice(2) as [string, string, "off" | "on" | "export", string, string?], again = life === "again", at = (p: string) => import(join(repo, p));
@@ -25,9 +26,9 @@ const plan = { name: "Measuring Hub", webOrigin: origin, memberOrigin: `https://
   bindPasswordRef: "file:hub/secrets/directory-bind", administrator: ADMIN.key, retention: { contentDays: 30, eventDays: 90 }, coexistence: "dedicated" as const };
 const init = createHubInitializer({ home, identity: hubIdentityProvider(), probe: { pidAlive: () => false } });
 if (!again) { const c = await init.prepareConfirmation(plan, { bindPassword: "test-bind-not-an-account" }); await init.commit(plan, c.reference); }
-// The record starts with a history, as after some weeks: an export has something to do then.
-if (!again && mode !== "off" && !dir.endsWith("fail")) { const { HubAuditRecord } = await at("src/hub/audit/recorder/store.ts"), { batch } = await import("./events.mts"); mkdirSync(join(home, "hub/audit"), { recursive: true, mode: 0o700 });
-  const path = join(home, "hub/audit/record.sqlite"); new Database(path).close(); chmodSync(path, 0o600); let clock = 0; const record = new HubAuditRecord(path, () => clock), from = realNow() - 20 * 3_600_000; for (let i = 0; i < 1_560; i++) { clock = from + i * 45_000; const a = record.accept(batch(i + 1, clock)); if (a.t !== "ack") throw Error(JSON.stringify(a)); } record.close(); }
+// The record starts with a history, as after some weeks: an export has something to do then. Written by another process: done
+// here, it would leave this Hub with a larger heap than the ones it is compared with.
+if (!again && mode !== "off" && !dir.endsWith("fail")) execFileSync(process.execPath, ["--import", join(repo, "node_modules/tsx/dist/loader.mjs"), join(import.meta.dirname, "history.mts"), repo, home], { stdio: ["ignore", "inherit", "inherit"] });
 const cfg = (yaml.load(readFileSync(join(home, "fleet.yaml"), "utf8")) as any).hub, logs: string[] = [];
 let deps: any; const refused = new Set<string>();
 const create = createHubServerFactory({ home, createDirectory: () => directory, report: (code: string, detail: string) => logs.push(`report ${code} ${detail}`), log: (level: string, message: string, meta?: unknown) => { if (logs.length < 2_000) logs.push(`${level} ${message} ${JSON.stringify(meta ?? null)}`); },
