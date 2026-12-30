@@ -13,27 +13,47 @@ function PromptText({ action, busy, answer }) {
   </form>`;
 }
 
-/**
- * M-5898: a part of the card that scrolls when it is long: what is asked, so its answers stay in view under it, and the
- * card itself where even the answers don't fit. While there is more below, its end fades. `stop` (text with nothing to
- * focus in it): while it scrolls, the Tab key stops on it (Safari makes no scroller focusable by itself).
- */
-function Scrolls({ stop = false, children, ...rest }) {
-  const box = useRef(null);
+/** M-5898: marks a box that scrolls while there is more below (its end fades: app.css), and tells `then` after each measure. */
+function useMoreBelow(box, then) {
   const measure = () => {
     const el = box.current; if (!el) return;
-    if (stop) el.style.setProperty("--prompt-q-all", `${el.scrollHeight}px`);   // a short question keeps its own height
-    const more = el.scrollHeight - el.clientHeight;
-    el.toggleAttribute("data-more-below", el.clientHeight > 0 && more - el.scrollTop > 1);
-    if (stop && el.clientHeight > 0 && more > 1) el.setAttribute("tabindex", "0"); else el.removeAttribute("tabindex");
+    const over = el.clientHeight > 0 ? el.scrollHeight - el.clientHeight : 0, below = over - el.scrollTop > 1;
+    el.toggleAttribute("data-more-below", below); then?.(el, over > 1, below);
   };
+  const latest = useRef(measure); latest.current = measure;
   useLayoutEffect(measure);
-  useLayoutEffect(() => {   // the phone turns, the keyboard opens: a new height without a new card
-    const watch = typeof ResizeObserver === "function" && box.current ? new ResizeObserver(measure) : null;
-    watch?.observe(box.current);
+  useLayoutEffect(() => {   // the phone turns, the keyboard opens, the question opens: a new height without a new card
+    const el = box.current, watch = typeof ResizeObserver === "function" && el ? new ResizeObserver(() => latest.current()) : null;
+    if (watch) for (const x of [el, ...el.children]) watch.observe(x);
     return () => watch?.disconnect();
   }, []);
+  return measure;
+}
+
+/** The card: where even the answers don't fit under the question, it scrolls as a whole. */
+function CardBox({ children, ...rest }) {
+  const box = useRef(null), measure = useMoreBelow(box);
   return html`<div ...${rest} ref=${box} onScroll=${measure}>${children}</div>`;
+}
+
+/**
+ * What is asked. In the chat a long one scrolls here, so its answers stay in view under it. A person must be able to read
+ * all of it before an answer: "Show more", a tap on it, or Enter / Space opens it to its full height (the card then
+ * scrolls as a whole, from the same place); "Show less", or a second tap, folds it back.
+ */
+function PromptQuestion({ children }) {
+  const box = useRef(null), from = useRef(0), [open, setOpen] = useState(false), [below, setBelow] = useState(false);
+  const measure = useMoreBelow(box, (el, over, more) => {
+    if (!open) el.style.setProperty("--prompt-q-all", `${el.scrollHeight}px`);   // a short question keeps its own height
+    if (over) el.setAttribute("tabindex", "0"); else if (!open) el.removeAttribute("tabindex");   // Safari makes no scroller focusable by itself
+    setBelow(more);
+  });
+  useLayoutEffect(() => { const card = box.current?.parentNode; if (card) card.scrollTop = open ? from.current : 0; }, [open]);
+  const toggle = () => { const el = box.current; if (!open && !(el && el.scrollHeight - el.clientHeight > 1)) return; from.current = el ? el.scrollTop : 0; setOpen(!open); };
+  const tap = (e) => { if (e.target.closest?.("a, button, summary, .n-raw-text") || String(globalThis.getSelection?.() || "")) return; toggle(); };
+  const key = (e) => { if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return; e.preventDefault(); toggle(); };
+  return html`<div class=${`prompt-q${open ? " open" : ""}`} ref=${box} onScroll=${measure} onClick=${tap} onKeyDown=${key}>${children}</div>
+    ${open || below ? html`<button type="button" class="prompt-more" aria-expanded=${open ? "true" : "false"} onClick=${toggle}>${t(open ? "chat.showLess" : "chat.showMore")}</button>` : null}`;
 }
 
 export function PromptCard({ prompt, answer, title, busy = false, confirming = false, skipAction, compact = false, motion = "" }) {
@@ -51,8 +71,8 @@ export function PromptCard({ prompt, answer, title, busy = false, confirming = f
   const credits = prompt.view?.kind === "usage-credits" ? prompt.view : null;
   const heading = credits ? usageCreditsTitle(credits, { named: !compact }) : title;
   const actions = (credits ? usageCreditsActions(credits, prompt.actions) : prompt.actions || []).filter(a => a.id !== skipAction);
-  return html`<${Scrolls} class=${`prompt${credits ? " prompt-usage-credits" : ""}${mo}`} role="group" inert=${gone} aria-label=${heading || prompt.text}>
-    <${Scrolls} class="prompt-q" stop=${true}>
+  return html`<${CardBox} class=${`prompt${credits ? " prompt-usage-credits" : ""}${mo}`} role="group" inert=${gone} aria-label=${heading || prompt.text}>
+    <${PromptQuestion}>
     ${heading ? html`<div class="txt"><strong>${heading}</strong></div>` : null}
     ${credits ? html`<div class="txt prompt-detail">${usageCreditsDetail(credits)}</div>
       <details class="n-raw"><summary>${showRawLabel()}</summary><pre class="n-raw-text">${credits.raw || prompt.text}</pre></details>`

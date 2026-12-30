@@ -1721,11 +1721,19 @@ img.amb-p { object-fit: contain; }
 @supports (height: 100dvh) { .prompts { max-height: calc(var(--view-h, 100dvh) * 0.45); } }
 .prompts > .prompt { flex-shrink: 0; }   /* a card keeps its height: the list scrolls, a card is never squashed */
 /* M-5898 (Lumen on #6148): a card is at most the list's height, and what gives way in it is the question: that scrolls, and the answers stay in view
-   under it, at least three lines of it. Where the answers don't fit under those, the card scrolls. Either one's end fades while more is below. */
+   under it, at least three lines of it. Where the answers don't fit under those, the card scrolls. The end of either fades while more is below. */
 .prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; }
 .prompts > .prompt > * { flex: none; }
 .prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; overscroll-behavior: contain; }
-.prompts > .prompt[data-more-below], .prompts > .prompt > .prompt-q[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); }
+.prompts > .prompt > .prompt-q[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); mask-image: linear-gradient(currentColor calc(100% - var(--s-6)), transparent calc(100% - var(--s-1))); }
+.prompts > .prompt[data-more-below] { -webkit-mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); mask-image: linear-gradient(currentColor calc(100% - var(--s-3)), transparent); }   /* short: a button in it must not look switched off */
+/* A permission's end may be what matters most: all of it is one tap away, on the words or on "Show more" at the end of the fade. Open, the card scrolls as a whole. */
+.prompts > .prompt > .prompt-q.open { flex: none; }
+.prompts > .prompt > .prompt-q[tabindex] { cursor: pointer; }
+.prompts > .prompt > .prompt-more { position: relative; align-self: flex-end; margin-top: calc(-1 * var(--lh-sm)); padding: 0 0 0 var(--s-2); border: 0; border-radius: var(--r-sm); font: inherit; line-height: var(--lh-sm); font-weight: var(--fw-semibold);
+  color: var(--accent); background: linear-gradient(var(--warn-bg), var(--warn-bg)) var(--bg); cursor: pointer; }
+.prompts > .prompt > .prompt-more::after { content: ""; position: absolute; right: 0; bottom: 0; width: max(100%, var(--tap)); height: var(--tap); }   /* a full tap area, upwards only: the first answer is right below */
+.prompts > .prompt > .prompt-q.open + .prompt-more { margin-top: 0; }
 .prompt { padding: var(--s-3) var(--s-4); border-radius: var(--r-md); font-size: var(--fs-sm); background: var(--warn-bg); border: 1px solid var(--warn-line); }
 .prompt.done { background: transparent; border-style: dashed; color: var(--text-2); }
 .prompt .txt { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -12,8 +12,10 @@ import { remoteCardPrompt } from "../src/remote-card-prompt.js";
 import { setLocale } from "../src/locale.js";
 
 const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
-const watchers: Array<{ run: () => void; el: any; on: boolean }> = [];
-class Watch { me: (typeof watchers)[number]; constructor(run: () => void) { this.me = { run, el: null, on: true }; watchers.push(this.me); } observe(el: any) { this.me.el = el; } disconnect() { this.me.on = false; } }
+const watchers: Array<{ run: () => void; els: any[]; on: boolean }> = [];
+class Watch { me: (typeof watchers)[number]; constructor(run: () => void) { this.me = { run, els: [], on: true }; watchers.push(this.me); } observe(el: any) { this.me.els.push(el); } disconnect() { this.me.on = false; } }
+/** The browser says `el` has a new size: everyone who watches it measures again. */
+const resized = async (el: any) => { for (const w of watchers) if (w.on && w.els.includes(el)) w.run(); await settle(); };
 const g = globalThis as any, had = g.ResizeObserver;
 const pages: AppPage[] = [];
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } watchers.length = 0; g.ResizeObserver = had; });
@@ -38,13 +40,13 @@ describe("M-5898: a question card's answers stay in view", () => {
     expect(el.querySelectorAll(".acts button")).toHaveLength(2); expect(el.querySelector(".prompt-text input")).toBeTruthy();
   });
   it("a long question fades at its end until it is read, and the Tab key stops on it", async () => {
-    const { q } = await card(), resize = () => watchers.find((w) => w.el === q)!.run();
+    const { q } = await card(), resize = () => resized(q);
     expect([q.hasAttribute("data-more-below"), q.hasAttribute("tabindex")], "it fits").toEqual([false, false]);
-    size(q, 200, 80); resize();                                   // the keyboard opened: less room, the same card
+    size(q, 200, 80); await resize();                                   // the keyboard opened: less room, the same card
     expect([q.hasAttribute("data-more-below"), q.getAttribute("tabindex")]).toEqual([true, "0"]);
     q.scrollTop = 120; fire(q, "scroll"); await settle();
     expect([q.hasAttribute("data-more-below"), q.getAttribute("tabindex")], "read to its end").toEqual([false, "0"]);
-    size(q, 200, 200); resize();
+    size(q, 200, 200); await resize();
     expect([q.hasAttribute("data-more-below"), q.hasAttribute("tabindex")], "it fits again").toEqual([false, false]);
   });
   it("where even the answers don't fit, the card's own end fades; its buttons are the Tab key's stops", async () => {
@@ -53,11 +55,39 @@ describe("M-5898: a question card's answers stay in view", () => {
     expect([el.hasAttribute("data-more-below"), el.hasAttribute("tabindex")]).toEqual([true, false]);
     el.scrollTop = 100; fire(el, "scroll"); await settle(); expect(el.hasAttribute("data-more-below")).toBe(false);
   });
+  /** A question longer than its room: 200 of 80. */
+  const long = async () => {
+    const c = await card(), more = () => c.pg.root.querySelector(".prompt-more"), box = c.pg.root.querySelector(".prompt");
+    size(c.q, 200, 80, 30); await resized(c.q);
+    return { ...c, more, box, open: () => c.q.classList.contains("open"), key: async (key: string) => { fire(c.q, "keydown", { key }); await settle(); } };
+  };
+  it("all of it is one press away: \"Show more\" opens it where it was read to, \"Show less\" folds it back", async () => {
+    const c = await long();
+    expect([c.more().textContent, c.more().getAttribute("aria-expanded"), c.more().tagName]).toEqual(["Show more", "false", "BUTTON"]);
+    fire(c.more(), "click"); size(c.q, 200, 200); await resized(c.q);
+    expect([c.open(), c.more().textContent, c.more().getAttribute("aria-expanded"), c.box.scrollTop]).toEqual([true, "Show less", "true", 30]);
+    fire(c.more(), "click"); size(c.q, 200, 80); await resized(c.q);
+    expect([c.open(), c.more().textContent, c.box.scrollTop]).toEqual([false, "Show more", 0]);
+  });
+  it("a tap on the words does the same, and so do Enter and Space; a link in them, or words being selected, don't", async () => {
+    const c = await long(), words = c.q.querySelector(".txt");
+    fire(words, "click"); await settle(); expect(c.open()).toBe(true);
+    fire(words, "click"); await settle(); expect(c.open()).toBe(false);
+    await c.key("Enter"); expect(c.open()).toBe(true); await c.key(" "); expect(c.open()).toBe(false); await c.key("a"); expect(c.open()).toBe(false);
+    const had = g.getSelection; g.getSelection = () => "npm run";
+    try { fire(words, "click"); await settle(); expect(c.open()).toBe(false); } finally { g.getSelection = had; }
+    await c.draw(prompt({ text: "See the docs", links: [{ offset: 8, length: 4, url: "/ui/chat/docs" }] })); await resized(c.q);
+    fire(c.q.querySelector("a.st-link"), "click"); await settle(); expect(c.open()).toBe(false);
+  });
+  it("a question that fits has no \"Show more\", and a tap on it does nothing", async () => {
+    const { pg, q } = await card(); fire(q.querySelector(".txt"), "click"); await settle();
+    expect(pg.root.querySelector(".prompt-more")).toBeNull(); expect(q.classList.contains("open")).toBe(false);
+  });
   it("new words in the same card are measured again; a card that goes stops watching", async () => {
-    const { pg, draw, q } = await card(), w = watchers.find((x) => x.el === q)!;
+    const { pg, draw, q } = await card();
     size(q, 300, 80); await draw(prompt({ text: "A much longer question" }));
     expect(q.hasAttribute("data-more-below")).toBe(true); expect(q.style["--prompt-q-all"]).toBe("300px");
-    await pg.unmount(); expect(w.on).toBe(false);
+    await pg.unmount(); expect(watchers.some((w) => w.on)).toBe(false);
   });
   it("on the dashboard a permission's first line is short, so the command shows on a narrow phone; Discord and Telegram keep theirs", () => {
     const ask = { kind: "question", identity: "q", title: "Permission", question: "Execute `npm run deploy`", page: "options", options: [{ n: 1, title: "Allow once", recommended: false, description: null }],
@@ -72,6 +102,8 @@ describe("M-5898: a question card's answers stay in view", () => {
     expect(css).toContain(".prompts > .prompt { display: flex; flex-direction: column; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; }");
     expect(css).toContain(".prompts > .prompt > * { flex: none; }");
     expect(css).toContain(".prompts > .prompt > .prompt-q { flex: 0 1 auto; min-height: min(3lh, var(--prompt-q-all, 0px)); overflow-y: auto; overscroll-behavior: contain; }");
-    expect(css).toMatch(/\.prompts > \.prompt\[data-more-below\], \.prompts > \.prompt > \.prompt-q\[data-more-below\] \{[^}]*[^-]mask-image: linear-gradient/);
+    expect(css).toMatch(/\.prompts > \.prompt > \.prompt-q\[data-more-below\] \{[^}]*[^-]mask-image: linear-gradient/);
+    expect(css).toMatch(/\.prompts > \.prompt\[data-more-below\] \{[^}]*[^-]mask-image: linear-gradient/);
+    expect(css).toContain(".prompts > .prompt > .prompt-q.open { flex: none; }");
   });
 });
