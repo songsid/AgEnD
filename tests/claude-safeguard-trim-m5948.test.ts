@@ -37,7 +37,7 @@ import {
   type SafeguardUndoCheckCache,
 } from "../src/claude-safeguard-recovery.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
-import { personalNotice } from "../src/ui/shared/needs-read.js";
+import { personalNotice } from "/assets/needs-read.js";
 import { EventEmitter } from "node:events";
 import { TranscriptMonitor } from "../src/transcript-monitor.js";
 import { handleWebRequest } from "../src/web-api.js";
