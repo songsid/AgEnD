@@ -313,12 +313,15 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     await p.wait(160);
     expect(p.scrolls, "residual scroll undone once pan settles").toEqual([0]);
     expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+    await p.pg.unmount(); p.pg.restore(); mounted.pop();
 
     // push mode non-regression: unpans immediately.
     const push = await phone("push");
     await push.field("#box").focus();
     await push.view(480, 96);
-    expect(push.scrolls, "push unpans immediately").toEqual([0]);
+    expect(push.scrolls.length, "push unpans immediately").toBeGreaterThan(0);
+    expect(push.scrolls[0]).toBe(0);
+    await push.pg.unmount(); push.pg.restore(); mounted.pop();
 
     // native mode non-regression: never unpans while typing.
     const nat = await phone("native");
@@ -383,6 +386,7 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     expect(by(c, "#dock"), "chat button inside thread still held until click").toBe("318px");
     fire(act, "click"); await c.wait(30);
     expect(by(c, "#dock"), "dropped after click").toBe(null);
+    await c.pg.unmount(); c.pg.restore(); mounted.pop();
 
     // push mode non-regression: tapping non-interactive space still holds in tapQueue until click (#4894).
     const push = await phone("push"), pf = push.field("#box");

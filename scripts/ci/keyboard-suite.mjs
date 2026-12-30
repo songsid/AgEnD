@@ -199,7 +199,7 @@ export const CASES = [
   { id: "tall-jitter-snaps-rise", refs: ["M-5923"], what: "A >1 px tall-height jitter mid-rise called stop() and returned early when want === px, snapping the box and chat with no spring animation.",
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: a tall-height jitter mid-rise when lift is unchanged resumes the spring instead of snapping"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
-    revert: { file: "src/ui/shared/keyboard-move.js", from: "if (want === px) { if (wasMoving && rising()) rise(false); refit(); return; }", to: "if (want === px) { refit(); return; }" } },
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "if (want === px) { if (stopped && rising()) rise(false); refit(); return; }", to: "if (want === px) { refit(); return; }" } },
   { id: "close-pinned-starttime", refs: ["M-5923"], what: "Pinning close animation startTime to pre-paint document.timeline.currentTime turned any commit stall into a 200–350 px single-frame teleport.",
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: closing does not pin startTime before paint and matches iOS dismiss duration (CLOSE_MS)"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],

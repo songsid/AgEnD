@@ -146,12 +146,13 @@ export function createLift() {
     // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
     // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
     // M-5923: if a tall-height jitter cancels a live rise and `want` still equals `px`, resume the rise instead of snapping.
-    const wasMoving = !first && (runs.length > 0 || !!frame);
-    if (first || Math.abs(view + keyboard - tall) > 1) { stop(); tall = view + keyboard; own = place(); }
+    const tallChanged = Math.abs(view + keyboard - tall) > 1;
+    const stopped = !first && tallChanged && (runs.length > 0 || !!frame);
+    if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
     else if (!runs.length && !frame) own = place();
     const want = Math.max(0, Math.round(own - view + on.gap));
     on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
-    if (want === px) { if (wasMoving && rising()) rise(false); refit(); return; }
+    if (want === px) { if (stopped && rising()) rise(false); refit(); return; }
     const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
     if (on.thread) {
       chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
