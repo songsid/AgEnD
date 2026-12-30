@@ -87,8 +87,8 @@ export function NoticesPanel({ navKey }) {
       ${items.length ? html`<p class="note notice-sub">${tn("sub")}</p>` : null}
       ${!notices && noticesError ? html`<${ErrorState} onRetry=${() => appStore.get().readNotices?.()} />`
         : !notices && (connections == null || connections === 0) ? html`<${Skeleton} variant="rows" lines=${3} />` : !items.length ? html`<${Empty} icon="bell" title=${tn("empty")} hint=${tn("emptyHint")} />`
-        : items.map((n) => html`<article key=${n.id} class=${`n-item notice${n.id > seenAtOpen ? " unread" : ""}${n.kind === "fleet" ? " bad" : ""}`}>
-          <span class="n-icon"><${Icon} name=${ICON[n.kind] || "info"} size=${18} /></span>
+        : items.map((n) => html`<article key=${n.id} class=${`n-item notice${n.id > seenAtOpen ? " unread" : ""}${n.kind === "fleet" && n.tone !== "info" ? " bad" : ""}`}>
+          <span class="n-icon"><${Icon} name=${n.tone === "info" ? "info" : ICON[n.kind] || "info"} size=${18} /></span>
           <div class="n-body">
             <div class="n-title"><strong>${tn(`kind_${n.kind}`)}${n.instance ? ` · ${n.instance}` : ""}</strong>
               ${n.id > seenAtOpen ? html`<span class="notice-new">${tn("unread")}</span>` : null}

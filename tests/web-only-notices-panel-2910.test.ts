@@ -41,3 +41,17 @@ describe("#2925 review P3-1: shown → read, when the tab comes back too", () =>
     expect(posted).toEqual([2, 3]);                                 // the panel is gone: its listener too
   });
 });
+
+// After the read marks above: what the page has marked is kept for the whole file.
+describe("S-1502: only a notice about something wrong has the red alert icon", () => {
+  it("a sign-in or an asked-for restart (tone info) is neutral; an error, and a notice from an older AgEnD, stay red", async () => {
+    app.appStore.set({ notices: app.mergeNoticeList(null, { enabled: true, items: [{ ...n(8), tone: "info" }, n(7)], seen: 0 }), instances: [] });
+    await p.mount(h(N.NoticesPanel, { navKey: "notices:|1|en" }));
+    const rows = [...p.root.querySelectorAll("article")] as any[];
+    expect(rows.map(r => String(r.getAttribute("class")).split(" ").includes("bad"))).toEqual([false, true]);
+    // The live one, as it arrives, too.
+    app.appStore.set({ notices: app.addNotice(app.appStore.get().notices, { ...n(9), tone: "info" }) });
+    await settle();
+    expect(String((p.root.querySelector("article") as any).getAttribute("class")).split(" ").includes("bad")).toBe(false);
+  });
+});

@@ -8,13 +8,13 @@ import { validateFleetConfig } from "./config-validator.js";
 import { readClassicRoomNames } from "./classic-channel-manager.js";
 import { hasPausedMarker } from "./pause-marker.js";
 import { getTmuxSessionName } from "./paths.js";
-import { resolveTmux, TMUX_BIN_ENV, tmuxArgs as tmuxArgsFor, tmuxSocket } from "./tmux-binary.js";
+import { resolveTmux, TmuxUnavailableError, TMUX_BIN_ENV, tmuxArgs as tmuxArgsFor, tmuxSocket } from "./tmux-binary.js";
 import { BACKENDS } from "./setup-wizard.js";
 import { getSystemServicePath, serviceLeftovers } from "./service-installer.js";
 import { homedir, userInfo } from "node:os";
 import { notifySocketProblem } from "./notify-socket.js";
 import type { ServiceInfo } from "./service-installer.js";
-import { t } from "./locale.js";
+import { getLocale, t } from "./locale.js";
 import type { LoginPathAdvice } from "./agend-login-path.js";
 import { checkStartFailure, fleetLogTail, type StartFailure } from "./start-failure.js";
 import { readRestoreRecord, type RestoreRecord } from "./mac-auto-restore.js";
@@ -207,14 +207,14 @@ export async function collectDoctorReport(
     const r = resolveTmux({ env: deps.env });
     tmuxBin = r.binary;
     tmuxWhich = ` — ${r.source === "bundled" ? "AgEnD's bundled tmux" : TMUX_BIN_ENV} ${r.binary}, socket ${tmuxSocket()}: use \`agend attach\``;
-  } catch (e) { tmuxRefused = (e as Error).message; }
+  } catch (e) { tmuxRefused = e instanceof TmuxUnavailableError ? e.textIn(getLocale()) : (e as Error).message; }
   const tmuxVersion = tmuxRefused === null ? deps.run(tmuxBin, ["-V"]) : null;
   const tmuxAvailable = !!tmuxVersion && !tmuxVersion.error && tmuxVersion.status === 0;
   add(
     "Prerequisites",
     tmuxAvailable ? "ok" : "error",
     "tmux",
-    tmuxAvailable ? String(tmuxVersion!.stdout ?? "").trim() + tmuxWhich : tmuxRefused ?? t("doctor.not_found"),
+    tmuxAvailable ? String(tmuxVersion!.stdout ?? "").trim() + tmuxWhich : tmuxRefused?.replaceAll("\n", "\n      ") ?? t("doctor.not_found"),
   );
   add(
     "Prerequisites",

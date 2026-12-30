@@ -82,8 +82,12 @@ export async function startFleetOrExit(
   catch (error) {
     const { ConfigStartupError } = await import("./config-history.js");
     const { BundledTmuxStartupError } = await import("./bundled-tmux-guard.js");
-    if (!(error instanceof ConfigStartupError) && !(error instanceof BundledTmuxStartupError)) throw error;
-    output.error(error.message);
+    // S-1502: no usable tmux means no agent can start: the same refusal, not a rejection that "the fleet continues" from.
+    const { TmuxUnavailableError } = await import("./tmux-binary.js");
+    const { getLocale } = await import("./locale.js");
+    if (error instanceof TmuxUnavailableError) output.error(error.textIn(getLocale()));
+    else if (error instanceof ConfigStartupError || error instanceof BundledTmuxStartupError) output.error(error.message);
+    else throw error;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([manager.stopAll().catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, 10_000); })]);

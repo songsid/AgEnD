@@ -18729,7 +18729,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1920 §2.3: a guest's sign-in is always said in General (web.notify_login is the operator's own sign-ins): who,
     // and how many agents they now reach — admins stay aware of everyone who is not one of them.
     if (info.tier === "guest" && info.owner) {
-      this.notifyFleetError(t("web.guest_login_notice", this.webPerson(info.owner).name, info.label, this.guestScope(info.owner).size, info.handle.slice(0, 8)));
+      this.notifyFleetError(t("web.guest_login_notice", this.webPerson(info.owner).name, info.label, this.guestScope(info.owner).size, info.handle.slice(0, 8)), { tone: "info" });
       return;
     }
     // Never by DM (hmsg-3b8ac2af: Telegram cannot DM a user who has not started the bot); a legacy "dm" reads as on.
@@ -18737,7 +18737,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // The session handle makes each notice distinct: notifyFleetError throttles by text, and a second
     // sign-in from the same kind of browser is exactly the one the operator most needs to hear about.
     // #2910 D2: a web-only fleet has no /web to revoke with — its Notice names the host's way (every browser signed out).
-    this.notifyFleetError(t(this.webOnlyPromptPlace() ? "web.login_notice_web_only" : "web.login_notice", info.label, info.surface, info.handle.slice(0, 8)));
+    this.notifyFleetError(t(this.webOnlyPromptPlace() ? "web.login_notice_web_only" : "web.login_notice", info.label, info.surface, info.handle.slice(0, 8)), { tone: "info" });
   }
 
   getDashboardAccess(): { ready: boolean; token: string | null } {
@@ -18795,7 +18795,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const { createRequire } = await import("node:module");
     if (ended()) return false;                                         // M-5238: a stop, or a newer start, came meanwhile
     const version = createRequire(import.meta.url)("../package.json").version ?? "unknown";
-    return this.recordWebNotice("fleet", t("restart.settings_done", version));
+    return this.recordWebNotice("fleet", t("restart.settings_done", version), undefined, undefined, "info");
   }
 
   private async launchTrackedFullRestart(
@@ -27172,7 +27172,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * streak's notice, and it is neither consulted nor recorded. `sendOpts` reaches the chat send (General's topic, or the primary
    * channel's notice target): e.g. `allowedMentions` for words an agent wrote.
    */
-  notifyFleetError(text: string, opts: { throttle?: boolean; ack?: (delivered: boolean) => void; sendOpts?: import("./channel/types.js").SendOpts } = {}): boolean {
+  notifyFleetError(text: string, opts: { throttle?: boolean; tone?: "info"; ack?: (delivered: boolean) => void; sendOpts?: import("./channel/types.js").SendOpts } = {}): boolean {
     const throttled = opts.throttle !== false;
     const now = Date.now();
     const key = text.slice(0, 200);
@@ -27224,7 +27224,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // throttle window like a post would).
     // A caller that needs an acknowledgement (the owner notice) gets one only from a Notice that was WRITTEN: WebNotices.add keeps its item in memory even when the file cannot be written.
     if (!dispatched) {
-      const recorded = opts.ack ? this.recordWebNoticeDurable("fleet", body) : this.recordWebNotice("fleet", body);
+      const recorded = opts.ack ? this.recordWebNoticeDurable("fleet", body, undefined, opts.tone) : this.recordWebNotice("fleet", body, undefined, undefined, opts.tone);
       if (recorded) { dispatched = true; opts.ack?.(true); }
     }
     if (!dispatched) {
@@ -27267,22 +27267,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #2910 D2: on a web-only fleet (no chat connection at all), keep what General or an agent's topic would have been
    * told as a Notice, and push it to the dashboard. False on any other fleet (its chat says it; nothing is kept).
    */
-  private recordWebNotice(kind: NoticeKind, text: string, instance?: string, card?: string): boolean {
+  private recordWebNotice(kind: NoticeKind, text: string, instance?: string, card?: string, tone?: "info"): boolean {
     if (!this.webOnlyPromptPlace()) return false;
     const store = this.webNoticeStore();
     if (!store) return false;
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
-    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}) });
+    const notice = store.add({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(card ? { card } : {}), ...(tone ? { tone } : {}) });
     this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
     return true;
   }
 
   /** #3373 review P2: recordWebNotice for a notice that must be on disk first — true only once it was written. */
-  private recordWebNoticeDurable(kind: NoticeKind, text: string, instance?: string): boolean {
+  private recordWebNoticeDurable(kind: NoticeKind, text: string, instance?: string, tone?: "info"): boolean {
     if (!this.webOnlyPromptPlace()) return false;
     const store = this.webNoticeStore();
     const known = instance !== undefined && Object.hasOwn(this.fleetConfig?.instances ?? {}, instance) ? instance : undefined;
-    const notice = store?.addDurable({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}) }) ?? null;
+    const notice = store?.addDurable({ kind, text: stripPlaceRefs(text), ...(known ? { instance: known } : {}), ...(tone ? { tone } : {}) }) ?? null;
     if (!notice) return false;
     this.emitSseEvent("notice", { notice, unread: store!.unread(), rev: store!.revision() });
     return true;
@@ -29818,7 +29818,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { durable } = store.authorize(session.handle, HOST_OPERATOR, now, state.epoch, now + policy.maxSessionMs, peer);
       this.logger.info({ handle: session.handle, durable }, "Session from outside authorized (this computer's admin)");
     }
-    this.recordWebNotice("fleet", t("outside.notice_signed_in", label));
+    this.recordWebNotice("fleet", t("outside.notice_signed_in", label), undefined, undefined, "info");
     return true;
   }
 
@@ -39656,7 +39656,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const webOnly = this.isWebOnlyFleet();
     const notice = webOnly ? null : await this.postSelfRestartNotice();
     if (webOnly) {
-      if (!this.recordWebNoticeDurable("fleet", t("restart.settings_triggered"))) {
+      if (!this.recordWebNoticeDurable("fleet", t("restart.settings_triggered"), undefined, "info")) {
         this.logger.error({ jobId }, "Could not record the Settings-triggered restart as a fleet Notice — refusing to restart silently");
         return { ok: false, status: 503, error: "couldn't record the restart; try again" };
       }

@@ -52,10 +52,15 @@ describe("on: AGEND_TMUX_BIN", () => {
 });
 
 /** A package dir with this repo's launcher/, pinning a tmux package for linux-x64, and (opts) that package + its receipt. */
-function pkg(opts: { pin?: boolean; installed?: boolean; receipt?: boolean; receiptSha?: string } = {}) {
+function pkg(opts: { pin?: boolean; installed?: boolean; receipt?: boolean; receiptSha?: string; beside?: boolean | string; changed?: boolean } = {}) {
   const root = scratch();
-  const dir = join(root, "pkg");
+  const dir = opts.beside ? join(root, "node_modules", "@songsid", "agend") : join(root, "pkg");
   mkdirSync(dir, { recursive: true });
+  if (opts.beside) {
+    const sibling = join(root, "node_modules", "@songsid", "agend-tmux-linux-x64");
+    mkdirSync(sibling, { recursive: true });
+    writeFileSync(join(sibling, "package.json"), JSON.stringify({ name: "@songsid/agend-tmux-linux-x64", version: opts.beside === true ? "3.8.0" : opts.beside }));
+  }
   cpSync(join(process.cwd(), "launcher"), join(dir, "launcher"), { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@songsid/agend", version: "2.4.0",
     ...(opts.pin === false ? {} : { optionalDependencies: { "@songsid/agend-tmux-linux-x64": "3.8.0" } }) }));
@@ -72,6 +77,7 @@ function pkg(opts: { pin?: boolean; installed?: boolean; receipt?: boolean; rece
       bundle.writeReceipt(dir, { version: "3.8.0" }, { real: bin, tmux: "3.8", sha256: opts.receiptSha ?? createHash("sha256").update(readFileSync(bin)).digest("hex"), size: st.size, mtime: Math.floor(st.mtimeMs / 1000) }, { platform: "linux", arch: "x64" });
     }
   }
+  if (opts.changed) writeFileSync(bin, "#!/bin/sh\necho another file\n");
   return { dir, bin, agendHome: join(root, "home") };
 }
 
@@ -98,12 +104,28 @@ describe("on: the bundled tmux", () => {
 
   it.each([
     ["this release pins none for the host", { pin: false }, /has no bundled tmux for linux-x64/],
-    ["the package was not installed", { installed: false }, /is not installed or not verified/],
-    ["the package has no receipt (not verified)", { receipt: false }, /is not installed or not verified/],
+    ["the package was not installed", { installed: false }, /isn't installed\. Either optional packages were left out/],
+    ["the package is beside AgEnD, not inside it (npm without -g)", { installed: false, beside: true }, /is installed beside AgEnD, not inside it/],
+    ["the install step never checked it (no receipt)", { receipt: false }, /install step didn't run/],
+    ["it is not the file that was checked", { changed: true }, /has changed since it was checked/],
   ])("is refused, never PATH's tmux instead, when %s", (_why, opts, reason) => {
     const p = pkg(opts);
     expect(() => resolveTmux({ env: {}, packageDir: p.dir, hostId: "linux-x64", agendHome: p.agendHome })).toThrow(reason);
     expect(existsSync(join(p.agendHome, "tmux"))).toBe(false);
+  });
+
+  it("S-1502: a package of another version beside AgEnD is not AgEnD's: the reason stays not installed", () => {
+    const p = pkg({ installed: false, beside: "3.7.0" });
+    expect(() => resolveTmux({ env: {}, packageDir: p.dir, hostId: "linux-x64", agendHome: p.agendHome })).toThrow(/isn't installed/);
+  });
+
+  it.each([["en", "Install AgEnD globally: ", "\nOr set AGEND_TMUX_BIN to the absolute path of a tmux 3.6a or newer."],
+    ["zh-TW", "請改用全域安裝：", "\n也可以把 AGEND_TMUX_BIN 設成 tmux 3.6a 或更新版本的絕對路徑。"]] as const)("S-1502 (%s): the repair command names this version and ends its line", (locale, before, after) => {
+    const p = pkg({ installed: false, beside: true });
+    let error: unknown;
+    try { resolveTmux({ env: {}, packageDir: p.dir, hostId: "linux-x64", agendHome: p.agendHome }); } catch (e) { error = e; }
+    expect(error).toBeInstanceOf(TmuxUnavailableError);
+    expect((error as TmuxUnavailableError).textIn(locale)).toContain(`${before}npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.4.0${after}`);
   });
 
   it("is refused when the copied bytes are not the receipt's (changed while copied): no copy is left to be trusted", () => {

@@ -35,6 +35,8 @@ export interface WebNotice {
   readonly instance?: string;
   /** A `task` notice: the card it is about (its number), which the page opens. */
   readonly card?: string;
+  /** S-1502: `info` = nothing is wrong (a sign-in, a restart someone asked for): the page shows no red alert icon. */
+  readonly tone?: "info";
   readonly text: string;
 }
 
@@ -64,6 +66,7 @@ function valid(v: unknown): v is WebNotice {
     && (n.hubSharingChatAttempted === undefined || typeof n.hubSharingChatAttempted === "boolean")
     && (n.hubSharing === undefined || hubSharingNoticeSchema.safeParse(n.hubSharing).success)
     && (n.hubUpdate === undefined || validHubUpdate(n.hubUpdate))
+    && (n.tone === undefined || n.tone === "info")
     && (n.instance === undefined || (typeof n.instance === "string" && n.instance.length > 0))
     && (n.card === undefined || (typeof n.card === "string" && CARD_CODE.test(n.card)));
 }
@@ -106,9 +109,9 @@ export class WebNotices {
   }
 
   /** Keep one notice; the oldest beyond NOTICES_MAX goes. Returns it (kept in memory even when the file cannot be written). */
-  add(input: { kind: NoticeKind; text: string; instance?: string; card?: string; hubUpdate?: WebNotice["hubUpdate"] }): WebNotice {
+  add(input: { kind: NoticeKind; text: string; instance?: string; card?: string; tone?: WebNotice["tone"]; hubUpdate?: WebNotice["hubUpdate"] }): WebNotice {
     const notice: WebNotice = Object.freeze({ id: this.next++, at: this.now(), kind: input.kind, text: input.text.slice(0, NOTICE_TEXT_MAX),
-      ...(input.instance ? { instance: input.instance } : {}), ...(input.card && CARD_CODE.test(input.card) ? { card: input.card } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
+      ...(input.tone ? { tone: input.tone } : {}), ...(input.instance ? { instance: input.instance } : {}), ...(input.card && CARD_CODE.test(input.card) ? { card: input.card } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
     this.items.push(notice);
     this.items = this.trim(this.items);
     this.rev++;
@@ -120,14 +123,14 @@ export class WebNotices {
    * #3373 review P2: a notice that must be on disk before anything acts on it (a web-only fleet's restart trace). Kept and
    * returned only when it was written; otherwise it is not kept at all (null) — never a trace that a restart forgets.
    */
-  addDurable(input: { kind: NoticeKind; text: string; instance?: string; hubUpdate?: WebNotice["hubUpdate"] }): WebNotice | null {
+  addDurable(input: { kind: NoticeKind; text: string; instance?: string; tone?: WebNotice["tone"]; hubUpdate?: WebNotice["hubUpdate"] }): WebNotice | null {
     if (input.hubUpdate) {
       const prior = this.items.find(n => n.hubUpdate?.requestId === input.hubUpdate!.requestId && n.hubUpdate.state === input.hubUpdate!.state);
       if (prior) return prior;
     }
     const before = { items: [...this.items], next: this.next, rev: this.rev };
     const notice: WebNotice = Object.freeze({ id: this.next++, at: this.now(), kind: input.kind, text: input.text.slice(0, NOTICE_TEXT_MAX),
-      ...(input.instance ? { instance: input.instance } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
+      ...(input.tone ? { tone: input.tone } : {}), ...(input.instance ? { instance: input.instance } : {}), ...(input.hubUpdate && validHubUpdate(input.hubUpdate) ? { hubUpdate: Object.freeze({ ...input.hubUpdate }) } : {}) });
     this.items.push(notice);
     this.items = this.trim(this.items);
     this.rev++;

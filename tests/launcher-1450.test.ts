@@ -182,6 +182,20 @@ describe("postinstall: prove the bundled Node, write the receipt", () => {
     expect(old.stderr).toContain("was not installed, and this Node 20.19.0 is older");
   });
 
+  it("S-1502: the runtime beside AgEnD, not inside it (npm without -g): said so, and still not used", () => {
+    const f = fixture({ runtime: "ok", ancestorRuntime: true });
+    const ok = postinstall(f, NOW);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toContain("⚠ AgEnD's bundled Node was installed beside AgEnD, not inside it (npm does this without -g); it will run on this Node 22.20.0");
+    expect(ok.stdout).not.toContain("--omit=optional");
+    expect(choose(f)).toMatchObject({ ok: true, source: "system", warning: `the bundled Node was installed beside AgEnD, not inside it (npm does this without -g); using this Node ${NOW.node}` });
+    const old = postinstall(f, OLD);
+    expect(old.status).toBe(1);
+    expect(old.stderr).toContain("was installed beside AgEnD, not inside it (npm does this without -g), and this Node 20.19.0 is older");
+    expect(old.stderr).toContain("Install AgEnD globally: npm install -g --allow-scripts=@songsid/agend @songsid/agend@2.2.0");
+    expect(choose(f, { versions: OLD })).toMatchObject({ ok: false, reason: expect.stringContaining("installed beside AgEnD") });
+  });
+
   // #2264 (real Mac, Node 20 running npm): `npm exec` hoists the runtime out of <pkg>/node_modules; that copy only runs
   // its installer, whose `npm install -g` proves the runtime. The same state outside `npm exec` is still refused.
   it("fetched by `npm exec` with the runtime hoisted away and an old Node: not refused, no receipt; `npm install` still refuses", () => {
