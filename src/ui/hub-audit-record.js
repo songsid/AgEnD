@@ -18,7 +18,7 @@ register("hubAudit",{
   times:"%s times, last at %s",same:"Show everything from this action",sameOn:"Showing everything from one action.",clear:"Show all events",
   covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
   stopped:"The audit log isn't being updated right now. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
-  gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",restarted:"Refused attempts may be missing because the Hub restarted",
+  gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",flood:"The space for refused attempts was used up. Only how many there were is known",restarted:"Refused attempts may be missing because the Hub restarted",
   between:"%s to %s",before:"some time before %s",events:"%s events",moreGaps:"There are more. Choose a shorter period to see them.",
   empty:"Nothing matches",emptyHint:"Nothing is missing from this period.",emptyGap:"Nothing found, but not all of this period is in the record.",looking:"Nothing found yet. There are older events to look through.",
   older:"Show older",further:"Keep looking",failed:"The audit log could not be read. Try again.",dates:"Choose a start and an end, at most 31 days apart.",expired:"This list is too old to go on. Search again.",many:"Too many searches. Wait a minute.",
@@ -35,7 +35,7 @@ register("hubAudit",{
   times:"%s 次，最後一次在 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
   covers:"紀錄從 %s 開始，到 %s 為止完整。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
   stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
-  gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
+  gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",flood:"遭拒嘗試的空間已用完，只知道次數",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
   between:"%s 到 %s",before:"%s 之前",events:"%s 筆",moreGaps:"還有更多。請選擇較短的期間查看。",
   empty:"沒有符合的事件",emptyHint:"這段期間的紀錄沒有缺少。",emptyGap:"沒有找到事件，但這段期間的紀錄並不完整。",looking:"目前還沒有找到。還有較早的事件可以繼續找。",
   older:"顯示較早的事件",further:"繼續找",failed:"無法讀取稽核紀錄。請再試一次。",dates:"請選擇開始與結束日期，最多相隔 31 天。",expired:"這份清單已過期，無法繼續。請重新搜尋。",many:"搜尋次數太多。請等一分鐘。",
@@ -56,13 +56,14 @@ export function auditQuestion(choice,now){
 }
 const somebody=who=>who.name||w(who.person?"nameless":"forgotten");
 export const auditWho=row=>row.by?somebody(row.by):row.actorKind==="local-host"?w("host"):row.actorKind==="member"?w("member"):row.actorKind==="system"?w("system"):row.class==="refused"?w("stranger"):w("forgotten");
+const gapWhy=gap=>gap.reason==="shed"&&gap.class==="refused"?w("flood"):gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason);
 const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("between",dateTimeText(gap.from),dateTimeText(gap.until));
 function Coverage({coverage}){
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
  return html`<div class="hub-audit-coverage">
   <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w("coversNow",dateTimeText(since)):w("covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
   ${running?null:html`<p class="hub-audit-warn lbar" role="status">${w("stopped")}</p>`}
-  ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
+  ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gapWhy(gap),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
  </div>`;
 }
 function Notices({client}){
