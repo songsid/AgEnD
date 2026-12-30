@@ -25,13 +25,18 @@ export const auditFilterOf = (ask: z.infer<typeof auditQuestion>, people: Pick<H
   // Nobody the record has ever heard of: the same work, and nothing found.
   person: ask.person === undefined ? null : people.codeOf(ask.person) ?? randomBytes(16).toString("hex"),
 });
-/** Which kinds of filter, never what for. */
-export const auditFilterWords = (filter: AuditFilter): string => AUDIT_FILTER_WORDS.filter(word => filter[word] !== null).join("-") || "all";
-/** How far the record is, and what is missing in the stretch asked about. */
-export function auditCoverage(recorder: Pick<HubAuditRecorder, "status">, now: number, found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage {
+/** Which kinds of filter, never what for. From the question itself, so before anybody asked about is looked up. */
+export const auditFilterWords = (asked: Readonly<Record<string, unknown>>): string => AUDIT_FILTER_WORDS.filter(word => asked[word] !== undefined && asked[word] !== null).join("-") || "all";
+/** How far the record was at one moment: up to when everything had arrived, and how many events hadn't. Taken before the first look, it holds for all that is read from there. */
+export type AuditArrived = Pick<AuditCoverage, "completeUntil" | "waiting">;
+export function auditArrived(recorder: Pick<HubAuditRecorder, "status">, now: number): AuditArrived {
   const s = recorder.status(), waiting = Object.values(s.waiting), oldest = waiting.flatMap(w => w.oldestAt === null ? [] : [w.oldestAt]);
-  return { running: s.running, since: found ? found.since : s.since, completeUntil: oldest.length ? Math.min(...oldest) : s.running ? now : s.recordedAt,
-    gaps: found?.gaps ?? [], moreGaps: found?.moreGaps ?? false, waiting: waiting.reduce((sum, w) => sum + w.rows, 0), leftOut: s.leftOut };
+  return { completeUntil: oldest.length ? Math.min(...oldest) : s.running ? now : s.recordedAt, waiting: waiting.reduce((sum, w) => sum + w.rows, 0) };
+}
+/** How far the record is, and what is missing in the stretch asked about. */
+export function auditCoverage(recorder: Pick<HubAuditRecorder, "status">, arrived: AuditArrived, found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage {
+  const s = recorder.status();
+  return { running: s.running, since: found ? found.since : s.since, ...arrived, gaps: found?.gaps ?? [], moreGaps: found?.moreGaps ?? false, leftOut: s.leftOut };
 }
 
 /**
@@ -58,9 +63,10 @@ export interface AuditCoverage {
   readonly running: boolean;
   /** The record has nothing from before this. */
   readonly since: number | null;
-  /** Everything up to here has arrived; null when nobody knows. */
+  /** Everything up to here has arrived; null when nobody knows. For a list of several pages, as it was when the first was asked for: what came later isn't in it. */
   readonly completeUntil: number | null;
   readonly gaps: readonly FoundGap[]; readonly moreGaps: boolean;
+  /** How many had not arrived, at the same moment. */
   readonly waiting: number; readonly leftOut: readonly string[];
 }
 export interface AuditSearchAnswer { readonly rows: readonly AuditSearchRow[]; readonly cursor: string | null; readonly coverage: AuditCoverage; readonly addresses: AuditAddressesShown }
@@ -77,7 +83,7 @@ export interface HubAuditSearchOptions {
   name(person: string): string | null;
   now?: () => number;
 }
-type Cursor = { readonly person: string; readonly session: string; readonly filter: AuditFilter; readonly high: number; readonly after: AuditPlace; readonly until: number };
+type Cursor = { readonly person: string; readonly session: string; readonly filter: AuditFilter; readonly high: number; readonly after: AuditPlace; readonly arrived: AuditArrived; readonly until: number };
 
 export function createHubAuditSearch(options: HubAuditSearchOptions) {
   const now = options.now ?? Date.now, cursors = new Map<string, Cursor>(), asked = new Map<string, { at: number; count: number }>(), refused = new Map<string, number>();
@@ -116,23 +122,25 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
   return {
     async search(ctx: HubRequestContext, input: unknown): Promise<AuditSearchAnswer> {
       const ask = validated(question, input);
+      sweep(now());
       const who = await permitted(ctx), t = now();
       sweep(t);
       const mine = asked.get(who.key);
       if (mine ? mine.count >= AUDIT_SEARCH_LIMITS.aMinute : asked.size >= 1_024) throw new HubProtocolError("backpressure");
       asked.set(who.key, { at: mine?.at ?? t, count: (mine?.count ?? 0) + 1 });
 
-      let filter: AuditFilter, high: number | null = null, after: AuditPlace | null = null;
-      if ("cursor" in ask) {
-        const cursor = cursors.get(ask.cursor);
-        // Somebody else's, another sign-in's and one that is over look the same.
-        if (!cursor || cursor.person !== who.key || cursor.session !== who.session) throw new HubProtocolError("expired");
-        ({ filter, high, after } = cursor);
-      } else {
-        filter = auditFilterOf(ask, options.recorder.people);
-      }
+      const cursor = "cursor" in ask ? cursors.get(ask.cursor) : undefined;
+      // Somebody else's, another sign-in's and one that is over look the same.
+      if ("cursor" in ask && (!cursor || cursor.person !== who.key || cursor.session !== who.session)) throw new HubProtocolError("expired");
       who.permit.assertCurrent();
-      options.note(ctx, who.person, "allowed", auditFilterWords(filter));
+      // Before the first look, and before the note, which is an event on its way itself.
+      const arrived = cursor?.arrived ?? auditArrived(options.recorder, now());
+      options.note(ctx, who.person, "allowed", auditFilterWords((cursor?.filter ?? ask) as Readonly<Record<string, unknown>>));
+
+      let filter: AuditFilter, high: number | null = null, after: AuditPlace | null = null;
+      if (cursor) ({ filter, high, after } = cursor);
+      else if ("cursor" in ask) throw new HubProtocolError("expired");
+      else filter = auditFilterOf(ask, options.recorder.people);
 
       let found!: RecorderFound;
       const rows: (FoundEvent & { readonly from: AuditFrom | null })[] = [], on = options.recorder.addresses.read().on;
@@ -146,13 +154,13 @@ export function createHubAuditSearch(options: HubAuditSearchOptions) {
           if (rows.length || !after) break;
         }
       } catch (error) { if (error instanceof HubAuditRecorderBusy) throw new HubProtocolError("unavailable"); throw error; }
-      const coverage = this.coverage(found);
+      const coverage = auditCoverage(options.recorder, arrived, found);
       const answer = rows.map((row): AuditSearchRow => ({ ...row, by: somebody(row.actorKind, row.actor), about: somebody(row.targetKind, row.target) }));
       who.permit.assertCurrent();
       const still = options.recorder.addresses.read().on, addresses = auditAddressesShown(found, still, sees());
-      return { addresses, rows: addresses === "shown" ? answer : answer.map(row => ({ ...row, from: still && row.from !== null ? "hidden" as const : null })), cursor: after ? keep({ person: who.key, session: who.session, filter, high: high!, after, until: now() + AUDIT_SEARCH_LIMITS.cursorMs }) : null, coverage };
+      return { addresses, rows: addresses === "shown" ? answer : answer.map(row => ({ ...row, from: still && row.from !== null ? "hidden" as const : null })), cursor: after ? keep({ person: who.key, session: who.session, filter, high: high!, after, arrived, until: now() + AUDIT_SEARCH_LIMITS.cursorMs }) : null, coverage };
     },
-    coverage(found?: Pick<RecorderFound, "since" | "gaps" | "moreGaps">): AuditCoverage { return auditCoverage(options.recorder, now(), found); },
+    coverage(): AuditCoverage { return auditCoverage(options.recorder, auditArrived(options.recorder, now())); },
   };
 }
 export type HubAuditSearch = ReturnType<typeof createHubAuditSearch>;

@@ -14,7 +14,7 @@ import type { HubRequestContext, PersonKey } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { HubAuditRecorderBusy } from "./recorder/supervisor.js";
 import type { AuditFilter, AuditPlace, RecorderFound } from "./recorder/protocol.js";
-import { auditAddressesShown, auditFromOf, auditCoverage, auditFilterOf, auditFilterWords, auditQuestion, type AuditReadPermit, type HubAuditSearchOptions } from "./search.js";
+import { auditAddressesShown, auditArrived, auditCoverage, auditFromOf, auditFilterOf, auditFilterWords, auditQuestion, type AuditArrived, type AuditReadPermit, type HubAuditSearchOptions } from "./search.js";
 
 export const AUDIT_EXPORT_LIMITS = Object.freeze({ bytes: 100 * 1024 * 1024, lifeMs: 15 * 60_000, behindMs: 5 * 60_000, keepFree: 256 * 1024 * 1024, piece: 256 * 1024, watchMs: 15_000, tries: 5, tryMs: 500, each: 10, eachMs: 60 * 60_000 });
 const FOLDER = "hub/audit/export", NAME = /^[0-9a-f-]{36}\.jsonl$/;
@@ -114,7 +114,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
     finally { if (note && !(ready && reason === "expired")) try { options.note(it.ctx, it.person, "cancelled", "completed", reason); } catch { /* the Hub is going; the file is gone */ } }
   };
 
-  const make = async (it: Job, filter: AuditFilter): Promise<void> => {
+  const make = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
     const file = await open(it.path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
     try {
       const hash = createHash("sha256");
@@ -128,7 +128,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       let high: number | null = null, after: AuditPlace | null = null, found!: RecorderFound, first = true;
       do {
         await still(it);
-        const far = auditCoverage(options.recorder, now());
+        const far = { running: options.recorder.status().running, ...auditArrived(options.recorder, now()) };
         if (!far.running || far.waiting > 0 && far.completeUntil !== null && now() - far.completeUntil > limits.behindMs) throw new Ended("record-behind");
         if (free() < limits.keepFree + limits.bytes - it.bytes) throw new Ended("unavailable");
         for (let tries = 1; ; tries++) {
@@ -141,23 +141,24 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
         if (addresses === "unreadable") throw new Ended("unavailable");
         if (first) {
           first = false;
-          await write(`${JSON.stringify({ record: "agend-hub-audit", version: 1, made: iso(now()), from: iso(filter.from), to: iso(filter.to), filters: auditFilterWords(filter), since: iso(found.since), addresses })}\n`);
+          await write(`${JSON.stringify({ record: "agend-hub-audit", version: 1, made: iso(now()), from: iso(filter.from), to: iso(filter.to), filters: words, since: iso(found.since), addresses })}\n`);
         }
         high = found.high; after = found.after;
         if (found.rows.length) await write(found.rows.map(row => `${JSON.stringify({ ...row, at: iso(row.at), last: iso(row.last), from: auditFromOf(found, row.id, administrator) })}\n`).join(""));
         it.rows += found.rows.length;
       } while (after);
       await still(it);
-      const { completeUntil, waiting, leftOut, gaps, moreGaps } = auditCoverage(options.recorder, now(), found);
+      // As far as the record was at the start: what came later isn't in the file.
+      const { completeUntil, waiting, leftOut, gaps, moreGaps } = auditCoverage(options.recorder, arrived, found);
       await write(`${JSON.stringify({ end: true, rows: it.rows, completeUntil: iso(completeUntil), waiting, leftOut, gaps: gaps.map(gap => ({ ...gap, from: iso(gap.from), until: iso(gap.until) })), moreGaps, sha256: hash.copy().digest("hex") })}\n`, true);
     } finally { await file.close(); }
     await still(it);
     options.note(it.ctx, it.person, "completed", "completed", it.addresses === null ? undefined : "with-addresses");
     it.state = "ready";
   };
-  const run = async (it: Job, filter: AuditFilter): Promise<void> => {
+  const run = async (it: Job, filter: AuditFilter, words: string, arrived: AuditArrived): Promise<void> => {
     try {
-      await make(it, filter);
+      await make(it, filter, words, arrived);
       // The right may go while the file waits to be fetched.
       for (;;) { await pause(Math.max(1, Math.min(limits.watchMs, it.until - now())), it.over.signal); await still(it); }
     } catch (error) { finish(it, error instanceof Ended ? error.reason : "server"); }
@@ -184,13 +185,14 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready")) throw new HubProtocolError("conflict");   // somebody was faster
       const permits = administrator ? [...holder.permits, administrator] : holder.permits;
       current({ ...holder, permits });
-      const filter = auditFilterOf(ask, options.recorder.people), id = randomUUID();
-      options.note(ctx, holder.person, "requested", "allowed", auditFilterWords(filter));
+      const words = auditFilterWords(ask), arrived = auditArrived(options.recorder, now()), id = randomUUID();
+      options.note(ctx, holder.person, "requested", "allowed", words);
+      const filter = auditFilterOf(ask, options.recorder.people);
       if (job) finish(job, "manual");
       asked.set(holder.key, [...times, t]);
       const it: Job = { ...holder, permits, addresses: administrator ? kept.revision : null, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false };
       job = it;
-      void run(it, filter);
+      void run(it, filter, words, arrived);
       return show(it);
     },
     async status(ctx: HubRequestContext): Promise<AuditExportState> { return show(mine(await permitted(ctx))); },

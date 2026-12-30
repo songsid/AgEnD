@@ -109,8 +109,8 @@ turns with the batches, so neither waits for all of the other.
 - **Who.** `POST /hub/v1/audit/record/search` needs a sign-in and the right to view the audit log (`audit.view`), checked for
   every page: before the question, when the answer comes back, and again before it leaves. What members do with agents and
   rooms is part of the record and needs no other right.
-- **Noted first.** Each page is an `audit.search` event in the Hub's own audit, written before anything is looked up. When
-  that fails, nothing is looked up. Its reason names the kinds of filter used (`action-person`, or `all`), never what for. An
+- **Noted first.** Each page is an `audit.search` event in the Hub's own audit, written before anything is looked up,
+  not even whether the record knows a person asked about. When that fails, nothing is looked up. Its reason names the kinds of filter used (`action-person`, or `all`), never what for. An
   attempt without the right is noted once a minute for each person.
 - **What can be asked.** A stretch of at most 31 days, and a class, action, result, person, target, Fleet or operation. There
   is no text search. The question travels in the body, so it is in no address and no web server's log.
@@ -119,7 +119,7 @@ turns with the batches, so neither waits for all of the other.
 - **Effort.** One question looks at up to 10,000 events and the Hub asks up to five in a row. A page can come back empty with
   a mark to go on; that isn't the end. Thirty pages a minute for each person, eight questions waiting at most.
 - **What it covers.** Every answer says since when the record goes back, up to when everything has arrived, and which gaps
-  touch the stretch. When it isn't known from when on something is missing, the gap counts for every earlier stretch too. "Nothing
+  touch the stretch. All pages of one list say how far it was when the first was asked for: what arrives later isn't in them. When it isn't known from when on something is missing, the gap counts for every earlier stretch too. "Nothing
   found" and "not all of it is there" are therefore never the same answer.
 - **Names.** The Hub adds a person's name to the code when it still knows it. Asking about somebody the record has never heard
   of finds nothing and makes no code.
