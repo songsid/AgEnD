@@ -163,4 +163,20 @@ describe("3. the auto-mode nudge's No row names the user-settings mode", () => {
       for (const table of tables()) for (const screen of [p, d]) expect(first(table, screen), other).toMatchObject({ keys: [], holdOnly: true });
     }
   });
+
+  it("M-5959: 2.1.358's bypassPermissions nudge ('Yes, use auto mode next time too' / 'No, keep bypass and don't ask again') stays holdOnly", () => {
+    const p = pane("plan")
+      .replace("Yes, set auto mode as my default permission mode", "Yes, use auto mode next time too")
+      .replace("No, keep plan mode", "No, keep bypass and don't ask again");
+    const d = p
+      .replace("  ❯ Yes, use auto mode next time too", "    Yes, use auto mode next time too")
+      .replace("    No, keep bypass and don't ask again", "  ❯ No, keep bypass and don't ask again");
+    expect(p).toContain("  ❯ Yes, use auto mode next time too\n");
+    expect(p).toContain("    No, keep bypass and don't ask again\n");
+    expect(d).toContain("  ❯ No, keep bypass and don't ask again\n");
+    for (const screen of [p, d]) {
+      expect(claudeAutoModeNudgeState(screen).active).toBe(false);
+      for (const table of tables()) expect(first(table, screen)).toMatchObject({ keys: [], holdOnly: true });
+    }
+  });
 });

@@ -9,7 +9,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { unlinkSync } from "node:fs";
-import { clearStoppedPublication, detachedFleetOwner, realDetachedOwnerProbes, type DetachedOwner, type DetachedOwnerProbes } from "./detached-fleet-stop.js";
+import { clearStoppedPublication, detachedFleetOwner, FLEET_STOP_TIMEOUT_MS, realDetachedOwnerProbes, type DetachedOwner, type DetachedOwnerProbes } from "./detached-fleet-stop.js";
 import { t } from "./locale.js";
 
 export type FleetSignalResult =
@@ -56,12 +56,33 @@ export function signalPublishedFleet(pidPath: string, signal: "SIGTERM" | "SIGHU
   return { state: "stale", pid };
 }
 
+const STOP_POLL_MS = 200;
+
 const processGone = (pid: number, io: FleetSignalIo): boolean => {
-  try { io.probes.kill0(pid); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  try { io.probes.kill0(pid); return io.probes.exited(pid); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 };
 const clearPublication = (pidPath: string, owner: DetachedOwner, io: FleetSignalIo): void => {
   clearStoppedPublication(pidPath, owner, { readPidFile: io.probes.readPidFile, unlink: io.unlink });
 };
+const fleetExited = (pid: number, owner: DetachedOwner, io: FleetSignalIo): boolean => {
+  const state = owner.inspect();
+  // A new fleet may publish itself as soon as this one is gone: then only the signalled process tells.
+  return state === "gone" || state === "other" || (state === "unknown" && processGone(pid, io));
+};
+/** Wait for the signalled fleet process to exit (sharing the 5-minute outer stop budget) and clear its stale PID file. */
+async function waitForFleetExit(pidPath: string, pid: number, owner: DetachedOwner, io: FleetSignalIo, timeoutMs: number): Promise<boolean> {
+  const deadline = io.now() + timeoutMs;
+  while (true) {
+    if (fleetExited(pid, owner, io)) {
+      clearPublication(pidPath, owner, io);
+      return true;
+    }
+    const remaining = deadline - io.now();
+    if (remaining <= 0) return false;
+    await io.sleep(Math.min(STOP_POLL_MS, remaining));
+  }
+}
 
 /** Why nothing was signalled, and what to do about it. */
 export function unprovenFleetText(pidPath: string, pid: number | null): string {
@@ -69,35 +90,34 @@ export function unprovenFleetText(pidPath: string, pid: number | null): string {
 }
 
 /** `agend fleet stop`: its exit code. */
-export async function stopFleetByPid(pidPath: string, io: FleetSignalIo = realFleetSignalIo): Promise<number> {
+export async function stopFleetByPid(pidPath: string, io: FleetSignalIo = realFleetSignalIo, timeoutMs = FLEET_STOP_TIMEOUT_MS): Promise<number> {
   const result = signalPublishedFleet(pidPath, "SIGTERM", io);
   if (result.state === "none") { io.error("Fleet is not running (no PID file found)"); return 1; }
   if (result.state === "stale") { io.error(t("cli.fleet_pid_stale")); return 1; }
   if (result.state === "unproven") { io.error(unprovenFleetText(pidPath, result.pid)); return 1; }
-  // Wait for the process to exit (up to 10 seconds).
-  const deadline = io.now() + 10_000;
-  while (io.now() < deadline) {
-    const state = result.owner.inspect();
-    // A new fleet may publish itself as soon as this one is gone: then only the process tells.
-    if (state === "gone" || state === "other" || (state === "unknown" && processGone(result.pid, io))) {
-      clearPublication(pidPath, result.owner, io);
-      io.log("Fleet stopped");
-      return 0;
-    }
-    await io.sleep(200);
+  if (await waitForFleetExit(pidPath, result.pid, result.owner, io, timeoutMs)) {
+    io.log("Fleet stopped");
+    return 0;
   }
-  io.error("Warning: fleet process still running after 10s");
-  return 0;
+  io.error(`Fleet (PID ${result.pid}) is still running after ${Math.round(timeoutMs / 1000)} seconds. Run the same command again to keep waiting.`);
+  return 1;
 }
 
 /** `agend stop` without a service (`fallback: false`), or when its service manager can't be reached: its exit code. */
-export function stopServiceFleetByPid(pidPath: string, fallback: boolean, io: FleetSignalIo = realFleetSignalIo): number {
+export async function stopServiceFleetByPid(pidPath: string, fallback: boolean, io: FleetSignalIo = realFleetSignalIo, timeoutMs = FLEET_STOP_TIMEOUT_MS): Promise<number> {
   const result = signalPublishedFleet(pidPath, "SIGTERM", io);
   if (result.state === "unproven") { io.error(unprovenFleetText(pidPath, result.pid)); return 1; }
-  io.log(result.state === "signalled" ? (fallback ? `Stopped fleet via PID (${result.pid}). Service manager unavailable.` : `Stopped fleet (PID ${result.pid})`)
-    : result.state === "stale" ? "Fleet not running."
+  if (result.state !== "signalled") {
+    io.log(result.state === "stale" ? "Fleet not running."
       : fallback ? "Service is not running or already stopped." : "No service installed and no running fleet found.");
-  return 0;
+    return 0;
+  }
+  if (await waitForFleetExit(pidPath, result.pid, result.owner, io, timeoutMs)) {
+    io.log(fallback ? `Stopped fleet via PID (${result.pid}). Service manager unavailable.` : `Stopped fleet (PID ${result.pid})`);
+    return 0;
+  }
+  io.error(`Fleet (PID ${result.pid}) is still running after ${Math.round(timeoutMs / 1000)} seconds. Run the same command again to keep waiting.`);
+  return 1;
 }
 
 /**
