@@ -19,8 +19,15 @@ describe("Claude 2.1.358 named Bash permission", () => {
     expect(card).toMatchObject({ approval: true, question: expect.stringContaining("touch /work/approval-marker") });
     expect(card?.identity).toBe(dialog.remoteCard?.(plain)?.identity);
     expect(dialog.requestIdentity?.(pane)).toBe(card?.identity);
-    expect(dialog.requestIdentity?.(pane.replace(" touch /work/approval-marker\n", " touch /work/other\n")))
-      .not.toBe(card?.identity);
+    const changedEcho = pane.replace("$ touch /work/approval-marker", "$ touch /work/other");
+    expect(changedEcho).not.toBe(pane);
+    expect(dialog.requestIdentity?.(changedEcho)).toBe(card?.identity);
+
+    const changedCommand = pane.replace(/^ touch \/work\/approval-marker$/m, " touch /work/other");
+    const updated = dialog.remoteCard?.(changedCommand);
+    expect(updated).toMatchObject({ approval: true, question: expect.stringContaining("touch /work/other") });
+    expect(dialog.requestIdentity?.(changedCommand)).toBe(updated?.identity);
+    expect(updated?.identity).not.toBe(card?.identity);
     expect(claudeBashPermissionActive(pane.replace(" rig ─", " 測a ─"))).toBe(true);
   });
 
