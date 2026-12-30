@@ -102,11 +102,11 @@ describe("what the recorder takes for a question", () => {
 const anna = { realm: "corp", objectId: id(1) }, bob = { realm: "corp", objectId: id(2) };
 function service() {
   const r = record(), people = new HubAuditPeople(new Database(":memory:")); undo.push(() => people.close());
-  const w = { now: T0, may: true, session: "s1", person: anna, order: [] as string[], notes: [] as unknown[][], finding: null as null | (() => void), busy: false, noteFails: false };
+  const w = { now: T0, may: true, session: "s1", person: anna, order: [] as string[], notes: [] as unknown[][], finding: null as null | (() => void), busy: false, noteFails: false, waiting: {} as Record<string, { rows: number; oldestAt: number | null }>, running: true };
   let n = 0;
   const search = createHubAuditSearch({
     now: () => w.now, name: person => person === `corp/${id(1)}` ? "Anna" : null,
-    recorder: { people, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
+    recorder: { people: { personOf: c => people.personOf(c), codeOf: p => { w.order.push("codeOf"); return people.codeOf(p); } }, status: () => ({ running: w.running, problem: null, recordedAt: 7, waiting: w.waiting, leftOut: [], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
       find: async (f, high, after) => { w.order.push("find"); w.finding?.(); if (w.busy) throw new HubAuditRecorderBusy(); return r.store.find({ t: "find", n: ++n, filter: f, high, after }) as RecorderFound; } },
     require: async () => { if (!w.may) throw new HubProtocolError("denied"); return { actor: { kind: "directory", person: w.person, sessionId: w.session }, assertCurrent: () => { if (!w.may) throw new HubProtocolError("revoked"); } }; },
     note: (_ctx, person, result, filters) => { if (w.noteFails) throw new HubProtocolError("unavailable"); w.order.push("note"); w.notes.push([person.objectId, result, filters]); },
@@ -119,14 +119,16 @@ describe("who reads", () => {
   it("is noted before anything is looked up, by which kinds of filter and never what for", async () => {
     const s = service(); s.put([{}]);
     await s.ask({ ...s.stretch, person: `corp/${id(2)}`, action: "grant.created" }); await s.ask(s.stretch);
-    expect(s.w.order).toEqual(["note", "find", "note", "find"]); expect(s.w.notes).toEqual([[id(1), "allowed", "action-person"], [id(1), "allowed", "all"]]);
-    s.w.noteFails = true; s.w.order = []; await expect(s.ask(s.stretch)).rejects.toMatchObject({ code: "unavailable" }); expect(s.w.order).toEqual([]);
+    expect(s.w.order).toEqual(["note", "codeOf", "find", "note", "find"]); expect(s.w.notes).toEqual([[id(1), "allowed", "action-person"], [id(1), "allowed", "all"]]);
+    s.w.noteFails = true; s.w.order = []; for (const body of [s.stretch, { ...s.stretch, person: `corp/${id(1)}` }]) await expect(s.ask(body)).rejects.toMatchObject({ code: "unavailable" }); expect(s.w.order).toEqual([]);
   });
   it("without the right: refused, and noted once a minute", async () => {
     const s = service(); s.w.may = false;
     for (let i = 0; i < 5; i++) await expect(s.ask(s.stretch)).rejects.toMatchObject({ code: "denied" });
-    expect(s.w.notes).toEqual([[id(1), "denied", "all"]]); s.w.now += 60_000;
-    s.w.may = true; await s.ask(s.stretch); s.w.may = false; await expect(s.ask(s.stretch)).rejects.toThrow(); expect(s.w.notes.filter(note => note[1] === "denied")).toHaveLength(2);
+    expect(s.w.notes).toEqual([[id(1), "denied", "all"]]); s.w.now += 59_999; await expect(s.ask(s.stretch)).rejects.toThrow(); expect(s.w.notes).toHaveLength(1);
+    // Also when nobody with the right has asked in between.
+    s.w.now += 1; for (let i = 0; i < 2; i++) await expect(s.ask(s.stretch)).rejects.toMatchObject({ code: "denied" }); expect(s.w.notes).toHaveLength(2); s.w.now += 60_000;
+    s.w.may = true; await s.ask(s.stretch); s.w.may = false; await expect(s.ask(s.stretch)).rejects.toThrow(); expect(s.w.notes.filter(note => note[1] === "denied")).toHaveLength(3);
   });
   it("gets nothing when the right goes while the record is looking", async () => {
     const s = service(); s.put([{}]); s.w.finding = () => { s.w.may = false; };
@@ -158,6 +160,19 @@ describe("the next page", () => {
     expect(s.w.notes).toEqual([[id(1), "allowed", "class"], [id(1), "allowed", "class"]]);
     s.w.may = false; await expect(s.ask({ cursor })).rejects.toMatchObject({ code: "denied" }); s.w.may = true;
     s.w.now += AUDIT_SEARCH_LIMITS.cursorMs; await expect(s.ask({ cursor })).rejects.toMatchObject({ code: "expired" });
+  });
+  it("says how far the record was at the first page: what arrives in between isn't in the list", async () => {
+    const s = service(); s.put(Array.from({ length: 120 }, () => ({})));
+    s.w.waiting = { pending: { rows: 3, oldestAt: T0 + 5_000 } }; s.w.now = T0 + 60_000;
+    // The last three arrive while the first page is looked up.
+    s.w.finding = () => { s.w.finding = null; s.w.waiting = {}; s.w.now += 1_000; };
+    const one = await s.ask(s.stretch); expect(one.coverage).toMatchObject({ completeUntil: T0 + 5_000, waiting: 3 });
+    s.w.now += 60_000; s.put([{}, {}, {}]);
+    const two = await s.ask({ cursor: one.cursor }), three = await s.ask({ cursor: two.cursor });
+    for (const page of [two, three]) expect(page.coverage).toMatchObject({ completeUntil: T0 + 5_000, waiting: 3 });
+    expect([...one.rows, ...two.rows, ...three.rows]).toHaveLength(120);
+    // A new question sees them, and says so.
+    const again = await s.ask(s.stretch); expect(again.coverage).toMatchObject({ completeUntil: s.w.now, waiting: 0 }); expect(again.rows[0]!.id).toBeGreaterThan(one.rows[0]!.id);
   });
   it("of the oldest question goes when somebody keeps more than five", async () => {
     const s = service(); s.put(Array.from({ length: 60 }, () => ({})));
