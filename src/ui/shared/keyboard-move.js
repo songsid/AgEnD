@@ -19,7 +19,14 @@ export const kbMoveStore = createStore({ mode: "push" });
 /** The page itself keeps its size under the keyboard while the choice is not push; the served page's own word comes back with it. */
 let served = null;
 function applyMeta(mode) {
-  const meta = typeof document !== "undefined" ? document.querySelector?.('meta[name="viewport"]') : null;
+  if (typeof document === "undefined") return;
+  // M-5923 PR 2: steady root attribute lets app.css pre-promote compositor layers and keep overflow: clip steady for box/chat.
+  const root = document.documentElement;
+  if (root?.setAttribute) {
+    if (mode === "box" || mode === "chat") root.setAttribute("data-kb-move", mode);
+    else root.removeAttribute?.("data-kb-move");
+  }
+  const meta = document.querySelector?.('meta[name="viewport"]');
   if (!meta) return;
   served ??= meta.getAttribute("content") || "";
   const want = mode === "push" ? served : /interactive-widget=/.test(served) ? served.replace(/interactive-widget=[\w-]+/, "interactive-widget=resizes-visual") : `${served}, interactive-widget=resizes-visual`;
@@ -60,25 +67,28 @@ const GAP_PX = 8;                                    // between the message box 
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.
 // On close, iOS dismisses the keyboard with a smooth S-curve in ~140–180 ms (M-5923: closeWay + CLOSE_MS matches that
 // instead of the steep opening spring, which dived behind the keyboard, or 350 ms, which trailed after the keyboard had gone).
-export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 170, FIX_MS = 120;
+// M-5923 PR 2: 60 steps (~5.8 ms/step over 350 ms, ~2.8 ms/step over 170 ms) is finer than 120 Hz ProMotion's 8.33 ms frame.
+export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 170, FIX_MS = 120, WAY_STEPS = 60;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
-export function way(px, keyboard, up, steps = 24) {
+export function way(px, keyboard, up, steps = WAY_STEPS) {
   return Array.from({ length: steps + 1 }, (_, i) => { const left = toGo(i / steps * SPRING_MS), hidden = keyboard * (up ? left : 1 - left); return Math.max(0, Math.round((px - hidden) * 10) / 10); });
 }
 /** The box's way back down as the keyboard dismisses: smooth S-curve (smoothstep) matching iOS's dismiss, keeping chat locked to box. */
-export function closeWay(px, keyboard, steps = 24) {
+export function closeWay(px, keyboard, steps = WAY_STEPS) {
   return Array.from({ length: steps + 1 }, (_, i) => { const u = i / steps, gone = u * u * (3 - 2 * u); return Math.max(0, Math.round((px - keyboard * gone) * 10) / 10); });
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift() {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
+  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null;
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; for (const { run } of runs.splice(0)) run.cancel?.(); };
+  const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
+  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
-  // The style has the end place at once, the way there is drawn from the next frame on: iOS looks where the field is as it
-  // takes the focus, and a field that will be in view needs no scroll of the page. `since`: the way began then, not now.
+  // M-5923 PR 2: hold the resting transform via data-kb-wait until rAF attaches the fill:"backwards" WAAPI animation and pins
+  // startTime in the same frame — eliminates the 1-frame --kb-lift flash without reading stale pre-rAF document.timeline or
+  // mutating startTime on an already-pending WebKit animation.
   const slide = (ways, timing, since = 0, soon = false) => {
     stop();
     if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
@@ -88,16 +98,18 @@ export function createLift() {
       // at different moments) and the box jumped 25 px ahead of the keyboard.
       // M-5923: when `!since` (close / post-settle fix), never pin startTime to pre-paint document.timeline.currentTime — any
       // main-thread or layer-commit stall before frame 1 otherwise teleports the box 200–350 px on its first painted frame.
-      frame = 0; const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
+      frame = 0; unwait();
+      const gone = since ? clock() - since : 0, line = document.timeline?.currentTime;
       const start = since ? (began != null ? began : typeof line === "number" ? line - gone : null) : null;
       if (since) began = start;
       for (const [el, places] of ways) {
         const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
-        runs.push({ el, run: mine }); mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) raise(on, on.view, tall - on.view); };
+        runs.push({ el, run: mine });
+        mine.onfinish = () => { runs = runs.filter((r) => r.run !== mine); if (on && !runs.length) { raise(on, on.view, tall - on.view); refit(); } };
       }
     };
-    if (soon) frame = requestAnimationFrame(go); else go();
+    if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = () => {
@@ -108,17 +120,18 @@ export function createLift() {
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
-  const rise = (soon) => {
+  const rise = (soon = false) => {
     const ways = all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
     if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
     slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
   };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.
-  const chatWant = () => {
+  const freeRoom = () => {
     const list = on.thread.querySelector(".thread");
-    return Math.max(0, Math.round(px - (list ? Math.max(0, on.thread.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom) : 0)));
+    return list ? Math.max(0, on.thread.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom) : 0;
   };
+  const chatWant = () => Math.max(0, Math.round(px - freeRoom()));
   // The chat grows while the keyboard stays (a reply comes in, a longer draft makes the dock higher): the room is less, and the
   // newest message would be behind the box with nothing left to scroll (#6024 review, Prism). At once, as a chat at its end goes on.
   const refit = () => {
@@ -143,10 +156,13 @@ export function createLift() {
    */
   const raise = (next, view, keyboard, tapped) => {
     const first = next.host !== on?.host;
+    // M-5923 PR 2: capture the opening timestamp before any layout read (a synchronous reflow in holdH after fit()
+    // sets .shell height can take 10–15 ms and would shift opened late), and batch all reads before any DOM/style writes.
+    const at = first ? clock() : 0;
+    const holdH = first && next.hold ? next.hold.getBoundingClientRect().height : null;
     if (first) {
       stop(); if (on) free();
-      on = next; px = 0; chat = 0; opened = clock() - (tapped ? 0 : WAIT_MS); began = null;
-      if (on.hold) { on.hold.style.setProperty("height", `${on.hold.getBoundingClientRect().height}px`); on.hold.setAttribute("data-kb-held", ""); }
+      on = next; px = 0; chat = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
     }
     // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
     // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
@@ -156,11 +172,14 @@ export function createLift() {
     if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
     else if (!runs.length && !frame) own = place();
     const want = Math.max(0, Math.round(own - view + on.gap));
-    on.view = view; on.host.style.setProperty("--view-h", `${view}px`);      // its menus and its longest draft keep to what is seen
-    if (want === px) { if (stopped && rising()) rise(false); refit(); return; }
+    const room = want !== px && on.thread ? freeRoom() : null;
+    // Writes begin here: zero forced reflows after this point.
+    if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
+    if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
+    if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
     const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
     if (on.thread) {
-      chat = chatWant(); put(on.thread, "data-kb-follows", chat); watch();
+      chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
       if (on.latest) put(on.latest, "data-kb-follows", px);
     }
     // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
