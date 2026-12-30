@@ -29,7 +29,7 @@ describe("the page",()=>{
  it("asks for the last day, and shows who did what to whom",async()=>{
   const m=await mount(async()=>answer([row(2,{about:{person:"corp/b",name:null}}),row(1,{actorKind:"local-host",actor:null,by:null,action:"hub.settings.rename"})])),[question]=m.client.auditRecordSearch.mock.calls[0]! as any;
   expect(question.to-question.from).toBe(DAY);expect(Object.keys(question)).toEqual(["from","to"]);
-  expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub's computer");expect(m.text()).toContain("Hub renamed");
+  expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub host");expect(m.text()).toContain("Hub renamed");
   expect(m.text()).toContain("and is up to date.");expect(m.text()).toContain(`time zone, ${Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"}`);expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
  });
  it("of a flood of refused attempts it says that only their number is known, of other events that there was no space",async()=>{
