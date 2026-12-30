@@ -25,7 +25,7 @@ Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。Grok 
 
 已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，把內容貼進遮罩欄位（可以是多行），再選「機密」（Agent 可以讀取）或「極機密」（Agent 只能使用、不能讀取）。AgEnD 會加密機密，並存放在 Agent 工作區之外。Agent 用 `agend secret exec` 使用已儲存的內容，極機密無法透過 `agend secret get` 讀取。只有儲存它的人能在之後允許 Agent 讀取。刪除 Agent 會移除它已儲存的機密，替換 Agent 則會保留。原有的機密會移轉成「機密」。如果退回舊版，需要重新輸入。
 
-**子主題。** 在網頁聊天的訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」，就能把對話分出一個子聊天。子主題是這個 Agent 的副本，有自己的 worktree 和分支，從最近的訊息和你的說明開始，封存時會為原本的 Agent 寫一份結論。Agent 也可以提議，要等你按「開始」才會開。見[子主題](https://songsid.github.io/AgEnD/zh-tw/docs/web-guide/#子主題)。
+**子主題。** 在網頁聊天的訊息上選「從這裡開子主題」，或在聊天標題列按「新增子主題」，就能把對話分出一個子聊天。子主題是這個 Agent 的副本，有自己的 worktree 和分支，從最近的訊息和你的說明開始，封存時會為原本的 Agent 寫一份結論。Agent 也可以提議，要等你按「開始」才會開。閒置的子主題也可以用「轉為獨立 Agent」變成獨立 Agent（Linux x64 上的 Claude Code 可勾選「唯讀」）。見[子主題](https://songsid.github.io/AgEnD/zh-tw/docs/web-guide/#子主題)。
 
 **常用訊息。** 在 Agent 或團隊的設定中儲存常傳的訊息，輕點一下就能傳送：網頁聊天在輸入框上方，Telegram 是輸入框下方的按鈕，Discord 則輸入 `/q`。見[常用訊息](https://songsid.github.io/AgEnD/zh-tw/docs/web-guide/#常用訊息)。
 
