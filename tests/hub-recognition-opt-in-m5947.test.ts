@@ -206,7 +206,7 @@ describe("who may turn it on, and how", () => {
   it("read: only by an administrator signed in on this Fleet's own dashboard, also when the route is asked directly", async () => {
     const f = fleet(), fm = f.fm, token = "f".repeat(48); writeFileSync(join(f.root, "web.token"), token, { mode: 0o600 });
     fm.initializeWebAuthTokens(); cleanup.push(() => { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); });
-    const signedIn = (tier: "admin" | "read" | "guest", surface: "local" | "gateway" = "local") => { const id = fm.webSessions.create({ tier, surface, label: tier, tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "fixture", userId: "guest" } } : {}), ...(surface === "gateway" ? { exposureId: "e".repeat(32) } : {}) }).sessionId as string;
+    const signedIn = (tier: "admin" | "read" | "guest", surface: "local" | "gateway" = "local"): Record<string, string> => { const id = fm.webSessions.create({ tier, surface, label: tier, tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "fixture", userId: "guest" } } : {}), ...(surface === "gateway" ? { exposureId: "e".repeat(32) } : {}) }).sessionId as string;
       return surface === "local" ? { host: "localhost", cookie: `${WEB_SESSION_COOKIE}=${id}` } : { host: "scratch.invalid", origin: "https://scratch.invalid", cookie: `${WEB_SESSION_COOKIE_SECURE}=${id}` }; };
     expect(await f.call("GET", undefined, false, signedIn("admin"))).toMatchObject({ status: 200, body: { ok: true, on: false, account: f.c.view().account } });
     for (const tier of ["read", "guest"] as const) expect(await f.call("GET", undefined, false, signedIn(tier)), tier).toMatchObject({ status: 403, body: { error: "admin_required" } });
