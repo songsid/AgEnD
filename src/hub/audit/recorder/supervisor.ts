@@ -4,7 +4,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "../../../child-process.js";
 import { fileURLToPath } from "node:url";
-import { AUDIT_SOURCES, FrameReader, RECORDER_KEEP_DAYS, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, isKeepDays, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type RecorderKept, type RecorderToHub } from "./protocol.js";
+import { AUDIT_SOURCES, FrameReader, RECORDER_KEEP_DAYS, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, isKeepDays, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type AuditFilter, type AuditPlace, type RecorderFound, type RecorderKept, type RecorderToHub } from "./protocol.js";
 import type { HandoverBatch, HubAuditHandover } from "./handover.js";
 
 export const HUB_AUDIT_RECORD_FILE = "hub/audit/record.sqlite";
@@ -69,7 +69,11 @@ export interface HubAuditSupervisorOptions {
   timing?: Partial<RecorderTiming>;
 }
 
-type Sent = { readonly n: number; readonly batch: HandoverBatch | null; readonly keep: boolean };
+type Sent = { readonly n: number; readonly batch: HandoverBatch | null; readonly keep: boolean; readonly find?: Finding };
+type Finding = { readonly filter: AuditFilter; readonly high: number | null; readonly after: AuditPlace | null; done(found: RecorderFound): void; fail(error: Error): void; late?: ReturnType<typeof setTimeout> };
+/** Questions that wait for the recorder: more are refused at once. */
+const FINDS = 8;
+export class HubAuditRecorderBusy extends Error { constructor() { super("the audit recorder can't answer now"); } }
 export class HubAuditSupervisor {
   private readonly timing: RecorderTiming;
   private readonly now: () => number;
@@ -86,6 +90,9 @@ export class HubAuditSupervisor {
   /** The recorder has just started: the first thing it hears is which Hub this is. */
   private opening = false;
   private leftOut: readonly AuditClass[] = [];
+  private readonly finds: Finding[] = [];
+  /** The last thing sent was a question: what is due comes next, so questions never hold up events. */
+  private asked = false;
   /** When to clean up next, on the clock that only goes forward. */
   private keepAt = 0;
   private since: number | null = null;
@@ -118,9 +125,24 @@ export class HubAuditSupervisor {
     return { running: this.ready, problem: this.problem, recordedAt: this.recordedAt, waiting: this.options.handover.waiting(), leftOut: this.leftOut, dropped: this.options.handover.droppedFields(),
       since: this.since, cleaningHeld: this.held, daysLeft: this.daysLeft, tight: this.tight };
   }
+  /** Ask the record for a page. Refused at once when the recorder isn't there or has too many questions already. */
+  find(filter: AuditFilter, high: number | null, after: AuditPlace | null): Promise<RecorderFound> {
+    if (this.closed || !this.ready || this.finds.length >= FINDS) return Promise.reject(new HubAuditRecorderBusy());
+    return new Promise((done, fail) => {
+      const find: Finding = { filter, high, after, done, fail };
+      find.late = setTimeout(() => { const at = this.finds.indexOf(find); if (at >= 0) { this.finds.splice(at, 1); fail(new HubAuditRecorderBusy()); } }, this.timing.answerMs);
+      find.late.unref?.();
+      this.finds.push(find);
+      if (!this.sent && !this.asked) this.step();
+    });
+  }
+  private refuse(): void {
+    const all = [...this.finds.splice(0), ...(this.sent?.find ? [this.sent.find] : [])];
+    for (const find of all) { clearTimeout(find.late); find.fail(new HubAuditRecorderBusy()); }
+  }
   /** What is on its way is either recorded or sent again after the next start. */
   async close(): Promise<void> {
-    this.closed = true; this.ready = false;
+    this.closed = true; this.ready = false; this.refuse();
     for (const name of [...this.timers.keys()]) this.stop(name);
     const child = this.child;
     if (!child || child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
@@ -155,6 +177,7 @@ export class HubAuditSupervisor {
       if (over) return;
       over = true;
       if (this.child !== child) return;
+      this.refuse();
       this.child = null; this.ready = false; this.sent = null;
       for (const name of ["answer", "step", "beat", "flush"] as const) this.stop(name);
       if (this.closed) return;
@@ -185,7 +208,8 @@ export class HubAuditSupervisor {
   private wait(): number { return Math.min(this.timing.retryMaxMs, this.timing.retryMs * 2 ** Math.min(this.failures++, 20)); }
   /** End this process; its exit starts the next one. */
   private abandon(why: string): void {
-    this.hold(why);
+    this.hold(why); this.refuse();
+    if (this.sent) this.sent = { n: this.sent.n, batch: this.sent.batch, keep: this.sent.keep };
     this.ready = false; this.leaving = this.child;   // whatever it still says counts for nothing
     this.stop("answer"); this.stop("step");
     this.child?.kill("SIGKILL");
@@ -243,9 +267,16 @@ export class HubAuditSupervisor {
       return;
     }
     const sent = this.sent;
-    if (!this.ready || !sent || sent.n !== answer.n || answer.t !== "no" && sent.keep !== (answer.t === "kept")) return this.abandon("protocol");
+    if (!this.ready || !sent || sent.n !== answer.n || answer.t !== "no" && (sent.keep !== (answer.t === "kept") || !!sent.find !== (answer.t === "found"))) return this.abandon("protocol");
     this.stop("answer");
     this.sent = null;
+    if (sent.find) {
+      clearTimeout(sent.find.late);
+      if (answer.t === "found") sent.find.done(answer); else sent.find.fail(new HubAuditRecorderBusy());
+      this.after("step", this.timing.pauseMs, () => this.step());
+      return;
+    }
+    if (answer.t === "found") return;   // checked above
     if (answer.t === "no") {
       this.hold(`record-${answer.reason}`);
       // Another position than the Hub thought, or a batch it can't read: ask again where it is. The rest passes by itself.
@@ -266,6 +297,15 @@ export class HubAuditSupervisor {
   private step(): void {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
+    if (!this.asked && this.finds.length) {
+      const find = this.finds.shift()!, n = ++this.n;
+      this.asked = true; this.sent = { n, batch: null, keep: false, find };
+      this.stop("step"); this.stop("beat");
+      this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
+      this.write({ t: "find", n, filter: find.filter, high: find.high, after: find.after });
+      return;
+    }
+    this.asked = false;
     // Events first; but one that never comes to an end can't put off the cleaning up for ever.
     if (began - this.keepAt > this.timing.keepMs && this.launchedAt + this.timing.keepMs < began && this.clean()) return;
     try {
@@ -291,6 +331,7 @@ export class HubAuditSupervisor {
       return;
     }
     this.took = 0;
+    if (this.finds.length) return this.step();
     if (this.clean()) return;
     this.after("beat", this.timing.beatMs, () => { if (!this.sent && this.ready && !this.clean()) this.send(null); });
   }

@@ -728,6 +728,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         ...(options.externalAddressSpike ? { externalAddressSpike: options.externalAddressSpike } : {}),
         externalUsageFile: join(options.home, "hub", "external-usage.json"),
         ...(recorder ? { denied: recorder.denied } : {}),
+        ...(options.auditRecorder ? { auditRecord: { recorder } } : {}),
         ...(settings.preview ? { previewShares: { origin: settings.preview.origin, key: createHmac("sha256", contentKey).update("agend.hub.preview-shares.v1").digest() } } : {}),
         emailKey: contentKey,
         ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),

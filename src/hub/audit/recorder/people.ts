@@ -45,6 +45,10 @@ export class HubAuditPeople {
     this.known.set(person, { code, day });
     return code;
   }
+  /** The code somebody has, without giving them one. */
+  codeOf(person: string): string | null { return (this.db.prepare("SELECT code FROM audit_people WHERE person=?").pluck().get(person) as string | undefined) ?? null; }
+  /** Who a code is; null when nobody can tell any more. */
+  personOf(code: string): string | null { return (this.db.prepare("SELECT person FROM audit_people WHERE code=?").pluck().get(code) as string | undefined) ?? null; }
   /** Forget who the codes were that no event has any more, so many at a time. Somebody who comes back gets a new one. */
   forget(unused: number): number {
     const gone = this.db.prepare("DELETE FROM audit_people WHERE person IN (SELECT person FROM audit_people WHERE used_day<? LIMIT ?)").run(unused, RECORDER_CLEANING_ROWS).changes;

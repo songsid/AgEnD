@@ -2,7 +2,7 @@
 import { closeSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensurePrivateDirectory, privatePath } from "../../private-files.js";
-import { RECORDER_PROTOCOL, isKeepDays, isWhole, type RecorderToHub } from "./protocol.js";
+import { RECORDER_PROTOCOL, isKeepDays, isRecorderFind, isWhole, type RecorderToHub } from "./protocol.js";
 import { HubAuditRecord, RecorderSchemaError } from "./store.js";
 
 /** The record's file, owner-only from its first byte, in a private folder of the Hub's. */
@@ -31,6 +31,7 @@ export class RecorderSession {
     if (m.t === "batch") return this.record.accept(message);
     if (m.t === "beat" && Number.isSafeInteger(m.n) && (m.n as number) > 0 && isWhole(m.whole)) return this.record.beat(m.n as number, m.whole);
     if (m.t === "keep" && Number.isSafeInteger(m.n) && (m.n as number) > 0 && isKeepDays(m.days)) return this.record.keep(m.n as number, m.days);
+    if (isRecorderFind(message)) return this.record.find(message);
     return null;
   }
   close(): void { this.record?.close(); this.record = null; }

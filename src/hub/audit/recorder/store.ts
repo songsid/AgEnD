@@ -6,9 +6,9 @@
 import Database from "better-sqlite3";
 import { statfsSync } from "node:fs";
 import { dirname } from "node:path";
-import { AUDIT_CLASSES, RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type RecorderBatch, type RecorderCursor, type RecorderKept, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
+import { AUDIT_CLASSES, RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS, RECORDER_PAGE, RECORDER_PROTOCOL, isRecorderBatch, type AuditClass, type AuditEvent, type AuditPlace, type FoundEvent, type FoundGap, type RecorderBatch, type RecorderCursor, type RecorderFind, type RecorderKept, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
 
-export const RECORDER_SCHEMA = 3;
+export const RECORDER_SCHEMA = 4;
 const MIB = 1024 * 1024, HOUR_MS = 3_600_000, DAY_MS = 24 * HOUR_MS;
 /** Days since 1970, UTC. */
 export const auditDay = (at: number): number => Math.floor(at / DAY_MS);
@@ -78,6 +78,15 @@ const THIRD = `
   ALTER TABLE audit_room ADD COLUMN day INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE audit_room ADD COLUMN day_rows INTEGER NOT NULL DEFAULT 0;
 `;
+/** Version 4: finding events by when they were, who, about whom, and what belongs together. */
+const FOURTH = `
+  CREATE INDEX audit_events_at ON audit_events(at);
+  CREATE INDEX audit_events_actor ON audit_events(actor, at) WHERE actor IS NOT NULL;
+  CREATE INDEX audit_events_target ON audit_events(target, at) WHERE target IS NOT NULL;
+  CREATE INDEX audit_events_operation ON audit_events(operation, at) WHERE operation IS NOT NULL;
+`;
+/** One question looks at so many events at most, so new ones never wait long for it. */
+export const RECORDER_LOOKS_AT = 10_000;
 const freeOn = (path: string): number => { try { const disk = statfsSync(dirname(path)); return disk.bavail * disk.bsize; } catch { return Number.MAX_SAFE_INTEGER; } };
 interface SourceRow { id: number; sequence: number }
 const refusalOf = (error: unknown): RecorderRefusal => {
@@ -96,7 +105,7 @@ export class HubAuditRecord {
   /** The classes the last batch left out. */
   private out: AuditClass[] = [];
   /** `path`: an existing private file (it may be empty). */
-  constructor(path: string, private readonly now: () => number = Date.now, options: { room?: RecorderRoom; free?: () => number } = {}) {
+  constructor(path: string, private readonly now: () => number = Date.now, private readonly options: { room?: RecorderRoom; free?: () => number; looksAt?: number } = {}) {
     this.room = options.room ?? RECORDER_ROOM; this.free = options.free ?? (() => freeOn(path));
     this.db = new Database(path, { fileMustExist: true });
     try {
@@ -113,6 +122,7 @@ export class HubAuditRecord {
         if (version < 1) this.db.exec(SCHEMA);
         if (version < 2) this.db.exec(SECOND);
         if (version < 3) this.db.exec(THIRD);
+        if (version < 4) this.db.exec(FOURTH);
         if (version !== RECORDER_SCHEMA) this.db.pragma(`user_version = ${RECORDER_SCHEMA}`);
       }).immediate();
       // Without a word about it, attempts may be missing since the record began.
@@ -214,6 +224,37 @@ export class HubAuditRecord {
     }
     catch (error) { return { t: "no", n, reason: refusalOf(error) }; }
   }
+  /** A page of events, newest first, and what is missing from the stretch asked about. Reads only. */
+  find(ask: RecorderFind): RecorderToHub {
+    try {
+      return this.db.transaction((): RecorderToHub => {
+        const db = this.db, f = ask.filter, looks = this.options.looksAt ?? RECORDER_LOOKS_AT;
+        const newest = (db.prepare("SELECT MAX(id) FROM audit_events").pluck().get() as number | null) ?? 0, high = Math.min(ask.high ?? newest, newest);
+        const after: AuditPlace = ask.after ?? { at: Number.MAX_SAFE_INTEGER, id: Number.MAX_SAFE_INTEGER };
+        const bind = { ...f, high, afterAt: after.at, afterId: after.id, looks };
+        const stretch = "at BETWEEN @from AND @to AND id<=@high AND (at, id) < (@afterAt, @afterId) ORDER BY at DESC, id DESC LIMIT @looks";
+        const by = (where: string) => `SELECT at, id FROM (SELECT at, id FROM audit_events WHERE ${where}${stretch})`;
+        const looked = f.operation !== null ? by("operation=@operation AND ") : f.target !== null ? by("target=@target AND ")
+          : f.person !== null ? `${by("actor=@person AND ")} UNION ${by("target=@person AND ")} ORDER BY at DESC, id DESC LIMIT @looks` : by("");
+        const only = [f.class !== null && "e.class=@class", f.action !== null && "e.action=@action", f.result !== null && "e.result=@result", f.person !== null && "@person IN (e.actor, e.target)",
+          f.target !== null && "e.target=@target", f.fleet !== null && "(e.fleet=@fleet OR e.actor_kind='member' AND e.actor=@fleet)"].filter(Boolean).join(" AND ");
+        const found = db.prepare(`WITH looked AS MATERIALIZED (${looked}) SELECT e.id, e.at, e.class, e.action, e.result, e.reason, e.actor_kind AS actorKind, e.actor, e.target_kind AS targetKind, e.target, e.room, e.fleet,
+          e.operation, e.flow, e.affected, e.last_at AS last, e.network FROM looked JOIN audit_events e ON e.id=looked.id ${only ? `WHERE ${only}` : ""} ORDER BY looked.at DESC, looked.id DESC LIMIT ${RECORDER_PAGE.rows + 1}`).all(bind) as FoundEvent[];
+        const rows = found.slice(0, RECORDER_PAGE.rows), last = rows.at(-1);
+        const stopped = found.length > rows.length ? { at: last!.at, id: last!.id }
+          : (db.prepare(`WITH looked AS MATERIALIZED (${looked}) SELECT at, id FROM looked ORDER BY at DESC, id DESC LIMIT 1 OFFSET @looks - 1`).get(bind) as AuditPlace | undefined) ?? null;
+        // When it isn't known from when on something is missing, it may be from any time before.
+        const gaps = db.prepare(`SELECT reason, class, from_at AS "from", COALESCE(until_at, recorded_at) AS until, missing FROM audit_gaps
+          WHERE COALESCE(until_at, recorded_at)>=@from AND COALESCE(from_at, 0)<=@to ORDER BY id DESC LIMIT ${RECORDER_PAGE.gaps + 1}`).all({ from: f.from, to: f.to }) as FoundGap[];
+        return { t: "found", n: ask.n, high, rows, after: stopped, since: this.since(), gaps: gaps.slice(0, RECORDER_PAGE.gaps), moreGaps: gaps.length > RECORDER_PAGE.gaps };
+      })();
+    } catch (error) { return { t: "no", n: ask.n, reason: refusalOf(error) }; }
+  }
+  /** From when the record is there: the day after the last one that was cleaned up, or its beginning. */
+  private since(): number | null {
+    const gone = this.db.prepare("SELECT gone_day FROM audit_clean").pluck().get() as number | null | undefined;
+    return gone === null || gone === undefined ? this.db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null : (gone + 1) * DAY_MS;
+  }
   /** What was deleted is still in the log beside the file, and maybe in the file, until this has got through; the next round tries again. */
   private flush(): void {
     const [answer] = this.db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
@@ -288,7 +329,7 @@ export class HubAuditRecord {
     const start = db.prepare("SELECT MIN(started_at) FROM audit_sources").pluck().get() as number | null, oldest = db.prepare("SELECT MIN(recorded_at) FROM audit_events").pluck().get() as number | null;
     // No event has a code that was last used before the oldest one was stored, nor before today with none left. The day a
     // code was used and the day its event was stored can be two, around midnight.
-    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: state.gone === null ? start : (state.gone + 1) * DAY_MS, unused: held || more ? 0 : Math.max(0, (oldest === null ? today : Math.min(today, auditDay(oldest))) - 1) };
+    return { more, held, ...(more ? { daysLeft: null, tight: [] } : this.outlook(now, days, start)), since: this.since(), unused: held || more ? 0 : Math.max(0, (oldest === null ? today : Math.min(today, auditDay(oldest))) - 1) };
   }
   ready(): RecorderToHub { return { t: "ready", v: RECORDER_PROTOCOL, cursors: this.cursors() }; }
   close(): void { this.db.close(); }

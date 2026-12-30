@@ -484,6 +484,46 @@ describe("cleaning up (M-5865)", () => {
   });
 });
 
+describe("questions about the record (M-5866)", () => {
+  const FILTER = { from: 0, to: 9, class: null, action: null, result: null, person: null, target: null, fleet: null, operation: null };
+  const answer = (c: FakeChild, m: HubToRecorder): void => m.t === "find" ? c.say({ t: "found", n: m.n, high: 3, rows: [], after: null, since: 5, gaps: [], moreGaps: false }) : good(c, m);
+  const busy = { message: "the audit recorder can't answer now" };
+  it("go in between the batches, so neither waits for all of the other", async () => {
+    vi.useFakeTimers();
+    const s = supervised(answer); for (let i = 0; i < 400; i++) s.h.chain();
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(0);
+    const asked = [1, 2, 3].map(high => s.supervisor.find(FILTER, high, null)); await vi.advanceTimersByTimeAsync(10_000);
+    expect(await Promise.all(asked)).toMatchObject([{ high: 3 }, { high: 3 }, { high: 3 }]);
+    expect(s.sent().map(m => m.t).slice(0, 8)).toEqual(["open", "batch", "find", "batch", "find", "batch", "find", "batch"]);
+    const later = s.supervisor.find(FILTER, null, null); await vi.advanceTimersByTimeAsync(10); expect(await later).toMatchObject({ since: 5 });   // with nothing else to do: at once
+  });
+  it("are refused when there is no recorder, when it is full, when it stops, and when the Hub does", async () => {
+    vi.useFakeTimers();
+    const s = supervised((c, m) => { if (m.t !== "find") good(c, m); }); await expect(s.supervisor.find(FILTER, null, null)).rejects.toMatchObject(busy);
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const waiting = Array.from({ length: 9 }, () => s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"));
+    await expect(s.supervisor.find(FILTER, null, null)).rejects.toMatchObject(busy);
+    s.children[0]!.leave(1); expect(await Promise.all(waiting)).toEqual(Array(9).fill("refused"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const last = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); const closing = s.supervisor.close(); await vi.advanceTimersByTimeAsync(20_000); await closing; expect(await last).toBe("refused");
+  });
+  it("without an answer end that recorder, and lose no event", async () => {
+    vi.useFakeTimers();
+    let silent = true; const s = supervised((c, m) => { if (m.t !== "find" || !silent) answer(c, m); });
+    s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const asked = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); s.h.chain(); s.supervisor.wake();
+    await vi.advanceTimersByTimeAsync(120_000); expect(await asked).toBe("refused"); expect(s.children.length).toBeGreaterThan(1);
+    expect(batches(s.sent()).at(-1)).toMatchObject({ to: 1 }); silent = false;
+    const again = s.supervisor.find(FILTER, null, null); await vi.advanceTimersByTimeAsync(1_000); expect(await again).toMatchObject({ high: 3 });
+  });
+  it("take no answer to something else", async () => {
+    vi.useFakeTimers();
+    const s = supervised(good); s.supervisor.start(); await vi.advanceTimersByTimeAsync(100);
+    const asked = s.supervisor.find(FILTER, null, null).then(() => "found", () => "refused"); await vi.advanceTimersByTimeAsync(10);
+    expect(await asked).toBe("refused"); expect(s.supervisor.status()).toMatchObject({ problem: "protocol" });
+  });
+});
+
 describe.skipIf(process.platform === "win32")("the real process", () => {
   const until = async (check: () => boolean, what: string) => { const end = Date.now() + 60_000; while (!check()) { if (Date.now() > end) throw new Error(`never: ${what}`); await new Promise(r => setTimeout(r, 20)); } };
   it("records each event exactly once although it is killed again and again", { timeout: 120_000 }, async () => {
