@@ -43,7 +43,7 @@ import {
 } from "./prompts/registry.js";
 import { loweredFleetWarning } from "./agent-priority.js";
 import { SOUL_AFTER_COMPACT_NOTICE, compactionVisible, soulMemoryKept } from "./soul-after-compact.js";
-import { subTopicKeyOf, subTopicOf, SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, SUB_TOPIC_NOTES_CARRY, SUB_TOPIC_REFUSED_TOOLS } from "./sub-topic.js";
+import { subTopicKeyOf, subTopicOf, subTopicToolRefusal, SUB_TOPIC_NOTES_CARRY } from "./sub-topic.js";
 import { answerProposal, sendProposal, settleProposal, PROPOSAL_PREFIX, type ProposalRoute } from "./sub-topic-proposal-discord.js";
 import { answerIdleReminder, sendIdleReminder, settleIdleReminder, IDLE_REMINDER_PREFIX, type ReminderRoute } from "./sub-topic-idle-discord.js";
 import { fleetConversionFolder, launchReference, pendingConversions } from "./sub-topic-conversion.js";
@@ -834,6 +834,10 @@ export type GuestCodeOutcome =
   | { kind: "sent"; expiresInMs: number; publicLink: boolean }
   | { kind: "nothing" } | { kind: "paused" } | { kind: "busy" } | { kind: "revoked" }
   | { kind: "dm_failed"; platform: string; reason: string; startUrl?: string };
+
+/** M-5907: the form of a built-in skill's folder name (the same as `bundled-skills.ts`): one plain path part. */
+const MANAGED_SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MANAGED_SKILLS_MANIFEST_MAX_BYTES = 256 * 1024;
 
 // Closed migration cohort: these 11 names existed immediately before the first
 // managed-skill publisher (a1ac499f; parent e267e684). Never grow this set when
@@ -23005,9 +23009,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
     // M-4350 PR 2 (§12): a sub-topic creates no agents and starts no sub-topics (depth 1), whatever its tool set.
-    if (SUB_TOPIC_REFUSED_TOOLS.has(tool) && subTopicOf(this.fleetConfig?.instances[instanceName])) {
-      return { allowed: false, message: tool === "propose_sub_topic" ? SUB_TOPIC_DEPTH_REFUSAL : SUB_TOPIC_CREATE_REFUSAL };
-    }
+    const subTopicRefusal = subTopicToolRefusal(this.fleetConfig?.instances[instanceName], tool);
+    if (subTopicRefusal) return { allowed: false, message: subTopicRefusal };
     // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
     if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);
@@ -34920,7 +34923,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private reportSkippedSkills(destSkills: string, names: string[]): void {
     const signature = names.map(name => {
       let content = "";
-      try { content = readFileSync(join(destSkills, name, "SKILL.md"), "utf-8"); } catch { /* gone: its name alone */ }
+      // M-5907: a person's own skill may be a link or anything else; only a plain file in a real folder is read for this note.
+      try {
+        const dir = join(destSkills, name), file = join(dir, "SKILL.md");
+        if (lstatSync(dir).isDirectory() && lstatSync(file).isFile()) content = readFileSync(file, "utf-8");
+      } catch { /* gone: its name alone */ }
       return `${name}:${createHash("sha256").update(content).digest("hex").slice(0, 16)}`;
     }).join(",");
     if (this.skippedSkillsSaid.get(destSkills) === signature) return;
@@ -34965,11 +34972,29 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const manifestPath = join(destSkills, ".agend-managed-skills.json");
     // Its ownership claims decide what is replaced or removed below: one that lives elsewhere is never believed.
     if (refuse(manifestPath)) return;
-    const hadManifest = existsSync(manifestPath);
+    // M-5907: everything below works on plain files and folders that sit in the skills folder itself, for every role.
+    // "other" is anything else: a link, a pipe, a device. A file is written beside its place and moved into it, so
+    // what was at that name before is replaced, never written through.
+    const kindOf = (path: string): "none" | "file" | "dir" | "other" => {
+      try { const st = lstatSync(path); return st.isFile() ? "file" : st.isDirectory() ? "dir" : "other"; } catch { return "none"; }
+    };
+    /** A folder of its own with a plain SKILL.md, or none yet: the only form in which a skill there is AgEnD's. */
+    const plainSkill = (dir: string): boolean => {
+      if (kindOf(dir) !== "dir") return false;
+      const file = kindOf(join(dir, "SKILL.md"));
+      return file === "none" || file === "file";
+    };
+    const manifestKind = kindOf(manifestPath);
+    if (manifestKind !== "none" && manifestKind !== "file") {
+      this.logger.warn({ manifestPath }, "Not publishing skills — the list of AgEnD's skills there is not a plain file");
+      return;
+    }
+    const hadManifest = manifestKind === "file";
     let previouslyManaged: string[] = [];
     try {
-      const parsed = JSON.parse(readFileSync(manifestPath, "utf-8"));
-      if (Array.isArray(parsed)) previouslyManaged = parsed.filter(n => typeof n === "string");
+      // A list of AgEnD's own skill names is small. A name is believed only in the form AgEnD's skills have: one path part.
+      const parsed = hadManifest && lstatSync(manifestPath).size <= MANAGED_SKILLS_MANIFEST_MAX_BYTES ? JSON.parse(readFileSync(manifestPath, "utf-8")) : null;
+      if (Array.isArray(parsed)) previouslyManaged = parsed.filter(n => typeof n === "string" && MANAGED_SKILL_NAME.test(n));
     } catch { /* first sync, or corrupt manifest — treat as owning nothing */ }
 
     const bundled = readdirSync(srcSkills)
@@ -35008,7 +35033,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     for (const name of eligible) {
       const destDir = join(destSkills, name);
       const dest = join(destDir, "SKILL.md");
-      const isOurs = previouslyManaged.includes(name) || !existsSync(destDir);
+      // Ours when nothing is there yet, or when it is a folder AgEnD wrote before with a plain SKILL.md (or none) in it.
+      const isOurs = kindOf(destDir) === "none" || previouslyManaged.includes(name) && plainSkill(destDir);
       if (!isOurs) {
         // The user's skill still wins on every sync; only the warning is deduped (#2482: one line per directory, and
         // only when what is skipped there changed since it was last said — across restarts too).
@@ -35018,9 +35044,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       managed.push(name);
       const newContent = requestContextSkillText(name, bundledSkillContents(join(srcSkills, name)), mode);
       if (refuse(dest)) continue;
-      try { if (existsSync(dest) && readFileSync(dest, "utf-8") === newContent) continue; } catch { /* rewrite */ }
+      try { if (kindOf(dest) === "file" && readFileSync(dest, "utf-8") === newContent) continue; } catch { /* rewrite */ }
       mkdirSync(destDir, { recursive: true });
-      writeFileSync(dest, newContent);
+      atomicWriteFileSync(dest, newContent);
     }
 
     if (skipped.length) this.reportSkippedSkills(destSkills, skipped);
@@ -35030,8 +35056,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // effect on the next worker startup instead of leaving stale capability.
     for (const stale of previouslyManaged) {
       if (eligible.includes(stale)) continue;
+      const staleDir = join(destSkills, stale);
+      // Only a folder of its own in the skills folder, in the form AgEnD wrote it, is AgEnD's to remove.
+      if (!plainSkill(staleDir) || refuse(staleDir)) continue;
       try {
-        rmSync(join(destSkills, stale), { recursive: true, force: true });
+        rmSync(staleDir, { recursive: true, force: true });
         this.logger.info({ skill: stale, destSkills }, "Removed retired AgEnD-managed skill");
       } catch (err) {
         this.logger.debug({ err, skill: stale }, "Failed to remove retired managed skill");
@@ -35039,7 +35068,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     try {
-      writeFileSync(manifestPath, JSON.stringify(managed, null, 2) + "\n");
+      atomicWriteFileSync(manifestPath, JSON.stringify(managed, null, 2) + "\n");
     } catch (err) {
       this.logger.debug({ err, manifestPath }, "Failed to write managed-skills manifest");
     }

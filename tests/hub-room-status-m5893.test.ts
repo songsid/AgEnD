@@ -114,10 +114,9 @@ describe("the row and the box", () => {
     expect(toggle().getAttribute("aria-expanded")).toBe("true"); expect(r.find(".hub-status-more").textContent).toContain("Its owner, Alex, can check it."); expect(r.find(".hub-status-more").textContent).toContain("What is left?");
     fire(toggle(), "click"); await settle(5); expect(r.find(".hub-status-more")).toBeNull();
   });
-  it("the note on @: only for someone with no message of their own here, and not twice in an empty room", async () => {
-    expect((await room(asked("q", bob, 5))).find(".hub-room-hint")).toBeTruthy(); await pg!.unmount(); pg!.restore(); thread.forgetHubRoomStores();
-    expect((await room(asked("q", me, 5))).find(".hub-room-hint")).toBeNull(); await pg!.unmount(); pg!.restore(); thread.forgetHubRoomStores();
-    expect((await room([])).find(".hub-room-hint")).toBeNull();
+  it.each([["with others' messages", () => asked("q", bob, 5)], ["with my own", () => asked("q", me, 5)], ["empty", () => []]])("a room %s says nothing on who sees a message with no @ (M-5904: it was wrong), only which key sends", async (_, rows) => {
+    const r = await room(rows() as any), row = r.find(".composer-row"); expect([...row.children].map((el: any) => el.className)).toEqual(["hint hub-enter-hint"]); expect(row.textContent).toMatch(/^(Enter .*|chat\.nativeComposerHint)$/);
+    expect(pg!.root.textContent).not.toMatch(/only by people in the room|first question/); if (!rows().length) expect(r.find(".hub-room-empty")?.textContent ?? "").toBe("");
   });
 });
 

@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "linux")("owned TCP refusal probe", () => {
   });
 });
 
-function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
+function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log" | "auditRecorder">> = {}) {
   const reports: { code: string; detail: string }[] = [];
   const directories: { bindPassword: string }[] = [];
   const create = createHubServerFactory({
@@ -2968,4 +2968,39 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    expect((await ask(auditor)).status,"audit.view only").toBe(403);
   }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
+});
+
+describe.skipIf(process.platform === "win32")("M-5864: the audit recorder beside a real Hub", () => {
+  it.each([[undefined, false], [true, true]])("with the switch %s it is there: %s", async (auditRecorder, there) => {
+    const hub = await initializedHub(), http = fakeHttp(), f = factory(hub.home, http.entry, { auditRecorder });
+    const service = await f.create(hub.config.hub, () => true);
+    try {
+      await service.start();
+      if (there) await vi.waitFor(() => expect(existsSync(join(hub.home, "hub/audit/record.sqlite"))).toBe(true), { timeout: 30_000 });
+      expect(existsSync(join(hub.home, "hub/audit"))).toBe(there);
+      expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
+    } finally { await service.close(); }
+    // Off again: the same Hub opens with what the recorder left behind.
+    const off = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
+    await off.start(); await off.close();
+  }, 60_000);
+  it.each([[true, 1], [false, 0]])("switched on (%s) but unable to start: an unrecorded event waits its 30 days longer (%s left)", async (auditRecorder, left) => {
+    const hub = await initializedHub(), http = fakeHttp(), first = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
+    await first.start(); await first.close();
+    // Older than the 180 days of this Hub's retention, by less than the 30 days a recorder gets.
+    const db = new Database(join(hub.home, "hub/hub.sqlite")), at = Date.now() - 190 * 86_400_000;
+    try {
+      db.prepare("INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, target_kind) VALUES(?,?,'session.expired','idle-limit','schedule','system','session')").run(randomUUID(), at);
+      writeFileSync(join(hub.home, "hub/audit"), "", { mode: 0o600 });   // no folder can be made here
+      const warned: string[] = [], log = (_level: string, message: string) => { warned.push(message); };
+      const service = await factory(hub.home, http.entry, { auditRecorder, log, retentionFirstMs: 1, now: Date.now }).create(hub.config.hub, () => true);
+      try {
+        await service.start();
+        await vi.waitFor(() => expect(db.prepare("SELECT COUNT(*) FROM hub_audit WHERE action='audit.purge'").pluck().get()).toBeGreaterThan(0), { timeout: 20_000 });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(db.prepare("SELECT COUNT(*) FROM hub_audit_pending").pluck().get()).toBe(left);
+        expect(warned.some(message => message.includes("could not start"))).toBe(auditRecorder);
+      } finally { await service.close(); }
+    } finally { db.close(); }
+  }, 60_000);
 });

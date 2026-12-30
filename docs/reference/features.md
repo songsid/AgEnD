@@ -210,7 +210,7 @@ An agent can offer choices people click instead of typing (2.2). The same button
 | `standard` | Semantic labels (for example `npm test` shows as `🧪 執行測試`, "run tests"), never shell arguments |
 | `verbose` | The same labels plus a truncated command preview |
 
-It is opt-in because the bubble broadcasts activity into the channel; credentials (API keys, tokens, bearer headers, `password=` assignments, …) are redacted before anything is posted. When the bubble is retired, the list stays behind as a read-only tool history. Set it per instance, in `defaults`, or per ClassicBot channel.
+It is opt-in because the bubble broadcasts activity into the channel; credentials (API keys, tokens, bearer headers, `password=` assignments, …) are redacted before anything is posted. When the bubble is retired, the list stays behind as a read-only tool history. Set it per instance, in `defaults`, or per ClassicBot room.
 
 ## Reply completion guard (`reply_completion_guard`)
 
@@ -220,7 +220,7 @@ A human message has to be answered through the `reply` (or `react`) tool; text t
 - It then asks the agent, once, to send its conclusion with `reply` or `react` — without redoing the work.
 - If a reply was attempted but its result is unknown (it may have been applied and then timed out), it does not retry, so you never get the answer twice. Retrying, unconfirmed delivery and a recovery that fails too are recorded only in daemon.log and the instance's Log tab (#2566, #2802). Schedules, silent schedules, cross-instance updates and system notices aren't expected to answer a person, so they never trigger it (#2544).
 
-It is on by default (`reply_completion_guard: true`); set `false` per instance, in `defaults`, or per ClassicBot channel to turn it off.
+It is on by default (`reply_completion_guard: true`); set `false` per instance, in `defaults`, or per ClassicBot room to turn it off.
 
 Which backends have it:
 - **Claude Code** and successful **Kiro** legacy/TUI launches.
@@ -837,7 +837,7 @@ kiro-cli's V3 engine asks **Trust this workspace?** before its TUI starts: in a 
 
 `kiro_ui` picks how a kiro instance is launched: `legacy` runs kiro's legacy UI on its v1 agent engine (`--legacy-ui --agent-engine=v1`), `tui` its terminal UI on the v2 engine (`--tui --agent-engine=v2`). A new kiro instance is written with `tui` by whatever creates it (#2598). An existing entry that sets no `kiro_ui` stays `legacy` until it is moved with `migrate_kiro_instance`; AgEnD never guesses it. Both are pinned on every launch, so a kiro-cli default or saved setting cannot move an instance to another engine — its conversation would not come along. When the installed kiro-cli can no longer run what an instance is pinned to, AgEnD refuses to start it and says why rather than letting kiro pick (#1109). `kiro_ui: v3` is refused by validation until kiro's v3 interface can run unattended (#849).
 
-`kiro_engine_status` (a read-only tool every profile except `minimal` has) shows, for each kiro instance and ClassicBot channel, its `kiro_ui`, the engine flags its next launch would use or why kiro-cli would refuse it, its recorded launches (kiro-cli and AgEnD versions per change), its V3 session and its credential profile. It reads what AgEnD recorded at the last launch and never runs kiro-cli itself. It also shows `engine_floor` (see below).
+`kiro_engine_status` (a read-only tool every profile except `minimal` has) shows, for each kiro instance and ClassicBot room, its `kiro_ui`, the engine flags its next launch would use or why kiro-cli would refuse it, its recorded launches (kiro-cli and AgEnD versions per change), its V3 session and its credential profile. It reads what AgEnD recorded at the last launch and never runs kiro-cli itself. It also shows `engine_floor` (see below).
 
 **Moving from classic to the TUI (`migrate_kiro_instance`, #2598).** kiro-cli 3.0 drops the classic engine. Setting `kiro_ui: tui` by hand would start the instance on an empty TUI conversation. `migrate_kiro_instance` (general, coordinator and full tool sets) moves one fleet instance and carries its conversation:
 - It posts a **Move it / Cancel** prompt in General, and nothing changes until a fleet admin confirms it there.
@@ -847,7 +847,7 @@ kiro-cli's V3 engine asks **Trust this workspace?** before its TUI starts: in a 
 - After a `/compact`, classic kiro goes on under a new conversation id. The move follows the same proven compaction chain a classic restart follows (below) and carries the newest conversation. If the chain can't be proven (the store can't be read, two conversations continue the old one, or one belongs to another instance), the move is refused and nothing changes.
 - Before the carried conversation restarts, the frozen classic copy is archived and only then removed from kiro's classic store; `agend kiro restore-classic` restores it ([CLI](cli.md#restore-a-frozen-kiro-classic-archive)).
 - An instance with no classic conversation on record is refused unless `start_fresh: true` is given.
-- ClassicBot channels are not moved by it yet.
+- ClassicBot rooms are not moved by it yet.
 
 The move is one-way. Once an instance has run on the TUI, AgEnD refuses to launch it on classic again (`engine_floor: "tui"`), because that would resume the frozen classic copy and lose everything done since. A TUI launch never uses kiro's plain `--resume`, which takes the directory's newest conversation from either engine. Without its own conversation on record (an older kiro-cli), a TUI launch starts fresh and says so.
 
@@ -936,7 +936,7 @@ instances:
 
 Profiles live in `~/.agend/credential-profiles/<backend>/<profile>`, under the fleet, so several agents can point at one subscription. An instance without a profile is unaffected. Only the login is separated: kiro's large runtime caches are linked back to the shared copy, and for Codex only `auth.json` differs. Switching profiles is a config change plus a restart (`update_instance_config` does both); switching to a profile that was never logged in is refused with the command to log it in. A fleet admin signs a profile in from chat with `/login <backend> <profile>`, or from the web dashboard (**AI accounts** in Settings, **Connect account**): for Claude Code, Codex (device code, `CODEX_HOME` set to the profile) and Kiro (`XDG_DATA_HOME` set to the profile) alike (#3212). On kiro a switch starts a new conversation, because kiro keeps conversations in the same store as its login (AgEnD hands the recent context over). On Codex the conversation stays. On Claude Code AgEnD copies the conversation into the new profile and resumes it there (#1753); the old profile keeps its own copy.
 
-**ClassicBot channels (#1220).** A channel in `classicBot.yaml` takes the same `backend_options.<backend>.credential_profile`, over any profile inherited from the fleet defaults (an empty or `null` value means the shared login). Its agent launches on that profile, `/usage` counts it under that subscription's row (for example `Codex (personal)`), and `kiro_engine_status` reports it. An unusable profile name stops that channel's agent from starting rather than running it on another login. Changing the profile restarts the channel's agent. You can also choose it on the dashboard: the room's settings → **Runtime & model** → **Account** (#3690). Saving there changes only that room's lines in `classicBot.yaml` and keeps your comments. An agent such as General can make the same change with `update_instance_config` (#3715): on a room it takes only `backend_options.<backend>.credential_profile`, writes it the same way, restarts the room and answers with the profile the room restarted on (`launched_profile`).
+**ClassicBot rooms (#1220).** A channel in `classicBot.yaml` takes the same `backend_options.<backend>.credential_profile`, over any profile inherited from the fleet defaults (an empty or `null` value means the shared login). Its agent launches on that profile, `/usage` counts it under that subscription's row (for example `Codex (personal)`), and `kiro_engine_status` reports it. An unusable profile name stops that channel's agent from starting rather than running it on another login. Changing the profile restarts the channel's agent. You can also choose it on the dashboard: the room's settings → **Runtime & model** → **Account** (#3690). Saving there changes only that room's lines in `classicBot.yaml` and keeps your comments. An agent such as General can make the same change with `update_instance_config` (#3715): on a room it takes only `backend_options.<backend>.credential_profile`, writes it the same way, restarts the room and answers with the profile the room restarted on (`launched_profile`).
 
 `/usage`, `get_usage` and the dashboard show one row per subscription, never added together. Full reference: [configuration](configuration.md#credential-profiles-multiple-subscriptions-of-one-backend).
 

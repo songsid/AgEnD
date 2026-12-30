@@ -906,6 +906,14 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .hub-directory-notices .btn { min-height: var(--tap); min-width: var(--tap); }
 }
 .s-section-layout .field > label { overflow-wrap: anywhere; }
+/* M-5891: what only works at the computer, folded on a phone under a line that says where to do it. */
+.s-at-computer { margin-top: calc(var(--s-2) * -1); }
+.card .s-at-computer > summary { display: block; position: relative; padding: var(--s-3) var(--s-6) var(--s-3) 0; cursor: pointer; font-size: var(--fs-sm); list-style: none; text-wrap: pretty; }
+.s-at-computer > summary::-webkit-details-marker { display: none; }
+.s-at-computer > summary::after { content: ""; position: absolute; top: calc(50% - 6px); right: var(--s-2); width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+.s-at-computer[open] > summary::after { top: calc(50% - 2px); transform: rotate(225deg); }
+:lang(zh) .s-at-computer > summary { word-break: keep-all; overflow-wrap: anywhere; }
+.s-at-computer[open] > * + * { margin-top: var(--s-3); }
 .s-ui-disclosure { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .s-ui-disclosure > summary { display: block; position: relative; padding: 16px 44px 16px 20px; color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold); cursor: pointer; list-style: none; }
 .s-ui-disclosure > summary::-webkit-details-marker { display: none; }
@@ -1848,6 +1856,7 @@ img.amb-p { object-fit: contain; }
 /* A guest's note and the public link's sentence are kept whole: on a narrow screen they wrap rather than lose words. */
 .composer-row .webauth-row[data-state="public"] { margin: 0; text-align: left; white-space: normal; flex-shrink: 1; }
 .webauth-row { display: inline-flex; align-items: center; gap: var(--s-1); }
+.webauth-more { display: inline-flex; align-items: center; gap: var(--s-1); }
 .webauth-row .webauth-ok, .webauth-row .webauth-ask, .webauth-row .webauth-why { font: inherit; padding: 0 2px; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .webauth-row .webauth-ok { color: var(--ok); }
 .webauth-row .webauth-ask { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
@@ -5054,7 +5063,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-pref-stack .prefs.labelled .pref { flex-wrap: wrap; row-gap: 8px; }
 .p-settings .s-pref-stack .prefs.labelled .pref-label { min-width: 9em; }
 .p-settings .s-pref-stack .prefs.labelled select { flex: 0 1 22rem; min-width: 0; max-width: 100%; height: 40px; font-size: var(--fs-sm); }
-.p-settings .s-pref-immediate { font-size: var(--fs-xs); }
 .p-settings .s-pref-preview { min-height: 40px; padding-top: 6px; }
 .p-settings .s-pref-help-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .p-settings .s-pref-help-row > div { flex: 1 1 240px; min-width: 0; }
@@ -5457,7 +5465,6 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .p-settings .s-pref-name-format .prefs.labelled select, .p-settings .s-pref-content .prefs.labelled select { flex: none; width: 100%; max-width: 460px; }
 .p-settings .s-pref-content > .prefs { margin-left: 112px; }
 .p-settings .s-pref-personal:not(:has(.s-profile)) .s-pref-name-format { margin-left: 0; }
-.p-settings .s-pref-immediate { font-size: var(--fs-xs); }
 .p-settings .s-pref-identity-details { color: var(--text-3); font-size: var(--fs-xs); }
 .p-settings .s-pref-identity-details > summary { cursor: pointer; width: fit-content; }
 .p-settings .s-pref-identity-details[open] > summary { margin-bottom: 8px; }

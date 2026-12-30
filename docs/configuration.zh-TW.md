@@ -28,7 +28,7 @@ agend validate
 | `fleet_label` | string | 主機名稱 | 這個 fleet 在 `/login` 裡的名字，讓同一個 Discord server 裡多個 fleet 的 bot 分得出來 |
 | `web` | object | — | 網頁 dashboard 選項，見下 |
 | `web_terminal` | object | — | `/login` 背後的瀏覽器終端：`enabled`（`true`）、`bind`（`127.0.0.1`）、`ttl_minutes`（1–20，`10`）和 `tunnel.allow_public` |
-| `needs_you` | object | — | 「**等你處理**」清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除）；`dm`（`false`）另外私訊該 bot 的管理員；`task_board`（`false`）會加入等你處理的任務看板卡片 |
+| `needs_you` | object | — | 「**等你處理**」清單，列出所有在等人處理的事：`live_message`（`true`）有事等你處理時在 General 維持一則即時訊息（沒有就刪除），`dm`（`false`）另外私訊該 Bot 的管理員，`task_board`（`false`）會加入等你處理的任務看板卡片。有 Fleet 管理員（`access.allowed_users`）的 Bot 也會列出整個 Fleet 的項目 |
 
 ### web
 
@@ -114,7 +114,7 @@ Telegram 吃：
 | `retention_days` | number | `30` | 已完成的投遞和 Task Board 已完成任務保留幾天 |
 | `dashboard` | object | — | agent 可以使用的儀表板功能：`appearance`、`task_board`、`web_settings`。設為 `false` 會關掉該項。新建立的 Fleet 不會寫入任務看板的設定，所以看板是開啟的 |
 | `office_access` / `office_pack_access` | boolean | `false` | agent 的辦公室工具（`office_view`、`office_set`）與外觀包工具。可設在這裡或個別 instance；放在 `dashboard` 之外，所以舊版也接受這個檔案。請見[辦公室](office.zh-TW.md#辦公室裡的-agent) |
-| `reply_triggers` | boolean | `false` | 在 ClassicBot collab 聊天室，原生回覆 bot 的訊息也會觸發它（@ 提及一律會觸發）。ClassicBot 預設值與個別聊天室可以覆寫 |
+| `reply_triggers` | boolean | `false` | 在 ClassicBot collab 房間，原生回覆 bot 的訊息也會觸發它（@ 提及一律會觸發）。ClassicBot 預設值與個別房間可以覆寫 |
 | `progress_min_elapsed` | number | `30` | 即時進度列開始顯示經過時間前的秒數 |
 | `startup.concurrency` | number | 依 RAM 與 CPU，`2`–`10` | 同時啟動的 instance 數（自己設時為 `1`–`20`） |
 | `startup.stagger_delay_ms` | number | `500` | 兩次 instance 啟動之間的最小間隔，開機、喚醒、重啟都一樣 |
@@ -135,7 +135,7 @@ Telegram 吃：
 
 | 欄位 | 型別 | 預設 | 作用 |
 |---|---|---|---|
-| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效 |
+| `cpu_priority` | `low` \| `normal` | `low` | `low` 會在處理器全滿時優先執行 AgEnD，處理器有空閒時沒有差別。`normal` 讓 Agent 和 AgEnD 的優先順序相同。Agent 啟動時生效，也適用於設定 `cli_adapter: acp` 的 Agent |
 | `resume_interrupted_work` | boolean | `true` | 更新或重啟後，請工作到一半被中斷的 Agent 先檢查做完了哪些，再繼續工作。以 ACP 執行的 Agent 不會收到。`false` 會關閉 |
 
 ### instances
@@ -307,7 +307,7 @@ Kiro 只複製登入資訊：kiro 下載的大型執行環境會連回共用的�
 
 ## classicBot.yaml
 
-`~/.agend/classicBot.yaml` 管 ClassicBot 頻道（在任何頻道用 `/start` 掛上一個 agent）。`agend quickstart` 設定 Discord 時會詢問要不要建立；不然就在第一次 `/start` 時建立。改動每 30 秒偵測一次；啟動設定會重啟執行中的 agent，支援的執行期設定則直接套用。
+`~/.agend/classicBot.yaml` 管 ClassicBot 房間（在任何頻道用 `/start` 掛上一個 agent）。`agend quickstart` 設定 Discord 時會詢問要不要建立；不然就在第一次 `/start` 時建立。改動每 30 秒偵測一次；啟動設定會重啟執行中的 agent，支援的執行期設定則直接套用。
 
 ### defaults
 
@@ -349,10 +349,10 @@ channels:
 | `auto_pause_after` / `tool_progress` | 同上 | 繼承 | 個別 channel 覆寫 |
 | `backend_options` | object | 合併預設 | Backend 選項與 credential profile |
 | `display_name` / `description` | string | — | Agent 名稱與說明 |
-| `web_echo` | boolean | 跟著 `web.echo_to_channel` | 將此聊天室的 web chat 同步至平台。聊天室有設值就以它為準，蓋過全 fleet 的開關；沒設定的跟著全 fleet 的開關（預設 `true`）；設 `false` 就一定不同步 |
+| `web_echo` | boolean | 跟著 `web.echo_to_channel` | 將此房間的 web chat 同步至平台。房間有設值就以它為準，蓋過全 fleet 的開關；沒設定的跟著全 fleet 的開關（預設 `true`）；設 `false` 就一定不同步 |
 | `pre_task_command` | string | — | 每則訊息前先貼上的指令 |
 | `reply_completion_guard` | boolean | 同 defaults | 這個頻道的覆寫 |
-| `reply_triggers` | boolean | 同 defaults | 這個 collab 聊天室的原生回覆觸發覆寫 |
+| `reply_triggers` | boolean | 同 defaults | 這個 collab 房間的原生回覆觸發覆寫 |
 
 在 Telegram 上，檔案裡寫了 `collab: true` 會讓 bot 等待 Discord 式的提及，一般訊息可能就不會有回應。一般的 Telegram `/start` 不會設定它。
 

@@ -29,7 +29,7 @@ Choose how the dashboard addresses you and displays your list. The signed-in ope
 - **Name** starts with the account identity or `web-user`. Enter a display name or use the account name again. **Names** puts the nickname first by default; choose **Real name first** to identify the instance by its configured name.
 - **Language** selects English or Traditional Chinese for the dashboard; the initial language follows the detected locale. The reply language lives in Shared agent settings.
 - **Sidebar agent list** starts compact on desktop and detailed on phones. In compact mode choose the display or instance name. **Allow HTML previews** is initially off.
-- **Keep recent chats in this browser** is on for administrators. It keeps the text of the last 50 messages of 10 chats, encrypted, for at most 7 days, so a chat you open again shows at once. **Delete now** removes the copy.
+- **Keep recent chats in this browser** is on for administrators. It keeps the text of the last 50 messages of 10 chats, encrypted, for at most 7 days, so a chat you open again shows at once. **Delete saved chats** removes the copy.
 - **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
 
 <img src="/AgEnD/assets/settings-guide/preferences.en.png" width="1320" height="1061" alt="Preferences tab in the example Fleet" loading="lazy">

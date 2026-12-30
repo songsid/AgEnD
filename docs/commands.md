@@ -117,7 +117,7 @@ Registered globally via `client.application.commands.set()`.
 Typed (non-slash-menu) text behaves differently per platform:
 
 - **Discord fleet topics:** a typed `/xxx` never runs a command — use the `/` slash menu instead. The adapter that owns the topic posts one system note saying so and consumes the message; every other bot stays silent. A `/xxx@otherbot` suffix is ignored silently.
-- **Discord ClassicBot channels:** a typed `/xxx` is ignored silently by every bot — no warning (so multi-bot groups don't all reply), no command, and it is not forwarded as `/chat` either. Slash commands (`/chat`, `/ctx`, …) are unaffected.
+- **Discord ClassicBot rooms:** a typed `/xxx` is ignored silently by every bot — no warning (so multi-bot groups don't all reply), no command, and it is not forwarded as `/chat` either. Slash commands (`/chat`, `/ctx`, …) are unaffected.
 - **Telegram fleet topics:** a bare `/cmd` runs, but only through the adapter that owns the topic — other adapters say nothing. `/cmd@otherbot` is ignored; `/cmd@ourbot` runs.
 - **Telegram instance topics:** the menu is the forum group's, so it also lists the General-only commands (`/status`, `/sysinfo`, `/dashboard`, `/web`, `/restart`, `/update`, `/profile`, `/doctor`, `/login`, `/usage`, `/visibility`). Typed in an instance topic they answer "works in the General topic — please use it there"; they never reach the agent.
 - **Telegram ClassicBot groups:** a bare `/cmd` is ignored; only `/cmd@ourbot` runs.
@@ -146,7 +146,7 @@ Fleet-level commands — requires fleet admin:
 - `/status`, `/restart`, `/update`, `/doctor`, `/visibility`, `/pause`, `/wake`, `/model`, `/backend`, `/effort`, `/clear`, `/login`
 - In fleet topics and channels also `/collab`, `/compact`, `/save` (both platforms), and Telegram `/raw`
 - `/pause` and `/wake` from a General reach only that bot's own instances: an admin of one bot is not an admin of another bot's instances
-- A fleet-admin slash command runs only in the fleet's own Discord server, also when it is typed in a ClassicBot channel of another server
+- A fleet-admin slash command runs only in the fleet's own Discord server, also when it is typed in a ClassicBot room of another server
 
 ### ClassicBot Admin (`classicBot.yaml` → `defaults.admin_users`)
 
@@ -156,7 +156,7 @@ ClassicBot management commands, ClassicBot admin only:
 
 In a ClassicBot chat or channel, `/pause`, `/wake`, `/compact`, `/save`, `/model`, `/backend` and `/clear` accept a ClassicBot admin **or** a fleet admin of that chat's bot, on both platforms.
 
-`defaults.admin_users` is **one list for every bot**: there is one `classicBot.yaml`, and a ClassicBot admin is an admin in the ClassicBot channels of every bot (Telegram and Discord), whichever bot the channel belongs to. It is not per bot. Keep that in mind when several bots share a fleet: give ClassicBot admin only to someone you would trust on all of them.
+`defaults.admin_users` is **one list for every bot**: there is one `classicBot.yaml`, and a ClassicBot admin is an admin in the ClassicBot rooms of every bot (Telegram and Discord), whichever bot the channel belongs to. It is not per bot. Keep that in mind when several bots share a fleet: give ClassicBot admin only to someone you would trust on all of them.
 
 ### Context-dependent
 
@@ -164,13 +164,13 @@ Permission varies by platform/mode:
 - `/compact` — Fleet topic/channel: fleet admin. ClassicBot chat/channel: fleet admin or ClassicBot admin (both platforms).
 - `/pause`, `/wake` — Fleet topics: fleet admin. ClassicBot chat/channel: fleet admin or ClassicBot admin (both platforms).
 - `/ctx` — all users (both platforms)
-- `/collab` — DC: fleet admin in a fleet channel; fleet admin or ClassicBot admin in a ClassicBot channel. TG: fleet admin in a fleet topic; in a ClassicBot chat it is not a command (the text goes to the agent).
+- `/collab` — DC: fleet admin in a fleet channel; fleet admin or ClassicBot admin in a ClassicBot room. TG: fleet admin in a fleet topic; in a ClassicBot chat it is not a command (the text goes to the agent).
 - `/tips` — drawing a tip is all-users, posted wherever it was invoked; `/tips on`/`off`/`advanced on` require fleet admin. Not registered on TG Classic at all.
 
 ### Buttons
 
 A button click is checked again when it is clicked, not only when the button was posted:
-- confirmation and picker buttons (login, `/clear`, `/web`, restart prompts, the advanced-tips unlock): a fleet admin of the bot that posted them (`/clear` in a ClassicBot channel: a ClassicBot admin too);
+- confirmation and picker buttons (login, `/clear`, `/web`, restart prompts, the advanced-tips unlock): a fleet admin of the bot that posted them (`/clear` in a ClassicBot room: a ClassicBot admin too);
 - the `/model`, `/backend` and `/effort` menus: the admin who opened the menu, still an admin when they click, through the same bot;
 - the ⏹ cancel button: anyone that instance's bot lets speak in the topic, through that bot, on that instance's own button.
 
