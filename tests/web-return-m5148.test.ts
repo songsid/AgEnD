@@ -209,10 +209,57 @@ describe("back after a freeze, on a temporary link (polling)", () => {
     expect(w.fetched).toHaveLength(n + 2);
     expect(w.sources).toHaveLength(0);
   });
-  it("a tab that kept polling in the background does not poll again", async () => {
+  it("M-5953: in the background it asks every 30 s, not every 5; shown again it asks at once, once, and every 5 s from then on", async () => {
     const w = world(), s = S.createStream({ mode: "full", transport: "poll", env: w.env }); s.start(); await flush();
-    w.show(true); await vi.advanceTimersByTimeAsync(23_000); const n = w.fetched.length; w.show(false);
-    await vi.advanceTimersByTimeAsync(S.RETURN.settleMs + 100);
-    expect(w.fetched).toHaveLength(n);
+    const t0 = Date.now(), from = w.fetched.length; w.show(true); await vi.advanceTimersByTimeAsync(83_000);
+    expect(w.fetched.slice(from).map((f) => f.t - t0)).toEqual([30_000, 60_000]);
+    const back = Date.now(), n = w.fetched.length; w.show(false); await vi.advanceTimersByTimeAsync(4_000);
+    expect(w.fetched.slice(n).map((f) => f.t - back)).toEqual([S.RETURN.settleMs]);
+    await vi.advanceTimersByTimeAsync(6_200); expect(w.fetched).toHaveLength(n + 3);
+  });
+  it("M-5953: away so briefly that no turn was left out: nothing more is asked", async () => {
+    const w = world(), s = S.createStream({ mode: "full", transport: "poll", env: w.env }); s.start(); await flush();
+    const n = w.fetched.length; w.show(true); await vi.advanceTimersByTimeAsync(3_000); w.show(false);
+    await vi.advanceTimersByTimeAsync(S.RETURN.settleMs + 100); expect(w.fetched).toHaveLength(n);
+  });
+});
+
+describe("M-5953: the stream blocked while the fleet answers (a proxy that holds it back)", () => {
+  /** `ms` on the clock, second by second; every stream opened meanwhile fails before it speaks. */
+  async function blocked(w: ReturnType<typeof world>, ms: number) {
+    for (let t = 0; t < ms; t += 1000) { for (const es of w.open()) es.onerror?.(); await vi.advanceTimersByTimeAsync(1000); }
+  }
+  async function polling() {
+    const w = world(), s = S.createStream({ mode: "full", env: w.env }); s.start(); await blocked(w, 12_000);
+    return { w, s, asked: (from: number, since: number) => w.fetched.slice(from).map((f) => f.t - since) };
+  }
+  it("seen: it asks every 5 s, as before", async () => {
+    const { w } = await polling(), n = w.fetched.length;
+    await blocked(w, 30_000); expect(w.fetched.length - n).toBe(6);
+  });
+  it("hidden: every 30 s, and the stream isn't tried; shown again: the stream is tried and the state asked for at once", async () => {
+    const { w, asked } = await polling(); w.show(true);
+    const n = w.fetched.length, last = w.fetched.at(-1)!.t, tried = w.sources.length;
+    await blocked(w, 80_000);
+    expect(asked(n, last)).toEqual([30_000, 60_000]); expect(w.sources.length).toBe(tried);
+    const back = Date.now(), m = w.fetched.length; w.show(false);
+    expect(w.sources.length, "the stream is tried in the same turn").toBe(tried + 1); expect(w.fetched).toHaveLength(m);
+    await vi.advanceTimersByTimeAsync(S.RETURN.settleMs); expect(asked(m, back)).toEqual([S.RETURN.settleMs]);
+  });
+  it("the stream back before the page asked: polling is over, and later returns read and check the stream as ever (Prism's review)", async () => {
+    const { w } = await polling(); w.show(true); await blocked(w, 40_000);           // turns left out
+    w.show(false); const es = w.open().at(-1); es.frame("status", status); await flush();   // it speaks in the turn it is opened
+    await vi.advanceTimersByTimeAsync(1000); es.frame("clock", { now: Date.now() });
+    w.show(true); await vi.advanceTimersByTimeAsync(5_000); const n = w.fetched.length, back = Date.now(); w.show(false);
+    await vi.advanceTimersByTimeAsync(S.RETURN.settleMs);
+    expect(w.fetched.slice(n).map((f) => f.t - back), "the return read").toEqual([S.RETURN.settleMs]);
+    await vi.advanceTimersByTimeAsync(S.RETURN.streamMs);                              // and nothing heard since: the stream is let go
+    expect(es.closed, "the heartbeat check").toBe(true);
+  });
+  it("the stream up: a hidden page asks nothing, and hears of a new item at once", async () => {
+    const { w, s } = await live(), needs: unknown[] = []; s.on("needs", (d: any) => needs.push(d.items)); w.show(true);
+    for (let t = 0; t < 60_000; t += 10_000) { w.sources[0].frame("clock", { now: Date.now() }); await vi.advanceTimersByTimeAsync(10_000); }
+    w.sources[0].frame("needs", { items: [{ id: "a" }] }); await flush();
+    expect(w.fetched).toHaveLength(0); expect(needs).toEqual([[{ id: "a" }]]); expect(w.open()).toHaveLength(1);
   });
 });
