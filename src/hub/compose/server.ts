@@ -58,6 +58,7 @@ import type Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION, type HubAuditStore, type HubContentStore } from "../audit/index.js";
 import { HUB_AUDIT_PENDING_MIGRATION, purgeHubPendingEvents } from "../audit/pending.js";
 import { onHubAuditGap } from "../audit/removals.js";
+import { startHubAuditRecorder } from "../audit/recorder/index.js";
 import {
   applyHubMigrations,
   bindHubInstance,
@@ -271,6 +272,8 @@ export interface HubServerFactoryOptions {
   externalAddressSpike?(spike: import("../device-gate/external-usage.js").ExternalSpike): void;
   /** Runtime-owned across server generations; absent on older/custom factories. */
   directoryResponses?: HubDirectoryResponseOwner;
+  /** M-5864: hand the audit's events to a recorder with a database of its own. Off unless asked for, until M-5867 has measured it. */
+  auditRecorder?: boolean;
   /** This AgEnD's version, shown on Hub Administration → This Hub. */
   version?: string | null;
 }
@@ -442,6 +445,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       const attachments = new HubAttachmentStore({ contentKey, now });
       const uow = createHubUnitOfWork(db);
       onHubAuditGap(db, (action, requestId) => options.log("warn", "Hub audit record missing; the change itself went through", { action, requestId }));
+      const recorder = options.auditRecorder ? startHubAuditRecorder({ home: options.home, db, contentKey, now, log: options.log }) : null;
+      if (recorder) teardown.add("the audit recorder", () => recorder.close());
       const store = new HubTransportStore(db, { floor, appendAudit: (record, database) => audit.appendInTransaction(record, database) });
       if (state === "new") store.initialize();
       if (ownerLease && readUpdateAttempt(options.home).state === "none") store.enableOwnedReads(ownerLease);
@@ -969,7 +974,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 try {
                   const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
                   if (res.stopped || !live()) return;
-                  purgeHubPendingEvents(db, retention.read().eventDays, now());
+                  // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
+                  purgeHubPendingEvents(db, retention.read().eventDays, now(), 500, options.auditRecorder ? recorder?.recordedTo("pending") ?? 0 : undefined);
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
                   // M-5135: what the purge freed goes back to the disk, a few pages at a time (a database created before

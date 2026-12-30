@@ -1,0 +1,43 @@
+/**
+ * M-5864: which person a code in the audit record stands for. The code is random, so without this file it says nothing.
+ * A database file of its own, beside the Hub's main one and readable by the Hub alone: the recorder never gets it, and an
+ * older AgEnD, which refuses tables it doesn't know in the main database, isn't kept from opening that one.
+ */
+import type Database from "better-sqlite3";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { openHubDatabase } from "../../db.js";
+
+export const HUB_AUDIT_PEOPLE_FILE = "hub/audit/people.sqlite";
+const KEPT = 2_048;
+
+export class HubAuditPeople {
+  private readonly known = new Map<string, string>();
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+    db.exec("CREATE TABLE IF NOT EXISTS audit_people (person TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, made_at INTEGER NOT NULL)");
+  }
+  static open(home: string, now?: () => number): HubAuditPeople {
+    const db = openHubDatabase(home, HUB_AUDIT_PEOPLE_FILE, { create: !existsSync(join(home, HUB_AUDIT_PEOPLE_FILE)) });
+    db.pragma("cache_size = -512"); db.pragma("mmap_size = 0");   // a small list, not the Hub's main database
+    return new HubAuditPeople(db, now);
+  }
+  /** One commit for all the codes `work` makes. When it fails, none of them exist. */
+  together<T>(work: () => T): T {
+    try { return this.db.transaction(work)(); }
+    catch (error) { this.known.clear(); throw error; }
+  }
+  /** Stored before it is used: a code that went out always has its person here. */
+  code(person: string): string {
+    let code = this.known.get(person);
+    if (!code) {
+      const row = this.db.prepare("SELECT code FROM audit_people WHERE person=?").pluck().get(person) as string | undefined;
+      code = row ?? randomBytes(16).toString("hex");
+      if (!row) this.db.prepare("INSERT INTO audit_people(person, code, made_at) VALUES(?,?,?)").run(person, code, this.now());
+      if (this.known.size >= KEPT) this.known.clear();
+      this.known.set(person, code);
+    }
+    return code;
+  }
+  close(): void { this.db.close(); }
+}

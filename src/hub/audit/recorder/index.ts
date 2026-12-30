@@ -1,0 +1,35 @@
+/** M-5864: the Hub's side of the audit recorder, put together. */
+import type Database from "better-sqlite3";
+import { onHubAuditSignal } from "../signal.js";
+import { HubAuditHandover } from "./handover.js";
+import { HubAuditPeople } from "./people.js";
+import { auditCodeOf } from "./projection.js";
+import type { AuditSource } from "./protocol.js";
+import { HubAuditSupervisor, type HubAuditRecorderStatus, type HubAuditSupervisorOptions } from "./supervisor.js";
+
+export interface HubAuditRecorder {
+  /** Up to which number a source is recorded. 0 when the recorder has not said so yet: then nothing counts as recorded. */
+  recordedTo(source: AuditSource): number;
+  status(): HubAuditRecorderStatus;
+  close(): Promise<void>;
+}
+/** Starts beside the Hub. Null when it can't: the Hub runs without a recorder, and says so in its log. */
+export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "home" | "log" | "start" | "timing"> & { db: Database.Database; contentKey: Buffer; now?: () => number }): HubAuditRecorder | null {
+  let people: HubAuditPeople | null = null;
+  try {
+    const opened = people = HubAuditPeople.open(options.home, options.now);
+    const handover = new HubAuditHandover(options.db, opened, auditCodeOf(options.contentKey), options.now);
+    const supervisor = new HubAuditSupervisor({ ...options, handover });
+    const quiet = onHubAuditSignal(options.db, () => supervisor.wake());
+    supervisor.start();
+    return {
+      recordedTo: source => handover.recordedTo(source) ?? 0,
+      status: () => supervisor.status(),
+      close: async () => { quiet(); try { await supervisor.close(); } finally { opened.close(); } },
+    };
+  } catch (error) {
+    people?.close();
+    options.log("warn", "The Hub's audit recorder could not start", { reason: (error as { code?: string }).code ?? "error" });
+    return null;
+  }
+}
