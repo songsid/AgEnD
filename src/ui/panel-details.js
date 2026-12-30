@@ -52,6 +52,7 @@ register("agentPage", {
     missing: "Some instructions may be left out. Shorten the file or move details to a separate note.",
     skipped: "OpenCode skips this entire file. Make it smaller to load it.",
     advice: "Kiro still loads the full text at this threshold.",
+    incomplete: "Some files couldn't be read, so limits and the total may be incomplete.",
     sizes: "Sizes are in bytes (B) and include the instructions AgEnD adds. Files without a known limit show only their size.",
     soulFile: "soul.md", onDemand: "Read on request",
     loadedTruncatesAgy: "Antigravity reads only the first {0} of each rules file; the rest is cut off. Shorten it, or move details into skills. " },
@@ -62,6 +63,7 @@ register("agentPage", {
     missing: "部分指示可能不會載入。請縮短檔案，或把細節移到另一份筆記。",
     skipped: "OpenCode 會略過整份檔案。請把檔案縮小，它才會被載入。",
     advice: "達到這個建議值時，Kiro 仍會載入全文。",
+    incomplete: "有些檔案無法讀取，所以上限和合計可能不完整。",
     sizes: "大小以位元組（B）計，包含 AgEnD 加上的指示。上限不明的檔案只顯示大小。",
     soulFile: "soul.md", onDemand: "需要時才讀取",
     loadedTruncatesAgy: "Antigravity 每個規則檔只讀前 {0}，後面的內容會被截掉。請縮短，或把細節移到 skill。" },
@@ -181,7 +183,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
   // Exact counts distinguish a full file from a single byte past the limit.
   const bytes = n => n.toLocaleString() + " B";
   const loaded = f => {
-    if (!Array.isArray(f?.files) || (!f.files.length && f.soulBytes == null)) return null;
+    if (!Array.isArray(f?.files) || (!f.incomplete && !f.files.length && f.soulBytes == null)) return null;
     const budgets = f.files.flatMap(x => x.budgets || []);
     const format = (unit, n) => unit === "bytes" ? bytes(n) : pt(unit, n.toLocaleString());
     const guideStatus = { near: "guideNear", full: "guideFull", over: "guideOver" };
@@ -199,6 +201,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
       })}
       ${budgets.filter(b => b.shared).map(b => row(pt("shared"), meter(b)))}
       <div class="kv d-loaded-total"><span class="k">${pt("loadedTotal")}</span><span class="v">${bytes(f.total)}</span></div>
+      ${f.incomplete && html`<p class="note warn" role="status">${pt("incomplete")}</p>`}
       ${over && html`<p class="note warn" role="status" data-instruction-warning>${over.effect === "guide" ? pt("advice")
         : over.effect === "skip" ? pt("skipped") : d.backend === "antigravity" ? pt("loadedTruncatesAgy", bytes(over.max)) : pt("missing")}</p>`}
       <p class="note">${pt("sizes")}</p>

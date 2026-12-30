@@ -679,3 +679,23 @@ it("shows a Kiro recommendation rather than a hard cutoff in Details", async () 
   const { tIn } = await import("/assets/app-i18n.js");
   expect(tIn("zh-TW", "agentPage.guideOver")).toBe("超過建議值");
 });
+
+it("shows the incomplete scan note until Details receives a complete report", async () => {
+  const path = "/ui/fleet/agent/web-dev?cat=overview";
+  const note = "Some files couldn't be read, so limits and the total may be incomplete.";
+  const report = { files: [{ label: "AGENTS.md", bytes: 42, kind: "file" }], total: 42 };
+  webDevDetail = { instruction_files: { ...report, incomplete: true } };
+  let pg = await app(path);
+  const card = () => pg.root.querySelector("[data-instruction-files]").textContent;
+  expect(card()).toContain(note);
+  expect(card()).toContain("AGENTS.md");
+  webDevDetail = { instruction_files: { files: [], total: 0, incomplete: true } };
+  pg = await reload(pg, path);
+  expect(card()).toContain(note);
+  webDevDetail = { instruction_files: report };
+  pg = await reload(pg, path);
+  expect(card()).toContain("AGENTS.md");
+  expect(card()).not.toContain(note);
+  const { tIn } = await import("/assets/app-i18n.js");
+  expect(tIn("zh-TW", "agentPage.incomplete")).toBe("有些檔案無法讀取，所以上限和合計可能不完整。");
+});
