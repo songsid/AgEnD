@@ -53,7 +53,7 @@ describe("instance-lifecycle: Windows Runtime agents (M-4305)", () => {
     const locale = read("src/locale.ts");
     const runtimes = read("src/ui/panel-runtimes.js");
     const agentRuntime = read("src/ui/agent-runtime.js");
-    expect(read("src/windows-cli.ts")).toContain("This PC's Windows CLIs are turned off");
+    expect(read("src/windows-cli.ts")).toContain("The AgEnD computer's Windows CLIs are turned off");
     expect(read("src/fleet-manager.ts")).toContain("Remote runtime is not enabled");
     expect(read("src/fleet-manager.ts")).toContain("Invalid Windows agent request");
     expect(read("src/native-instance-registry.ts")).toMatch(/tool_set is set by General, or by a person in Settings on the host/);
@@ -77,8 +77,8 @@ describe("instance-lifecycle: Windows Runtime agents (M-4305)", () => {
     // Prism #5042: never swap WSL or exec in for an explicit Windows request without asking.
     expect(WINDOWS).not.toMatch(/Otherwise, create the agent in WSL/);
     expect(WINDOWS).toMatch(/ask before you create anything else in its place/);
-    // The private-folder button is rendered for this PC only.
+    // The private-folder button is rendered for the AgEnD computer only.
     expect(read("src/ui/panel-runtimes.js")).toMatch(/\$\{local \? html`<\$\{LocalPaneFolder\}/);
-    expect(WINDOWS).toMatch(/The button is for this PC only/);
+    expect(WINDOWS).toMatch(/The button is for the AgEnD computer only/);
   });
 });

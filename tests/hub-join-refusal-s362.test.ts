@@ -143,7 +143,7 @@ describe("S-362: the Fleet's own refusals", () => {
     expect(refusal.refusalCode({ body: { error: "x" }, confirmed: { outcome: { detail: "apply_rejected: Not Code" } } })).toBe("x");
   });
   it.each([
-    ["private_session_required", "Connecting to a Hub needs an administrator signed in on this computer's own dashboard, not over a public link."],
+    ["private_session_required", "Connecting to a Hub needs an administrator signed in on the AgEnD computer's own dashboard, not over a public link."],
     ["admin_confirmation_required", "The administrator confirmation didn't finish or has expired."],
   ])("%s has its own words, not 'could not be confirmed'", (code, text) => {
     expect(refusal.refusalMessage(code)).toContain(text);
@@ -154,7 +154,7 @@ describe("S-362: the Fleet's own refusals", () => {
   });
 });
 describe("#4977 r1 P3: the status read and the address probe say this Fleet's own refusal", () => {
-  const PRIVATE = "Connecting to a Hub needs an administrator signed in on this computer's own dashboard, not over a public link.";
+  const PRIVATE = "Connecting to a Hub needs an administrator signed in on the AgEnD computer's own dashboard, not over a public link.";
   async function mount(answer: (path: string) => { status: number; body: unknown }, url = "http://127.0.0.1:19290/settings/hub") {
     vi.stubGlobal("fetch", vi.fn(async (path: string) => { const a = answer(path); return { ok: a.status < 400, status: a.status, json: async () => a.body }; }));
     const p = page({ url, storage: { agend_lang: "en" } }); mounted.push(p); i18n.setLang("en");

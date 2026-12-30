@@ -14,7 +14,7 @@ import { clockFormat } from "/assets/clock-text.js";
 register("claudeCredentials", {
  en: {
   title: "Connect Claude Code", profile: "Account", default: "Default connection",
-  named: "“{0}”", defaultLong: "Default connection (this computer’s shared Claude login)",
+  named: "“{0}”", defaultLong: "Default connection (the AgEnD computer’s shared Claude login)",
   signedIn: "This account is already connected. Connect it again only to replace its sign-in.", signedInAs: "This account is already connected as {0}. Connect it again only to replace its sign-in.",
   help: "What’s this?", method: "Connection method", subscription: "Subscription login", oauth: "Token from setup-token", api: "Anthropic API key",
   envTokenHint: "This sign-in lets AgEnD read your usage. Your agents keep using the setup-token.",
@@ -30,11 +30,11 @@ register("claudeCredentials", {
   replace: "Replace credential", replacement: "Replacement keeps this account’s name and assignments. A confirmation lists the agents that must restart. If format or storage checks fail, the earlier credential stays unchanged.",
   remove: "Remove saved credential", removeTitle: "Remove this credential?", removeHint: "The account and conversation stay. Move or stop its agents first. This removes only AgEnD’s copy; revoke the credential at Anthropic to invalidate it elsewhere.",
   verified: "Verified", verifiedAt: "Verified at {0}", needsReplacement: "Needs replacement", requestUnknown: "Unknown · request not confirmed", authHint: "The last request was refused (401/403). Replace the saved credential, then continue normal work.", requestUnknownHint: "The last request could not be confirmed. A connection error does not mean the credential is invalid.",
-  tokenTag: "Subscription token", apiTag: "API key · pay as you go", notChecked: "Saved · not verified", restriction: "Open this computer’s local dashboard to paste, replace or remove a credential. Public links are refused, even for a verified administrator."
+  tokenTag: "Subscription token", apiTag: "API key · pay as you go", notChecked: "Saved · not verified", restriction: "Open the AgEnD computer’s local dashboard to paste, replace or remove a credential. Public links are refused, even for a verified administrator."
  },
  "zh-TW": {
   title: "連接 Claude Code", profile: "帳號", default: "預設連接",
-  named: "「{0}」", defaultLong: "預設連接（這台電腦共用的 Claude 登入）",
+  named: "「{0}」", defaultLong: "預設連接（AgEnD 電腦共用的 Claude 登入）",
   signedIn: "這個帳號已經連接。只有要更換它的登入時，才需要重新連接。", signedInAs: "這個帳號已經以 {0} 連接。只有要更換它的登入時，才需要重新連接。",
   help: "這是什麼？", method: "連接方式", subscription: "訂閱帳號登入", oauth: "貼上 setup-token", api: "貼上 Anthropic API key",
   envTokenHint: "登入後，AgEnD 就能讀取你的用量。Agent 會繼續使用 setup-token。",
@@ -50,7 +50,7 @@ register("claudeCredentials", {
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
   verified: "已驗證", verifiedAt: "驗證時間：{0}", needsReplacement: "需要替換憑證", requestUnknown: "未知・尚未確認請求", authHint: "上次請求被拒絕，錯誤碼：401/403。請替換儲存的憑證，再繼續原本的工作。", requestUnknownHint: "無法確認上次請求。連線錯誤不代表憑證失效。",
-  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在這台電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
+  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在 AgEnD 電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
  }
 });
 

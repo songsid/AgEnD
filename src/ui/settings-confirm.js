@@ -79,7 +79,7 @@ function publish() {
       totpNotSetUp: view.totp === "not_set_up" && view.state === "pending",
       // Over a link (the leader's ruling (b)): no code here — confirm it in the host computer's own browser, or in General.
       onHost: view.totp === "on_host" && view.state === "pending",
-      // AGEND-122: the owner turned on "Only this computer can authorize": only the AgEnD computer's own browser confirms.
+      // AGEND-122: the owner turned on "Only the AgEnD computer can authorize": only the AgEnD computer's own browser confirms.
       hostOnly: view.totp === "host_only" && view.state === "pending",
       dismiss: TERMINAL.has(view.state) ? () => forget(view.id) : null,
       // AGEND-118: a request that ended without applying can be sent again (the same write, a new confirmation).

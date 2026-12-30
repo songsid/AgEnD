@@ -95,7 +95,7 @@ claude mcp add -s local playwright -- docker run -i --rm --init mcr.microsoft.co
 
 The image runs headless Chromium only, as a non-root user, and starts a fresh browser each time. Screenshots and
 downloads stay inside the container and are gone when it stops. Inside the container, `localhost` is the container, not
-this computer. Verified on 2026-12-22 (Linux, Docker): it opened and read a page, then closed.
+the AgEnD computer. Verified on 2026-12-22 (Linux, Docker): it opened and read a page, then closed.
 
 ### 3. The person's own Chrome
 

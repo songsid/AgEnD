@@ -7,7 +7,7 @@
  *   - the launch-link session (`agend web`, the host's own) confirms at Save as before; from another device (forwarded, a LAN or
  *     tailnet Host) it is the same session and the same Apply now — no General's card, no chat DM, no host session needed;
  *   - what still never confirms: a chat fleet's owner-less session that is not the host's (no account), a guest, a header token,
- *     a local session over the gateway; the owner's knobs (the web authorization switch, "Only this computer can authorize");
+ *     a local session over the gateway; the owner's knobs (the web authorization switch, "Only the AgEnD computer can authorize");
  *     and the session / switch / admin list asked again at execution;
  *   - the link-opening class (turning the named / quick link on) is marked `opensLink` only — Apply now works for it, a
  *     confirmation from another device posts a Notice, and for an admin whose OWN strict switch is on (per admin, AGEND-122: `strict`
@@ -156,7 +156,7 @@ describe("D3 on a chat fleet (AGEND-122): any signed-in admin session confirms a
       expect(why(token)).toEqual([null, "not_session"]);                                              // the CLI's / a script's header token: never
       expect(why(h.reqOf(host.sessionId, {}, "quick"))).toEqual([null, "not_session"]);              // a local session's cookie over the public link: not that surface
       expect(a.apply).not.toHaveBeenCalled();
-      // The owner's knobs, asked of the live policy: "Only this computer can authorize" ends it off this computer, the switch off ends it everywhere.
+      // The owner's knobs, asked of the live policy: "Only the AgEnD computer can authorize" ends it off this computer, the switch off ends it everywhere.
       const va = (h.fm.fleetConfig as any).web.verified_authority;
       va.loopback_only = true;
       expect([why(h.reqOf(host.sessionId, AWAY)), ask(h, a, host.sessionId)?.label]).toEqual([[null, "loopback_only"], "This fleet's admin"]);

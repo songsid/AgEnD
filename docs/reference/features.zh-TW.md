@@ -843,7 +843,7 @@ kiro-cli 的 V3 引擎在 TUI 啟動前會問 **Trust this workspace?**：在尚
 
 開啟輸入框下方的「專注」，就能隱藏工具步驟和 Agent 之間的往來。這個瀏覽器的所有對話和分頁都會沿用這項選擇。按「顯示全部」就能再看到隱藏的內容。
 
-已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，再將內容貼入遮罩欄位。Agent 在對話中收到名稱和路徑。這台電腦的使用者和共用該資料夾的其他 Agent 都能讀取檔案。
+已驗證的管理員可在本機非 Windows Agent 的對話中選「📎 → 傳送機密」。無法附加檔案時，請按鑰匙按鈕。填好名稱，再將內容貼入遮罩欄位。Agent 在對話中收到名稱和路徑。AgEnD 電腦的使用者和共用該資料夾的其他 Agent 都能讀取檔案。
 
 「high（預設）」表示這個 Agent 沒有指定推理強度，CLI 回報目前使用 high。你指定的強度會優先顯示。支援推理強度的 Agent 在你未指定、CLI 也未回報時會顯示「auto」。
 
@@ -877,9 +877,9 @@ Fleet 會在 `127.0.0.1`（`health_port`，預設 19280）提供網頁儀表板�
 
 **只用網頁的 fleet 也能完整運作（#2910）。**沒有 Discord 或 Telegram 連線的 fleet（例如用 `agend quickstart` → 只用網頁，或設定頁的「只用網頁」建立的）也擁有 AgEnD 其他的功能：排程、任務板和 fleet 決策都會運作；agent 之間可以用 `send_to_instance`、`delegate_task`、`report_result`、`broadcast` 互傳訊息，接收的 agent 會看到 `[from:<名稱>]`，和聊天 fleet 一樣。在儀表板按 **新增 agent** 會建立一個沒有聊天 topic 的 agent：名稱就是你輸入的（已被使用時依序加上 `-2`、`-3`…），透過儀表板的聊天和它對話。只有聊天平台才有的 `edit_message` 和 `download_attachment` 會回覆「純網頁的 fleet 無法使用」，而不是叫 agent 重試；`reply` 則回到網頁聊天。
 
-**只用網頁的 fleet：這台電腦的管理員（#2910）。**只用網頁的 fleet 沒有 Discord 或 Telegram 帳號可以證明你是誰，所以坐在 AgEnD 電腦前的人就是管理員。用 `agend web --code` 登入、並在這台電腦上（`localhost`）使用的瀏覽器，會立即以「**這台電腦的管理員**」身分通過驗證，效期就是這個 session 的效期（最多 `web.verified_authority.max_session_hours`）。它對 agent 說的話是 `@web:v`，回執的 `authority.actor` 是 adapter `host`、user `operator`。它自己按 **套用** 就能確認自己的設定變更（例如 **新增 agent**），不用再執行 `agend settings confirm`。從別台機器或透過公開連結都不會通過驗證；透過聊天（`/dashboard`）送出的登入碼不算這台電腦的；撤銷授權後，要再用 `agend web --code` 登入一次。有聊天連線的 fleet 規則不變：在那裡，`agend web --code` 的 session 不是帳號。
+**只用網頁的 fleet：AgEnD 電腦的管理員（#2910）。**只用網頁的 fleet 沒有 Discord 或 Telegram 帳號可以證明你是誰，所以坐在 AgEnD 電腦前的人就是管理員。用 `agend web --code` 登入、並在 AgEnD 電腦上（`localhost`）使用的瀏覽器，會立即以「**AgEnD 電腦的管理員**」身分通過驗證，效期就是這個 session 的效期（最多 `web.verified_authority.max_session_hours`）。它對 agent 說的話是 `@web:v`，回執的 `authority.actor` 是 adapter `host`、user `operator`。它自己按 **套用** 就能確認自己的設定變更（例如 **新增 agent**），不用再執行 `agend settings confirm`。從別台機器或透過公開連結都不會通過驗證；透過聊天（`/dashboard`）送出的登入碼不算那台電腦的；撤銷授權後，要再用 `agend web --code` 登入一次。有聊天連線的 fleet 規則不變：在那裡，`agend web --code` 的 session 不是帳號。
 
-**只用網頁的 fleet：通知（#2910）。**儀表板的**通知**（`/ui/notices`，在側欄）會保留原本 General 會說的事：fleet 錯誤、agent 當掉、額度或登入的通知、網頁登入、無法執行的排程、每日摘要、**等你確認的主任務**（任務通知：附上要打開的卡片），以及新版本（每個版本一次，附上要在這台電腦上執行的 `agend update`）。最新的 500 則會保留，重新啟動後也還在。新的通知會即時出現，側欄會顯示未讀數量，打開頁面就會標成已讀。有按鈕的提示（agent 停止、等你輸入或卡住）則在 **等你處理**。有聊天連線的 fleet 沒有通知頁：General 照舊會說這些事（任務的消息也一樣：等你確認的主任務；自己完成的主任務在任務頁顯示為已完成，不會標成未讀）。「等你處理」已經列出的（`needs_you.task_board`，任何 fleet 都一樣），等你確認的主任務不會重複說。General 裡的卡片標題不會提及任何人：標題裡的 `@everyone`、`@here` 或身分組都只當文字。忙碌的 fleet 嫌吵時，`defaults.task_board.person_news: false`（設定 › 進階 ›「主任務等我確認時通知我」；預設開啟，不必重啟）會讓兩種 fleet 都不再發送這些任務消息；卡片本身和任務頁的未讀標記不受影響。
+**只用網頁的 fleet：通知（#2910）。**儀表板的**通知**（`/ui/notices`，在側欄）會保留原本 General 會說的事：fleet 錯誤、agent 當掉、額度或登入的通知、網頁登入、無法執行的排程、每日摘要、**等你確認的主任務**（任務通知：附上要打開的卡片），以及新版本（每個版本一次，附上要在 AgEnD 電腦上執行的 `agend update`）。最新的 500 則會保留，重新啟動後也還在。新的通知會即時出現，側欄會顯示未讀數量，打開頁面就會標成已讀。有按鈕的提示（agent 停止、等你輸入或卡住）則在 **等你處理**。有聊天連線的 fleet 沒有通知頁：General 照舊會說這些事（任務的消息也一樣：等你確認的主任務；自己完成的主任務在任務頁顯示為已完成，不會標成未讀）。「等你處理」已經列出的（`needs_you.task_board`，任何 fleet 都一樣），等你確認的主任務不會重複說。General 裡的卡片標題不會提及任何人：標題裡的 `@everyone`、`@here` 或身分組都只當文字。忙碌的 fleet 嫌吵時，`defaults.task_board.person_news: false`（設定 › 進階 ›「主任務等我確認時通知我」；預設開啟，不必重啟）會讓兩種 fleet 都不再發送這些任務消息；卡片本身和任務頁的未讀標記不受影響。
 
 **agent 的對話框，在網頁上回答（#2910）。**只用網頁的 fleet 上，AgEnD 留給人回答的 Claude Code 或 Codex 對話框會送到儀表板：agent 的聊天和 **等你處理** 會顯示對話框本身的文字，以及它自己的選項按鈕；你的選擇會在確認過游標位置後輸入到 agent 的終端機。涵蓋的對話框包括：Bash、Edit、Write 或 MCP 工具的權限（設定 `skipPermissions: false` 時）、AgEnD 認不得的信任或 Bypass Permissions 畫面、「Background work is running」、不是 AgEnD 要求的「Switch model?」、Codex 等人處理的選單，以及任何 AgEnD 暫停等人的編號選單。不提供 Esc，因為在某些對話框上它會讓 CLI 直接結束。如果你點下去之前對話框已經變了，就不會輸入任何按鍵，卡片也會說明。終端機裡的密碼或 sudo 提示會變成一則通知，請你到 agent 的 View 回答。登入畫面不做成卡片：請從儀表板登入。有聊天連線的 fleet 照舊使用暫停通知和 General 的控制按鈕。
 
@@ -1454,11 +1454,11 @@ fleet 在單一事件迴圈上運作，迴圈上任何慢的事都會拖住其�
 
 ## 「等你處理」收件匣（#1386 / #1398）
 
-每個世界的 General topic 都有一則持續更新的**「等你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 顯示自己世界的 instance（owner-scoped）；如果這個 bot 有 Fleet 管理員，也會顯示和整個 Fleet 有關的事：這台電腦的狀態、設定檔、Hub 連線、AI 帳號登入、沒有指派給任何人的卡片，以及透過 Windows Runtime 執行的 agent。`/ui` 的網頁動態消息則是全 Fleet 可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。沒有訊息可以直接回覆的項目，清單上有自己的按鈕，限該 bot 的 Fleet 管理員使用：投遞項目有**確認**，暫停的 Hub 提問有**再試一次**和**不處理這題**，已分享的 Agent 第一次收到 Hub 提問時有**選擇回答範圍**，子主題有尚未提交的變更時有**保留或捨棄**。「確認」和「再試一次」按下就生效，其他按鈕會先發一則寫明詳細內容的訊息，按那則訊息的按鈕才算決定。子主題的那則訊息會寫出資料夾和檔案，所以只用私訊傳給你。路徑太長或檔案太多而列不完時，那則訊息只提供「保留」，要提交或捨棄請到儀表板處理。聯絡申請那一行會連到它在 General 的卡片。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](../design/1386-needs-you-inbox.md)。
+每個世界的 General topic 都有一則持續更新的**「等你處理」**訊息，彙整該世界的 instance 所有等待操作者處理的事項——投遞確認、掛起警告、權限請求，以及（設定 `needs_you.task_board: true` 時）等你確認或卡住的看板卡片（#2246 第 3 步）。每個 General 顯示自己世界的 instance（owner-scoped）；如果這個 bot 有 Fleet 管理員，也會顯示和整個 Fleet 有關的事：AgEnD 電腦的狀態、設定檔、Hub 連線、AI 帳號登入、沒有指派給任何人的卡片，以及透過 Windows Runtime 執行的 agent。`/ui` 的網頁動態消息則是全 Fleet 可見。訊息中的每個項目都能一鍵前往對應的地方操作：instance 的獨立 topic 或訊息本身的現有按鈕。沒有訊息可以直接回覆的項目，清單上有自己的按鈕，限該 bot 的 Fleet 管理員使用：投遞項目有**確認**，暫停的 Hub 提問有**再試一次**和**不處理這題**，已分享的 Agent 第一次收到 Hub 提問時有**選擇回答範圍**，子主題有尚未提交的變更時有**保留或捨棄**。「確認」和「再試一次」按下就生效，其他按鈕會先發一則寫明詳細內容的訊息，按那則訊息的按鈕才算決定。子主題的那則訊息會寫出資料夾和檔案，所以只用私訊傳給你。路徑太長或檔案太多而列不完時，那則訊息只提供「保留」，要提交或捨棄請到儀表板處理。聯絡申請那一行會連到它在 General 的卡片。任何介面上解決的項目都會在所有介面上消失。在 `/ui` 中，**等你處理**（`/ui/needs`）是一個附側欄標記與可選桌面通知的面板（#1408 第 4 步）。設計文件：[docs/design/1386-needs-you-inbox.md](../design/1386-needs-you-inbox.md)。
 
 ## 全域搜尋（#2293）
 
-在 dashboard 側欄按 **搜尋**，或按 **Ctrl+K** / **⌘K**，就能找回某件事當初交給哪個 agent。它在同一個 Spotlight 風格的對話框裡，搜尋每個 agent 的聊天、agent 之間的訊息與 Task Board。結果依 agent 分組，開啟後會跳到聊天中的那則訊息。Fleet 為此保留自己的索引，在 fleet 主迴圈之外建立，並遮蔽密鑰。只有 fleet 管理員能用，在這台電腦或透過公開連結都可以（`web.search.public_link: false` 可只在公開連結上關閉）；訪客一律不行。詳見 [網頁 dashboard](../web-dashboard.zh-TW.md#搜尋ctrlk)；設定見 [configuration](configuration.zh-TW.md) 的 `web.search`。
+在 dashboard 側欄按 **搜尋**，或按 **Ctrl+K** / **⌘K**，就能找回某件事當初交給哪個 agent。它在同一個 Spotlight 風格的對話框裡，搜尋每個 agent 的聊天、agent 之間的訊息與 Task Board。結果依 agent 分組，開啟後會跳到聊天中的那則訊息。Fleet 為此保留自己的索引，在 fleet 主迴圈之外建立，並遮蔽密鑰。只有 fleet 管理員能用，在 AgEnD 電腦或透過公開連結都可以（`web.search.public_link: false` 可只在公開連結上關閉）；訪客一律不行。詳見 [網頁 dashboard](../web-dashboard.zh-TW.md#搜尋ctrlk)；設定見 [configuration](configuration.zh-TW.md) 的 `web.search`。
 
 ## 連到訊息要你去的地方 (Links to where a message sends you, 2.2.5)
 

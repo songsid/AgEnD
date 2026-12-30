@@ -27,7 +27,7 @@ describe("the account-identity audience in the docs", () => {
   it("says the same in zh-TW", () => {
     const text = paragraph(read("docs/remote-runtime.zh-TW.md"), "**只有 fleet 管理員的 session 看得到這些詳細資訊**");
     expect(text).toContain("(web-dashboard.zh-TW.md#三種連線方式比較)");
-    for (const word of ["這台電腦", "區網", "tailnet", "自己的 proxy", "臨時公開連結", "named tunnel", "M-3278", "guest", "唯讀", "CLI header token"]) expect(text, word).toContain(word);
+    for (const word of ["AgEnD 電腦", "區網", "tailnet", "自己的 proxy", "臨時公開連結", "named tunnel", "M-3278", "guest", "唯讀", "CLI header token"]) expect(text, word).toContain(word);
     for (const wrong of WRONG) expect(text, String(wrong)).not.toMatch(wrong);
   });
   it("links to headings that exist", () => {

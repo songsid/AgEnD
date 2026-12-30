@@ -31,7 +31,7 @@ export interface ContactStateHost {
   now(): number;
 }
 
-const person = (p: ContactPerson): string => `${p.label} (${p.platform === "discord" ? "Discord" : p.platform === "telegram" ? "Telegram" : "this computer"})`;
+const person = (p: ContactPerson): string => `${p.label} (${p.platform === "discord" ? "Discord" : p.platform === "telegram" ? "Telegram" : "the AgEnD computer"})`;
 
 export function contactStateView(host: ContactStateHost, filter: { agent?: string } = {}) {
   const involves = (...names: string[]) => !filter.agent || names.includes(filter.agent);

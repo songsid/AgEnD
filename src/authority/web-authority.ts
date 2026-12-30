@@ -1,7 +1,7 @@
 /**
  * #1939: whether a web chat message, command or click carries `web-verified` authority — the design's §3 checks, made
  * per request, on a session its account has authorized once (§0) — the `authority` a human receipt records (§4), and how
- * delivery_status reads it now (§10: the switch, the revocation epoch, "Only this computer can authorize"). Agents take it
+ * delivery_status reads it now (§10: the switch, the revocation epoch, "Only the AgEnD computer can authorize"). Agents take it
  * as a go-ahead as WEB_RECEIPT_RULE (src/instructions.ts) says.
  * docs/design/1939-verified-web-sessions.md.
  */
@@ -59,7 +59,7 @@ export type WebAuthorityRefusal =
   | "outside_sign_in"      // #3008: signed in from outside, but connections from outside are off now, or its authorization ended: sign in again with a new code
   | "not_admin"            // §3.3: no longer in its adapter's access.allowed_users
   | "other_namespace"      // §3.3: the target instance belongs to another adapter
-  | "loopback_only"        // §3.4: "Only this computer can authorize" is on and this request is not loopback
+  | "loopback_only"        // §3.4: "Only the AgEnD computer can authorize" is on and this request is not loopback
   | "not_authorized"       // §0: its account has not authorized this session (or not under the current epoch)
   | "authorization_expired" // §0: authorized longer ago than max_session_hours
   | "session_changed";     // the session after the body is not the one the request arrived with
@@ -203,7 +203,7 @@ export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
   const s = i.session;
   if (!i.policy.enabled) return refuse("disabled");
   // §3.5 / §0.2: the public link never qualifies — except the admin's own named tunnel (provenance, exact hostname)
-  // while the option is on and "Only this computer can authorize" is off. A peer that says named off the gateway is not.
+  // while the option is on and "Only the AgEnD computer can authorize" is off. A peer that says named off the gateway is not.
   // §0.3: the temporary public link (a gateway request that is not named) likewise, by its own option.
   // #3008: a session signed in from outside with the authenticator's code — over the link connections from outside
   // opened. That switch is its opt-in (the user's decision 1), in place of the named/quick link options; "Only this
@@ -256,7 +256,7 @@ export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
  * Telegram account, exactly as an admin's private code (M-3277) — is that account, verified: `web-guest`, never
  * `web-verified`. It is identity only: the authority a gate or an agent's go-ahead reads stays `web-verified` (an admin's)
  * or a platform receipt. The same §3 checks as an admin's, but for the admin ones: the switch, the public link and its
- * options, "Only this computer can authorize", the token epoch, the namespace (its account's own adapter), and an
+ * options, "Only the AgEnD computer can authorize", the token epoch, the namespace (its account's own adapter), and an
  * authorization its account gave under the current epoch, not run out.
  */
 export function evaluateGuestIdentity(i: WebAuthorityInput): WebAuthorityResult {

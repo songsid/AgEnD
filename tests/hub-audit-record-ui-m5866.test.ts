@@ -121,6 +121,7 @@ describe("words",()=>{
  it("every event the Hub records has some, in both languages, and no two the same",()=>{
   const all=[...named,...HUB_REMOVAL_ACTIONS,...Object.keys(HUB_PENDING_EVENTS),...DENIAL_CHANNELS.map(c=>`refused.${c}`)];expect(all.length).toBeGreaterThan(200);
   const missing=all.filter(a=>!Object.hasOwn(words.AUDIT_ACTIONS,a)&&!(a.endsWith("${")&&Object.hasOwn(words.AUDIT_FAMILIES,a.split(".")[0]!)));expect([...new Set(missing)]).toEqual([]);
+  for(const language of [0,1]){const said=(Object.values(words.AUDIT_ACTIONS) as string[][]).map(pair=>pair[language]!);expect(said.filter((text,i)=>said.indexOf(text)!==i)).toEqual([]);}
   for(const [action,pair] of Object.entries({...words.AUDIT_ACTIONS,...words.AUDIT_FAMILIES}) as [string,string[]][]){expect(pair,action).toHaveLength(2);expect(pair[0],action).toMatch(/^[A-Z][^—;]{3,60}$/);expect(pair[1],action).toMatch(/[\u4e00-\u9fff]/);expect(pair[1],action).not.toMatch(/；|公司|代理/);}
  });
  it("a name nobody has listed says so and shows nothing of it",()=>{

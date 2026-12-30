@@ -1,6 +1,6 @@
 // #1939 S2a: Settings → Web → Web authority — whether a signed-in admin's web messages carry their account's authority
 // in delivery receipts (docs/design/1939-verified-web-sessions.md §0, §0.1, §3, §10): the server switch (on by default),
-// "Only this computer can authorize", how long a session's authorization lasts, the sessions authorized now, and "Revoke
+// "Only the AgEnD computer can authorize", how long a session's authorization lasts, the sessions authorized now, and "Revoke
 // web authority". #2347: an edit is unsaved at once and saved by the Settings bar's Save like every Settings edit, and applies at once (§0.1: none of
 // them grants anything by itself — a session still needs its account's Confirm in Discord or Telegram).
 import { html, useEffect, useState } from "/assets/app-html.js";

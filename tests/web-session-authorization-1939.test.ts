@@ -336,7 +336,7 @@ describe("the FleetManager wiring (a real one, no fleet)", () => {
     expect(h.dms).toHaveLength(1);
     expect(h.dms[0]!.user).toBe("admin");
     expect(h.dms[0]!.text).toContain("Firefox on Mac");
-    expect(h.dms[0]!.text).toContain("on this computer");
+    expect(h.dms[0]!.text).toContain("on the AgEnD computer");
     expect(h.dms[0]!.choices.map(c => c.label)).toEqual(["Confirm", "Not me"]);
     expect((await route(h, "GET", { sessionId })).body).toMatchObject({ state: "pending" });
     await h.s.dispatchAdapterCallback({ callbackData: h.dms[0]!.choices[0]!.id, chatId: "dm-admin", messageId: "m1", userId: "admin", ack: vi.fn() }, "owner", h.adapter);
