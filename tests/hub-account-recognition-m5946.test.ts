@@ -50,7 +50,7 @@ function world(opts: { on?: boolean; ownerDecision?: boolean } = {}) {
   const deliveries: HubRepresentativeDelivery[] = [], handed: HubRepresentativeDelivery[] = [], decisions = new OwnerQuestionDecisions(db, () => now);
   let journal!: HubMemberJournal, floor = 0;
   const rep = new HubRepresentativeExecution({
-    ...(opts.ownerDecision ? { ownerGate: { inspect(input) { const d = decisions.open({ ...input, policyVersion: 2 }, input.deadline! - 86_400_000)!; return { outcome: d.outcome, policyVersion: 2 }; } } } : {}),
+    ...(opts.ownerDecision ? { ownerGate: { inspect(input: any) { const d = decisions.open({ ...input, policyVersion: 2 }, input.deadline! - 86_400_000)!; return { outcome: d.outcome, policyVersion: 2 }; } } } : {}),
     db, hubId, get journal() { return journal; }, binding: () => ({ fleetId, owner, linkEpoch: 1, revocationVersion: 1, current: () => true }),
     localExposure: () => local, agentToken: () => "token-1", authorize, link: () => link,
     // The Fleet's own file step is covered by the attachment tests; here only where its lines go.
