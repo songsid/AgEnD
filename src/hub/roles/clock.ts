@@ -7,6 +7,7 @@ import type { PersonKey } from "../types.js";
 import { epoch, HubProtocolError, person, uuid, validated } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import type { HubCanonicalPolicy } from "./read.js";
+import type { HubClockBehind } from "./clock-step.js";
 import { createHubCanonicalPolicyReader } from "./read.js";
 import { createHubRoleCutoverClockFacts } from "./cutover-clock-facts.js";
 export interface HubRoleClockOptions {
@@ -14,6 +15,8 @@ export interface HubRoleClockOptions {
   transport: Pick<HubTransportStore, "read"> & Partial<Pick<HubTransportStore, "readVersion">>; current(): boolean; now?: () => number;
   /** Internal composition: the exact old policy only during its synchronous owned directory decision. */
   policy?(): HubCanonicalPolicy;
+  /** M-5955: told when the clock is behind a persisted floor (after a restart nothing else says why), and which. */
+  behind?: HubClockBehind;
 }
 export function createHubRoleAuthorizationClock(options: HubRoleClockOptions) {
   const { db, transport, current, realm } = options, hubId = validated(uuid, options.hubId), root = validated(person, options.root);
@@ -53,8 +56,9 @@ export function createHubRoleAuthorizationClock(options: HubRoleClockOptions) {
         if (owner !== hubId || marker.rootKey !== personKeyString(root)
           || marker.realm !== realm || policy.policy.revision < marker.fromRevision
           || validated(epoch, state.revision) < marker.transportRevision
-          || validated(epoch, state.revocationVersion) < marker.authorizationVersion
-          || at < marker.at || at < settled) throw new HubProtocolError("unavailable");
+          || validated(epoch, state.revocationVersion) < marker.authorizationVersion) throw new HubProtocolError("unavailable");
+        const behind = Math.max(marker.at, settled);
+        if (at < behind) { options.behind?.(at, behind); throw new HubProtocolError("unavailable"); }
         // The callbacks above cannot replace the image this clock check just established.
         const confirmed = readState();
         if (facts().owner !== hubId || !live() || confirmed.revision !== state.revision || confirmed.revocationVersion !== state.revocationVersion

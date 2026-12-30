@@ -32,7 +32,7 @@ import type { HubRequestContext } from "../src/hub/types.js";
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.restoreAllMocks(); } });
 function gate<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
-async function rig(supported = true, roles = false) {
+async function rig(supported = true, roles = false, time: { now?: () => number; log?: (level: string, message: string, meta?: Record<string, unknown>) => void } = {}) {
   const home = mkdtempSync(join(tmpdir(), "agend-group-composition-")), certs = makeTestCerts(); chmodSync(home, 0o700);
   let service: Awaited<ReturnType<ReturnType<typeof createHubServerFactory>>> | undefined, db: Database.Database | undefined;
   let ports: Awaited<ReturnType<typeof hubComposePorts>> | undefined;
@@ -72,7 +72,7 @@ async function rig(supported = true, roles = false) {
   let deps!: HubHttpDeps, http!: ReturnType<typeof entry.createHubHttp>; const marks = vi.fn(() => vi.fn());
   const create = createHubServerFactory({ home, components: { http: async () => ({ ...(roles?{roleSettingsV1:true as const}:{}), migrations: entry.migrations, createHubHttp(value) {
     deps = value; http = entry.createHubHttp(value, hubTxDatabase); return http;
-  } }) }, createDirectory: () => directory, report: () => {}, log: () => {}, groupPermissionsReady: marks });
+  } }) }, createDirectory: () => directory, report: () => {}, log: time.log ?? (() => {}), ...(time.now ? { now: time.now } : {}), groupPermissionsReady: marks });
   service = await create(cfg, () => live); await service.start(); db = new Database(join(home, "hub/hub.sqlite"));
   type Browser = { cookie: string; csrf: string };
   const call = (browser: Browser | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: any; cookie: string }> => new Promise((resolve, reject) => {
@@ -124,6 +124,19 @@ describe("the complete group control on the actual Hub HTTPS factory", () => {
       expect(version!()).toBe(expected);
       expect(scalar).toHaveBeenCalledTimes(1); expect(full).not.toHaveBeenCalled();
     } finally { full.mockRestore(); scalar.mockRestore(); }
+  });
+  it("M-5955: the clock steps back an hour: sign-ins are refused and the log says why once; back at the time it had, they work without a restart", async () => {
+    let offset = 0; const lines: Array<{ level: string; message: string; meta?: Record<string, unknown> }> = [];
+    const r = await rig(true, true, { now: () => Date.now() + offset, log: (level, message, meta) => { lines.push({ level, message, meta }); } });
+    const signIn = () => r.call(null, "POST", "/hub/v1/session", { login: r.colleague.login, password: `test-${r.colleague.login}` });
+    expect((await signIn()).status).toBe(200);
+    offset = -3_600_000; const refused = [await signIn(), await signIn(), await signIn()].map(answer => answer.status);
+    expect(refused.every(status => status >= 500), String(refused)).toBe(true);
+    const told = lines.filter(line => line.message.includes("clock moved back")); expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ level: "warn", meta: { clock: expect.any(String), until: expect.any(String) } });
+    expect(told[0]!.message).toContain(`refused until it reaches ${String(told[0]!.meta!.until)} again`);
+    expect(Date.parse(String(told[0]!.meta!.until)) - Date.parse(String(told[0]!.meta!.clock))).toBeGreaterThan(3_590_000);
+    offset = 0; expect((await signIn()).status).toBe(200);
   });
   it("holds both group fixture sockets until real TLS startup and releases them on service close", async () => {
     const factory = factoryModule.createHubServerFactory;

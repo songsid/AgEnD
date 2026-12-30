@@ -12,6 +12,7 @@ import { identifier, person, uuid, validated } from "../validation.js";
 import { GROUP_CAPABILITIES, evaluateGroupPolicy, initialGroupPolicy, parseGroupCapability, parseGroupPolicy, type GroupCapability, type HubGroupDecision, type HubGroupPolicy } from "./model.js";
 import { createHubCanonicalPolicyReader, parseCanonicalPolicy, type HubCanonicalPolicy } from "../roles/read.js";
 import { evaluateRolePolicy, snapshotRolePersonFacts, type RoleDecision, type RolePersonFacts } from "../roles/evaluate.js";
+import { createHubRoleClockFence, type HubRoleClockFence } from "../roles/clock-step.js";
 import { HubGroupPolicyError, HubGroupReadOverload } from "./errors.js";
 import { createHubDirectoryAdmission, type HubDirectoryReads } from "../directory/admission.js";
 import { readAllowedListTeams } from "./team-subjects.js";
@@ -68,11 +69,11 @@ export interface GroupCheckContext {
 }
 export type HubOperationalPolicy = HubCanonicalPolicy["policy"];
 export type HubSelfUseDecision = HubGroupDecision | RoleDecision;
-const teamDecisionFences = new WeakMap<object, () => void>();
+const decisionFences = new WeakMap<object, () => void>();
 /** Full canonical metadata, with the mandatory role clock fence; old injected stores remain legacy-only. */
 export const readHubOperationalPolicy = (store: HubGroupPolicyStore): HubOperationalPolicy => store.authorizationPolicy?.().policy ?? store.read();
 export function assertHubSelfUseDecisionCurrent(decision: HubSelfUseDecision | undefined, at: number): void {
-  if (decision) teamDecisionFences.get(decision)?.();
+  if (decision) decisionFences.get(decision)?.();
   if (decision && "nextExpiry" in decision && decision.nextExpiry !== null && at >= decision.nextExpiry) throw new HubGroupPolicyError("conflict");
 }
 export interface KeptPeek {
@@ -108,7 +109,8 @@ export interface HubGroupPolicyStore {
 export function createHubGroupPolicyStore(options: {
   db: Database.Database; hubId: string; realm: string; generation: string; directory: HubDirectory;
   audit: Pick<HubAuditStore, "appendInTransaction">; current(): boolean; now?: () => number;
-  roles?: { root: PersonKey; assertAuthorizationTime(): void };
+  /** `clock` (M-5955): the Hub's one fence against a clock that steps back, shared with the management authority; without it, one of its own. */
+  roles?: { root: PersonKey; assertAuthorizationTime(): void; clock?: HubRoleClockFence };
   reads?: Pick<HubDirectoryReads, "withDirectoryRead">;
   /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
   onIneligible?(person: PersonKey): void;
@@ -141,16 +143,13 @@ export function createHubGroupPolicyStore(options: {
   const root = options.roles ? validated(person, options.roles.root) : null;
   const roleClock = options.roles?.assertAuthorizationTime.bind(options.roles);
   const eligibilityMethod = directory.checkEligibility, groupsMethod = directory.readPolicyGroups;
-  let latestRoleTime = 0, roleClockRetired = false;
+  const clockFence = options.roles?.clock ?? createHubRoleClockFence();
   const authorizationPolicy = (): HubCanonicalPolicy => {
     const selected = canonical();
     if (selected.kind === "roles") {
       if (!root || root.realm !== binding.realm || !roleClock || directory.realm !== binding.realm
         || directory.checkEligibility !== eligibilityMethod || directory.readPolicyGroups !== groupsMethod) throw new HubGroupPolicyError("unavailable");
-      const at = now();
-      if (!Number.isSafeInteger(at) || at < latestRoleTime) roleClockRetired = true;
-      if (roleClockRetired) throw new HubGroupPolicyError("unavailable");
-      latestRoleTime = at;
+      if (!clockFence.observe(now())) throw new HubGroupPolicyError("unavailable");
       const result: unknown = roleClock();
       if (result && typeof (result as { then?: unknown }).then === "function") {
         void Promise.resolve(result).catch(() => undefined); throw new HubGroupPolicyError("unavailable");
@@ -170,7 +169,11 @@ export function createHubGroupPolicyStore(options: {
     const prior = "nextExpiry" in evaluated ? evaluated.nextExpiry : null;
     const result = until === null || (prior !== null && prior <= until) ? evaluated
       : Object.freeze({ ...evaluated, nextExpiry: until }) as HubSelfUseDecision;
-    if (p.teams?.length) teamDecisionFences.set(result, () => {
+    // M-5955: a role decision from before the clock stepped back stays refused, also once the clock has caught up.
+    const steps = "rolesActive" in p ? clockFence.steps : null;
+    if (p.teams?.length || steps !== null) decisionFences.set(result, () => {
+      if (steps !== null && clockFence.steps !== steps) throw new HubGroupPolicyError("conflict");
+      if (!p.teams?.length) return;
       assert(); if (readAllowedListTeams(db, p).image !== teams.image) throw new HubGroupPolicyError("conflict");
     });
     return result;
