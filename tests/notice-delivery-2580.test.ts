@@ -41,19 +41,19 @@ describe("#2580 fleet notices never go by DM", () => {
   it.each([["true"], ["undefined"], ["dm"], ["route"]])("operator sign-in with %s posts the exact topic notice, never a DM", async form => {
     const h = form === "undefined" ? rig(undefined) : form === "true" ? rig(true) : rig("dm"); legacy(h, form);
     h.fm.onWebLogin(h.info); await flush();
-    expect(h.topic).toHaveBeenCalledWith(t("web.login_notice", "Firefox", "local", "session-"));
+    expect(h.topic).toHaveBeenCalledWith(t("web.login_notice", "Firefox", "local", "session-"), { tone: "info" });
     expect(h.adapter.sendDirect).not.toHaveBeenCalled();
   });
   it("false keeps operator notices off and local guest security notices in General", () => {
     const h = rig(false); h.fm.onWebLogin(h.info); expect(h.topic).not.toHaveBeenCalled();
     h.fm.webPerson = () => ({ name: "Guest" }); h.fm.guestScope = () => new Set(["agent"]);
     h.fm.onWebLogin({ ...h.info, tier: "guest", owner: { adapterId: "tg", userId: "guest" } });
-    expect(h.topic).toHaveBeenCalledWith(t("web.guest_login_notice", "Guest", "Firefox", 1, "session-"));
+    expect(h.topic).toHaveBeenCalledWith(t("web.guest_login_notice", "Guest", "Firefox", 1, "session-"), { tone: "info" });
   });
   it.each([["dm"], ["route"]])("a local guest's sign-in with legacy %s posts in General, not by DM", async form => {
     const h = rig("dm"); legacy(h, form); h.fm.webPerson = () => ({ name: "Guest" }); h.fm.guestScope = () => new Set(["agent"]);
     h.fm.onWebLogin({ ...h.info, tier: "guest", owner: { adapterId: "tg", userId: "guest" } }); await flush();
-    expect(h.topic).toHaveBeenCalledWith(t("web.guest_login_notice", "Guest", "Firefox", 1, "session-"));
+    expect(h.topic).toHaveBeenCalledWith(t("web.guest_login_notice", "Guest", "Firefox", 1, "session-"), { tone: "info" });
     expect(h.adapter.sendDirect).not.toHaveBeenCalled();
   });
   it.each([[true], ["dm"]] as const)("%s public sign-in posts in the owner's topic and keeps the owner and authority fence", async mode => {

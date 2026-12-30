@@ -22,19 +22,6 @@ beforeEach(async () => { await p.unmount(); posted.length = 0; (p.document as an
 const n = (id: number) => ({ id, at: Date.now(), kind: "fleet", text: `n${id}` });
 const visibility = (state: string) => { (p.document as any).visibilityState = state; p.document.dispatchEvent(new MiniEvent("visibilitychange") as any); };
 
-describe("S-1502: only a notice about something wrong has the red alert icon", () => {
-  it("a sign-in or an asked-for restart (tone info) is neutral; an error, and a notice from an older AgEnD, stay red", async () => {
-    app.appStore.set({ notices: app.mergeNoticeList(null, { enabled: true, items: [{ ...n(2), tone: "info" }, n(1)], seen: 0 }), instances: [] });
-    await p.mount(h(N.NoticesPanel, { navKey: "notices:|1|en" }));
-    const rows = [...p.root.querySelectorAll("article")] as any[];
-    expect(rows.map(r => String(r.getAttribute("class")).split(" ").includes("bad"))).toEqual([false, true]);
-    // The live one, as it arrives, too.
-    app.appStore.set({ notices: app.addNotice(app.appStore.get().notices, { ...n(3), tone: "info" }) });
-    await settle();
-    expect(String((p.root.querySelector("article") as any).getAttribute("class")).split(" ").includes("bad")).toBe(false);
-  });
-});
-
 describe("#2925 review P3-1: shown → read, when the tab comes back too", () => {
   it("open: marks the newest; a hidden arrival waits, and is marked when the tab is shown again; after leaving, nothing", async () => {
     app.appStore.set({ notices: app.mergeNoticeList(null, { enabled: true, items: [n(2), n(1)], seen: 0 }), instances: [] });
@@ -52,5 +39,19 @@ describe("#2925 review P3-1: shown → read, when the tab comes back too", () =>
     app.appStore.set({ notices: app.addNotice(app.appStore.get().notices, n(4)) });
     visibility("hidden"); visibility("visible"); await settle();
     expect(posted).toEqual([2, 3]);                                 // the panel is gone: its listener too
+  });
+});
+
+// After the read marks above: what the page has marked is kept for the whole file.
+describe("S-1502: only a notice about something wrong has the red alert icon", () => {
+  it("a sign-in or an asked-for restart (tone info) is neutral; an error, and a notice from an older AgEnD, stay red", async () => {
+    app.appStore.set({ notices: app.mergeNoticeList(null, { enabled: true, items: [{ ...n(8), tone: "info" }, n(7)], seen: 0 }), instances: [] });
+    await p.mount(h(N.NoticesPanel, { navKey: "notices:|1|en" }));
+    const rows = [...p.root.querySelectorAll("article")] as any[];
+    expect(rows.map(r => String(r.getAttribute("class")).split(" ").includes("bad"))).toEqual([false, true]);
+    // The live one, as it arrives, too.
+    app.appStore.set({ notices: app.addNotice(app.appStore.get().notices, { ...n(9), tone: "info" }) });
+    await settle();
+    expect(String((p.root.querySelector("article") as any).getAttribute("class")).split(" ").includes("bad")).toBe(false);
   });
 });
