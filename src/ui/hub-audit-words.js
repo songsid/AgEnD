@@ -268,3 +268,15 @@ export const auditWords=action=>{
  const exact=Object.hasOwn(AUDIT_ACTIONS,action)?AUDIT_ACTIONS[action]:null,family=action.slice(0,Math.max(0,action.indexOf(".")));
  return pick(exact??(Object.hasOwn(AUDIT_FAMILIES,family)?AUDIT_FAMILIES[family]:["Another event","其他事件"]));
 };
+/** The names that share their family's words: a filter offers them as one. */
+export const AUDIT_STEPS=Object.freeze({
+ "authorize":["admit","begin","tool","release-answer"],
+ "group-policy":["ask-agents","publish-agents","pair-fleet"],
+ "hub-initialization":["prepare","test","commit","ca-inspect","ca-fetch","cancel"],
+ "receipt":["queued","delivered","consumed","answered","rejected","cancelled","failed","uncertain"],
+});
+/** What a filter asks for to find an event: its name, or all names that read the same, with commas. */
+export const auditFilter=action=>{
+ const at=action.indexOf("."),family=action.slice(0,Math.max(0,at)),steps=Object.hasOwn(AUDIT_STEPS,family)?AUDIT_STEPS[family]:[];
+ return steps.includes(action.slice(at+1))?steps.map(step=>`${family}.${step}`).join(","):action;
+};

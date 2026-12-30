@@ -3,16 +3,16 @@ import {hr} from "./hub-roles-strings.js";
 import {auditActor,auditAction,auditCsv,auditResult,auditSentence,valueLines,roleAuditActions} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import {groupName,groupPath} from "./hub-role-forms.js";
-import {register,t} from "/assets/app-i18n.js";
-// M-5863: a record that is missing has its own words here: the roles' dictionary and hub-role-view.js stay the release's (M-4187).
-register("hubRoleAuditGap",{en:{line:"An audit record is missing"},"zh-TW":{line:"缺少稽核紀錄"}});
-const GAP="audit.gap";
-const actionWords=action=>action===GAP?t("hubRoleAuditGap.line"):auditAction(action);
-const sentence=row=>row.action===GAP?actionWords(GAP):auditSentence(row);
-/** The CSV of hub-role-view.js, with those words for that record. */
+import {auditFilter,auditWords} from "./hub-audit-words.js";
+// S-1487: hub-role-view.js names only what concerns roles (and stays the release's, M-4187). Every other event has its name from the
+// audit record's page. So has a look at this list: in Chinese, its name here is also that of the other look at the audit log.
+const OWN=new Set(roleAuditActions.filter(action=>action!=="role.audit-read"));
+const actionWords=action=>OWN.has(action)?auditAction(action):auditWords(action);
+const sentence=row=>{const text=auditSentence(row);return text===auditAction(row.action)?actionWords(row.action):text;};
+/** The CSV of hub-role-view.js, with these words in its third column. */
 export function auditExport(rows){
  const head=auditCsv([]);
- return head+rows.map(row=>{const line=auditCsv([row]).slice(head.length);return row.action===GAP?line.replace(auditSentence(row),()=>sentence(row)):line;}).join("");
+ return head+rows.map(row=>auditCsv([row]).slice(head.length).replace(/^(\s*(?:"(?:[^"]|"")*",){2})"(?:[^"]|"")*"/,(all,before)=>sentence(row)===auditSentence(row)?all:`${before}"${sentence(row)}"`)).join("");
 }
 /** M-4199: an AD group in the Audit log reads as on the other Roles pages: its name, and its path only where two groups share the
  *  name, either in today's policy or among the lines shown (a group may since have left the policy). Returns the row as shown. */
@@ -36,7 +36,7 @@ export function RoleAudit({client,view}){
   if(mine!==epoch.current)return;pending.current=false;setBusy(false);
   if(!out.ok){setError(hr("auditFailed"));return;}
   setPage(previous=>({...out,rows:cursor?[...(previous?.rows||[]),...out.rows]:out.rows}));
-  setPeople(previous=>[...new Map([...previous,...out.rows.map(row=>({id:row.actor.id,name:auditActor(row)}))].map(row=>[row.id,row])).values()]);setActions(previous=>[...new Set([...previous,...out.rows.map(row=>row.action)])]);
+  setPeople(previous=>[...new Map([...previous,...out.rows.map(row=>({id:row.actor.id,name:auditActor(row)}))].map(row=>[row.id,row])).values()]);setActions(previous=>[...new Set([...previous,...out.rows.map(row=>auditFilter(row.action))])]);
  };
  useEffect(()=>{const mine=++epoch.current;pending.current=false;void load(null,{},mine);return()=>{epoch.current++;pending.current=false;};},[client]);
  const filter=e=>{e.preventDefault();if(busy||exporting)return;const query={};if(draft.from)query.from=new Date(draft.from+"T00:00:00").getTime();if(draft.to)query.to=new Date(draft.to+"T23:59:59.999").getTime();if(draft.person)query.person=draft.person;if(draft.action)query.action=draft.action;setFilters(query);setPage(null);void load(null,query);};
