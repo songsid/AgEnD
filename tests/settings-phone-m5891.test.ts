@@ -21,7 +21,8 @@ import "../src/ui/settings-strings.js";
 import "../src/ui/chat-copy-keep.js";
 
 const pages: AppPage[] = [], had = globalThis.fetch;
-afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } forgetRuntimeCatalog(); setLang("en"); globalThis.fetch = had; });
+const close = async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } };
+afterEach(async () => { await close(); forgetRuntimeCatalog(); setLang("en"); globalThis.fetch = had; });
 function serve(bodies: Record<string, unknown>, sync?: { status: number; body: unknown }) {
   globalThis.fetch = (async (url: string, o: any = {}) => {
     const a = o.method === "POST" && sync ? sync : { status: 200, body: bodies[url.split("?")[0]!] ?? {} };
@@ -29,6 +30,7 @@ function serve(bodies: Record<string, unknown>, sync?: { status: number; body: u
   }) as any;
 }
 async function mount(node: unknown, phone: boolean) {
+  await close();   // one page at a time
   const p = page({ matchNarrow: phone }); pages.push(p);
   await p.mount(node); await settle(10); return p;
 }

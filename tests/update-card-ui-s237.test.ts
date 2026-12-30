@@ -345,7 +345,7 @@ describe("M-3770 1.4: Settings → Version and update", () => {
     expect(([...p.root.querySelectorAll(".uc-time select option")] as any[]).some((o) => o.textContent === "18:00")).toBe(true);
     const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
     // M-4032: a Save sends only what changed; with nothing changed, nothing is sent.
-    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click(); await settle(6);
+    expect(p.root.querySelectorAll(".uc-pause .btn-primary").length).toBe(0);   // M-5891: the times have no Save until one changed
     ([...p.root.querySelectorAll(".uc-advanced .btn-primary")] as any[])[0].click(); await settle(6);
     expect(saves()).toEqual([]);
     button("Add a time").click(); await settle(4);
