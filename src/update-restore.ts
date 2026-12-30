@@ -169,6 +169,11 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
   }
 
   try {
+    // M-5866: full IP addresses aren't in the snapshot, and the version gone back to may never delete them. They go before
+    // anything moves, so that they are gone however the restore ends, manual recovery included; the retry tries again.
+    const stuck = deleteAuditAddresses(home);
+    if (stuck) throw new Retryable(stuck);
+
     // ── The plan: written once, durable before anything moves ──
     let header: Header, logged: LogLine[];
     let text: string | null = null;
@@ -312,10 +317,6 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (skippedSecretEntries && !logged.some(l => l.step === "agent-secrets-preserved")) {
       log({ step: "agent-secrets-preserved", skippedEntries: skippedSecretEntries });
     }
-    // M-5866: full IP addresses aren't in the snapshot, and the restored version may never delete them. So the restore isn't
-    // done before they are gone: the retry does only this. Not logged as done; there is nothing to do the next time.
-    const stuck = deleteAuditAddresses(home);
-    if (stuck) throw new Retryable(stuck);
     return { ok: true };
   } catch (err) {
     if (err instanceof Manual) return { ok: false, manual: true, reason: err.message };

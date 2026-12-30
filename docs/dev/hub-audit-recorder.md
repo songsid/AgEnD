@@ -169,8 +169,10 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
   the recorder deletes all of them. When none could be deleted for a day, because the recorder was down or the file couldn't be
   used, all of them go once one may be too old; that day starts over when the Hub restarts.
 - **Updates:** the copy that an AgEnD update keeps for Go back has no addresses. Going back, also after a failed update, deletes
-  them: the version it goes back to may not know the file and would keep it for good. If they can't be deleted, going back isn't done
-  yet: the message names the file to remove by hand, and it can be run again. The events stay.
+  them before anything else, so that they are gone even when it ends in manual recovery: the version it goes back to may not know the
+  file and would keep it for good. If they can't be deleted, nothing is changed: the message names the file to remove by hand, and it
+  can be run again. The events stay. Going back that can't even begin, because the copy is damaged or the Hub is still in use, deletes
+  nothing: whoever then finishes it by hand removes `hub/audit/addresses-*.sqlite*` as well.
 - **Out of reach:** exported files that were downloaded, and backups or snapshots of the disk.
 - **Noted:** `audit.addresses-on` and `audit.addresses-off`, with when, and from which session it was asked for: over the public link
   that session's label, otherwise only that it was on the Hub host. It isn't turned on when that can't be written; it is
