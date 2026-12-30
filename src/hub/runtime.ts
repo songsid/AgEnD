@@ -152,11 +152,11 @@ export function hubDirectoryDiagnostics(log: HubRuntimeOptions["log"]): (d: HubD
 
 /**
  * M-5867: the audit recorder is on for every Hub. AGEND_HUB_AUDIT_RECORDER=0 and a restart is the way back: the recorded
- * events stay, stored full IP addresses are deleted. Any other value leaves it on, and the log says so, never the value.
+ * events stay, stored full IP addresses are deleted. Any other value leaves it on, and the log says so.
  */
 function auditRecorderOn(log: HubRuntimeOptions["log"]): boolean {
   const value = process.env.AGEND_HUB_AUDIT_RECORDER;
-  if (value !== undefined && value !== "0" && value !== "1") log("warn", "AGEND_HUB_AUDIT_RECORDER is neither 0 nor 1, so the Hub's audit recorder stays on. Set it to 0 and restart AgEnD to turn it off.");
+  if (value !== undefined && value !== "0" && value !== "1") log("warn", `AGEND_HUB_AUDIT_RECORDER is ${JSON.stringify(value.slice(0, 40))}, not 0 or 1, so the Hub's audit recorder stays on. Set it to 0 and restart AgEnD to turn it off.`);
   return value !== "0";
 }
 

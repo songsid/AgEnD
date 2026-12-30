@@ -3,7 +3,8 @@
 A second place for the Hub's audit events, made for searching and keeping: a process of its own with a database of its own.
 It is **on** for every Hub. `AGEND_HUB_AUDIT_RECORDER=0` in `~/.agend/.env` on the Hub's computer and a restart turn it off
 ([Turning it off again](#turning-it-off-again)). Any other value leaves it on;
-unless it is `1`, the Fleet's log warns. What it costs is under [Measured](#measured).
+unless it is `1`, the Fleet's log names the value and says that the recorder stays on. The first start also takes in the older events
+that the Hub's own audit still has. What it costs is under [Measured](#measured).
 
 ## How an event gets there
 
@@ -57,6 +58,9 @@ no answer, and its events wait.
 
 `activity` and `access` last 90 days at five events a second for twelve hours a day. A Hub that is busier than that round the
 clock fills `activity` sooner; then the newest are left out, as above, and `status().tight` says so from 80 % on.
+
+An update's backup copies `hub/audit/record.sqlite` and `people.sqlite` (not the full IP addresses), so a full record needs up to
+about 8 GB more free disk for an update.
 
 ### Measured
 

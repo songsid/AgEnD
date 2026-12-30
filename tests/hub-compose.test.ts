@@ -2987,13 +2987,12 @@ describe.skipIf(process.platform === "win32")("M-5864: the audit recorder beside
   // M-5867: the running Hub, as an installed one starts it.
   it.each([[undefined, true, 0], ["1", true, 0], ["0", false, 0], ["no-thanks", true, 1], ["", true, 1]])("a Hub whose environment says %j records: %s, with %s warnings", async (value, there, warnings) => {
     vi.stubEnv("AGEND_HUB_AUDIT_RECORDER", value);
-    const said: string[] = [], log = (level: string, message: string, meta?: unknown) => { if (message.includes("AGEND_HUB_AUDIT_RECORDER")) said.push(JSON.stringify([level, message, meta])); };
+    const said: string[] = [], log = (level: string, message: string) => { if (message.includes("AGEND_HUB_AUDIT_RECORDER")) said.push(`${level}: ${message}`); };
     const hub = await initializedHub(), http = fakeHttp(), runtime = new HubRuntime({ home: hub.home, log, components: { http: async () => http.entry } });
     try {
       await runtime.apply(hub.config);
       expect(runtime.currentHolds()).toEqual([]);
-      expect(said).toHaveLength(warnings);
-      for (const line of said) { expect(line).toContain("warn"); expect(line).not.toContain("no-thanks"); }
+      expect(said).toEqual(warnings ? [expect.stringMatching(new RegExp(`^warn: .* is "${value}", .* stays on\\.`))] : []);
       if (there) await vi.waitFor(() => expect(existsSync(join(hub.home, "hub/audit/record.sqlite"))).toBe(true), { timeout: 30_000 });
       expect(existsSync(join(hub.home, "hub/audit"))).toBe(there);
     } finally { await runtime.close(); vi.unstubAllEnvs(); }
