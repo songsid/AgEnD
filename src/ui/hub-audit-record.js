@@ -11,7 +11,7 @@ register("hubAudit",{
   roleList:"Role changes in detail",back:"Back to the whole audit log",
   period:"Period",day:"24 hours",week:"7 days",month:"31 days",own:"Own dates",from:"From",to:"To",kind:"Kind",result:"Result",person:"Person",all:"All",apply:"Search",
   about:"Times are in your browser's time zone, %s. Person lists the people in the events found so far.",
-  admin:"Permissions and settings",access:"Sign-ins and computers",activity:"Agents and rooms",refused:"Refused visits and sign-ins",
+  admin:"Permissions and settings",access:"Sign-ins and computers",activity:"Agents and rooms",refused:"Refused connections and sign-ins",
   completed:"Done",allowed:"Allowed",denied:"Refused",held:"Waiting",
   when:"When",what:"What",who:"Who",
   aboutWho:"About: %s",host:"The Hub's computer",member:"A Fleet",system:"The Hub",stranger:"Not signed in",forgotten:"No longer known",nameless:"Name not known",
