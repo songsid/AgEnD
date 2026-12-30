@@ -94,10 +94,10 @@ describe("an open row", () => {
   it("a withheld or linked text is explained and never asked for", async () => {
     const v = await open({ body: { ...DATA, skills: [skill("key", "agent", [version({ withheld: { reason: "secret", line: 7 }, hiddenFiles: 1 })]), skill("big", "agent", [version({ withheld: { reason: "too_large" }, cut: true, hiddenFiles: 2 })]), skill("link", "agent", [version({ files: [], linked: true })]), skill("mainlink", "agent", [version({ withheld: { reason: "link" } })]), skill("pipe", "agent", [version({ withheld: { reason: "unreadable" } })])] } });
     for (const x of ["Linked folder, not read", "Linked SKILL.md, not read", "SKILL.md not read"]) expect(v.text()).toContain(x);
-    await v.press("mainlink"); expect(v.text()).toContain("SKILL.md is a link to another file."); await v.press("pipe"); expect(v.text()).toContain("AgEnD couldn't read SKILL.md.");
+    await v.press("mainlink"); expect(v.text()).toContain("so its text isn't shown, and some tags may be missing."); await v.press("pipe"); expect(v.text()).toContain("AgEnD couldn't read SKILL.md, so its text isn't shown, and some tags may be missing.");
     await v.press("key"); expect(v.text()).toContain("line 7 looks like it contains a password or key"); expect(v.text()).toContain("1 file isn't listed because of its name.");
     await v.press("big"); for (const x of ["larger than 1 MB", "more files than are listed here", "2 files aren't listed because of their names."]) expect(v.text()).toContain(x);
-    await v.press("link"); expect(v.text()).toContain("This skill is a link to another folder."); expect(v.calls.length).toBe(1);
+    await v.press("link"); expect(v.text()).toContain("This skill is a link to another folder. AgEnD doesn't follow links here, so its content isn't shown, and its tags are unknown."); expect(v.calls.length).toBe(1);
   });
   it("a linked copy beside a real one: the real text is asked for, the linked one only explained", async () => {
     const v = await open({ body: { ...DATA, skills: [skill("both", "agent", [version(), version({ hash: "h2", agents: ["docs"], files: [], linked: true })])] } });
@@ -113,5 +113,9 @@ describe("an open row", () => {
   it("zh-TW has every sentence", async () => {
     setLang("zh-TW"); const v = await open({ body: DATA }); await v.press("tidy");
     expect(v.text()).toContain("AgEnD 不會審查這些 Skill"); expect(v.text()).toContain("docs 用的是它自己的同名 Skill。"); expect(v.text()).not.toMatch(/skills\.\w/);
+  });
+  it("in Chinese too, a skill that was not read says what that means for its tags", async () => {
+    setLang("zh-TW"); const v = await open({ body: { ...DATA, skills: [skill("a", "agent", [version({ files: [], linked: true })]), skill("b", "agent", [version({ withheld: { reason: "link" } })]), skill("c", "agent", [version({ withheld: { reason: "unreadable" } })])] } });
+    for (const [name, words] of [["a", "所以沒有顯示內容，也無法判斷它的標籤。"], ["b", "所以沒有顯示內容，標籤也可能不完整。"], ["c", "AgEnD 無法讀取 SKILL.md，所以沒有顯示內容，標籤也可能不完整。"]] as const) { await v.press(name); expect(v.text()).toContain(words); }
   });
 });
