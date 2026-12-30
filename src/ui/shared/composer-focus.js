@@ -13,6 +13,8 @@ export function focusComposerPadding(event, field) {
   // inside the strip without being native controls or having any ARIA role; leave all of them alone.
   if (!event.target?.matches?.("[data-composer-focus]")) return;
   event.preventDefault();
+  // M-5944: never clear selection or re-focus while this field is already focused (cancels active iOS IME composition).
+  if (field.ownerDocument?.activeElement === field) return;
   field.ownerDocument?.getSelection?.()?.removeAllRanges();
   // M-5923: where the app lifts the box itself ("box" / "chat"), don't let iOS pan the page on a padding tap.
   field.focus(liftOf(field) ? { preventScroll: true } : undefined);

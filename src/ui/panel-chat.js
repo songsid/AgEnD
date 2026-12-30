@@ -865,15 +865,23 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const ids = pane ? Object.fromEntries(["msgIn", "attachBtn", "stopBtn", "sendBtn", "cmdPalette"].map(key => [key, `pane-${pane.id}-${key}`])) : {};
   useLayoutEffect(() => {
     composers.set(name, bindings);
-    let cut = false;                                 // M-5877: a blur ended the mark mid-composition; from then on each input says whether the IME still composes (as ComposerInput)
-    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; };
-    const again = (e) => { if (cut) bindings.composing = !!e.isComposing && e.inputType === "insertCompositionText"; };
+    let cut = false, implicit = false;               // M-5877 / M-5944: blur-cut or implicit composition; each input says whether the IME still composes
+    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+    const field = bindings.input.current, start = () => { bindings.composing = true; cut = false; implicit = false; }, end = (e) => { cut = e.type === "blur" && (cut || bindings.composing); bindings.composing = false; implicit = false; };
+    const again = (e) => {
+      if (cut || implicit) {
+        bindings.composing = composingInput(e);
+        if (!bindings.composing) implicit = false;
+      } else if (!bindings.composing && composingInput(e)) {
+        implicit = true; bindings.composing = true;
+      }
+    };
     field?.addEventListener("compositionstart", start); field?.addEventListener("compositionend", end); field?.addEventListener("blur", end); field?.addEventListener("input", again);
     return () => {
       field?.removeEventListener("compositionstart", start); field?.removeEventListener("compositionend", end); field?.removeEventListener("blur", end); field?.removeEventListener("input", again);
       if (composers.get(name) === bindings) composers.delete(name);
     };
-  }, [name]);
+  }, [name, composerOpen(inst), guestReadOnly()]);
   useLayoutEffect(() => {
     if (!pane && new URLSearchParams(location.search).get("presentation") !== "popout") return;
     return observeComposerWidth(bindings.input.current, () => composers.get(name) === bindings, () => bindings.composing);
@@ -1695,8 +1703,8 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
   // `brief`: beside quick replies there is room for the state's own word only (the header has the agent's name).
   const workLine = (brief) => html`<div class="work-line" data-composer-focus inert=${early}><${SubagentProgress} name=${name} />${metaLine
-    ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} />`
-    : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} brief=${brief} />`}</div>`;
+    ? html`<${ChatMetaLine} ids=${ids} name=${name} inst=${inst} lease=${lease} exec=${exec} awaiting=${awaiting} bindings=${bindings} />`
+    : html`<${WorkBar} ids=${ids} name=${name} shown=${shownName(inst, name)} lease=${lease} exec=${exec} awaiting=${awaiting} workingLabel=${workingLabel} brief=${brief} bindings=${bindings} />`}</div>`;
   return html`<div data-trust="composer" class="dock"><div class="dock-col">
     <${Prompts} name=${name} />
     <div class="composer-hit" data-composer-focus onPointerDown=${focusComposerStrip} onClick=${focusComposerStrip}>
@@ -2048,23 +2056,47 @@ export function fitPhoneLine(line) {
  * The right end has a key: without one, it was built anew as the left turned from a button into text, and what Authorize had answered was lost.
  * What pressing Authorize answered is a sentence: it has a line of its own above this one, until it is closed or no longer true.
  */
-function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
+function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = null }) {
   const s = store.state, busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
-  const [, tick] = useState(0), [said, setSaid] = useState(null), meta = useRef(null);
+  const [, tick] = useState(0), [said, setSaid] = useState(null), meta = useRef(null), missedTick = useRef(false);
   useLayoutEffect(() => {
     const line = meta.current?.closest?.(".work-line"), right = meta.current?.querySelector?.(".chat-meta-right"); if (!line) return undefined;
-    const fit = () => fitPhoneLine(line); fit();
+    // M-5944: never run fitPhoneLine (6× synchronous getBoundingClientRect() + [data-gone] mutations inside .dock)
+    // while an IME composes on iPhone; defer until compositionend/blur so iOS never drops its candidate bar.
+    let deferred = false;
+    const fit = () => {
+      if (bindings?.composing) { deferred = true; return; }
+      deferred = false;
+      fitPhoneLine(line);
+    };
+    fit();
     if (typeof ResizeObserver !== "function" || typeof MutationObserver !== "function") return undefined;
     // The line's own room, and what is in it (the sign-in state, the subagents, the time: drawn by others too). Stop shows by style alone, as text is
     // typed: only the right end's width tells; its fit is a frame later, as it changes that width itself.
     let frame = 0; const room = new ResizeObserver(fit), stop = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }), words = new MutationObserver(fit);
     room.observe(line); if (right) stop.observe(right); words.observe(line, { childList: true, characterData: true, subtree: true });
-    return () => { cancelAnimationFrame(frame); room.disconnect(); stop.disconnect(); words.disconnect(); };
-  }, [name]);
+    const field = bindings?.input?.current;
+    const onEnd = () => {
+      queueMicrotask(() => {
+        if (bindings?.composing) return;
+        if (deferred) { deferred = false; fitPhoneLine(line); }
+        if (missedTick.current) { missedTick.current = false; tick((n) => n + 1); }
+      });
+    };
+    field?.addEventListener?.("compositionend", onEnd);
+    field?.addEventListener?.("blur", onEnd);
+    field?.addEventListener?.("input", onEnd);
+    return () => {
+      cancelAnimationFrame(frame); room.disconnect(); stop.disconnect(); words.disconnect();
+      field?.removeEventListener?.("compositionend", onEnd);
+      field?.removeEventListener?.("blur", onEnd);
+      field?.removeEventListener?.("input", onEnd);
+    };
+  }, [name, bindings?.input?.current]);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
-    const h = lease.interval(() => tick((n) => n + 1), 1000);
+    const h = lease.interval(() => { if (bindings?.composing) { missedTick.current = true; return; } tick((n) => n + 1); }, 1000);
     return () => lease.clear(h);
   }, [kind, lease]);
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
@@ -2092,13 +2124,13 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {} }) {
   </div>${said ? html`<div class="chat-meta-said" data-composer-focus><span role="status" data-composer-focus>${said}</span><button type="button" class="chat-meta-said-close"
       title=${t("chat.cmdDismiss")} aria-label=${t("chat.cmdDismiss")} onClick=${() => setSaid(null)}><${Icon} name="close" size=${12} /></button></div>` : null}`;
 }
-function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false }) {
+function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids, allowStop = true, brief = false, bindings = null }) {
   const s = store.state;
   const busy = R().isBusy(exec) ? exec : "";
   const kind = awaiting != null ? "awaiting" : s.stopping[name] && busy ? "stopping" : busy;
   // #5501: a state change while this chat shows fades the new state in (opacity only; the bar keeps its one height and its
   // elements, so a focused Stop keeps focus). A chat switch or a first draw doesn't: nothing replays.
-  const bar = useRef(null), seen = useRef({ name, kind });
+  const bar = useRef(null), seen = useRef({ name, kind }), missedTick = useRef(false);
   useLayoutEffect(() => {
     const was = seen.current; seen.current = { name, kind };
     const el = bar.current;
@@ -2113,9 +2145,14 @@ function WorkBar({ name, shown = name, lease, exec, awaiting, workingLabel, ids,
   const [, tick] = useState(0);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
-    const h = lease.interval(() => tick(n => n + 1), 1000);      // ticks only while it shows, cleared with the lease
-    return () => lease.clear(h);
-  }, [kind, lease]);
+    const h = lease.interval(() => { if (bindings?.composing) { missedTick.current = true; return; } tick(n => n + 1); }, 1000);      // ticks only while it shows, cleared with the lease
+    const field = bindings?.input?.current;
+    const onEnd = () => { queueMicrotask(() => { if (!bindings?.composing && missedTick.current) { missedTick.current = false; tick(n => n + 1); } }); };
+    field?.addEventListener?.("compositionend", onEnd);
+    field?.addEventListener?.("blur", onEnd);
+    field?.addEventListener?.("input", onEnd);
+    return () => { lease.clear(h); field?.removeEventListener?.("compositionend", onEnd); field?.removeEventListener?.("blur", onEnd); field?.removeEventListener?.("input", onEnd); };
+  }, [kind, lease, bindings?.input?.current]);
   // M-5473: a paused agent that a message is waking: said here, not in a line of its own.
   if (!kind && s.waking[name]) return html`<${WorkBarView} barRef=${bar} ids=${ids} kind="working" label=${t("chat.waking", shown)} elapsed="" elapsedTitle="" />`;
   if (!kind) return html`<div class="work-bar idle" ref=${bar} data-composer-focus aria-hidden="true"></div>`;
@@ -2135,6 +2172,8 @@ function replySnippet(r) {
   const text = r.text ? (r.text.length > 80 ? `${r.text.slice(0, 79).trimEnd()}…` : r.text) : "";
   return text || (r.media === "photo" ? t("chat.replyPhoto") : r.media === "document" ? t("chat.replyFile") : "");
 }
+
+const EMPTY_LIST = [];
 
 function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, focused = true, status = null, early = false }) {
   const s = store.state;
@@ -2156,8 +2195,9 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
   const guest = guestPage();
-  const app = useStore(appStore);
-  const guestAllowed = guest ? (app.instances.find((i) => i.name === name)?.commands ?? []) : null;
+  const guestAllowed = useStore(appStore, (s) => (guest ? (s.instances.find((i) => i.name === name)?.commands ?? EMPTY_LIST) : null));
+  // M-5944: only subscribe to the fleet roster when the @-mention menu could open (never on plain typing or mid-composition).
+  const menInstances = useStore(appStore, (s) => (!bindings.composing && !/^\s*\//.test(value) && value.includes("@") ? s.instances : null));
   const attachmentsSupported = supportsInstanceFeature(inst,"attachments"), commandsSupported = supportsInstanceFeature(inst,"commands");
   // M-4302: "Send a secret" — a verified administrator's, for an agent on this computer (the server decides; the item is
   // offered only where it would be taken). M-4312: it is an item in 📎's menu, so phones (M-3115's one row) have it too.
@@ -2166,7 +2206,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
   const machineUnavailable = !early && !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = early || machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
-  const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
+  const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed?.length) ? null : paletteFor(value, guest ? guestAllowed : undefined);
   // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
   const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;
@@ -2182,7 +2222,8 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const refCaret = useRef(null);                       // where the caret goes once a chosen number is in the box
   const box = input.current;
   // While a chosen number is on its way into the box the caret is where it will be (the box still has the old text's caret until the page has drawn it).
-  const caret = refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
+  // M-5944: never read box.selectionStart while an IME composes — iOS redraws/drops its candidate bar (M-3356).
+  const caret = bindings.composing ? value.length : refCaret.current !== null ? refCaret.current : box && typeof box.selectionStart === "number" ? box.selectionStart : value.length;
   const refAt = taskRefIndex && !guest && !bindings.composing ? taskRefAt(value, caret) : null;
   const refKey = refAt ? `${refAt.start}:${refAt.query}` : "";
   const refItems = refResult?.key === refKey ? refResult.items : [];
@@ -2195,7 +2236,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const [menClosed, setMenClosed] = useState(null);    // the draft the menu was closed on (Esc); it opens again on change
   const [people, setPeople] = useState(() => (peopleIndex ? peopleIndex.current() : []));
   const menAt = !bindings.composing && !/^\s*\//.test(value) ? chatMentionAt(value, caret) : null;
-  const menRows = menAt ? mentionRows({ instances: app.instances, people: guest ? [] : people, query: menAt.query }) : [];
+  const menRows = menAt ? mentionRows({ instances: menInstances || appStore.get().instances, people: guest ? [] : people, query: menAt.query }) : [];
   const menOpen = !!menAt && !refOpen && menClosed !== value && menRows.length > 0;
   const menPick = Math.min(menSel, Math.max(menRows.length - 1, 0));
   useEffect(() => {
@@ -2272,7 +2313,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   useEffect(() => {
     const el = input.current;
     if (!el || typeof el.addEventListener !== "function") return undefined;   // the `#` list and the `@` menu (M-4159) follow the caret
-    const moved = (e) => { if (e.type === "click" || /^(Arrow(Left|Right)|Home|End)$/.test(String(e.key || ""))) tick((n) => n + 1); };
+    const moved = (e) => { if (bindings.composing || e.isComposing || e.keyCode === 229) return; if (e.type === "click" || /^(Arrow(Left|Right)|Home|End)$/.test(String(e.key || ""))) tick((n) => n + 1); };
     el.addEventListener("keyup", moved); el.addEventListener("click", moved);
     return () => { el.removeEventListener("keyup", moved); el.removeEventListener("click", moved); };
   }, [input.current]);
@@ -2285,7 +2326,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   });
   // Task rows keep their own interaction; only exact marked background surfaces opt into strip focus.
   const chooseRef = (v) => {
-    if (!v || !refAt) return;
+    if (!v || !refAt || bindings.composing) return;
     recordEdit(input.current);                         // #2342: a step Ctrl+Z goes back from
     const r = insertTaskRef(value, refAt, caret, v.code);
     refCaret.current = r.caret;
@@ -2325,7 +2366,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     const cmd = files.length ? null : parseCommandLine(value);
     // #1920/#2855: a guest's "/…" that is not one it may run here is refused here, why said, the draft kept to edit — a
     // known command: only the channel's admins run it; anything else: it would not go as a message either.
-    if (guest && /^\s*\//.test(value) && !(cmd && guestAllowed.includes(cmd.command))) {
+    if (guest && /^\s*\//.test(value) && !(cmd && guestAllowed?.includes(cmd.command))) {
       toast(cmd ? t("chat.guestCommandNotAllowed", `/${cmd.command}`) : t("chat.guestNoCommands"), false); return;
     }
     if (cmd && needsArgument(cmd.command) && !cmd.args) { recordEdit(input.current); setValue(`/${cmd.command} `); return; }
@@ -2335,9 +2376,10 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     store.send(name, o.steer ? { steer: true } : undefined);
   };
   const onKeyDown = (e) => {
-    // M-4159: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates and Enter
-    // commits one; some engines report that Enter as keyCode 229 with isComposing already false (the Hub menu's M-4037 rule).
-    if (menLive && !(e.isComposing || e.keyCode === 229 || bindings.composing)) {
+    // M-4159 / M-5944: while an IME composes (Chinese, Japanese…) its keys are its own — the arrows move its candidates
+    // and Enter commits one; some engines report that Enter as keyCode 229 or unflagged while bindings.composing is still true.
+    if (e.isComposing || e.keyCode === 229 || bindings.composing) return;
+    if (menLive) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setMenSel((n) => (Math.min(n, menRows.length - 1) + (e.key === "ArrowDown" ? 1 : menRows.length - 1)) % menRows.length); return; }
       // On a touch screen Enter is a new line (the row is tapped); anywhere else it, and Tab, put the highlighted row in.
       if (((e.key === "Enter" && !touchScreen()) || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); chooseMention(menRows[menPick]); return; }

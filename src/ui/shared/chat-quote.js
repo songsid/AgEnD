@@ -245,16 +245,23 @@ export function installQuoteSelection(list, deps) {
   // M-3356: never while an IME composes (its keys, their keyup): the caret is kept when the composition ends, or on leaving.
   // Any compositionend ends it, and so does the composer losing the focus (#4208 review: a blur, a tab switch or a
   // re-rendered composer may never send the field its compositionend — the pill would never show again).
+  let implicit = false;
+  const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
   const onCompose = (e) => {
-    if (e.type === "compositionend") { composing = cut = false; return; }
-    const f = deps.field?.(); if (f && e.target === f) { composing = true; cut = false; }
+    if (e.type === "compositionend") { composing = cut = implicit = false; return; }
+    const f = deps.field?.(); if (f && e.target === f) { composing = true; cut = implicit = false; }
   };
   const keep = (e) => {
     const f = deps.field?.();
     if (!f || e.target !== f) return;
-    if (e.type === "focusout") { cut = cut || composing; composing = false; }
-    if (e.type === "input" && cut) {
-      composing = !!e.isComposing && e.inputType === "insertCompositionText";
+    if (e.type === "focusout") { cut = cut || composing; composing = false; implicit = false; }
+    if (e.type === "input") {
+      if (cut || implicit) {
+        composing = composingInput(e);
+        if (!composing) implicit = false;
+      } else if (!composing && doc.activeElement === f && composingInput(e)) {
+        implicit = true; composing = true;
+      }
       if (composing && timer) { clearTimeout(timer); timer = null; }   // a check already waiting would read it
     }
     if (composing || e.isComposing || e.keyCode === 229) return;
