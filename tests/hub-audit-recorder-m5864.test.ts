@@ -209,13 +209,14 @@ describe("the hand-over", () => {
     const copy = h.db.serialize();
     for (let i = 0; i < 6; i++) { h.chain(); h.pending(); }
     const first = handoverOf(h); first.attach([]); drain(first, r.store); h.db.close();
+    const known = r.store.cursors().map(cursor => cursor.generation);
     for (const more of [0, 9]) {
       const back = hubOn(new Database(copy)); undo.push(() => back.db.close());
       for (let i = 0; i < more; i++) { back.chain(); back.pending(); }
       const again = handoverOf(back); again.attach(r.store.cursors());
       const batch = again.next("chain")!;
       expect(batch).toMatchObject({ fresh: true, from: 0, to: 4 + more, gaps: [{ reason: "restored", first: 1, last: 1, missing: 0 }] });
-      expect(batch.generation).not.toBe(first.next("chain")?.generation);
+      expect(known).not.toContain(batch.generation);
       expect(again.next("pending")).toMatchObject({ fresh: true, to: 4 + more });
     }
   });
@@ -405,7 +406,7 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
     expect(kills.at(-1)!.exitCode).toBe(0);
     const look = new Database(join(home, "hub/audit/record.sqlite"), { readonly: true });
     try {
-      for (const source of ["chain", "pending"]) expect(look.prepare(`SELECT COUNT(*) AS rows, COUNT(DISTINCT sequence) AS different, MAX(sequence) AS last FROM audit_events e JOIN audit_sources s ON s.id=e.source_id WHERE s.source=?`).get(source))
+      for (const source of ["chain", "pending"]) expect(look.prepare(`SELECT COUNT(*) AS rows, COUNT(DISTINCT e.sequence) AS different, MAX(e.sequence) AS last FROM audit_events e JOIN audit_sources s ON s.id=e.source_id WHERE s.source=?`).get(source))
         .toEqual({ rows: written, different: written, last: written });
       expect(look.prepare("SELECT COUNT(*) FROM audit_gaps").pluck().get()).toBe(0);
       expect(look.prepare("SELECT DISTINCT actor FROM audit_events WHERE actor IS NOT NULL").pluck().all()).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);

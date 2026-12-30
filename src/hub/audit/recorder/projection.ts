@@ -96,14 +96,14 @@ export function projectChainRow(row: ChainRow, codes: AuditCodes, drop: (field: 
   const action = ACTION.test(row.action) ? row.action : (drop("action"), "unlisted"), group = auditClassOf(action);
   if (!group && action !== "unlisted") drop("action");
   let actorKind: AuditActorKind = "unknown", actor: string | null = null;
-  try {
-    const who = JSON.parse(row.actor) as { kind?: unknown; person?: { realm?: unknown; objectId?: unknown }; fleetId?: unknown };
-    if (who.kind === "person" && typeof who.person?.realm === "string" && typeof who.person.objectId === "string") {
-      actor = person(`${who.person.realm}/${who.person.objectId}`); actorKind = actor ? "person" : "unknown";
-    } else if (who.kind === "member") { actorKind = "member"; actor = typeof who.fleetId === "string" ? own(who.fleetId) : null; }
-    else if (who.kind === "local-host") actorKind = "local-host";   // a link's own label stays behind
-    else drop("actor");
-  } catch { drop("actor"); }
+  let who: { kind?: unknown; person?: { realm?: unknown; objectId?: unknown }; fleetId?: unknown } | null = null;
+  try { who = JSON.parse(row.actor) as typeof who; } catch { /* not ours: dropped below */ }
+  // Outside the `try`: a person whose code can't be stored right now is a batch to send later, not an event without its person.
+  if (who?.kind === "person" && typeof who.person?.realm === "string" && typeof who.person.objectId === "string") {
+    actor = person(`${who.person.realm}/${who.person.objectId}`); actorKind = actor ? "person" : "unknown";
+  } else if (who?.kind === "member") { actorKind = "member"; actor = typeof who.fleetId === "string" ? own(who.fleetId) : null; }
+  else if (who?.kind === "local-host") actorKind = "local-host";   // a link's own label stays behind
+  else drop("actor");
 
   let targetKind: AuditTargetKind | null = null, target: string | null = null, reason: string | null = null;
   const about = (kind: AuditTargetKind, value: string | null): void => { if (value !== null) { targetKind = kind; target = value; } };
