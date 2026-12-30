@@ -170,7 +170,8 @@ export function useWebAuthorization({ live = false } = {}) {
     if (body.state !== "pending") setNotice((n) => (n === tn("sent") ? null : n));           // "Sent —" was about the card
     if (body.state === "pending" && typeof body.expiresInMs === "number") setDeadline(Date.now() + body.expiresInMs);
   };
-  useEffect(() => { alive.current = true; if (!answered) load(); return () => { alive.current = false; }; }, []);
+  // Answered between this render and now (another line's read): nobody told this one, so it takes the page's copy; "Not verified" never came here otherwise.
+  useEffect(() => { alive.current = true; if (!answered) load(); else setSt(signedOut ? null : shared); return () => { alive.current = false; }; }, []);
   useEffect(() => {
     if (!live) return undefined;
     const heard = (v) => { if (alive.current) setSt(v); };
