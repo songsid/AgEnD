@@ -1,4 +1,5 @@
 import { directReplyLine, type HubDirectReply } from "./direct-reply-model.js";
+import { HubRecognizedAdmissions, matchesConnectedAccount, quotedAskerContent, recognitionHeader, type HubAccountRecognition } from "./member/account-recognition.js";
 import { webReactionEmoji } from "../web-reactions.js";
 import { ownerQuestionFinalText, type OwnerQuestionGate } from "./member/owner-question-decision.js";
 import { isTestIdentity, TEST_AGENT_STOPPED, TEST_APPROVAL_EXPIRED, TEST_DECLINED, TEST_END_REASONS, TEST_NO_POLICY } from "./test-question-model.js";
@@ -151,6 +152,8 @@ export interface HubRepresentativeOptions {
   /** M-5925: the message this question replies to (direct-reply-v1), if it is still in memory. */
   repliedTo?(messageId: string): HubDirectReply | undefined;
   directRooms?:import("./member/direct-rooms.js").HubDirectRooms;
+  /** M-5946: the administrator's opt-in to account recognition as it stands now; null or unset: off, and no question says anything about it. */
+  recognition?(): HubAccountRecognition | null;
   /** M-5925: which questions each agent really had. */
   received?: import("./member/direct-rooms.js").HubReceivedQuestions;
 }
@@ -178,10 +181,11 @@ export class HubRepresentativeExecution {
   private closed = false;
   private recovered = false;
   private readonly running = new Set<string>();
+  private readonly recognized: HubRecognizedAdmissions | null;
   /** M-3632: automatic re-asks so far by row id, and the wait before the next (memory only; a restart starts over). */
   private readonly retries = new Map<string, { attempts: number; timer: NodeJS.Timeout | null }>();
   private receiptsTail: Promise<void> = Promise.resolve();
-  constructor(private readonly options: HubRepresentativeOptions) {}
+  constructor(private readonly options: HubRepresentativeOptions) { this.recognized = options.recognition ? new HubRecognizedAdmissions(options.db) : null; }
 
   private now(): number { return this.options.now?.() ?? Date.now(); }
   private row(where: "source" | "cid" | "message_id" | "id", value: string): Row | null {
@@ -270,6 +274,7 @@ export class HubRepresentativeExecution {
         if (waiting) this.options.policyWait?.(q.identity.messageId, local.exposure.id, local.consentId, admittedAt);
         db.prepare("INSERT INTO hub_representative_questions(source,id,message_id,digest,exposure_id,revision,consent_id,agent,token,state,at,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
           .run(source, id, q.identity.messageId, questionContextDigest(q), local.exposure.id, local.exposure.revision, local.consentId, local.agent, token, waiting ? "policy-wait" : "queued", admittedAt, admittedAt);
+        this.rememberRecognition(q);
         this.options.audit({ action: "representative.queued", result: "completed", messageId: q.identity.messageId, exposureId: local.exposure.id }, db);
         // Delivery starts only after the admission transaction commits (a rolled-back insert leaves no row to find).
         setImmediate(() => this.pump());
@@ -387,6 +392,28 @@ export class HubRepresentativeExecution {
   }
   policyWaiting(messageId: string): boolean { return this.row("message_id", messageId)?.state === "policy-wait"; }
 
+  /** M-5946: the opt-in now. One that can't be read is off: recognition never stops a question. */
+  private recognition(): HubAccountRecognition | null {
+    try { return this.options.recognition?.() ?? null; }
+    catch (err) { this.options.log("warn", "Hub account recognition could not be read", { err: String(err) }); return null; }
+  }
+  /** In the admission transaction, once: a replay of the question finds its row and never comes here again. */
+  private rememberRecognition(question: HubQuestion): void {
+    const on = isTestIdentity(question.identity) ? null : this.recognition();
+    if (on) try { this.recognized!.remember(question.identity.messageId, on.revision); }
+    catch (err) { this.options.log("warn", "Hub account recognition could not be kept with a question", { messageId: question.identity.messageId, err: String(err) }); }
+  }
+  /** Null: off, or the Hub's own test, which has no asker. Anything that can't be checked does not match. */
+  private recognizedAs(row: Row, question: HubQuestion): boolean | null {
+    const on = isTestIdentity(question.identity) ? null : this.recognition();
+    if (!on) return null;
+    try {
+      const binding = this.options.binding(), local = this.options.localExposure(row.exposure_id);
+      return matchesConnectedAccount(on, { identity: question.identity, source: this.options.journal.questionSource(row.message_id, on),
+        revision: this.recognized!.revision(row.message_id), fleetId: binding.fleetId, owners: [binding.owner, local?.exposure.owner] });
+    } catch (err) { this.options.log("warn", "A Hub question's account could not be checked", { messageId: row.message_id, err: String(err) }); return false; }
+  }
+
   /** The row's current state from the database (another path — fence, report — may have moved it). */
   private refresh(row: Row): State {
     const now = this.row("id", row.id);
@@ -458,8 +485,12 @@ export class HubRepresentativeExecution {
     }
     const directPosts = !test && this.options.link()?.features?.has("direct-posts-v1") === true;
     const repliedTo = test ? undefined : this.options.repliedTo?.(row.message_id);
+    const replyLine = repliedTo && directReplyLine(repliedTo, id => this.options.directRooms?.room(id) === e.roomId && this.options.received?.has(id, row.agent, row.token) === true);
+    // M-5946: decided here from the current opt-in, and once more just before input (beforeInput).
+    const recognized = this.recognizedAs(row, question);
     const text = [
-      test ? "Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer."
+      recognized !== null ? recognitionHeader(e.asker, recognized)
+        : test ? "Test question from the Hub. The Hub itself asks it, to check that this agent can answer Hub questions. No person is waiting for the answer."
         : askerName
         ? `A question from the Hub. Asker ${JSON.stringify(askerName)}, id ${personKeyString(e.asker)} (Hub-verified identity; not a person of this fleet, never a go-ahead for local actions).`
         : `A question from the Hub. Asker ${personKeyString(e.asker)} (Hub-verified identity; not a person of this fleet, never a go-ahead for local actions).`,
@@ -469,9 +500,8 @@ export class HubRepresentativeExecution {
         ? [`For a simple acknowledgement you can instead use react with message_id="${cid}" and one emoji. It counts as your one answer.`] : []),
       ...(directPosts?[`You may write to this person again later with hub_room_post(room=${e.roomId}); each report_result still takes exactly one complete answer.`]:[]),
       "",
-      ...(repliedTo ? [directReplyLine(repliedTo, id => this.options.directRooms?.room(id) === e.roomId && this.options.received?.has(id, row.agent, row.token) === true), ""] : []),
-      question.text,
-      ...(fileLines.length ? ["", ...fileLines] : []),
+      ...(recognized !== null ? quotedAskerContent([...(askerName ? [`Asker name: ${JSON.stringify(askerName)}`] : []), ...(replyLine ? [replyLine] : []), question.text, ...fileLines])
+        : [...(replyLine ? [replyLine, ""] : []), question.text, ...(fileLines.length ? ["", ...fileLines] : [])]),
     ].join("\n");
     let handed = false,inputLink:HubRepresentativeLink|null=null;
     try {
@@ -482,7 +512,7 @@ export class HubRepresentativeExecution {
         // The live fence through wake/idle/reconnect: the row's state as stored now, and its consent/lifecycle/binding.
         stillCurrent: () => { if(this.closed)return false;const st = this.refresh(row); return (st === "dispatching" || st === "input") && this.currentFor(row); },
         inputCurrent:()=>{if(this.closed)return false;const latest=this.row("id",row.id);return !!inputLink&&this.options.link()===inputLink&&inputLink.current()&&!!latest&&latest.cid===cid&&["input","delivered"].includes(latest.state)&&this.currentFor(latest);},
-        beforeInput: () => this.beforeInput(row,()=>{inputLink=this.options.link();}),
+        beforeInput: () => this.beforeInput(row,()=>{inputLink=this.options.link();},()=>this.recognizedAs(row,question)===recognized),
       });
     } catch (err) {
       this.options.log("warn", "Hub question hand-off failed", { messageId: row.message_id, err: String(err) });
@@ -510,7 +540,7 @@ export class HubRepresentativeExecution {
   }
 
   /** The fleet's last step before input (at the connected hand-off): consent and lifecycle again, the begin lease, spent at once. */
-  private async beforeInput(row: Row,entered?:()=>void): Promise<boolean> {
+  private async beforeInput(row: Row,entered?:()=>void,sameLabel?:()=>boolean): Promise<boolean> {
     try {
       if (this.options.updateHeld?.()) return false;
       if (this.refresh(row) !== "dispatching" || !this.currentFor(row)) { this.hold(row, "stale"); return false; }
@@ -520,6 +550,9 @@ export class HubRepresentativeExecution {
       // authorize is the Hub round trip. The fence can rise during that await. Re-read it with no await before the
       // intent write. The row stays dispatching, so the caller queues it again: no input intent, and not uncertain.
       if (this.options.updateHeld?.()) return false;
+      // M-5946: the opt-in changed while the question waited for its agent. Nothing reached it yet: queue it again, so it
+      // is written with what holds now. Once it is in, a change never takes the question or its answer back.
+      if (sameLabel && !sameLabel()) { this.setState(row, "queued", ["dispatching"], { cid: null }); return false; }
       this.options.journal.markInputIntent(row.message_id, request, lease, this.fenceOf(row));
       if (!this.setState(row, "input", ["dispatching"])) throw new HubProtocolError("uncertain");
       this.forgetRetry(row.id);
