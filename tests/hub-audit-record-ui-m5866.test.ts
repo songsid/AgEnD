@@ -30,12 +30,15 @@ describe("the page",()=>{
   const m=await mount(async()=>answer([row(2,{about:{person:"corp/b",name:null}}),row(1,{actorKind:"local-host",actor:null,by:null,action:"hub.settings.rename"})])),[question]=m.client.auditRecordSearch.mock.calls[0]! as any;
   expect(question.to-question.from).toBe(DAY);expect(Object.keys(question)).toEqual(["from","to"]);
   expect(m.text()).toContain("Anna");expect(m.text()).toContain("Access to an agent given");expect(m.text()).toContain("Name not known");expect(m.text()).toContain("The Hub's computer");expect(m.text()).toContain("Hub renamed");
-  expect(m.text()).toContain("is complete until");expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
+  expect(m.text()).toContain("and is up to date");expect(m.text()).not.toContain("missing");expect(m.text()).not.toMatch(/corp\/|aaaa/);
  });
  it("says nothing matches only when nothing is missing",async()=>{
   expect((await mount(async()=>answer([]))).text()).toContain("Nothing is missing from this period");
   const gap={reason:"restored",class:null,from:null,until:T0,missing:4},m=await mount(async()=>answer([],{},{gaps:[gap]}));
   expect(m.text()).toContain("not all of this period is in the record");expect(m.text()).toContain("A backup was put back: some time before");expect(m.text()).toContain("4 events");
+  const late=await mount(async()=>answer([row(1,{class:"refused",actorKind:"unknown",by:null,affected:1240,last:T0})],{},{running:false}));
+  expect(late.text()).toContain("is complete until");expect(late.text()).not.toContain("up to date");expect(late.text()).toContain("1,240 times, last at");
+  expect((await mount(async()=>answer([row(1)],{},{completeUntil:null}))).text()).toContain("isn't known");
   for(const coverage of [{running:false,completeUntil:null},{waiting:3}])expect((await mount(async()=>answer([],{},coverage))).text()).toContain("not all of this period");
  });
  it("goes on with the mark alone, also from a page without a line",async()=>{
@@ -51,14 +54,14 @@ describe("the page",()=>{
  it("shows everything of one action, and goes back",async()=>{
   const m=await mount(async()=>answer([row(1,{operation:CODE})]));await m.click("Show everything from this action");
   expect(m.client.auditRecordSearch.mock.calls[1]).toEqual([{from:T0+1-DAY,to:T0+1+DAY,operation:CODE}]);expect(m.text()).toContain("Showing everything from one action");
-  await m.click("Show all again");expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
+  await m.click("Show all events");expect((m.client.auditRecordSearch.mock.calls[2]! as any)[0]).not.toHaveProperty("operation");
  });
  it("a failed read offers another try",async()=>{
   let n=0;const m=await mount(async()=>n++?answer([row(1)]):{ok:false});expect(m.text()).toContain("could not be read");fire(m.p.root.querySelector(".error-state button")!,"click");await settle(15);expect(m.text()).toContain("Anna");
  });
  it("tells how long events stay until it is put away",async()=>{
   const m=await mount(async()=>answer([]),{auditRecordNotices:vi.fn(async()=>({ok:true,notices:[{id:4,kind:"longer",before:30,days:90,at:1}]}))});
-  expect(m.text()).toContain("keeps events for 90 days, longer than the 30 days");await m.click("Got it");expect(m.client.auditRecordNoticeSeen).toHaveBeenCalledWith(4);expect(m.text()).not.toContain("longer than");
+  expect(m.text()).toContain("keeps events for 90 days, not the 30 days");await m.click("Got it");expect(m.client.auditRecordNoticeSeen).toHaveBeenCalledWith(4);expect(m.text()).not.toContain("not the 30");
  });
  it("is the list of role changes while the recorder is off, or in an older Hub",async()=>{
   for(const over of [{auditRecord:vi.fn(async()=>({ok:true,on:false}))},{auditRecord:undefined},{auditRecord:vi.fn(async()=>({ok:false}))}]){const m=await mount(async()=>answer([]),over);expect(m.client.auditRecordSearch).not.toHaveBeenCalled();expect(m.client.roleAudit).toHaveBeenCalled();}

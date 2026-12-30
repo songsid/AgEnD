@@ -7,21 +7,21 @@ import {RoleAudit} from "./hub-role-audit.js";
 import {auditWords} from "./hub-audit-words.js";
 register("hubAudit",{
  en:{
-  title:"Audit log",lead:"Who did what in this Hub: permissions, settings, sign-ins, and what members do with agents and rooms. Never what anyone wrote.",
+  title:"Audit log",lead:"Who did what in this Hub: permissions, settings, sign-ins, and what members do with agents and rooms. It never holds what anyone wrote.",
   roleList:"Role changes in detail",back:"Back to the whole audit log",
-  period:"Period",day:"Last 24 hours",week:"Last 7 days",month:"Last 31 days",own:"Own dates",from:"From",to:"To",kind:"Kind",result:"Result",person:"Person",all:"All",apply:"Search",
-  admin:"Permissions and settings",access:"Sign-ins and computers",activity:"Agents and rooms",refused:"Refused attempts",
+  period:"Period",day:"24 hours",week:"7 days",month:"31 days",own:"Own dates",from:"From",to:"To",kind:"Kind",result:"Result",person:"Person",all:"All",apply:"Search",
+  admin:"Administration",access:"Sign-ins",activity:"Agents, rooms",refused:"Refusals",
   completed:"Done",allowed:"Allowed",denied:"Refused",held:"Waiting",
-  when:"When",what:"What",who:"Who",about:"About",
-  host:"The Hub's computer",member:"A Fleet",system:"The Hub",stranger:"Not signed in",forgotten:"No longer known",nameless:"Name not known",
-  times:"%s times, until %s",same:"Show everything from this action",sameOn:"Showing everything from one action",clear:"Show all again",
-  covers:"The record goes back to %s and is complete until %s.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
-  stopped:"The recorder isn't running. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
-  gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Left out because there was no room",restarted:"Refused attempts may be missing: the Hub started again",
+  when:"When",what:"What",who:"Who",
+  aboutWho:"About: %s",host:"The Hub's computer",member:"A Fleet",system:"The Hub",stranger:"Not signed in",forgotten:"No longer known",nameless:"Name not known",
+  times:"%s times, last at %s",same:"Show everything from this action",sameOn:"Showing everything from one action.",clear:"Show all events",
+  covers:"The record goes back to %s and is complete until %s.",coversNow:"The record goes back to %s and is up to date.",coversOpen:"The record goes back to %s. Up to when it is complete isn't known.",none:"The record has no events yet.",
+  stopped:"The audit log isn't being updated right now. New events wait in the Hub and show up here later.",waiting:"%s events are still on their way into the record.",
+  gap:"%s: %s",gapKind:"%s (%s)",gaps:"Part of this period is missing",purged:"Deleted by the Hub before it was recorded",restored:"A backup was put back",unstorable:"Could not be stored",shed:"Not recorded because there was no space",restarted:"Refused attempts may be missing because the Hub restarted",
   between:"%s to %s",before:"some time before %s",events:"%s events",moreGaps:"There are more. Choose a shorter period to see them.",
   empty:"Nothing matches",emptyHint:"Nothing is missing from this period.",emptyGap:"Nothing found, but not all of this period is in the record.",looking:"Nothing found yet. There are older events to look through.",
   older:"Show older",further:"Keep looking",failed:"The audit log could not be read. Try again.",dates:"Choose a start and an end, at most 31 days apart.",expired:"This list is too old to go on. Search again.",many:"Too many searches. Wait a minute.",
-  gotIt:"Got it",longer:"The audit log keeps events for %s days, longer than the %s days set for this Hub. 90 days is the shortest it may be.",shorter:"New events stay in the audit log for %s days instead of %s. Events already there keep their time.",
+  gotIt:"Got it",longer:"The audit log keeps events for %s days, not the %s days set for this Hub. It never keeps them for less than 90 days.",shorter:"New events stay in the audit log for %s days instead of %s. Events already there keep their time.",
  },
  "zh-TW":{
   title:"稽核紀錄",lead:"誰在這個 Hub 做了什麼：權限、設定、登入，以及成員使用 Agent 和房間的情形。不包含任何人寫的內容。",
@@ -29,19 +29,20 @@ register("hubAudit",{
   period:"期間",day:"最近 24 小時",week:"最近 7 天",month:"最近 31 天",own:"自訂日期",from:"開始",to:"結束",kind:"類別",result:"結果",person:"人員",all:"全部",apply:"搜尋",
   admin:"權限與設定",access:"登入與電腦",activity:"Agent 與房間",refused:"遭拒的嘗試",
   completed:"完成",allowed:"允許",denied:"拒絕",held:"等待中",
-  when:"時間",what:"事件",who:"誰",about:"對象",
-  host:"Hub 所在的電腦",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",
-  times:"%s 次，到 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件",clear:"恢復顯示全部",
-  covers:"紀錄從 %s 開始，到 %s 為止完整。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
-  stopped:"記錄程式沒有在執行。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
-  gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
+  when:"時間",what:"事件",who:"誰",
+  aboutWho:"對象：%s",host:"Hub 所在的電腦",member:"Fleet",system:"Hub",stranger:"未登入",forgotten:"已無法得知",nameless:"沒有姓名資料",
+  times:"%s 次，最後一次在 %s",same:"顯示同一次操作的所有事件",sameOn:"目前顯示同一次操作的所有事件。",clear:"顯示全部事件",
+  covers:"紀錄從 %s 開始，到 %s 為止完整。",coversNow:"紀錄從 %s 開始，目前是最新的。",coversOpen:"紀錄從 %s 開始。目前無法得知完整到什麼時候。",none:"還沒有任何紀錄。",
+  stopped:"稽核紀錄目前沒有更新。新的事件會先留在 Hub，之後才顯示在這裡。",waiting:"還有 %s 筆事件正在寫入。",
+  gap:"%s：%s",gapKind:"%s（%s）",gaps:"這段期間有部分紀錄缺少",purged:"寫入前已被 Hub 刪除",restored:"還原過備份",unstorable:"無法寫入",shed:"空間不足，沒有寫入",restarted:"Hub 重新啟動，可能缺少遭拒的嘗試",
   between:"%s 到 %s",before:"%s 之前",events:"%s 筆",moreGaps:"還有更多。請選擇較短的期間查看。",
   empty:"沒有符合的事件",emptyHint:"這段期間的紀錄沒有缺少。",emptyGap:"沒有找到事件，但這段期間的紀錄並不完整。",looking:"目前還沒有找到。還有較早的事件可以繼續找。",
   older:"顯示較早的事件",further:"繼續找",failed:"無法讀取稽核紀錄。請再試一次。",dates:"請選擇開始與結束日期，最多相隔 31 天。",expired:"這份清單已過期，無法繼續。請重新搜尋。",many:"搜尋次數太多。請等一分鐘。",
-  gotIt:"知道了",longer:"稽核紀錄會保留事件 %s 天，比這個 Hub 設定的 %s 天長。最短必須保留 90 天。",shorter:"新的事件在稽核紀錄中保留 %s 天，原本是 %s 天。已有的事件維持原本的期限。",
+  gotIt:"知道了",longer:"稽核紀錄會保留事件 %s 天，不是這個 Hub 設定的 %s 天，因為最短必須保留 90 天。",shorter:"新的事件在稽核紀錄中保留 %s 天，原本是 %s 天。已有的事件維持原本的期限。",
  },
 });
 const w=(key,...args)=>args.reduce((text,arg)=>text.replace("%s",()=>String(arg)),t(`hubAudit.${key}`));
+const count=n=>n.toLocaleString("en-US");
 const BAD_DATES="dates",DAY=86_400_000,PERIODS=[["day",1],["week",7],["month",31]],KINDS=["admin","access","activity","refused"],RESULTS=["completed","allowed","denied","held"],CHOICE={period:"day",from:"",to:"",kind:"",result:"",person:""};
 /** What the choices ask for; null when the dates don't make a period the Hub takes. */
 export function auditQuestion(choice,now){
@@ -58,9 +59,9 @@ const gapWhen=gap=>gap.from===null?w("before",dateTimeText(gap.until)):w("betwee
 function Coverage({coverage}){
  const {running,since,completeUntil,waiting,gaps,moreGaps}=coverage;
  return html`<div class="hub-audit-coverage">
-  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):w("covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",waiting)}`:""}</p>
+  <p class="note">${since===null?w("none"):completeUntil===null?w("coversOpen",dateTimeText(since)):running&&!waiting?w("coversNow",dateTimeText(since)):w("covers",dateTimeText(since),dateTimeText(completeUntil))}${running&&waiting?` ${w("waiting",count(waiting))}`:""}</p>
   ${running?null:html`<p class="hub-audit-warn lbar" role="status">${w("stopped")}</p>`}
-  ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w(gap.reason)}${gap.class?` (${w(gap.class)})`:""}: ${gapWhen(gap)}${gap.missing?` · ${w("events",gap.missing)}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
+  ${gaps.length?html`<div class="hub-audit-warn lbar"><strong>${w("gaps")}</strong><ul>${gaps.map((gap,i)=>html`<li key=${i}>${w("gap",gap.class?w("gapKind",w(gap.reason),w(gap.class)):w(gap.reason),gapWhen(gap))}${gap.missing?` · ${w("events",count(gap.missing))}`:""}</li>`)}</ul>${moreGaps?html`<p>${w("moreGaps")}</p>`:null}</div>`:null}
  </div>`;
 }
 function Notices({client}){
@@ -88,7 +89,7 @@ export function AuditRecord({client,onRoles}){
  const listed=words=>[["",w("all")],...words.map(word=>[word,w(word)])],missing=page&&(page.coverage.gaps.length>0||!page.coverage.running||page.coverage.waiting>0);
  return html`<section class="hub-role-audit-page"><div class="hub-card-head"><h2>${w("title")}</h2><button type="button" class="btn" onClick=${onRoles}>${w("roleList")}</button></div>
   <p class="note">${w("lead")}</p><${Notices} client=${client}/>
-  <form class="hub-role-audit-filters hub-audit-filters" onSubmit=${submit}>
+  <form class=${`hub-role-audit-filters hub-audit-filters${choice.period==="own"?" is-own":""}`} onSubmit=${submit}>
    ${pick("period",[...PERIODS.map(([key])=>[key,w(key)]),["own",w("own")]])}
    ${choice.period==="own"?["from","to"].map(key=>html`<label class="field" key=${key}><span>${w(key)}</span><input type="date" value=${choice[key]} disabled=${busy} onInput=${set(key)}/></label>`):null}
    ${pick("kind",listed(KINDS))}${pick("result",listed(RESULTS))}${pick("person",[["",w("all")],...people])}
@@ -100,7 +101,7 @@ export function AuditRecord({client,onRoles}){
   ${page?html`<${Coverage} coverage=${page.coverage}/>`:null}
   ${page?.rows.length?html`<div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${w("when")}</th><th>${w("who")}</th><th>${w("what")}</th><th>${w("result")}</th></tr></thead><tbody>
    ${page.rows.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditWho(row)}</td>
-    <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("about")}: ${somebody(row.about)}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",row.affected,dateTimeText(row.last??row.at))}</small>`:null}
+    <td class="hub-role-audit-action">${auditWords(row.action)}${row.about?html`<small class="hub-audit-about">${w("aboutWho",somebody(row.about))}</small>`:null}${row.affected>1?html`<small class="hub-audit-about">${w("times",count(row.affected),dateTimeText(row.last??row.at))}</small>`:null}
      ${row.operation&&!asked?.operation?html`<button type="button" class="btn btn-ghost btn-sm" disabled=${busy} onClick=${()=>search({from:Math.max(0,row.at-DAY),to:row.at+DAY,operation:row.operation})}>${w("same")}</button>`:null}</td>
     <td class="hub-role-audit-result"><span class=${`tag ${row.result==="denied"?"warn":row.result==="held"?"":"ok"}`}>${w(row.result)}</span></td></tr>`)}</tbody></table></div>`:null}
   ${page&&!page.rows.length&&!page.cursor?html`<${Empty} title=${w(missing?"emptyGap":"empty")} hint=${missing?null:w("emptyHint")}/>`:null}
