@@ -454,7 +454,7 @@ import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
 import { assertLocalPaneWorkspaces } from "./local-pane-selection.js";
 import { hasLocalPaneLayoutFloor, localPaneLayoutFloorState } from "./local-pane-layout-floor.js";
 import { FleetWindowsRuntime, type NativeRuntimePatch, type NativeExecutionResult } from "./fleet-windows-runtime.js";
-import { INSTRUCTIONS_FILE } from "./instruction-file-sizes.js";
+import { INSTRUCTIONS_FILE, instructionFileSizes, confirmedLoss } from "./instruction-file-sizes.js";
 import { NativeMcpSessions } from "./native-mcp.js";
 import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
@@ -20797,6 +20797,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      this.scheduleInstructionCheck(name);
       this.ipcClientGen.set(name, (this.ipcClientGen.get(name) ?? 0) + 1);   // M-4418
       // M-4350: a client replaced after the Fleet wrote to this same daemon — a write may still be buffered on the old
       // stream, and nothing on this one can order it. Kept until a new daemon process (which never sees the old stream).
@@ -34261,6 +34262,46 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return room ? `room:${room.channelId}:${room.adapterId ?? ""}` : null;
   }
 
+  private instructionDay?: ReturnType<typeof setInterval>;
+  private readonly instructionQueue = new Set<string>();
+
+  // Check an agent only after its daemon connects or reports compaction. Daily
+  // checks yield between agents, and changed-file counters are cached across scans.
+  private scheduleInstructionCheck(name: string): void {
+    if (!this.instructionQueue || this.instructionQueue.has(name)) return;
+    if (!this.instructionDay) {
+      this.instructionDay = setInterval(() => {
+        for (const active of this.instanceIpcClients.keys()) this.scheduleInstructionCheck(active);
+      }, 86_400_000);
+      this.instructionDay.unref();
+    }
+    const drain = () => {
+      const next = this.instructionQueue.values().next().value;
+      if (next === undefined) return;
+      this.instructionQueue.delete(next);
+      if (this.instructionQueue.size) setImmediate(drain);
+      if (this.instanceIpcClients.has(next)) this.checkInstructionFiles(next);
+    };
+    if (!this.instructionQueue.size) setImmediate(drain);
+    this.instructionQueue.add(name);
+  }
+
+  checkInstructionFiles(name: string): ReturnType<typeof instructionFileSizes> | undefined {
+    const inst = this.fleetConfig?.instances?.[name];
+    if (!inst || pairedLinux(inst) || isWindowsInstance(inst)) return;
+    try {
+      const backend = inst.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+      const report = instructionFileSizes(inst, backend, { instanceDir: this.getInstanceDir(name) });
+      const lost = confirmedLoss(report);
+      if (!lost && report.files.some(file => file.uncertain)) return report;
+      // Admin dashboard only. Never route a filename, path or text to a chat adapter.
+      const store = this.webNoticeStore();
+      const notice = store?.instructionWarning(name, lost, t("instruction.loss", name));
+      if (store && notice) this.emitSseEvent("notice", { notice, unread: store.unread(), rev: store.revision() });
+      return report;
+    } catch { return; } // An unreadable workspace must not interrupt startup.
+  }
+
   /**
    * M-4553 (#5301): an AgEnD /compact to a backend whose compactions the fleet can't see is followed up by its write: the
    * reminder goes once the daemon it was sent to reports the paste written (raw_paste_written), never on the send alone (a
@@ -34272,6 +34313,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return randomBytes(8).toString("hex");   // the daemon takes a notify_written id of 16 hex digits only (as compact-watch's)
   }
   onCompactSent(name: string, backend: string, writtenId: string | null): void {
+    if (!compactionVisible(backend) && !writtenId) this.scheduleInstructionCheck(name);
     if (compactionVisible(backend) || !writtenId) return;
     const now = Date.now();
     for (const [key, entry] of this.soulCompactPending) if (now - entry.at > 30 * 60_000) this.soulCompactPending.delete(key);
@@ -34282,6 +34324,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const key = `${name}\u0000${id}`, entry = this.soulCompactPending.get(key);
     if (!entry || entry.ipc !== ipc) return;
     this.soulCompactPending.delete(key);                              // one report settles it: written twice is still one notice
+    if (written) this.scheduleInstructionCheck(name);
     if (written) this.remindSoulAfterCompact(name, `compact-command:${id}`);
   }
   /**
@@ -34304,6 +34347,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const c = compactionFromMessage(msg);
     if (!c || c.at > Date.now() + 60_000 || c.at <= (this.compactionsTold.get(name) ?? 0)) return;
     this.compactionsTold.set(name, c.at);
+    this.scheduleInstructionCheck(name);
     // M-4553: a compaction this agent's own transcript recorded (automatic or AgEnD's /compact) — one soul.md reminder.
     this.remindSoulAfterCompact(name, `compaction:${c.at}`);
     const compaction = webCompactionOf(c)!;
@@ -38189,6 +38233,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.runtimeExecutor?.close();this.runtimeExecutor=null;
     this.fleetWindowsRuntime=null;
     this.runtimeHub?.close();this.runtimeHub=null;
+    if (this.instructionDay) { clearInterval(this.instructionDay); this.instructionDay = undefined; }
+    this.instructionQueue?.clear();
     if(this.ownerNoticeTimer){clearTimeout(this.ownerNoticeTimer);this.ownerNoticeTimer=null;}
     if (this.secretNoticeTimer) { clearInterval(this.secretNoticeTimer); this.secretNoticeTimer = null; }
     this.localPaneRelay?.stop(); this.localPaneRelay = null;

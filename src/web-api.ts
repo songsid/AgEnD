@@ -789,6 +789,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
   getInstanceDir(name: string): string;
+  checkInstructionFiles?(name: string): ReturnType<typeof instructionFileSizes> | undefined;
   getInstanceStatus(name: string): "running" | "paused" | "stopped" | "crashed";
   /** A ClassicBot room (registered in classicBot.yaml, not fleet.yaml) — shown on the dashboard like any instance. */
   isClassicInstance?(name: string): boolean;
@@ -5680,8 +5681,11 @@ export function handleWebRequest(
       ...(effort_observed ? { effort_observed } : {}),
       statusline,
       recent_activity: instanceActivity.slice(0, 20),
-      // M-3522: the files the agent's CLI loads every session and their sizes (stat only), for the Details card.
-      ...(room ? {} : { instruction_files: instructionFileSizes(config, backend) }),
+      // M-3522: the files the agent's CLI loads every session and their sizes and limits, for the Details card.
+      ...(!fleetConfig || pairedLinux(fleetConfig) || isWindowsInstance(fleetConfig) ? {} : {
+        instruction_files: ctx.checkInstructionFiles ? ctx.checkInstructionFiles(name)
+          : instructionFileSizes(config, backend, { instanceDir: ctx.getInstanceDir(name) }),
+      }),
     });
     return true;
   }
