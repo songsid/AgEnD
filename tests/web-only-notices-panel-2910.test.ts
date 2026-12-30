@@ -55,3 +55,21 @@ describe("S-1502: only a notice about something wrong has the red alert icon", (
     expect(String((p.root.querySelector("article") as any).getAttribute("class")).split(" ").includes("bad")).toBe(false);
   });
 });
+
+describe("S-1519: the page says what it holds, with or without a General", () => {
+  it.each([["en", "News from this Fleet and its agents"], ["zh-TW", "這個 Fleet 和其中 Agent 的消息"]])("%s: the subtitle over a list, and the empty page, name no General", async (lang, subtitle) => {
+    const { setLang } = await import("/assets/app-i18n.js" as string);
+    setLang(lang, { store: false });
+    try {
+      app.appStore.set({ notices: app.mergeNoticeList(null, { enabled: true, items: [n(20)], seen: 20 }), instances: [] });
+      await p.mount(h(N.NoticesPanel, { navKey: `notices:|1|${lang}` }));
+      expect(p.root.querySelector(".notice-sub")!.textContent).toBe(subtitle);
+      await p.unmount();
+      app.appStore.set({ notices: { ...app.appStore.get().notices, items: [] } });
+      await p.mount(h(N.NoticesPanel, { navKey: `notices:|2|${lang}` }));
+      expect(p.root.querySelector(".notice-sub")).toBeNull();
+      expect(p.root.textContent).toContain("Discord");
+      expect(p.root.textContent).not.toMatch(/General/);
+    } finally { setLang("en", { store: false }); }
+  });
+});
