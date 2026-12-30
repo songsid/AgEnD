@@ -700,7 +700,7 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
     expect(scrolls, "push unpan skipped while composing").toEqual([]);
 
     vv.height = 844; vv.emit("resize");
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 8; i++) {
       await new Promise((r) => setTimeout(r, 150));
       fire(box, "compositionupdate", { data: "ㄐ" });
     }
