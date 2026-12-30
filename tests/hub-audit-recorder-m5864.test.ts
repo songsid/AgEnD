@@ -65,7 +65,7 @@ const event = (sequence: number, over: Partial<AuditEvent> = {}): AuditEvent => 
   targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null, ...over });
 const GEN = "00000000-0000-4000-8000-0000000000aa";
 const batchOf = (from: number, to: number, over: Partial<RecorderBatch> = {}): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null,
-  events: Array.from({ length: to - from }, (_, i) => event(from + i + 1)), gaps: [], ...over });
+  events: Array.from({ length: to - from }, (_, i) => event(from + i + 1)), gaps: [], whole: null, ...over });
 
 describe("the conversation", () => {
   it("puts messages together again however the pipe cut them, and gives up on anything else", () => {
@@ -146,7 +146,7 @@ describe("the record", () => {
     const r = record();
     r.look.exec("BEGIN IMMEDIATE");
     expect(r.store.accept(batchOf(0, 1))).toMatchObject({ reason: "busy" });
-    expect(r.store.beat(9)).toEqual({ t: "no", n: 9, reason: "busy" });
+    expect(r.store.beat(9, 1)).toEqual({ t: "no", n: 9, reason: "busy" });
     r.look.exec("ROLLBACK");
     const own = (r.store as unknown as { db: Database.Database }).db;
     own.pragma(`max_page_count = ${own.pragma("page_count", { simple: true })}`);

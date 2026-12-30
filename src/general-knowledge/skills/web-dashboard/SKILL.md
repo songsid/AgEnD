@@ -295,6 +295,8 @@ model wrote a summary.
 
 **Replies that fail to reach Discord or Telegram.** If an agent's reply cannot reach its Discord/Telegram topic (or some attachments fail), web chat still keeps the reply with a warning banner and no live buttons.
 
+**Quick replies.** Per-agent or team lists sit above the message box (default 3; admin sets **Quick replies per list** 1–10). On an agent with ≥10 messages in 7 days and no list of its own, admins see a one-time card above the box; **Suggest** (「幫我整理」) asks the agent to propose replies, saved only after agreement (using or closing hides it across devices). Guests with chat access can tap the agent's list (or team fallback) read-only; only admins edit lists or the limit.
+
 **Buttons and polls.** A reply can carry up to 10 buttons ("Choices"); a press shows a 🔘 chip and the agent gets
 `[button] <label>` (with `(value: …)` if different). Buttons expire after 24 h ("Expired — reply in text"); a late
 press says who answered. Polls show "Poll", "Time left", "🗳 N answered"; voters only at close. Telegram and Discord
@@ -374,8 +376,9 @@ or **Mark as read** on a decision to lower your unread count while the item and 
 
 Items, grouped by instance, oldest first:
 - the CLI waiting: "Permission needed", "Dangerous command held: review it", "Waiting to connect its AI account", "Waiting at a dialog", "May be
-  waiting for input", "Waiting at its terminal", "Not responding", "Exited";
+  waiting for input", "Waiting at its terminal", "Not responding", "Exited", "Unsent text is blocking this agent's messages" (Antigravity/Muse unsent draft waited >10 min; use `agend attach` on the AgEnD computer to send or clear it);
 - the instance: "Paused: AI account not connected", "Crashed", and a confirmed Claude model switch (safeguards, availability, or a different served model with cause unknown);
+- sub-topic prompts, Codex re-sign-in and Claude safeguards: CLI prompts from a sub-topic appear under that sub-topic in **Needs you** (chat posts only a short detail-free notice); Codex sign-in refresh failures surface under **Paused: AI account not connected** / **AI account needs connecting** (**Connect account**) while keeping its saved model list; "Safeguards stopped this agent's reply" (terminal Claude Code) lets fleet admins **Switch model** or **Go back to before the flagged message** (backs up the conversation first, then restarts);
 - **AI accounts** (quota-paused agents): agents on the same AI account show as one line with a count and an expandable list of paused agents (counted once in chat digests). **Got it** (「知道了」) hides the line across restarts until the paused set changes, the reset passes, or a resume fails (24 h max); the line clears itself when they resume;
 - deliveries from the last 24 h: "Could not confirm delivery", "Delivery failed" (source → target · kind). Only messages someone must act on: AgEnD's own notices and broadcasts are left out, and a row whose later proof arrives (the CLI's own record shows the message taken) clears itself.
 
@@ -951,6 +954,7 @@ Settings → **Look**, card by card:
   this**. If something is hidden or broken, open the page with `?safe=1`, or tick **Turn off custom CSS on this
   device** (in the same card).
 - **Restore defaults** — resets this host's appearance settings (it lists what it resets first).
+- **Phone keyboard** (「手機鍵盤」, this device, trial, immediate) — **The page moves up (default)**, **Only the input box moves**, **The chat moves with the keyboard**, or **The phone moves the page**.
 
 **Effects: follow the system's reduced-motion setting** is for this device only (off by default): on, ambient effects stay still while
 the system asks for reduced motion.

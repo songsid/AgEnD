@@ -6,7 +6,6 @@ import {hp} from "./hub-personal-agent-strings.js";
 // - typing `@` opens a menu: 「@所有 Agent」 (when this room lets me), 「@房間助理」 (when the room has one), each agent
 //   (its owner and status dot; filtered by name or owner), then the people (an @ to a person only reminds them);
 // - with @所有 Agent in the text, a line above says how many answer now and how many after they come back;
-// - under the box, always: messages with no @agent are seen only by the people in the room;
 // - `/` is plain text here (no slash commands); a refusal is worded where the Fleet chat words "Not sent: …".
 import { html, useEffect, useLayoutEffect, useMemo, useState, useRef } from "/assets/app-html.js";
 import { ComposerInput, touchScreen } from "/assets/chat-composer.js";
@@ -461,7 +460,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   draftMarksChanged(true);
   return true;
 }
-export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null, onNamed = null, roomHint = false }) {
+export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null, onNamed = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -653,6 +652,6 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
   </div>
   ${filesLost && !waiting ? html`<p class="note hub-draft-files-lost" role="status">${t("hubDraftFiles.lost")}</p>` : null}
   ${msg ? html`<p class="err" role="alert">${msg.text}${msg.retry ? html` <button type="button" class="btn btn-sm" onClick=${send}>${hroom("retrySend")}</button>` : null}</p>` : null}
-  ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line — and, until I have written in a group room, its @agent hint after it. */ ""}
-  <div class=${`composer-row${group && roomHint ? " hub-hints" : ""}`}><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span>${group && roomHint ? html`<span class="hint hub-room-hint">${hroom("composerHint")}</span>` : null}</div>`;
+  ${/* M-3311 (3): the Fleet chat's line under the box — Enter sends, Shift+Enter a new line. */ ""}
+  <div class="composer-row"><span class="hint hub-enter-hint">${t(touchScreen() ? "chat.nativeComposerHintTouch" : "chat.nativeComposerHint")}</span></div>`;
 }

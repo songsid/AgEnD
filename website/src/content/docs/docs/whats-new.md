@@ -30,7 +30,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 
 - **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** There is no **Go back** from 2.4.x, so going back to 2.4 means restoring this backup. Back up your agents' working folders as well, not only `~/.agend`.
 - **A Hub upgraded to 2.5 can't go back on its own.** 2.4.x refuses the new Hub database, so a Hub host goes back to 2.4 only by restoring its backup.
-- **Agent secrets move into encrypted storage.** AgEnD verifies an encrypted copy of each existing secret file before it moves it. 2.4 can't read the encrypted copies, so after going back, any secret that isn't in your backup has to be entered again.
+- **Agent secrets move into encrypted storage.** AgEnD verifies an encrypted copy of each existing secret file before it moves it. If a 2.4 secret file was changed, or it or its folder can be read by other accounts, AgEnD leaves it in place, still moves the other secrets it can, and tells you which one couldn't be moved and what to do. 2.4 can't read the encrypted copies, so after going back, any secret that isn't in your backup has to be entered again.
 - **Updates still start right away.** `agend update` and **Update now** use the same updater as 2.4.x. Trial updates and **Go back** are optional; see Setup and updates below.
 - **Hub and Fleets.** Hub features on this page need the Hub itself on 2.5. External agents also need the separate `@songsid/agendhub-bridge` package on their owner's computer.
 - **Reload any browser tab** that was open before the upgrade.
@@ -134,7 +134,7 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Automatic updates for CLI compatibility.** In Settings → Updates, administrators can let AgEnD update itself for serious Claude Code compatibility problems and unsupported Codex versions. `agend update --forced-check <table.json>` previews which rules would apply.
 - **Trial updates and Go back (optional).** Set `AGEND_UPDATE_TX=1` to have updates first start the new version in a trial with no agents running and keep it only once it is healthy. For 7 days after such an update, Settings → Updates offers **Go back** to the previous version and its data. Fleets started by hand, macOS service installs and Fleets with request-based contact approvals on update the previous way, and Settings says why. If an update is interrupted, `agend update --resolve` explains what happened.
 - **Updates wait for background checks** instead of stopping without updating, and most of what `agend update` says in the terminal is in your Fleet's language.
-- **Going back names the agents that would lose their secrets.** Before anything changes, `agend rollback` and `agend update --version` list the agents that can't use their secrets in a version before 2.5. They don't list the secrets themselves.
+- **Going back names the agents that would lose their secrets.** Before anything changes, `agend rollback` and `agend update --version` list the agents that can't use their secrets in a version before 2.5 (they don't list the secrets themselves), and `agend rollback` checks the version first so an incomplete version such as `2.4` stops before asking about secrets.
 
 ### Guests and channels
 

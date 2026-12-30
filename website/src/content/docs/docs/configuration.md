@@ -31,7 +31,7 @@ This page is the short version. Every field, with the edge cases, is in the [ful
 | `fleet_label` | string | host name | How this fleet names itself in `/login`, so several fleets' bots in one Discord server can be told apart |
 | `web` | object | — | Web dashboard options, below |
 | `web_terminal` | object | — | The browser terminal behind `/login`: `enabled` (`true`), `bind` (`127.0.0.1`), `ttl_minutes` (1–20, `10`), and `tunnel.allow_public` |
-| `needs_you` | object | — | The **Needs you** list of things waiting on a person: `live_message` (`true`) keeps one live message in General while something waits (deleted once nothing does); `dm` (`false`) also DMs the bot's admins; `task_board` (`false`) adds the Task Board cards that wait on you |
+| `needs_you` | object | — | The **Needs you** list of things waiting on a person: `live_message` (`true`) keeps one live message in General while something waits (deleted once nothing does); `dm` (`false`) also DMs the bot's admins; `task_board` (`false`) adds the Task Board cards that wait on you. Bots with fleet admins (`access.allowed_users`) also include fleet-wide items |
 
 ### web
 
@@ -138,7 +138,7 @@ These two can be set here or on one instance:
 
 | Field | Type | Default | What it does |
 |---|---|---|---|
-| `cpu_priority` | `low` \| `normal` | `low` | `low` lets AgEnD go first when all processor cores are busy; with free cores it makes no difference. `normal` gives agents the same priority as AgEnD. Takes effect when an agent starts |
+| `cpu_priority` | `low` \| `normal` | `low` | `low` lets AgEnD go first when all processor cores are busy; with free cores it makes no difference. `normal` gives agents the same priority as AgEnD. Takes effect when an agent starts. Also applies to agents with `cli_adapter: acp` |
 | `resume_interrupted_work` | boolean | `true` | After an update or a restart, asks agents that were cut off while working to check what is done and continue. Agents that run over ACP aren't asked. `false` turns it off |
 
 ### instances
