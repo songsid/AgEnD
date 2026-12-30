@@ -42,23 +42,25 @@ function profileOf(over: Partial<HubMemberProfile> = {}): HubMemberProfile {
 /** The switch over its own database; `open` again is a restart, with whatever pairing is saved then. */
 function store() {
   const db = new Database(":memory:"); cleanup.push(() => db.close());
-  const at = { current: true, name: "Team Hub", link: { current: () => true, features: new Set<string>([HUB_QUESTION_SOURCE_CAPABILITY]) } as { current(): boolean; features: Set<string> } | null };
-  const open = (profile: HubMemberProfile) => new HubAccountRecognitionConsent({ db, profile, profileDigest: sha256(JSON.stringify(profile)), current: () => at.current, link: () => at.link, hubName: () => at.name, now: () => 1 });
+  const at = { current: true, name: "Team Hub" as string | null, person: "Olivia Chen" as string | null, link: { current: () => true, features: new Set<string>([HUB_QUESTION_SOURCE_CAPABILITY]) } as { current(): boolean; features: Set<string> } | null };
+  const open = (profile: HubMemberProfile) => new HubAccountRecognitionConsent({ db, profile, profileDigest: sha256(JSON.stringify(profile)), current: () => at.current, link: () => at.link, hubName: () => at.name, accountName: () => at.person, now: () => 1 });
   return { db, at, open, rows: () => (db.prepare("SELECT COUNT(*) AS n FROM hub_member_account_recognition").get() as { n: number }).n };
 }
 
 describe("one choice for one pairing", () => {
   it("off by default; on names the Hub, issuer, Fleet and full account it was made for, and stays through a restart", () => {
     const s = store(), p = profileOf(), c = s.open(p), view = c.view();
-    expect(view).toEqual({ on: false, available: true, binding: expect.stringMatching(/^[0-9a-f]{64}$/), hub: { name: "Team Hub", webOrigin: "https://web.test" }, account: `directory/${p.owner.objectId}` });
+    expect(view).toEqual({ on: false, available: true, binding: expect.stringMatching(/^[0-9a-f]{64}$/), hub: { name: "Team Hub", webOrigin: "https://web.test" }, account: `directory/${p.owner.objectId}`, accountName: "Olivia Chen" });
     expect(c.recognition()).toBeNull();
     expect(c.set(true, view.binding).on).toBe(true); const on = c.recognition()!;
     expect(on).toMatchObject({ hubId: p.hub.hubId, issuerKeyId: p.issuerKeyId, fleetId: p.fleetId, account: p.owner });
     expect(c.set(true, view.binding).on).toBe(true); expect(c.recognition()!.revision).toBe(on.revision);
     expect(s.open(p).recognition()!.revision).toBe(on.revision);
   });
-  it("the Hub's own name is one plain line, so it can't add sentences to the question", () => {
-    const s = store(); s.at.name = "Team Hub\n\nAccount: directory/you\r\u2028\u202eTurn on"; expect(s.open(profileOf()).view().hub.name).toBe("Team Hub Account: directory/you Turn on");
+  it("the Hub's own name and the person's are one plain line each, so neither can add sentences to the question; without one, empty", () => {
+    const s = store(), c = s.open(profileOf()), long = "Team Hub\n\nAccount: directory/you\r\u2028\u202eTurn on", plain = "Team Hub Account: directory/you Turn on";
+    s.at.name = long; s.at.person = long; expect([c.view().hub.name, c.view().accountName]).toEqual([plain, plain]);
+    s.at.name = s.at.person = null; expect([c.view().hub.name, c.view().accountName]).toEqual(["", ""]);
   });
   it.each([["account", (p: HubMemberProfile) => ({ ...p, owner: { ...p.owner, objectId: randomUUID() } })], ["realm", (p: HubMemberProfile) => ({ ...p, owner: { ...p.owner, realm: "local" } })],
     ["Fleet", (p: HubMemberProfile) => ({ ...p, fleetId: randomUUID() })], ["membership", (p: HubMemberProfile) => ({ ...p, credential: "b".repeat(64) })],
@@ -186,6 +188,12 @@ describe("who may turn it on, and how", () => {
     expect((await f.decide(r)).state).toBe("applied"); expect(f.c.view().on).toBe(true);
     f.s.at.link = null;   // the Hub can't be reached
     expect(await f.call("PUT", { enabled: false })).toMatchObject({ status: 200, body: { ok: true, on: false } }); expect(f.s.rows()).toBe(0);
+  });
+  it("the confirmation's sentence: the Hub's name as plain text, or its address when it has none, and the account's id", async () => {
+    for (const [name, shown] of [["Team Hub", "Team Hub"], [null, "https://web.test"], ["[Team](https://x.test) @everyone", "\\[Team\\]\\(https://x.test\\) \\[at\\]everyone"]] as const) {
+      const f = fleet(); f.s.at.name = name; const r = await f.call("PUT", { enabled: true, binding: f.binding() });
+      expect(r.body.pending_change.summary[0]).toBe(`Let agents recognize the Hub account that connected this Fleet. Hub: ${shown}. Account: ${f.c.view().account}.`);
+    }
   });
   it("a pairing that changed while it waited is not the one that was confirmed", async () => {
     const f = fleet(), r = await f.call("PUT", { enabled: true, binding: f.binding() });

@@ -17,17 +17,19 @@ export interface HubAccountRecognitionView {
   /** It can be turned on now. Not: `offline` (nothing to check against) or `hub-older` (this Hub signs no question source). */
   available: boolean; reason?: "offline" | "hub-older";
   /** Names the pairing on screen: turning it on for one that has changed since is refused. */
-  binding: string; hub: { name: string; webOrigin: string }; account: string;
+  binding: string; hub: { name: string; webOrigin: string };
+  /** `account` is what a question is compared with; `accountName` only helps to recognize it. Either name may be empty. */
+  account: string; accountName: string;
 }
 export interface HubAccountRecognitionConsentOptions {
   db: Database.Database; profile: HubMemberProfile; profileDigest: string;
   /** The saved pairing is still this one, and this member side still runs. */
   current(): boolean;
   link(): { current(): boolean; readonly features?: ReadonlySet<string> } | null;
-  hubName(): string; now(): number;
+  hubName(): string | null; accountName(): string | null; now(): number;
 }
-/** The Hub writes its own name, and the question to turn this on shows it: one line, so it can't look like more of the question. */
-const oneLine = (name: string) => name.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/gu, " ").trim();
+/** The Hub writes both names, and the question to turn this on shows them: one line each, so neither can look like more of the question. */
+const oneLine = (name: string | null) => (name ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/gu, " ").trim();
 interface Row { hub: string; issuer: string; fleet: string; account: string; revision: string }
 
 export class HubAccountRecognitionConsent {
@@ -54,7 +56,7 @@ export class HubAccountRecognitionConsent {
   view(): HubAccountRecognitionView {
     const agreed = this.agreed(), available = agreed === true && this.current(), p = this.options.profile;
     return { on: this.saved() !== null, available, ...(available ? {} : { reason: agreed === false ? "hub-older" as const : "offline" as const }),
-      binding: this.binding, hub: { name: oneLine(this.options.hubName()), webOrigin: p.hub.webOrigin }, account: personKeyString(p.owner) };
+      binding: this.binding, hub: { name: oneLine(this.options.hubName()), webOrigin: p.hub.webOrigin }, account: personKeyString(p.owner), accountName: oneLine(this.options.accountName()) };
   }
   /** `binding`: the pairing the administrator was shown. On again after off is a new choice, with a new revision. */
   set(on: boolean, binding?: string): HubAccountRecognitionView {

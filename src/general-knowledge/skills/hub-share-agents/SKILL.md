@@ -191,6 +191,9 @@ connected this Fleet reaches the agent as "Hub question. … matches the Hub acc
 - It changes the greeting, not the permission: the sharing policy, the owner's approval and every tool stay the same, and
   a match is never a go-ahead. The Hub vouches for the account, not for who is at the keyboard.
 - Questions from rooms, through an AI app, from any other account, or sent before it was turned on never match.
+- The switch shows the Hub's name and address, and the account's name and ID. The ID is what counts; the names come from the
+  Hub. No account name: this Fleet connected before AgEnD kept it. Connecting it to the Hub again (its owner signs in) adds
+  the name, and also turns this switch off, as every new connection does.
 - Turning it on waits for the usual confirmation; turning it off applies at once, also while the Hub can't be reached.
   Disconnecting, or connecting with another account, turns it off.
 - No switch: the Hub's version doesn't support it, the Fleet isn't connected now, or the page is open over a public link.

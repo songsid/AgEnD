@@ -24,10 +24,24 @@ export function readHubDisplayName(home: string, profile: Identity): string | nu
   return readDisplay(home, profile.hub.hubId)?.hubName || null;
 }
 
-export function saveHubDisplayName(home: string, profile: Identity, input: unknown, current: () => boolean): void {
+/**
+ * M-5957: the name the Hub gave, when this Fleet connected, for the account that connected it. A file of its own, tied to
+ * that account as the Hub's name is to its pairing: read for any other account, or when a save failed, there is none.
+ * Shown beside the account's id, never compared with anything. A join without a name saves an empty one.
+ */
+const ownerPath = (profile: Identity) => `hub-member/${validated(uuid, profile.hub.hubId)}/owner-name.json`;
+export function readHubOwnerName(home: string, profile: Identity): string | null {
+  try {
+    const saved = validated(savedSchema, parseStrictJson(readPrivateFile(home, ownerPath(profile), 4096)));
+    return saved.hubId === profile.hub.hubId && saved.issuerKeyId === profile.issuerKeyId && saved.binding === binding(profile) && saved.name || null;
+  } catch { return null; }
+}
+export function saveHubOwnerName(home: string, profile: Identity, name: string, current: () => boolean): void { save(home, profile, ownerPath(profile), { name }, current); }
+
+export function saveHubDisplayName(home: string, profile: Identity, input: unknown, current: () => boolean): void { save(home, profile, path(profile), input, current); }
+function save(home: string, profile: Identity, suffix: string, input: unknown, current: () => boolean): void {
   const value = validated(savedSchema, { ...validated(hubDisplayNameSchema, input), v: 1, hubId: profile.hub.hubId, issuerKeyId: profile.issuerKeyId, binding: binding(profile) });
   if (!current()) return;
-  const suffix = path(profile);
   ensurePrivateDirectory(home, `hub-member/${value.hubId}`);
   if (existsSync(join(home, suffix))) privatePath(home, suffix);
   atomicWriteFileSync(join(home, suffix), JSON.stringify(value), { mode: 0o600, beforeRename: () => { if (!current()) throw Error("Hub display source changed"); } });

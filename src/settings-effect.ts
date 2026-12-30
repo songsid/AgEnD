@@ -25,7 +25,7 @@ import { basename } from "node:path";
 import { agentConflict, draftQuickstart, draftWebOnly, newConnectionConflict, planQuickstart, validateWizardInput, webOnlyConflict, withExistingAgent, withWorkingDirectory, wizardChannels, type WizardPlanInput } from "./quickstart-api.js";
 import type { FleetConfig } from "./types.js";
 import { channelWithDefaults } from "./config.js";
-import { settingsChangeDiff, type SettingsChangeDiff } from "./settings-change.js";
+import { settingsChangeDiff, settingsDisplay, type SettingsChangeDiff } from "./settings-change.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
 import { SettingsConfirmationError } from "./settings-confirmation.js";
 import { validateFleetConfig, validateClassicBotConfig } from "./config-validator.js";
@@ -69,7 +69,7 @@ export interface SettingsEffectContext {
   hubMembership?(): { enabled: boolean };
   hubRoomHistory?(): { enabled: boolean };
   /** M-5947: the current pairing's switch as Settings shows it; null: no Hub membership runs. */
-  hubAccountRecognition?(): { on: boolean; available: boolean; binding: string; hub: { name: string }; account: string } | null;
+  hubAccountRecognition?(): { on: boolean; available: boolean; binding: string; hub: { name: string; webOrigin: string }; account: string } | null;
   hubPilotTrust?(): { enabled: boolean };
   hubExposure?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-4183 S-322: a held change to this Fleet's shared agents on the Hub (grants, extends, resume, findable on, previous list). */
@@ -324,8 +324,10 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     try { next = parseHubAccountRecognition(body); } catch { throw new SettingsConfirmationError(400, "invalid_hub_account_recognition"); }
     if (next.enabled && (!now.available || next.binding !== now.binding)) throw new SettingsConfirmationError(409, "unavailable");
     const diff = settingsChangeDiff({ fleet: { hub_member: { account_recognition: now.on } } }, { fleet: { hub_member: { account_recognition: next.enabled } } }, { operation });
+    // The Hub writes its own name: plain text here, no formatting, disguised link or mention where the card goes to chat. Without one, its address.
+    const hubShown = now.hub.name ? settingsDisplay(now.hub.name) : now.hub.webOrigin;
     return { diff: diff ? { ...diff, section: "access", ...settingsSummary(next.enabled
-      ? [translatedSummary("hub.accountRecognition.enable", now.hub.name, now.account), translatedSummary("hub.accountRecognition.notice")] : [translatedSummary("hub.accountRecognition.disable")]),
+      ? [translatedSummary("hub.accountRecognition.enable", hubShown, now.account), translatedSummary("hub.accountRecognition.notice")] : [translatedSummary("hub.accountRecognition.disable")]),
       affectedConnections: [], authority: HUB_AUTHORITY } : null };
   }
   if (path === "/api/settings/hub/room-history") {

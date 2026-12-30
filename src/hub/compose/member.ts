@@ -70,7 +70,7 @@ import { HubMemberUpdates, HUB_MEMBER_UPDATES_MIGRATION, type MemberUpdatesOptio
 import { IDLE_UPDATE_MIGRATION } from "../../update-idle.js";
 import { createPublishedVersionLookup } from "../published-version.js";
 import { HubMemberRecommendations, HUB_MEMBER_RECOMMENDATION_MIGRATION } from "../member/recommendations.js";
-import { readHubDisplayName } from "../display-name.js";
+import { readHubDisplayName, readHubOwnerName } from "../display-name.js";
 import { refreshHubDisplayName } from "../member/display-name.js";
 import { HubMemberFiles } from "../member/attachments.js";
 import { createHubPairingNoticeInbox, HUB_PAIRING_INBOX_MIGRATION } from "../member/pairing-notices.js";
@@ -735,7 +735,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           if (db.prepare("DELETE FROM hub_sharing_waits WHERE message_id=?").run(messageId).changes) sharingAttentionChanged();
         },
       };
-      const recognition = profileDigest ? new HubAccountRecognitionConsent({ db, profile, profileDigest, current: () => live() && !terminalHold && profileCurrent(), link: () => links.link(), hubName, now }) : null;
+      const recognition = profileDigest ? new HubAccountRecognitionConsent({ db, profile, profileDigest, current: () => live() && !terminalHold && profileCurrent(), link: () => links.link(),
+        hubName: () => readHubDisplayName(options.home, profile), accountName: () => readHubOwnerName(options.home, profile), now }) : null;
       teardown.add("account recognition", () => { recognition?.close(); options.attachAccountRecognition?.(null); });
       const service = new HubRepresentativeExecution({
         ...sharingGate, ownerGate,
@@ -1188,7 +1189,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           quota.stop();
           const state = code === "revoked" ? "revoked" : code === "rejected" || code === "invalid" ? "rejected" : "offline";
           terminalHold = state === "revoked" || state === "rejected";
-          if (terminalHold) recognition?.clear();   // M-5947: the Hub ended or refused this membership; nothing carries over
+          // M-5947: the Hub ended or refused this membership; nothing carries over. A failed delete never stops what follows.
+          if (terminalHold) try { recognition?.clear(); } catch (err) { options.log("warn", "Hub account recognition could not be cleared", { error: (err as Error).message }); }
           reportLink(state);
           options.log("warn", "Hub link held", { code });
         },

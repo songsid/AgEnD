@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hubRig } from "./helpers/hub-rig.js";
 import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
-import { readHubDisplayName, saveHubDisplayName } from "../src/hub/display-name.js";
+import { readHubDisplayName, readHubOwnerName, saveHubDisplayName, saveHubOwnerName } from "../src/hub/display-name.js";
 import { refreshHubDisplayName } from "../src/hub/member/display-name.js";
 import { HubMemberProfileStore } from "../src/hub/profile.js";
 import { createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
@@ -42,6 +42,21 @@ it("learns a code-only pairing's Unicode name over its pinned member origin with
   expect(new HubMemberProfileStore(w.rig.memberHome, w.profile.hub.hubId).profileDigest()).toBe(w.before);
   expect(readHubDisplayName(w.rig.memberHome, { ...w.profile, fleetId: randomUUID() })).toBeNull();
   expect(readHubDisplayName(w.rig.memberHome, { ...w.profile, issuerKeyId: "e".repeat(64) })).toBeNull();
+});
+
+it("M-5957: the connecting account's name counts for that account and pairing only, and lives in a file of its own", async () => {
+  const w = await world(), home = w.rig.memberHome, p = w.profile, read = (over = {}) => readHubOwnerName(home, { ...p, ...over });
+  expect(read()).toBeNull();
+  saveHubOwnerName(home, p, "王小明", () => true); expect(read()).toBe("王小明");
+  for (const other of [{ owner: { ...p.owner, objectId: randomUUID() } }, { owner: { ...p.owner, realm: "elsewhere" } }, { fleetId: randomUUID() }, { issuerKeyId: "e".repeat(64) }]) expect(read(other)).toBeNull();
+  // Connected again with another account, and its name could not be saved: no name, never the old one.
+  const next = { ...p, owner: { ...p.owner, objectId: randomUUID() } };
+  saveHubOwnerName(home, next, "Someone else", () => false); expect(() => saveHubOwnerName(home, next, "x".repeat(201), () => true)).toThrow(); expect(readHubOwnerName(home, next)).toBeNull(); expect(read()).toBe("王小明");
+  // A Hub that sends no name: none, also where there was one.
+  saveHubOwnerName(home, p, "", () => true); expect(read()).toBeNull();
+  writeFileSync(join(home, `hub-member/${p.hub.hubId}/owner-name.json`), "{", { mode: 0o600 }); expect(read()).toBeNull();
+  // The profile and the Hub's own name, the files an older version reads, are untouched.
+  expect(new HubMemberProfileStore(home, p.hub.hubId).profileDigest()).toBe(w.before); expect(readHubDisplayName(home, p)).toBeNull();
 });
 
 it("keeps a missing provider and blank name cosmetic, with the existing unknown-name fallback", async () => {

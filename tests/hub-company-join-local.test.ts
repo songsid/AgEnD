@@ -19,6 +19,7 @@ import { CompanyIdentityChanged, CompanyTrustStore } from "../src/hub/join/trust
 import { companyIdentityDigest } from "../src/hub/join/protocol.js";
 import { createJoinPrivate, writeJoinPrivate } from "../src/hub/join/private.js";
 import { HubMemberProfileStore } from "../src/hub/profile.js";
+import { readHubOwnerName } from "../src/hub/display-name.js";
 const homes: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const p of homes.splice(0)) rmSync(p, { force: true, recursive: true }); });
 const home = () => { const p = mkdtempSync(join(tmpdir(), "agend-local-join-")); chmodSync(p, 0o700); homes.push(p); return p; };
@@ -298,6 +299,7 @@ describe("M-2921 (Hub UX U1): an enrolment code, and what the connected card sho
     expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "saved", issued: true });
     expect((w.client.command.mock.calls as any[][]).find(c => c[1] === "redeem")?.[5]).toEqual({ display: true, check: expect.any(Function) });
     expect(w.controller.display()).toEqual({ v: 1, webOrigin: w.metadata.hub.webOrigin, label: "My Fleet", hubName: "Acme Hub", ownerLabel: "王小明" });
+    expect(readHubOwnerName(w.directory, new HubMemberProfileStore(w.directory, w.metadata.hub.hubId).readProfile())).toBe("王小明");   // M-5957
     w.controller.close();
   });
   it("an older Hub (no display fields in its answer): the record keeps the label and the address, the rest null", async () => {
@@ -305,6 +307,7 @@ describe("M-2921 (Hub UX U1): an enrolment code, and what the connected card sho
     const first = await w.start(); w.ready();
     await w.controller.status(first.operationId, w.session);
     expect(w.controller.display()).toEqual({ v: 1, webOrigin: w.metadata.hub.webOrigin, label: "My Fleet", hubName: null, ownerLabel: null });
+    expect(readHubOwnerName(w.directory, new HubMemberProfileStore(w.directory, w.metadata.hub.hubId).readProfile())).toBeNull();
     w.controller.close();
   });
 });
