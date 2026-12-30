@@ -14,6 +14,8 @@ export const AUDIT_ACTIONS=Object.freeze({
  "answer.deleted":["Answer deleted","刪除答案"],
  "audit.auditor-assigned":["Auditor added","新增稽核人員"],
  "audit.auditor-removed":["Auditor removed","移除稽核人員"],
+ "audit.addresses-off":["Storing full IP addresses turned off","停止保存完整 IP 位址"],
+ "audit.addresses-on":["Storing full IP addresses turned on","開始保存完整 IP 位址"],
  "audit.export-cancelled":["Audit log export stopped or its file deleted","停止匯出稽核紀錄，或刪除匯出檔"],
  "audit.export-completed":["Audit log export finished","稽核紀錄匯出完成"],
  "audit.export-downloaded":["Exported audit log downloaded","下載匯出的稽核紀錄"],

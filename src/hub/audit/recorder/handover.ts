@@ -9,10 +9,11 @@
  */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { AUDIT_SOURCES, RECORDER_LIMITS, isAuditEvent, type AuditEvent, type AuditGap, type AuditSource, type RecorderBatch, type RecorderCursor } from "./protocol.js";
+import { AUDIT_SOURCES, RECORDER_LIMITS, isAuditEvent, type AuditEvent, type EventAddress, type AuditGap, type AuditSource, type RecorderBatch, type RecorderCursor } from "./protocol.js";
 import type { DenialRow, HubDenials } from "../denials.js";
 import { CHAIN_COLUMNS, PENDING_COLUMNS, projectChainRow, projectDenial, projectPendingRow, type AuditCodes, type ChainRow, type DroppedField, type PendingRow } from "./projection.js";
 import type { HubAuditPeople } from "./people.js";
+import type { HubAuditAddresses } from "../addresses.js";
 
 interface Position { generation: string; sequence: number; mark: string | null; fresh: boolean; restored: boolean }
 export type HandoverBatch = Omit<RecorderBatch, "n"> & { /** There may be more right behind it. */ readonly full: boolean };
@@ -23,6 +24,8 @@ const ONCE_DAYS = 30, RECLAIM_ROWS = 500;
 export class HubAuditHandover {
   private readonly at = new Map<AuditSource, Position>();
   private readonly dropped = new Map<DroppedField, number>();
+  /** Sign-ins whose address went out with the last batch. */
+  private lent: string[] = [];
   private readonly chainRows: Database.Statement;
   private readonly pendingRows: Database.Statement;
   private readonly chainId: Database.Statement;
@@ -36,7 +39,8 @@ export class HubAuditHandover {
   private readonly reclaim: Database.Statement;
 
   constructor(db: Database.Database, private readonly people: Pick<HubAuditPeople, "code" | "together">, private readonly codeOf: AuditCodes["of"], private readonly now: () => number = Date.now,
-    private readonly denials: Pick<HubDenials, "generation" | "recordedTo" | "settledTo" | "rows" | "recorded" | "waiting" | "wholeUntil"> | null = null) {
+    private readonly denials: Pick<HubDenials, "generation" | "recordedTo" | "settledTo" | "rows" | "recorded" | "waiting" | "wholeUntil"> | null = null,
+    private readonly addresses: Pick<HubAuditAddresses, "signIn" | "recorded"> | null = null) {
     this.chainRows = db.prepare(`SELECT ${CHAIN_COLUMNS} FROM hub_audit WHERE sequence > ? ORDER BY sequence LIMIT ${RECORDER_LIMITS.rows}`);
     this.pendingRows = db.prepare(`SELECT ${PENDING_COLUMNS} FROM hub_audit_pending WHERE sequence > ? ORDER BY sequence LIMIT ${RECORDER_LIMITS.rows}`);
     this.chainId = db.prepare("SELECT id FROM hub_audit WHERE sequence = ?").pluck();
@@ -94,16 +98,18 @@ export class HubAuditHandover {
     // A Hub that has just started says so even with nothing to tell: what the one before it had noted is unknown.
     if (!rows.length && !(source === "denials" && (from.fresh || settled > from.sequence))) return null;
     return this.people.together(() => {
-      const events: AuditEvent[] = [], gaps: AuditGap[] = [], codes: AuditCodes = { person: id => this.people.code(id), of: this.codeOf };
+      const events: AuditEvent[] = [], addresses: EventAddress[] = [], lent: string[] = [], gaps: AuditGap[] = [], codes: AuditCodes = { person: id => this.people.code(id), of: this.codeOf };
       if (from.restored) gaps.push({ reason: "restored", first: 1, last: 1, missing: 0 });
       let to = from.sequence, mark = from.mark, bytes = 0, full = rows.length === RECORDER_LIMITS.rows;
       for (const row of rows) {
         const lost: DroppedField[] = [], hole = row.sequence > to + 1, drop = (field: DroppedField): void => { lost.push(field); };
         const event = source === "denials" ? projectDenial(row as DenialRow, codes) : source === "chain" ? projectChainRow(row as ChainRow, codes, drop) : projectPendingRow(row as PendingRow, codes, drop);
-        const stored = isAuditEvent(event), size = stored ? JSON.stringify(event).length + 1 : 0;   // codes and ids: one byte a character
+        const stored = isAuditEvent(event), signIn = source === "chain" ? this.addresses?.signIn((row as ChainRow).request_id) ?? null : null;
+        const places = !stored ? [] : (source === "denials" ? (row as DenialRow).addresses : signIn ? [{ ...signIn, count: 1 }] : []).map(({ seen, told, count }): EventAddress => ({ sequence: row.sequence, seen, told, count }));
+        const size = stored ? JSON.stringify(event).length + 1 + (places.length ? JSON.stringify(places).length : 0) : 0;   // codes and ids: one byte a character
         if (bytes + size > RECORDER_LIMITS.bytes || gaps.length + Number(hole) + Number(!stored) > RECORDER_LIMITS.gaps) { full = true; break; }
         if (hole) gaps.push({ reason: source === "denials" ? "shed" : "purged", first: to + 1, last: row.sequence - 1, missing: row.sequence - to - 1 });
-        if (stored) events.push(event); else gaps.push({ reason: "unstorable", first: row.sequence, last: row.sequence, missing: 1 });
+        if (stored) { events.push(event); addresses.push(...places); if (signIn) lent.push((row as ChainRow).request_id); } else gaps.push({ reason: "unstorable", first: row.sequence, last: row.sequence, missing: 1 });
         for (const field of lost) this.dropped.set(field, (this.dropped.get(field) ?? 0) + 1);
         bytes += size; to = row.sequence; mark = "id" in row ? this.codeOf("mark", row.id) : null;
       }
@@ -111,7 +117,8 @@ export class HubAuditHandover {
       if (!full && settled > to) {
         if (gaps.length < RECORDER_LIMITS.gaps) { gaps.push({ reason: "shed", first: to + 1, last: settled, missing: settled - to }); to = settled; } else full = true;
       }
-      return { t: "batch", source, generation: from.generation, fresh: from.fresh, from: from.sequence, to, mark, events, gaps, whole: source === "denials" ? this.denials!.wholeUntil(to) : this.whole(), full };
+      if (source === "chain") this.lent = lent;
+      return { t: "batch", source, generation: from.generation, fresh: from.fresh, from: from.sequence, to, mark, events, addresses, gaps, whole: source === "denials" ? this.denials!.wholeUntil(to) : this.whole(), full };
     });
   }
 
@@ -124,6 +131,7 @@ export class HubAuditHandover {
     if (!from || from.generation !== batch.generation || from.sequence !== batch.from) throw new Error("Hub audit: an answer for another batch");
     this.at.set(batch.source, { generation: batch.generation, sequence: batch.to, mark: batch.mark, fresh: false, restored: false });
     if (batch.source === "denials") this.denials?.recorded(batch.to);
+    if (batch.source === "chain") { this.addresses?.recorded(this.lent); this.lent = []; }
     if (batch.source === "pending") this.release(batch.to);
   }
   /** Up to when the record has every refused attempt. Null until it knows this Hub: only then is the gap before it recorded. */

@@ -8,7 +8,7 @@ import {hubPersonMcp} from "./server.js";
 import type {HubCore} from "../http/core.js";
 import type {HubSessions} from "../sessions.js";
 import {HubProtocolError,parseStrictJson} from "../validation.js";
-import {auditNetworkOf} from "../audit/denials.js";
+import { auditSourceOf } from "../audit/addresses.js";
 
 const paths=new Set(["/mcp","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server",
   "/mcp/oauth/register","/mcp/oauth/authorize","/mcp/oauth/token","/mcp/oauth/revoke","/hub/v1/me/ai-apps","/hub/v1/mcp/consent","/hub/v1/admin/ai-apps","/hub/v1/admin/ai-apps/search","/hub/v1/admin/ai-apps/resolve"]);
@@ -51,7 +51,7 @@ export class HubMcpDoor {
   }
   /** M-5864: an app without a valid sign-in, for the audit's summaries. */
   private denied(req:IncomingMessage):void {
-    try{this.core.deps.denied?.({channel:"app",reason:"denied",network:auditNetworkOf(req)});}catch{/* noting it never changes the answer */}
+    try{this.core.deps.denied?.({channel:"app",reason:"denied",...auditSourceOf(req)});}catch{/* noting it never changes the answer */}
   }
   handle(req:IncomingMessage,res:ServerResponse,url:URL):boolean {
     const owned=paths.has(url.pathname)||url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/")||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/me\/external-agents\/[a-f0-9-]{36}\/answer-rules$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);

@@ -64,7 +64,7 @@ function drain(handover: HubAuditHandover, store: HubAuditRecord): number {
 const event = (sequence: number, over: Partial<AuditEvent> = {}): AuditEvent => ({ sequence, at: 1, class: "admin", action: "grant.created", result: "completed", reason: null, actorKind: "local-host", actor: null,
   targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null, ...over });
 const GEN = "00000000-0000-4000-8000-0000000000aa";
-const batchOf = (from: number, to: number, over: Partial<RecorderBatch> = {}): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null,
+const batchOf = (from: number, to: number, over: Partial<RecorderBatch> = {}): RecorderBatch => ({ t: "batch", addresses: [], n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null,
   events: Array.from({ length: to - from }, (_, i) => event(from + i + 1)), gaps: [], whole: null, ...over });
 
 describe("the conversation", () => {
@@ -103,7 +103,7 @@ describe("the conversation", () => {
   it("opens first and only once, and stores nothing before", () => {
     const home = folder(), session = new RecorderSession(); undo.push(() => session.close());
     expect(session.handle(batchOf(0, 1))).toBeNull();
-    const open = { t: "open", v: 1, home, file: "hub/audit/record.sqlite" };
+    const open = { t: "open", v: 1, home, file: "hub/audit/record.sqlite", addresses: null };
     expect(session.handle(open)).toEqual({ t: "ready", v: 1, cursors: [] });
     expect(session.handle(open)).toBeNull();
     expect(statSync(join(home, "hub/audit/record.sqlite")).mode & 0o777).toBe(0o600);
@@ -112,8 +112,8 @@ describe("the conversation", () => {
   it("doesn't use a file others can read", () => {
     const home = folder(); mkdirSync(join(home, "hub/audit"), { recursive: true, mode: 0o700 }); chmodSync(join(home, "hub"), 0o700);
     new Database(join(home, "hub/audit/record.sqlite")).close(); chmodSync(join(home, "hub/audit/record.sqlite"), 0o644);
-    expect(new RecorderSession().handle({ t: "open", v: 1, home, file: "hub/audit/record.sqlite" })).toEqual({ t: "failed", reason: "path" });
-    expect(new RecorderSession().handle({ t: "open", v: 1, home, file: "../outside.sqlite" })).toEqual({ t: "failed", reason: "path" });
+    expect(new RecorderSession().handle({ t: "open", v: 1, home, file: "hub/audit/record.sqlite", addresses: null })).toEqual({ t: "failed", reason: "path" });
+    expect(new RecorderSession().handle({ t: "open", v: 1, home, file: "../outside.sqlite", addresses: null })).toEqual({ t: "failed", reason: "path" });
   });
 });
 
@@ -438,7 +438,7 @@ describe("the recorder's process, supervised", () => {
 });
 
 describe("cleaning up (M-5865)", () => {
-  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, daysLeft: null, tight: [], ...over }) : good(c, m);
+  const kept = (over: Partial<RecorderKept> = {}) => (c: FakeChild, m: HubToRecorder): void => m.t === "keep" ? c.say({ t: "kept", n: m.n, out: [], more: false, since: 5, unused: 7, held: false, daysLeft: null, tight: [], lost: 0, ...over }) : good(c, m);
   const keeps = (s: ReturnType<typeof supervised>) => s.sent().filter(m => m.t === "keep");
   it("comes after the events, goes on while there is more, and then once an hour", async () => {
     vi.useFakeTimers();
@@ -486,7 +486,7 @@ describe("cleaning up (M-5865)", () => {
 
 describe("questions about the record (M-5866)", () => {
   const FILTER = { from: 0, to: 9, class: null, action: null, result: null, person: null, target: null, fleet: null, operation: null };
-  const answer = (c: FakeChild, m: HubToRecorder): void => m.t === "find" ? c.say({ t: "found", n: m.n, high: 3, rows: [], after: null, since: 5, gaps: [], moreGaps: false }) : good(c, m);
+  const answer = (c: FakeChild, m: HubToRecorder): void => m.t === "find" ? c.say({ t: "found", n: m.n, high: 3, rows: [], after: null, since: 5, gaps: [], moreGaps: false, addresses: null }) : good(c, m);
   const busy = { message: "the audit recorder can't answer now" };
   it("go in between the batches, so neither waits for all of the other", async () => {
     vi.useFakeTimers();
@@ -555,7 +555,7 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
   });
   it("ends when the Hub's end of the pipe does", { timeout: 60_000 }, async () => {
     const child = spawnRecorder(), left = new Promise<number | null>(resolve => child.once("exit", code => resolve(code)));
-    child.stdin.write(encodeFrame({ t: "open", v: 1, home: folder(), file: "hub/audit/record.sqlite" }));
+    child.stdin.write(encodeFrame({ t: "open", v: 1, home: folder(), file: "hub/audit/record.sqlite", addresses: null }));
     await new Promise(resolve => child.stdout.once("data", resolve));
     // It gets nothing of the Hub's environment, and no path or key in its arguments. The tests' own process guard adds three.
     const guard = ["NODE_OPTIONS", "AGEND_TEST_GUARD_LOG", "AGEND_TEST_EXECUTABLE_FIXTURES"];

@@ -3,16 +3,17 @@
  * like, so nothing here writes to the Hub's database, waits, or grows: ten seconds of attempts become one row for each
  * channel, reason, kind of network and known account, with the first and last time and how many.
  *
- * Never kept: the name somebody typed, an address or a part of one, a header, a path. An account is named only when the
+ * Never kept: the name somebody typed, a header, a path; an address only while the Hub host's owner has that on (M-5866,
+ * addresses.ts), beside the row and never as a part of what makes one, so that it never makes more rows. An account is named only when the
  * directory itself chose it for the attempt; noting an attempt costs the same either way, so an answer's time says nothing.
  *
  * A page left open in a browser that is signed out, or that has no device pass, isn't an attempt and isn't noted.
  */
 import { randomUUID } from "node:crypto";
 import { personKeyString } from "../directory/index.js";
-import { isPrivateAddress, isPublicAddress } from "../device-gate/address.js";
 import type { PersonKey } from "../types.js";
-import { AUDIT_NETWORKS, type AuditNetwork } from "./recorder/protocol.js";
+import { attemptAddress, type AuditAddressLookup } from "./addresses.js";
+import { AUDIT_NETWORKS, EVENT_ADDRESSES, type AuditNetwork } from "./recorder/protocol.js";
 
 /** Where, and every reason there is. */
 export const DENIAL_REASONS = Object.freeze({
@@ -29,19 +30,12 @@ export type DenialChannel = keyof typeof DENIAL_REASONS;
 export type DenialReason<C extends DenialChannel = DenialChannel> = (typeof DENIAL_REASONS)[C][number];
 export const DENIAL_CHANNELS = Object.freeze(Object.keys(DENIAL_REASONS) as DenialChannel[]);
 
-/** `cloudflare`: a tunnel near the Hub handed it on, or says so; whoever can reach the Hub from the office can claim it. */
-export function auditNetworkOf(req: { readonly headers: Readonly<Record<string, unknown>>; readonly socket?: { readonly remoteAddress?: string } }): AuditNetwork {
-  const from = req.socket?.remoteAddress;
-  if (isPublicAddress(from)) return "public";
-  if (!isPrivateAddress(from)) return "unknown";
-  if (req.headers["cf-connecting-ip"] !== undefined) return "cloudflare";
-  return /^(?:::ffff:)?127\.|^::1$/i.test(from!) ? "this-computer" : "office";
-}
-
 export interface HubDenial<C extends DenialChannel = DenialChannel> {
   readonly channel: C;
   readonly reason: DenialReason<C>;
   readonly network: AuditNetwork;
+  /** Only called while addresses are kept. */
+  readonly address?: AuditAddressLookup;
   /** The account the directory chose. Never a name from the request. */
   readonly person?: PersonKey;
 }
@@ -50,7 +44,10 @@ export type HubDenied = <C extends DenialChannel>(denial: HubDenial<C>) => void;
 export interface DenialRow {
   readonly sequence: number; readonly at: number; readonly last: number; readonly count: number;
   readonly channel: DenialChannel; readonly reason: string; readonly network: AuditNetwork; readonly person: string | null;
+  readonly addresses: readonly AttemptAddress[];
 }
+/** The first few addresses of a row, and with `seen` null how many attempts came from others. */
+export interface AttemptAddress { readonly seen: string | null; readonly told: string | null; count: number }
 /**
  * Rows of ten seconds. The channels where an account can be known have room for many; the others have room for every
  * reason and network there is, so a flood of one never takes another's. What finds no room is counted in one row of its
@@ -58,7 +55,7 @@ export interface DenialRow {
  */
 export const DENIAL_LIMITS = Object.freeze({ bucketMs: 10_000, queue: 4_096, keys: Object.freeze({ "sign-in": 512, "device-code": 256 } as Partial<Record<DenialChannel, number>>), others: 32 });
 
-type Count = { at: number; last: number; count: number; readonly channel: DenialChannel; readonly reason: string; readonly network: AuditNetwork; readonly person: string | null };
+type Count = { at: number; last: number; count: number; readonly channel: DenialChannel; readonly reason: string; readonly network: AuditNetwork; readonly person: string | null; addresses: AttemptAddress[] };
 export class HubDenials {
   /** One life of these numbers: a Hub that starts again starts a new one. */
   readonly generation = randomUUID();
@@ -70,24 +67,39 @@ export class HubDenials {
   private left: { at: number; to: number } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private keeps = false;
   /** Everything up to here is recorded. */
   recordedTo = 0;
   constructor(private readonly ready: () => void, private readonly now: () => number = Date.now) {}
 
+  /** From now on with addresses, or without. What was noted before loses them either way: they belong to a file that is gone. */
+  keepAddresses(on: boolean): void {
+    this.keeps = on;
+    for (const count of this.open.values()) count.addresses = [];
+    this.queue = this.queue.map(row => ({ ...row, addresses: [] }));
+  }
+  private from(count: Count, lookup: AuditAddressLookup | undefined): void {
+    const address = this.keeps ? lookup?.() ?? null : null;
+    if (!address) return;
+    const from = attemptAddress(address), known = count.addresses.find(a => a.seen === from.seen && a.told === from.told) ?? count.addresses[EVENT_ADDRESSES];
+    if (known) known.count++;
+    else count.addresses.push(count.addresses.length < EVENT_ADDRESSES ? { ...from, count: 1 } : { seen: null, told: null, count: 1 });
+  }
   readonly note: HubDenied = denial => {
     if (this.closed || !Object.hasOwn(DENIAL_REASONS, denial.channel) || !(DENIAL_REASONS[denial.channel] as readonly string[]).includes(denial.reason)) return;
     const person = denial.person ? personKeyString(denial.person) : null;
-    this.add(denial.channel, denial.reason, AUDIT_NETWORKS.includes(denial.network) ? denial.network : "unknown", person);
+    this.add(denial.channel, denial.reason, AUDIT_NETWORKS.includes(denial.network) ? denial.network : "unknown", person, denial.address);
   };
-  private add(channel: DenialChannel, reason: string, network: AuditNetwork, person: string | null): void {
+  private add(channel: DenialChannel, reason: string, network: AuditNetwork, person: string | null, address?: AuditAddressLookup): void {
     const key = `${channel}\n${reason}\n${network}\n${person ?? ""}`, at = this.now(), known = this.open.get(key);
-    if (known) { known.count++; known.at = Math.min(known.at, at); known.last = Math.max(known.last, at); return; }
+    if (known) { known.count++; known.at = Math.min(known.at, at); known.last = Math.max(known.last, at); return this.from(known, address); }
     if (reason !== "overflow") {
       const used = this.used.get(channel) ?? 0;
-      if (used >= (DENIAL_LIMITS.keys[channel] ?? DENIAL_LIMITS.others)) return this.add(channel, "overflow", "unknown", null);
+      if (used >= (DENIAL_LIMITS.keys[channel] ?? DENIAL_LIMITS.others)) return this.add(channel, "overflow", "unknown", null, address);
       this.used.set(channel, used + 1);
     }
-    this.open.set(key, { at, last: at, count: 1, channel, reason, network, person });
+    const count: Count = { at, last: at, count: 1, channel, reason, network, person, addresses: [] };
+    this.open.set(key, count); this.from(count, address);
     if (!this.timer) { this.timer = setTimeout(() => { this.timer = null; this.settle(); }, DENIAL_LIMITS.bucketMs); this.timer.unref?.(); }
   }
   /**

@@ -14,6 +14,7 @@ import { AUDIT_SEARCH_LIMITS, createHubAuditSearch } from "../src/hub/audit/sear
 import { HubProtocolError } from "../src/hub/validation.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
+const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }) };
 const undo: (() => unknown)[] = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1);
@@ -30,10 +31,10 @@ function record(looksAt?: number) {
   let n = 0, sequence = 0;
   const put = (rows: Partial<AuditEvent>[], gaps: RecorderBatch["gaps"] = []) => {
     const from = sequence; sequence += rows.length;
-    expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps, events: rows.map((row, i) => event(from + i + 1, row)) }).t).toBe("ack");
+    expect(store.accept({ t: "batch", addresses: [], n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to: sequence, mark: null, whole: null, gaps, events: rows.map((row, i) => event(from + i + 1, row)) }).t).toBe("ack");
   };
   const find = (over: Partial<AuditFilter> = {}, high: number | null = null, after: AuditPlace | null = null): RecorderFound => {
-    const ask = { t: "find" as const, n: ++n, filter: filter(over), high, after }; expect(isRecorderFind(ask)).toBe(true);
+    const ask = { t: "find" as const, n: ++n, filter: filter(over), high, after, addresses: false }; expect(isRecorderFind(ask)).toBe(true);
     const answer = store.find(ask); expect(answer.t).toBe("found"); expect(readRecorderAnswer(answer)).toEqual(answer);
     return answer as RecorderFound;
   };
@@ -85,7 +86,7 @@ describe("a page of the record", () => {
 });
 
 describe("what the recorder takes for a question", () => {
-  const ask = (over: Record<string, unknown> = {}, f: Record<string, unknown> = {}) => ({ t: "find", n: 1, filter: { ...filter(), ...f }, high: null, after: null, ...over });
+  const ask = (over: Record<string, unknown> = {}, f: Record<string, unknown> = {}) => ({ t: "find", n: 1, filter: { ...filter(), ...f }, high: null, after: null, addresses: false, ...over });
   it("a closed shape, at most 31 days, and no text", () => {
     expect(isRecorderFind(ask())).toBe(true);
     for (const bad of [ask({ extra: 1 }), ask({ high: -1 }), ask({ after: { at: 1 } }), ask({}, { to: T0 + 32 * DAY }), ask({}, { to: T0 - 1 }), ask({}, { person: "corp/anna" }), ask({}, { action: "x' OR 1=1" }), ask({}, { target: "%" }), ask({}, { class: "all" }), ask({}, { text: "a" })])
@@ -106,8 +107,9 @@ function service() {
   let n = 0;
   const search = createHubAuditSearch({
     now: () => w.now, name: person => person === `corp/${id(1)}` ? "Anna" : null,
-    recorder: { people, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
-      find: async (f, high, after) => { w.order.push("find"); w.finding?.(); if (w.busy) throw new HubAuditRecorderBusy(); return r.store.find({ t: "find", n: ++n, filter: f, high, after }) as RecorderFound; } },
+    recorder: { people, addresses: OFF as never, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
+      find: async (f, high, after) => { w.order.push("find"); w.finding?.(); if (w.busy) throw new HubAuditRecorderBusy(); return r.store.find({ t: "find", n: ++n, filter: f, high, after, addresses: false }) as RecorderFound; } },
+    administrator: async () => { throw new HubProtocolError("denied"); },
     require: async () => { if (!w.may) throw new HubProtocolError("denied"); return { actor: { kind: "directory", person: w.person, sessionId: w.session }, assertCurrent: () => { if (!w.may) throw new HubProtocolError("revoked"); } }; },
     note: (_ctx, person, result, filters) => { if (w.noteFails) throw new HubProtocolError("unavailable"); w.order.push("note"); w.notes.push([person.objectId, result, filters]); },
   });
@@ -176,8 +178,8 @@ it("a reading is in the record with the kinds of filter, and nothing else can st
 describe("over the web", () => {
   const PATH = "/hub/v1/audit/record";
   async function web(on = true) {
-    const s = service(), notices = new HubAuditNotices(new Database(":memory:"), () => T0), recorder = { people: s.people, notices, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: T0, cleaningHeld: false, daysLeft: null, tight: [] }),
-      find: async (f: AuditFilter, high: number | null, after: AuditPlace | null) => s.store.find({ t: "find", n: 1, filter: f, high, after }) };
+    const s = service(), notices = new HubAuditNotices(new Database(":memory:"), () => T0), recorder = { people: s.people, addresses: OFF, notices, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: T0, cleaningHeld: false, daysLeft: null, tight: [] }),
+      find: async (f: AuditFilter, high: number | null, after: AuditPlace | null) => s.store.find({ t: "find", n: 1, filter: f, high, after, addresses: false }) };
     const r = await s3bRig({}); undo.push(() => r.close());
     if (on) { r.httpDeps.auditRecord = { recorder } as never; await r.restartHttp(); }
     r.addPerson("member", "Member");

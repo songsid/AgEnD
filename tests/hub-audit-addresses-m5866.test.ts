@@ -1,0 +1,194 @@
+/** M-5866: full IP addresses: off by default, a file for each time they are on, gone when they are turned off, seen by Hub administrators only. */
+import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyHubMigrations } from "../src/hub/db.js";
+import { addressFile, auditAddressOf, HubAuditAddresses, sweepAuditAddresses } from "../src/hub/audit/addresses.js";
+import { HubDenials, type HubDenial } from "../src/hub/audit/denials.js";
+import { createHubAuditExport } from "../src/hub/audit/export.js";
+import { createHubAudit, HUB_AUDIT_MIGRATION } from "../src/hub/audit/index.js";
+import { HUB_AUDIT_PENDING_MIGRATION } from "../src/hub/audit/pending.js";
+import { ADDRESS_ROOM, RecorderAddresses, type StoredEvent } from "../src/hub/audit/recorder/addresses.js";
+import { startHubAuditRecorder } from "../src/hub/audit/recorder/index.js";
+import { HubAuditPeople } from "../src/hub/audit/recorder/people.js";
+import { isRecorderBatch, type AuditEvent, type EventAddress, type RecorderBatch, type RecorderFound } from "../src/hub/audit/recorder/protocol.js";
+import { RecorderSession } from "../src/hub/audit/recorder/session.js";
+import { createHubAuditSearch } from "../src/hub/audit/search.js";
+import { HubProtocolError } from "../src/hub/validation.js";
+
+const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-8000-0000000000aa", E1 = "00000000-0000-4000-8000-0000000000e1", E2 = "00000000-0000-4000-8000-0000000000e2";
+const undo: (() => unknown)[] = [];
+afterEach(async () => { vi.useRealTimers(); for (const step of undo.splice(0).reverse()) await step(); });
+function folder(): string {
+  mkdirSync(".artifacts", { recursive: true });
+  const home = mkdtempSync(join(process.cwd(), ".artifacts/hub-addresses-"));
+  chmodSync(home, 0o700); undo.push(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+const files = (home: string) => existsSync(join(home, "hub/audit")) ? readdirSync(join(home, "hub/audit")).filter(name => name.startsWith("addresses-")) : [];
+const req = (remoteAddress: string | undefined, cf?: unknown) => ({ headers: cf === undefined ? {} : { "cf-connecting-ip": cf }, socket: { remoteAddress } });
+const event = (sequence: number, over: Partial<AuditEvent> = {}): AuditEvent => ({ sequence, at: T0, class: "refused", action: "refused.sign-in", result: "denied", reason: "credentials", actorKind: "unknown", actor: null,
+  targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: T0, network: "public", ...over });
+const from = (sequence: number, seen: string | null, told: string | null = null, count = 1): EventAddress => ({ sequence, seen, told, count });
+
+describe("which address", () => {
+  it("is the connection's; what a tunnel says is kept beside it, only as one plain address and only from nearby", () => {
+    expect(auditAddressOf(req("203.0.113.9"))).toEqual({ seen: "203.0.113.9", told: null });
+    expect(auditAddressOf(req("::ffff:192.168.1.7", "203.0.113.9"))).toEqual({ seen: "192.168.1.7", told: "203.0.113.9" });
+    expect(auditAddressOf(req("127.0.0.1", "2001:DB8:0:0::1"))).toEqual({ seen: "127.0.0.1", told: "2001:db8::1" });
+    expect(auditAddressOf(req("203.0.113.9", "198.51.100.1"))).toEqual({ seen: "203.0.113.9", told: null });   // from the internet nobody may say that
+    for (const bad of ["203.0.113.9, 198.51.100.1", ["203.0.113.9"], "anna", "", "203.0.113.9 ", "<b>", 7]) expect(auditAddressOf(req("127.0.0.1", bad))).toEqual({ seen: "127.0.0.1", told: null });
+    expect(auditAddressOf(req(undefined, "203.0.113.9"))).toBeNull();
+    expect(auditAddressOf({ headers: { "x-forwarded-for": "203.0.113.9" }, socket: { remoteAddress: "10.0.0.1" } })).toEqual({ seen: "10.0.0.1", told: null });
+  });
+});
+
+describe("refused attempts", () => {
+  const wrong = (address: string, told?: string): HubDenial => ({ channel: "sign-in", reason: "credentials", network: "public", address: () => auditAddressOf(req(address, told)) });
+  it("never look an address up while the switch is off", () => {
+    vi.useFakeTimers(); const d = new HubDenials(() => {}, () => T0), look = vi.fn(() => ({ seen: "203.0.113.9", told: null }));
+    d.note({ ...wrong("x"), address: look }); vi.advanceTimersByTime(10_000); expect(look).not.toHaveBeenCalled(); expect(d.rows(0, 9)).toMatchObject([{ count: 1, addresses: [] }]);
+  });
+  it("make the same rows with the switch on: up to four addresses beside each, then how many more", () => {
+    vi.useFakeTimers(); const rows = (on: boolean) => { const d = new HubDenials(() => {}, () => T0); d.keepAddresses(on); for (let i = 0; i < 500; i++) d.note(wrong(`203.0.113.${i % 250}`)); vi.advanceTimersByTime(10_000); return d.rows(0, 99); };
+    const [off, on] = [rows(false), rows(true)]; expect(on.map(({ addresses: _a, ...row }) => row)).toEqual(off.map(({ addresses: _a, ...row }) => row));
+    expect(on).toHaveLength(1); expect(on[0]!.addresses).toEqual([0, 1, 2, 3].map(i => ({ seen: `203.0.113.${i}`, told: null, count: 2 })).concat([{ seen: null, told: null, count: 492 }] as never));
+  });
+  it("count an IPv6 address as its /64, and name the office computer behind every made-up tunnel address", () => {
+    vi.useFakeTimers(); const d = new HubDenials(() => {}, () => T0); d.keepAddresses(true);
+    d.note(wrong("2001:db8:1:2::1")); d.note(wrong("2001:db8:1:2:ffff::9")); for (let i = 0; i < 9; i++) d.note(wrong("192.168.1.7", `198.51.100.${i}`)); vi.advanceTimersByTime(10_000);
+    const [row] = d.rows(0, 9); expect(row!.addresses[0]).toEqual({ seen: "2001:db8:1:2::/64", told: null, count: 2 });
+    expect(row!.addresses.slice(1, 4).every(a => a.seen === "192.168.1.7")).toBe(true); expect(row!.addresses.at(-1)).toEqual({ seen: null, told: null, count: 6 });
+    d.keepAddresses(false); expect(d.rows(0, 9)[0]).toMatchObject({ count: 11, addresses: [] });   // what waits loses them at once
+  });
+});
+
+describe("in the recorder", () => {
+  function session(epoch: string | null = E1, home = folder()) {
+    const w = { now: T0 + 1_000 }, s = new RecorderSession(() => w.now); undo.push(() => s.close()); let n = 0, to = 0;
+    expect(s.handle({ t: "open", v: 1, home, file: "hub/audit/record.sqlite", addresses: epoch })).toMatchObject({ t: "ready" });
+    const put = (events: AuditEvent[], addresses: EventAddress[], fresh = to === 0) => { const batch: RecorderBatch = { t: "batch", n: ++n, source: "denials", generation: GEN, fresh, from: to, to: events.at(-1)!.sequence, mark: null, whole: null, gaps: [], events, addresses };
+      expect(isRecorderBatch(batch)).toBe(true); to = batch.to; return s.handle(batch); };
+    const find = (addresses = true) => s.handle({ t: "find", n: ++n, filter: { from: T0 - DAY, to: T0 + DAY, class: null, action: null, result: null, person: null, target: null, fleet: null, operation: null }, high: null, after: null, addresses }) as RecorderFound;
+    return { s, w, home, put, find, keep: () => s.handle({ t: "keep", n: ++n, days: 90 }), turn: (next: string | null) => s.handle({ t: "addresses", n: ++n, epoch: next }) };
+  }
+  it("they are in a private file of their own, never in the record, and only shown when asked for", () => {
+    const x = session(); expect(x.put([event(1), event(2)], [from(1, "203.0.113.9", null, 3), from(1, null, null, 4), from(2, "192.168.1.7", "2001:db8::1")])).toMatchObject({ t: "ack" });
+    expect(x.find(false).addresses).toBeNull(); expect(x.find().addresses).toEqual([{ id: 2, seen: "192.168.1.7", told: "2001:db8::1", count: 1, why: null }, { id: 1, seen: "203.0.113.9", told: null, count: 3, why: null }, { id: 1, seen: null, told: null, count: 4, why: "more" }]);
+    expect(files(x.home)).toEqual([`addresses-${E1}.sqlite`]); expect(statSync(join(x.home, addressFile(E1))).mode & 0o777).toBe(0o600);
+    for (const name of readdirSync(join(x.home, "hub/audit"))) expect(readFileSync(join(x.home, "hub/audit", name)).includes("203.0.113.9"), name).toBe(name === `addresses-${E1}.sqlite`);
+  });
+  it("a switch in between empties the file and lets go of it; what comes later goes to the new one or nowhere", () => {
+    const x = session(); x.put([event(1)], [from(1, "203.0.113.9")]); expect(x.turn(null)).toMatchObject({ t: "ack" });
+    expect(readFileSync(join(x.home, addressFile(E1))).includes("203.0.113.9")).toBe(false); expect(x.find()).toMatchObject({ addresses: null, rows: [{ id: 1 }] });
+    x.put([event(2)], [from(2, "203.0.113.10")]); expect(x.find().addresses).toBeNull(); x.turn(E2); x.put([event(3)], [from(3, "203.0.113.11")]); expect(x.find().addresses).toMatchObject([{ id: 3 }]);
+    expect(x.turn("../../etc" as never)).toBeNull();
+  });
+  it("go on the day their event goes, before it, and leave nothing behind in the file", () => {
+    const x = session(); x.put([event(1)], [from(1, "203.0.113.9")]); x.w.now += DAY; x.put([event(2)], [from(2, "203.0.113.10")]);
+    const until = T0 + 91 * DAY + 2_000; for (x.w.now = T0 + DAY + 2_000; x.w.now <= until; x.w.now += DAY / 2) while ((x.keep() as { more?: boolean }).more) { /* on */ }
+    const bytes = readFileSync(join(x.home, addressFile(E1))); expect(bytes.includes("203.0.113.9\u0000") || bytes.includes("203.0.113.9")).toBe(false); expect(bytes.includes("203.0.113.10")).toBe(true);
+    expect(x.find()).toMatchObject({ rows: [{ id: 2 }], addresses: [{ id: 2 }] });
+  });
+  it("a file that can't be used never costs an event, and is counted", () => {
+    const home = folder(); mkdirSync(join(home, "hub/audit"), { recursive: true, mode: 0o700 }); chmodSync(join(home, "hub"), 0o700); writeFileSync(join(home, addressFile(E1)), "not a database at all, but long enough to be looked at", { mode: 0o600 });
+    const x = session(E1, home); expect(x.put([event(1)], [from(1, "203.0.113.9")])).toMatchObject({ t: "ack" }); expect(x.find()).toMatchObject({ rows: [{ id: 1 }], addresses: null });
+    expect(x.keep()).toMatchObject({ t: "kept", lost: 1 }); expect(x.keep()).toMatchObject({ lost: 0 });
+  });
+  it("takes nothing but plain addresses of events in the batch", () => {
+    const batch = (addresses: unknown): unknown => ({ t: "batch", n: 1, source: "denials", generation: GEN, fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: [], events: [event(1)], addresses });
+    expect(isRecorderBatch(batch([from(1, "2001:db8:1:2::/64")]))).toBe(true);
+    for (const bad of [[from(2, "203.0.113.9")], [from(1, "anna")], [from(1, "203.0.113.9/24")], [from(1, null, "203.0.113.9")], [from(1, "fe80::1%eth0")], [{ ...from(1, "203.0.113.9"), name: "x" }], [from(1, "203.0.113.9", null, 0)], Array(6).fill(from(1, "203.0.113.9")), null])
+      expect(isRecorderBatch(batch(bad)), JSON.stringify(bad)).toBe(false);
+  });
+});
+
+describe("how many are stored", () => {
+  const stored = (id: number, over: Partial<StoredEvent> = {}): StoredEvent => ({ sequence: id, id, at: T0, class: "refused", known: false, ...over });
+  function store(newest = () => Number.MAX_SAFE_INTEGER, home = folder()) { const w = { now: T0 }, a = new RecorderAddresses(home, E1, newest, () => w.now); undo.push(() => a.close()); return { a, w, home }; }
+  const flood = (a: RecorderAddresses, first: number, rows: number, over: Partial<StoredEvent> = {}) => { for (let i = first; i < first + rows; i += 100) { const some = Array.from({ length: Math.min(100, first + rows - i) }, (_, k) => stored(i + k, over)); a.add(some, some.map(e => from(e.sequence, "203.0.113.9")), true); } };
+  it("a flood uses up a burst, then a few a minute; a dropped one is marked; known accounts and sign-ins have their own", () => {
+    const { a, w } = store(); flood(a, 1, ADDRESS_ROOM.burst + 200);
+    expect(a.of([stored(ADDRESS_ROOM.burst)])).toMatchObject([{ seen: "203.0.113.9" }]); expect(a.of([stored(ADDRESS_ROOM.burst + 1)])).toEqual([{ id: ADDRESS_ROOM.burst + 1, seen: null, told: null, count: 1, why: "limit" }]);
+    flood(a, 5_000, 1, { known: true }); flood(a, 5_001, 1, { class: "access" }); expect(a.of([stored(5_000), stored(5_001)])).toMatchObject([{ why: null }, { why: null }]);
+    w.now += 10 * 60_000; flood(a, 6_000, 100); expect(a.of(Array.from({ length: 100 }, (_, i) => stored(6_000 + i)))!.filter(f => f.why === null)).toHaveLength(Math.floor(ADDRESS_ROOM.strangers / 144));
+    w.now -= 5 * DAY; flood(a, 7_000, 1); expect(a.of([stored(7_000)])).toMatchObject([{ why: "limit" }]);   // a clock that steps back gives nothing
+    expect(a.lost()).toBe(0);
+  });
+  it("without room on the disk none is stored, and a record put back from a backup gets nobody else's", () => {
+    const { a, home } = store(); a.add([stored(1)], [from(1, "203.0.113.9")], false); expect(a.of([stored(1)])).toMatchObject([{ why: "limit" }]);
+    a.add([stored(7), stored(9)], [from(7, "203.0.113.7"), from(9, "203.0.113.9")], true); expect(a.of([{ id: 7, at: T0 + 1 }])).toEqual([]); a.close();
+    const back = store(() => 8, home).a; expect(back.of([stored(7), stored(9)])).toMatchObject([{ id: 7 }]);
+  });
+});
+
+describe("the switch", () => {
+  it("only deletes plain files with exactly its names", () => {
+    const home = folder(), at = join(home, "hub/audit"); mkdirSync(at, { recursive: true }); const other = join(home, "other"); writeFileSync(other, "x");
+    for (const name of [`addresses-${E1}.sqlite`, `addresses-${E1}.sqlite-journal`, `addresses-${E2}.sqlite`, "record.sqlite", `addresses-${E1}.sqlite.bak`, "addresses-x.sqlite"]) writeFileSync(join(at, name), "x");
+    const link = `addresses-${randomUUID()}.sqlite`; symlinkSync(other, join(at, link));
+    expect(sweepAuditAddresses(home, E2)).toBe(true); expect(readdirSync(at).sort()).toEqual([`addresses-${E1}.sqlite.bak`, `addresses-${E2}.sqlite`, "addresses-x.sqlite", "record.sqlite", link].sort()); expect(existsSync(other)).toBe(true);
+    expect(sweepAuditAddresses(join(home, "nowhere"), null)).toBe(true); expect(() => addressFile("../x")).toThrow();
+  });
+  it("is off until turned on, and keeps in memory who signed in only while it is on", () => {
+    const db = new Database(":memory:"); undo.push(() => db.close()); const a = new HubAuditAddresses(db, () => T0), look = vi.fn(() => ({ seen: "203.0.113.9", told: null }));
+    expect(a.view()).toEqual({ on: false, revision: 1, changedAt: null }); a.signedIn("r1", look); expect(look).not.toHaveBeenCalled(); expect(a.signIn("r1")).toBeNull();
+    a.set(true); a.signedIn("r1", look); expect(a.signIn("r1")).toEqual({ seen: "203.0.113.9", told: null }); const one = a.epoch; a.set(false, "{}"); expect(a.signIn("r1")).toBeNull(); a.set(true); expect(a.epoch).not.toBe(one); expect(new HubAuditAddresses(db).epoch).toBe(a.epoch);
+  });
+  it("on, a real recorder stores a sign-in's address; off, it is deleted before the answer, noted by whom, and the event stays", { timeout: 60_000 }, async () => {
+    const home = folder(), db = new Database(":memory:"); undo.push(() => db.close()); applyHubMigrations(db, [HUB_AUDIT_MIGRATION, HUB_AUDIT_PENDING_MIGRATION]);
+    const KEY = Buffer.alloc(32, 7), audit = createHubAudit({ db, contentKey: KEY, now: () => T0 }), notes: unknown[] = [], logs: string[] = [], w = { fails: false };
+    const append = (over: Record<string, unknown>) => db.transaction(() => audit.appendInTransaction({ id: randomUUID(), sequence: 0, at: Date.now(), requestId: randomUUID(), actor: { kind: "person", person: { realm: "corp", objectId: E1 } }, action: "session.signed-in", result: "completed", policyVersion: 0, ...over } as never, db)).immediate();
+    const start = () => { const r = startHubAuditRecorder({ home, db, contentKey: KEY, days: () => 90, timing: { flushMs: 5, pauseMs: 1, beatMs: 50 }, log: (_l, m, meta) => { logs.push(m + JSON.stringify(meta ?? {})); }, noteAddresses: (on, actor) => { if (w.fails) throw new Error("full"); notes.push([on, actor]); } })!; undo.push(() => r.close()); return r; };
+    let r = start(); const host = { kind: "local-host" } as const, look = () => r.find({ from: Date.now() - DAY, to: Date.now() + 1_000, class: "access", action: null, result: null, person: null, target: null, fleet: null, operation: null }, null, null, true);
+    expect(r.addresses.read()).toMatchObject({ on: false, deleting: false }); expect(await r.addresses.turn(true, 1, host)).toMatchObject({ on: true, revision: 2, deleting: false }); await expect(r.addresses.turn(false, 1, host)).rejects.toThrow("conflict");
+    const request = randomUUID(); append({ requestId: request }); r.signedIn(request, () => ({ seen: "203.0.113.9", told: null }));
+    await vi.waitFor(async () => expect(await look()).toMatchObject({ rows: [{ action: "session.signed-in" }], addresses: [{ seen: "203.0.113.9" }] }), { timeout: 20_000, interval: 50 });
+    await r.close(); r = start(); await vi.waitFor(async () => expect((await look()).addresses).toHaveLength(1), { timeout: 20_000, interval: 50 }); expect(files(home)).toHaveLength(1);
+    const going = r.addresses.turn(false, 2, host); await Promise.resolve(); await Promise.resolve(); expect((await look().catch(() => ({ addresses: null }))).addresses).toBeNull();
+    expect(await going).toMatchObject({ on: false, revision: 3, deleting: false }); expect(files(home)).toEqual([]); expect(await look()).toMatchObject({ rows: [{ action: "session.signed-in" }], addresses: null });
+    expect(notes).toEqual([[true, host], [false, host]]); expect(logs.join()).not.toContain("203.0.113");
+    // Off doesn't wait for the audit; the audit gets it later. On does.
+    await r.addresses.turn(true, 3, host); w.fails = true; expect(await r.addresses.turn(false, 4, host)).toMatchObject({ on: false }); await expect(r.addresses.turn(true, 5, host)).rejects.toThrow("full"); expect(r.addresses.read().on).toBe(false);
+    w.fails = false; await r.close(); expect(notes).toHaveLength(3); r = start(); expect(notes).toHaveLength(4);
+    // A file from a Hub that ended in between goes at the next start.
+    await r.close(); writeFileSync(join(home, addressFile(E2)), "x", { mode: 0o600 }); r = start(); expect(files(home)).toEqual([]);
+  });
+});
+
+describe("who sees them", () => {
+  const anna = { realm: "corp", objectId: "00000001-0000-4000-8000-000000000000" };
+  function world() {
+    const people = new HubAuditPeople(new Database(":memory:")); undo.push(() => people.close());
+    const w = { on: true, admin: true, revision: 2, unreadable: false, notes: [] as unknown[][], onFind: null as null | (() => void) };
+    const { sequence: _s, ...rest } = event(1), permit = (ok: () => boolean) => ({ actor: { kind: "directory" as const, person: anna, sessionId: "s1" }, assertCurrent: () => { if (!ok()) throw new HubProtocolError("denied"); } });
+    const recorder = { people, status: () => ({ running: true, problem: null, recordedAt: T0, waiting: {}, leftOut: [], since: null }), addresses: { read: () => ({ on: w.on, revision: w.revision, changedAt: T0, deleting: false }) },
+      find: async (_f: unknown, _h: unknown, _a: unknown, addresses: boolean) => { w.onFind?.(); return { t: "found", n: 1, high: 2, rows: [{ ...rest, id: 2 }, { ...rest, id: 1 }], after: null, since: null, gaps: [], moreGaps: false,
+        addresses: addresses && w.on && !w.unreadable ? [{ id: 2, seen: "203.0.113.9", told: null, count: 3, why: null }, { id: 2, seen: null, told: null, count: 5, why: "more" }] : null }; } } as never;
+    const administrator = async () => { if (!w.admin) throw new HubProtocolError("denied"); return permit(() => w.admin); }, ctx = { requestId: "r", current: async () => permit(() => true).actor } as never, home = folder();
+    const search = createHubAuditSearch({ recorder, now: () => T0, name: () => null, administrator, require: async () => permit(() => true), note: () => undefined });
+    const exports = createHubAuditExport({ recorder, home, now: () => T0, free: () => Number.MAX_SAFE_INTEGER, limits: { tryMs: 1, watchMs: 5 }, administrator, require: async () => [permit(() => true)], note: (_c, _p, step, result, reason) => { w.notes.push([step, result, reason ?? null]); } });
+    undo.push(() => exports.close());
+    const ask = { from: T0, to: T0 + 1 }, made = async () => { await exports.start(ctx, ask); await vi.waitFor(async () => expect((await exports.status(ctx)).state).not.toBe("running"), { interval: 3 }); return await exports.status(ctx) as { state: string; id: string; reason?: string }; };
+    const read = async (id: string) => { const pieces: Buffer[] = []; for await (const piece of (await exports.file(ctx, id)).pieces()) pieces.push(Buffer.from(piece)); return Buffer.concat(pieces).toString(); };
+    return { w, ctx, exports, search: () => search.search(ctx, ask), made, read };
+  }
+  it("a search shows them to a Hub administrator; everybody else sees that one is stored", async () => {
+    const x = world(); expect(await x.search()).toMatchObject({ addresses: "shown", rows: [{ id: 2, from: { list: [{ seen: "203.0.113.9", told: null, count: 3 }], more: 5, dropped: 0 } }, { id: 1, from: null }] });
+    x.w.admin = false; const other = await x.search(); expect(other).toMatchObject({ addresses: "hidden", rows: [{ from: "hidden" }, { from: null }] }); expect(JSON.stringify(other)).not.toContain("203.0.113");
+    x.w.admin = true; x.w.onFind = () => { x.w.admin = false; }; expect(JSON.stringify(await x.search())).not.toContain("203.0.113"); x.w.onFind = null; x.w.admin = true;
+    x.w.unreadable = true; expect(await x.search()).toMatchObject({ addresses: "unreadable" }); x.w.unreadable = false; x.w.on = false; expect(await x.search()).toMatchObject({ addresses: "off", rows: [{ from: null }, { from: null }] });
+  });
+  it("an export has them only when a Hub administrator made it, and the audit says so", async () => {
+    const x = world(), one = await x.made(); expect(one.state).toBe("ready"); const text = await x.read(one.id); expect(text).toContain("203.0.113.9"); expect(JSON.parse(text.split("\n")[0]!)).toMatchObject({ addresses: "shown" });
+    expect(x.w.notes).toEqual([["requested", "allowed", "all"], ["completed", "completed", "with-addresses"], ["downloaded", "completed", "with-addresses"]]);
+    x.w.admin = false; await vi.waitFor(async () => expect(await x.exports.status(x.ctx)).toMatchObject({ state: "failed", reason: "revoked" }));   // no administrator any more: the file goes
+    x.w.notes = []; const two = await x.made(), plain = await x.read(two.id); expect(plain).not.toContain("203.0.113"); expect(plain).toContain('"from":"hidden"'); expect(x.w.notes[1]).toEqual(["completed", "completed", null]);
+  });
+  it("an export ends when the switch is turned, and never passes unreadable addresses off as none", async () => {
+    const x = world(); await x.made(); x.w.on = false; x.w.revision = 3; await vi.waitFor(async () => expect(await x.exports.status(x.ctx)).toMatchObject({ state: "failed", reason: "addresses-changed" }));
+    x.w.on = true; x.w.unreadable = true; expect(await x.made()).toMatchObject({ state: "failed", reason: "unavailable" });
+  });
+});

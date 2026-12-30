@@ -7,14 +7,14 @@ register("hubAuditExport",{
   start:"Export",hint:"The file has the events of this search. It shows codes instead of names.",
   running:"Preparing the file: %s events so far.",ready:"The file is ready: %s events, %s.",until:"It is deleted at %s.",download:"Download",stop:"Stop",remove:"Delete the file",
   manual:"",revoked:"The export stopped because your access changed.",expired:"The file is no longer there. Export again if you need it.","too-large":"This is more than the 100 MB one file can hold. Choose a shorter period or fewer kinds.",
-  "record-behind":"The audit log is behind right now, so the file would be incomplete. Try again later.",unavailable:"The Hub can't make a file right now. Try again later.",server:"The export stopped. Try again.",
+  "addresses-changed":"Storing full IP addresses was turned on or off, so the export stopped. Try again.","record-behind":"The audit log is behind right now, so the file would be incomplete. Try again later.",unavailable:"The Hub can't make a file right now. Try again later.",server:"The export stopped. Try again.",
   busy:"Another export is running or waiting to be downloaded. Try again in 15 minutes.",many:"Too many exports. Try again in an hour.",denied:"You no longer have permission to export the audit log.",
  },
  "zh-TW":{
   start:"匯出",hint:"檔案包含這次搜尋的事件，以代號表示人員，不顯示姓名。",
   running:"正在準備檔案，目前 %s 筆事件。",ready:"檔案已準備好：%s 筆事件，%s。",until:"檔案會在 %s 刪除。",download:"下載",stop:"停止",remove:"刪除檔案",
   manual:"",revoked:"你的權限有變更，匯出已停止。",expired:"檔案已經刪除。如有需要，請重新匯出。","too-large":"超過單一檔案的 100 MB 上限。請縮短期間或減少類別。",
-  "record-behind":"稽核紀錄目前進度落後，匯出的檔案會不完整。請稍後再試。",unavailable:"Hub 目前無法建立檔案。請稍後再試。",server:"匯出已停止。請再試一次。",
+  "addresses-changed":"「保存完整 IP 位址」的設定有變更，匯出已停止。請再試一次。","record-behind":"稽核紀錄目前進度落後，匯出的檔案會不完整。請稍後再試。",unavailable:"Hub 目前無法建立檔案。請稍後再試。",server:"匯出已停止。請再試一次。",
   busy:"另一個匯出正在進行，或檔案正在等待下載。請在 15 分鐘後再試。",many:"匯出次數太多。請在一小時後再試。",denied:"你已沒有匯出稽核紀錄的權限。",
  },
 });

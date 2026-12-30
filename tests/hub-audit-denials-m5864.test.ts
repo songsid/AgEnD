@@ -156,7 +156,7 @@ describe("a Hub that starts again", () => {
 
 const GEN = "00000000-0000-4000-8000-0000000000aa";
 const event = (sequence: number, kind: AuditEvent["class"]): AuditEvent => ({ sequence, at: sequence, class: kind, action: "a.b", result: "completed", reason: null, actorKind: "local-host", actor: null, targetKind: null, target: null, room: null, fleet: null, operation: null, flow: null, affected: 1, last: null, network: null });
-const mixed = (from: number, to: number): RecorderBatch => ({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, gaps: [], whole: null,
+const mixed = (from: number, to: number): RecorderBatch => ({ t: "batch", addresses: [], n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, gaps: [], whole: null,
   events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, (["admin", "access", "activity", "refused"] as const)[i % 4]!)) });
 describe("room", () => {
   it("each kind has its own: a full one is left out, as one gap for as long as it lasts, and administrators' events always go in", () => {

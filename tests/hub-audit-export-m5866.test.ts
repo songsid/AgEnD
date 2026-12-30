@@ -19,6 +19,7 @@ import { HubProtocolError } from "../src/hub/validation.js";
 import { roleAuthorityWorld } from "./support/hub-role-authority-rig.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
+const OFF = { read: () => ({ on: false, revision: 1, changedAt: null, deleting: false }) };
 const undo: (() => unknown)[] = [];
 afterEach(async () => { for (const step of undo.splice(0).reverse()) await step(); });
 const DAY = 86_400_000, T0 = Date.UTC(2027, 0, 1), GEN = "00000000-0000-4000-8000-0000000000aa", id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -33,13 +34,14 @@ function world(rows = 120, limits: Partial<typeof AUDIT_EXPORT_LIMITS> = {}) {
   const people = new HubAuditPeople(new Database(":memory:")); undo.push(() => people.close());
   let n = 0;
   for (let from = 0; from < rows; from += 100) { const to = Math.min(rows, from + 100);
-    expect(store.accept({ t: "batch", n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, whole: null, gaps: from ? [] : [{ reason: "restored", first: 1, last: 1, missing: 3 }],
+    expect(store.accept({ t: "batch", addresses: [], n: ++n, source: "chain", generation: GEN, fresh: from === 0, from, to, mark: null, whole: null, gaps: from ? [] : [{ reason: "restored", first: 1, last: 1, missing: 3 }],
       events: Array.from({ length: to - from }, (_, i) => event(from + i + 1, { actorKind: "person", actor: people.code(`corp/${id(1)}`) })) }).t).toBe("ack"); }
   const w = { now: T0 + 1_000, may: true, session: "s1", person: anna, notes: [] as unknown[][], noteFails: "", busy: false, running: true, behind: null as number | null, free: Number.MAX_SAFE_INTEGER, onFind: null as null | (() => void), hold: null as null | Promise<void>, checks: 0 };
   const files = () => { try { return readdirSync(join(home, "hub/audit/export")); } catch { return []; } };
   const exports = createHubAuditExport({ home, now: () => w.now, free: () => w.free, limits: { watchMs: 15, tryMs: 1, ...limits },
-    recorder: { people, status: () => ({ running: w.running, problem: null, recordedAt: w.now, waiting: w.behind === null ? {} : { chain: { rows: 1, oldestAt: w.behind } }, leftOut: ["refused"], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
-      find: async (filter, high, after) => { await w.hold; w.onFind?.(); if (w.busy) throw new HubAuditRecorderBusy(); return store.find({ t: "find", n: ++n, filter, high, after }) as RecorderFound; } },
+    recorder: { people, addresses: OFF as never, status: () => ({ running: w.running, problem: null, recordedAt: w.now, waiting: w.behind === null ? {} : { chain: { rows: 1, oldestAt: w.behind } }, leftOut: ["refused"], dropped: {}, since: null, cleaningHeld: false, daysLeft: null, tight: [] }) as never,
+      find: async (filter, high, after) => { await w.hold; w.onFind?.(); if (w.busy) throw new HubAuditRecorderBusy(); return store.find({ t: "find", n: ++n, filter, high, after, addresses: false }) as RecorderFound; } },
+    administrator: async () => { throw new HubProtocolError("denied"); },
     require: async () => { w.checks++; if (!w.may) throw new HubProtocolError("denied"); const actor = { kind: "directory" as const, person: w.person, sessionId: w.session }, until = w.now + 5_000;
       const permit = { actor, assertCurrent: () => { if (!w.may || w.now >= until || actor.sessionId !== w.session) throw new HubProtocolError("unavailable"); } }; return [permit, permit]; },
     note: (_ctx, person, step, result, reason) => { if (w.noteFails === step) throw new Error("the audit is full"); w.notes.push([person.objectId === anna.objectId ? "anna" : "bob", step, result, reason ?? null, files().length]); } });
@@ -169,7 +171,7 @@ describe("the permission", () => {
 it("over the Hub's own door: both rights, the sign-in and its own page only", async () => {
   const r = await s3bRig({ now: () => T0 }); undo.push(() => r.close());
   const x = world(3), rights = new Set(["audit.view"]);
-  r.httpDeps.auditRecord = { recorder: { people: x.people, status: () => ({ running: true, waiting: {}, leftOut: [], recordedAt: T0, since: null }), find: async () => ({ high: 0, rows: [], after: null, since: null, gaps: [], moreGaps: false }), notices: { open: () => [], seen: () => undefined } } as never, home: x.home };
+  r.httpDeps.auditRecord = { recorder: { people: x.people, addresses: OFF, status: () => ({ running: true, waiting: {}, leftOut: [], recordedAt: T0, since: null }), find: async () => ({ high: 0, rows: [], after: null, since: null, gaps: [], moreGaps: false, addresses: null }), notices: { open: () => [], seen: () => undefined } } as never, home: x.home };
   r.httpDeps.management = { require: async (ctx: HubRequestContext, right: string) => { const actor = await ctx.current(); if (!rights.has(right)) throw new HubProtocolError("denied"); return { actor, assertCurrent() { if (!rights.has(right)) throw new HubProtocolError("denied"); } }; } } as never;
   await r.restartHttp(); r.addPerson("anna"); const b = await r.signIn("anna"), PATH = "/hub/v1/audit/record", ask = { from: T0, to: T0 + 1 };
   expect((await r.call(b, "GET", PATH)).json).toMatchObject({ on: true, export: false }); expect((await r.call(b, "POST", `${PATH}/export`, ask)).status).toBe(403);

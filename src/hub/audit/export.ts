@@ -14,20 +14,20 @@ import type { HubRequestContext, PersonKey } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { HubAuditRecorderBusy } from "./recorder/supervisor.js";
 import type { AuditFilter, AuditPlace, RecorderFound } from "./recorder/protocol.js";
-import { auditCoverage, auditFilterOf, auditFilterWords, auditQuestion, type AuditReadPermit, type HubAuditSearchOptions } from "./search.js";
+import { auditAddressesShown, auditFromOf, auditCoverage, auditFilterOf, auditFilterWords, auditQuestion, type AuditReadPermit, type HubAuditSearchOptions } from "./search.js";
 
 export const AUDIT_EXPORT_LIMITS = Object.freeze({ bytes: 100 * 1024 * 1024, lifeMs: 15 * 60_000, behindMs: 5 * 60_000, keepFree: 256 * 1024 * 1024, piece: 256 * 1024, watchMs: 15_000, tries: 5, tryMs: 500, each: 10, eachMs: 60 * 60_000 });
 const FOLDER = "hub/audit/export", NAME = /^[0-9a-f-]{36}\.jsonl$/;
 
 export type AuditExportStep = "requested" | "completed" | "downloaded" | "cancelled";
 /** Why there is no file: words of the audit's closed list. */
-export type AuditExportEnd = "manual" | "revoked" | "expired" | "too-large" | "record-behind" | "unavailable" | "server";
+export type AuditExportEnd = "manual" | "revoked" | "expired" | "addresses-changed" | "too-large" | "record-behind" | "unavailable" | "server";
 export type AuditExportState =
   | { readonly state: "none" }
   | { readonly state: "running" | "ready"; readonly id: string; readonly rows: number; readonly bytes: number; readonly until: number }
   | { readonly state: "failed"; readonly id: string; readonly reason: AuditExportEnd };
 export interface AuditExportFile { readonly name: string; readonly bytes: number; pieces(): AsyncGenerator<Buffer> }
-export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "recorder"> {
+export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "recorder" | "administrator"> {
   readonly home: string;
   /** Every right that is needed, checked now. */
   require(ctx: HubRequestContext): Promise<readonly AuditReadPermit[]>;
@@ -39,6 +39,8 @@ export interface HubAuditExportOptions extends Pick<HubAuditSearchOptions, "reco
 interface Holder { readonly ctx: HubRequestContext; readonly person: PersonKey; readonly key: string; readonly session: string; permits: readonly AuditReadPermit[] }
 interface Job extends Holder {
   readonly id: string; readonly path: string; readonly until: number; readonly over: AbortController;
+  /** Made with full addresses, for a Hub administrator, while the switch had this revision: the file goes when either is over. */
+  readonly addresses: number | null;
   state: "running" | "ready" | "failed"; reason: AuditExportEnd | null; rows: number; bytes: number; reading: boolean;
 }
 class Ended extends Error { constructor(readonly reason: AuditExportEnd) { super(reason); } }
@@ -91,8 +93,9 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
     for (let tries = 1; ; tries++) {
       if (it.over.signal.aborted) throw new Ended(it.reason ?? "server");
       if (now() >= it.until) throw new Ended("expired");
+      if (it.addresses !== null && options.recorder.addresses.read().revision !== it.addresses) throw new Ended("addresses-changed");
       try { current(it); return; } catch { /* over, or something changed: ask again */ }
-      try { it.permits = await options.require(it.ctx); current(it); }
+      try { it.permits = [...await options.require(it.ctx), ...(it.addresses === null ? [] : [await options.administrator(it.ctx)])]; current(it); }
       catch (error) {
         if (error instanceof HubProtocolError && (error.code === "denied" || error.code === "revoked" || error.code === "expired")) throw new Ended("revoked");
         // The directory or the roles were busy just then.
@@ -121,6 +124,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
         if (it.bytes + bytes.length > limits.bytes - (last ? 0 : 16 * 1024)) throw new Ended("too-large");
         await writeAll(file, bytes); it.bytes += bytes.length; hash.update(bytes);
       };
+      const on = options.recorder.addresses.read().on, administrator = it.addresses !== null;
       let high: number | null = null, after: AuditPlace | null = null, found!: RecorderFound, first = true;
       do {
         await still(it);
@@ -128,15 +132,19 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
         if (!far.running || far.waiting > 0 && far.completeUntil !== null && now() - far.completeUntil > limits.behindMs) throw new Ended("record-behind");
         if (free() < limits.keepFree + limits.bytes - it.bytes) throw new Ended("unavailable");
         for (let tries = 1; ; tries++) {
-          try { found = await options.recorder.find(filter, high, after); break; }
+          try { found = await options.recorder.find(filter, high, after, on); break; }
           catch (error) { if (!(error instanceof HubAuditRecorderBusy) || tries >= limits.tries) throw new Ended("unavailable"); await pause(limits.tryMs, it.over.signal); await still(it); }
         }
+        // Without a word about it, a file would say that there are none.
+        if (options.recorder.addresses.read().on !== on) throw new Ended("addresses-changed");
+        const addresses = auditAddressesShown(found, on, administrator);
+        if (addresses === "unreadable") throw new Ended("unavailable");
         if (first) {
           first = false;
-          await write(`${JSON.stringify({ record: "agend-hub-audit", version: 1, made: iso(now()), from: iso(filter.from), to: iso(filter.to), filters: auditFilterWords(filter), since: iso(found.since) })}\n`);
+          await write(`${JSON.stringify({ record: "agend-hub-audit", version: 1, made: iso(now()), from: iso(filter.from), to: iso(filter.to), filters: auditFilterWords(filter), since: iso(found.since), addresses })}\n`);
         }
         high = found.high; after = found.after;
-        if (found.rows.length) await write(found.rows.map(row => `${JSON.stringify({ ...row, at: iso(row.at), last: iso(row.last) })}\n`).join(""));
+        if (found.rows.length) await write(found.rows.map(row => `${JSON.stringify({ ...row, at: iso(row.at), last: iso(row.last), from: auditFromOf(found, row.id, administrator) })}\n`).join(""));
         it.rows += found.rows.length;
       } while (after);
       await still(it);
@@ -144,7 +152,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       await write(`${JSON.stringify({ end: true, rows: it.rows, completeUntil: iso(completeUntil), waiting, leftOut, gaps: gaps.map(gap => ({ ...gap, from: iso(gap.from), until: iso(gap.until) })), moreGaps, sha256: hash.copy().digest("hex") })}\n`, true);
     } finally { await file.close(); }
     await still(it);
-    options.note(it.ctx, it.person, "completed", "completed");
+    options.note(it.ctx, it.person, "completed", "completed", it.addresses === null ? undefined : "with-addresses");
     it.state = "ready";
   };
   const run = async (it: Job, filter: AuditFilter): Promise<void> => {
@@ -171,11 +179,16 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
       // One in the whole Hub. Somebody's own finished one makes room for the next.
       if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready")) throw new HubProtocolError("conflict");
       if (free() < limits.keepFree + limits.bytes) throw new HubProtocolError("unavailable");
+      const kept = options.recorder.addresses.read(), administrator = kept.on ? await options.administrator(ctx).catch(() => null) : null;
+      if (closed) throw new HubProtocolError("unavailable");
+      if (job && job.state !== "failed" && !(mine(holder) && job.state === "ready")) throw new HubProtocolError("conflict");   // somebody was faster
+      const permits = administrator ? [...holder.permits, administrator] : holder.permits;
+      current({ ...holder, permits });
       const filter = auditFilterOf(ask, options.recorder.people), id = randomUUID();
       options.note(ctx, holder.person, "requested", "allowed", auditFilterWords(filter));
       if (job) finish(job, "manual");
       asked.set(holder.key, [...times, t]);
-      const it: Job = { ...holder, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false };
+      const it: Job = { ...holder, permits, addresses: administrator ? kept.revision : null, id, path: join(ensurePrivateDirectory(options.home, FOLDER), `${id}.jsonl`), until: t + limits.lifeMs, over: new AbortController(), state: "running", reason: null, rows: 0, bytes: 0, reading: false };
       job = it;
       void run(it, filter);
       return show(it);
@@ -198,7 +211,7 @@ export function createHubAuditExport(options: HubAuditExportOptions) {
         const found = await file.stat();
         if (!found.isFile() || found.size !== it.bytes) throw new HubProtocolError("unavailable");
         await still(it); current(holder);
-        options.note(it.ctx, it.person, "downloaded", "completed");
+        options.note(it.ctx, it.person, "downloaded", "completed", it.addresses === null ? undefined : "with-addresses");
       } catch (error) {
         it.reading = false; await file?.close();
         throw error instanceof HubProtocolError ? error : new HubProtocolError(error instanceof Ended && error.reason !== "unavailable" ? "expired" : "unavailable");
