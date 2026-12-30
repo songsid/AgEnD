@@ -90,14 +90,16 @@ const PERSON = /^[^\s/\u0000-\u001f\u007f]{1,256}\/[^\s\u0000-\u001f\u007f]{1,25
 const RESULT: readonly string[] = ["allowed", "denied", "held", "completed"];
 const ACTION = /^[a-z][a-z0-9.-]{0,63}$/;
 
+type StoredActor = { kind?: unknown; person?: { realm?: unknown; objectId?: unknown }; fleetId?: unknown } | null;
+const readActor = (text: string): StoredActor => { try { return JSON.parse(text) as StoredActor; } catch { return null; } };
+
 export function projectChainRow(row: ChainRow, codes: AuditCodes, drop: (field: DroppedField) => void): AuditEvent {
   const own = (value: string | null): string | null => { if (value === null) return null; if (isId(value)) return value; drop("id"); return null; };
   const person = (value: string | null): string | null => { if (value === null) return null; if (PERSON.test(value)) return codes.person(value); drop("id"); return null; };
   const action = ACTION.test(row.action) ? row.action : (drop("action"), "unlisted"), group = auditClassOf(action);
   if (!group && action !== "unlisted") drop("action");
   let actorKind: AuditActorKind = "unknown", actor: string | null = null;
-  let who: { kind?: unknown; person?: { realm?: unknown; objectId?: unknown }; fleetId?: unknown } | null = null;
-  try { who = JSON.parse(row.actor) as typeof who; } catch { /* not ours: dropped below */ }
+  const who = readActor(row.actor);
   // Outside the `try`: a person whose code can't be stored right now is a batch to send later, not an event without its person.
   if (who?.kind === "person" && typeof who.person?.realm === "string" && typeof who.person.objectId === "string") {
     actor = person(`${who.person.realm}/${who.person.objectId}`); actorKind = actor ? "person" : "unknown";

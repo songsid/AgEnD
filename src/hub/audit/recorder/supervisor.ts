@@ -21,6 +21,7 @@ export interface RecorderTiming {
 }
 export const RECORDER_TIMING: RecorderTiming = Object.freeze({ flushMs: RECORDER_LIMITS.flushMs, pauseMs: 50, answerMs: 15_000, beatMs: 60_000, retryMs: 1_000, retryMaxMs: 300_000, closeMs: 2_000 });
 
+const STEADY_MS = 60_000;
 export interface HubAuditRecorderStatus {
   /** The recorder runs and said where it is. */
   readonly running: boolean;
@@ -53,6 +54,9 @@ export class HubAuditSupervisor {
   private readonly timing: RecorderTiming;
   private readonly now: () => number;
   private child: ChildProcessWithoutNullStreams | null = null;
+  /** The process that was told to go. */
+  private leaving: ChildProcessWithoutNullStreams | null = null;
+  private launchedAt = 0;
   private ready = false;
   private closed = false;
   private n = 0;
@@ -111,7 +115,7 @@ export class HubAuditSupervisor {
     let child: ChildProcessWithoutNullStreams;
     try { child = (this.options.start ?? spawnRecorder)(); }
     catch { this.hold("start"); this.relaunch(); return; }
-    this.child = child;
+    this.child = child; this.launchedAt = performance.now();
     const reader = new FrameReader();
     let over = false;
     const gone = (why: string): void => {
@@ -131,23 +135,28 @@ export class HubAuditSupervisor {
     child.stdin.on("error", () => { child.kill("SIGKILL"); });
     child.stdout.on("error", () => { child.kill("SIGKILL"); });
     child.stdout.on("data", (piece: Buffer) => {
-      if (over || this.closed) return;
+      if (over || this.closed || this.leaving === child) return;
       let messages: unknown[];
       try { messages = reader.push(piece); } catch { return this.abandon("protocol"); }
       for (const message of messages) {
         const answer = readRecorderAnswer(message);
         if (!answer) return this.abandon("protocol");
-        if (this.child === child) this.answered(answer);
+        if (this.child === child && this.leaving !== child) this.answered(answer);
       }
     });
     this.after("answer", this.timing.answerMs, () => this.abandon("no-answer"));
     this.write({ t: "open", v: RECORDER_PROTOCOL, home: this.options.home, file: this.options.file ?? HUB_AUDIT_RECORD_FILE });
   }
-  /** Start again later. Longer each time, until a batch gets through. */
+  /** Start again later. Longer each time, until one keeps going. */
   private relaunch(): void { this.after("restart", this.wait(), () => this.launch()); }
   private wait(): number { return Math.min(this.timing.retryMaxMs, this.timing.retryMs * 2 ** Math.min(this.failures++, 20)); }
   /** End this process; its exit starts the next one. */
-  private abandon(why: string): void { this.hold(why); this.ready = false; this.child?.kill("SIGKILL"); }
+  private abandon(why: string): void {
+    this.hold(why);
+    this.ready = false; this.leaving = this.child;   // whatever it still says counts for nothing
+    this.stop("answer"); this.stop("step");
+    this.child?.kill("SIGKILL");
+  }
 
   private write(message: HubToRecorder): void { this.child?.stdin.write(encodeFrame(message)); }
   private send(batch: HandoverBatch | null): void {
@@ -181,7 +190,9 @@ export class HubAuditSupervisor {
       this.after("step", this.wait(), () => this.step());
       return;
     }
-    this.recordedAt = this.now(); this.failures = 0;
+    // One that works a moment and stops again is still in trouble: the pauses only start over once it has kept going.
+    if (performance.now() - this.launchedAt >= STEADY_MS) this.failures = 0;
+    if (sent.batch) this.recordedAt = this.now();
     this.recovered();
     if (sent.batch) try { this.options.handover.delivered(sent.batch); } catch { return this.abandon("hub-storage"); }
     this.after("step", Math.max(this.timing.pauseMs, Math.min(1_000, this.took * 10)), () => this.step());

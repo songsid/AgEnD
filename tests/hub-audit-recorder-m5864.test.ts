@@ -366,6 +366,17 @@ describe("the recorder's process, supervised", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(second.kill).toHaveBeenCalled();
   });
+  it("believes nothing more from a recorder it has given up, and waits longer for one that keeps stopping", async () => {
+    vi.useFakeTimers();
+    const s = supervised((c, m) => { if (m.t !== "open") return; c.stdout.write(Buffer.concat([encodeFrame({ t: "ack", n: 7 }), encodeFrame({ t: "ready", v: 1, cursors: [] })])); });
+    s.supervisor.start(); s.children[0]!.kill.mockImplementation(() => true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.supervisor.status()).toMatchObject({ running: false, problem: "protocol" });
+    const f = supervised((c, m) => { good(c, m); if (m.t === "batch") setTimeout(() => c.leave(1), 1); });
+    for (let i = 0; i < 2_000; i++) f.h.chain();
+    f.supervisor.start(); await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.children.length).toBeGreaterThan(4); expect(f.children.length).toBeLessThan(10);
+  });
   it("asks again where the recorder is when it says it is elsewhere", async () => {
     vi.useFakeTimers();
     let first = true;
