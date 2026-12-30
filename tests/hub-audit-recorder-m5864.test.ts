@@ -492,13 +492,20 @@ describe.skipIf(process.platform === "win32")("the real process", () => {
     const recorder = startHubAuditRecorder({ home, db, contentKey: KEY, log: () => {}, timing: { flushMs: 20, pauseMs: 1, retryMs: 20, retryMaxMs: 50 },
       start: () => { const child = spawnRecorder(); kills.push(child); return child; } })!;
     undo.push(() => recorder.close());
+    const recorded = () => recorder.recordedTo("chain") + recorder.recordedTo("pending");
     let written = 0;
     for (let round = 0; round < 5; round++) {
       await until(() => recorder.status().running, "running");
+      const before = recorded(), end = Date.now() + 60_000;
       for (let i = 0; i < 400; i++) { h.chain(); h.pending(); written++; }
-      await new Promise(r => setTimeout(r, 15 + round * 25));
+      // Every other time, the last one too, right after the first batch: how fast the computer is doesn't matter then, most
+      // of the rows are still to come. The others at some moment, which may be in the middle of a commit.
+      const early = round % 2 === 0;
+      if (early) while (recorded() === before) { if (Date.now() > end) throw new Error("never: a batch"); await new Promise(r => setImmediate(r)); }
+      else await new Promise(r => setTimeout(r, 15 + round * 25));
       kills.at(-1)!.kill("SIGKILL");
       await until(() => !recorder.status().running, "gone");
+      if (early) expect(recorded()).toBeLessThan(2 * written);
     }
     await until(() => recorder.recordedTo("chain") === written && recorder.recordedTo("pending") === written, "everything recorded");
     expect(kills.length).toBeGreaterThanOrEqual(6);
