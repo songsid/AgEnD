@@ -1,0 +1,99 @@
+/**
+ * M-5864: the recorder's own database. Events and the position they bring a source to are one commit, and the answer goes
+ * out only after it (WAL with synchronous=FULL: the commit is on the disk). So a batch that was stored but never answered
+ * is recognised when it comes again, and one that was answered is there after a power cut.
+ */
+import Database from "better-sqlite3";
+import { RECORDER_PROTOCOL, isRecorderBatch, type RecorderBatch, type RecorderCursor, type RecorderRefusal, type RecorderToHub } from "./protocol.js";
+
+export const RECORDER_SCHEMA = 1;
+export class RecorderSchemaError extends Error {
+  constructor() { super("the audit record was written by a newer AgEnD"); }
+}
+const SCHEMA = `
+  CREATE TABLE audit_sources (
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL, generation TEXT NOT NULL, sequence INTEGER NOT NULL, mark TEXT,
+    started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(source, generation)
+  );
+  CREATE TABLE audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL REFERENCES audit_sources(id), sequence INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL, at INTEGER NOT NULL, class TEXT NOT NULL, action TEXT NOT NULL, result TEXT NOT NULL, reason TEXT,
+    actor_kind TEXT NOT NULL, actor TEXT, target_kind TEXT, target TEXT, room TEXT, fleet TEXT, operation TEXT, flow TEXT,
+    affected INTEGER NOT NULL, UNIQUE(source_id, sequence)
+  );
+  CREATE INDEX audit_events_recorded ON audit_events(recorded_at);
+  CREATE TABLE audit_gaps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL REFERENCES audit_sources(id), reason TEXT NOT NULL,
+    first_sequence INTEGER NOT NULL, last_sequence INTEGER NOT NULL, missing INTEGER NOT NULL, recorded_at INTEGER NOT NULL
+  );
+  CREATE TABLE audit_beat (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), at INTEGER NOT NULL);
+`;
+interface SourceRow { id: number; sequence: number }
+const refusalOf = (error: unknown): RecorderRefusal => {
+  const code = String((error as { code?: unknown } | null)?.code ?? "");
+  return code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED") ? "busy" : code.startsWith("SQLITE_FULL") ? "full" : "storage";
+};
+
+export class HubAuditRecord {
+  private readonly db: Database.Database;
+  /** `path`: an existing private file (it may be empty). */
+  constructor(path: string, private readonly now: () => number = Date.now) {
+    this.db = new Database(path, { fileMustExist: true });
+    try {
+      this.db.pragma("busy_timeout = 2000");
+      this.db.pragma("auto_vacuum = INCREMENTAL");   // only takes effect before the first table
+      this.db.pragma("journal_mode = WAL");
+      this.db.pragma("synchronous = FULL");
+      this.db.pragma("foreign_keys = ON");
+      this.db.pragma("cache_size = -2048");
+      this.db.transaction(() => {
+        const version = Number(this.db.pragma("user_version", { simple: true }));
+        if (version > RECORDER_SCHEMA) throw new RecorderSchemaError();
+        if (version === 0) { this.db.exec(SCHEMA); this.db.pragma(`user_version = ${RECORDER_SCHEMA}`); }
+      }).immediate();
+    } catch (error) { this.db.close(); throw error; }
+  }
+
+  /** Each source's newest generation: where the Hub goes on. */
+  cursors(): RecorderCursor[] {
+    return this.db.prepare(`SELECT source, generation, sequence, mark FROM audit_sources
+      WHERE id IN (SELECT MAX(id) FROM audit_sources GROUP BY source) ORDER BY source`).all() as RecorderCursor[];
+  }
+
+  accept(value: unknown): RecorderToHub {
+    const n = (value as { n?: unknown } | null)?.n, reply = Number.isSafeInteger(n) && (n as number) > 0 ? n as number : 1;
+    if (!isRecorderBatch(value)) return { t: "no", n: reply, reason: "invalid" };
+    try {
+      const refused = this.db.transaction(() => this.write(value)).immediate();
+      return refused ? { t: "no", n: value.n, reason: refused } : { t: "ack", n: value.n };
+    } catch (error) { return { t: "no", n: value.n, reason: refusalOf(error) }; }
+  }
+  private write(batch: RecorderBatch): RecorderRefusal | null {
+    const at = this.now(), db = this.db;
+    let source = db.prepare("SELECT id, sequence FROM audit_sources WHERE source=? AND generation=?").get(batch.source, batch.generation) as SourceRow | undefined;
+    if (!source) {
+      if (!batch.fresh) return "mismatch";
+      const made = db.prepare("INSERT INTO audit_sources(source, generation, sequence, mark, started_at, updated_at) VALUES(?,?,?,NULL,?,?)")
+        .run(batch.source, batch.generation, batch.from, at, at);
+      source = { id: Number(made.lastInsertRowid), sequence: batch.from };
+    } else if (batch.to === source.sequence) return null;   // stored before, its answer got lost
+    if (batch.from !== source.sequence) return "mismatch";
+    const event = db.prepare(`INSERT INTO audit_events(source_id, sequence, recorded_at, at, class, action, result, reason, actor_kind, actor, target_kind, target, room, fleet, operation, flow, affected)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    for (const e of batch.events) event.run(source.id, e.sequence, at, e.at, e.class, e.action, e.result, e.reason, e.actorKind, e.actor, e.targetKind, e.target, e.room, e.fleet, e.operation, e.flow, e.affected);
+    const gap = db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at) VALUES(?,?,?,?,?,?)");
+    for (const g of batch.gaps) gap.run(source.id, g.reason, g.first, g.last, g.missing, at);
+    db.prepare("UPDATE audit_sources SET sequence=?, mark=?, updated_at=? WHERE id=?").run(batch.to, batch.mark, at, source.id);
+    return null;
+  }
+
+  /** A sign of life, so that a later start knows until when nothing can have been missed. */
+  beat(n: number): RecorderToHub {
+    try {
+      this.db.prepare("INSERT INTO audit_beat(singleton, at) VALUES(1, ?) ON CONFLICT(singleton) DO UPDATE SET at=excluded.at").run(this.now());
+      return { t: "ack", n };
+    } catch (error) { return { t: "no", n, reason: refusalOf(error) }; }
+  }
+  ready(): RecorderToHub { return { t: "ready", v: RECORDER_PROTOCOL, cursors: this.cursors() }; }
+  close(): void { this.db.close(); }
+}

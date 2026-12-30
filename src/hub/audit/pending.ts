@@ -13,6 +13,7 @@ import { personKeyString } from "../directory/index.js";
 import type { HubMigration } from "../db.js";
 import type { PersonKey } from "../types.js";
 import { HubProtocolError } from "../validation.js";
+import { signalHubAudit } from "./signal.js";
 import { auditHubRemoval, HUB_AUDIT_GAPS_SQL, noteHubAuditGap } from "./removals.js";
 
 /**
@@ -110,11 +111,15 @@ export function appendHubPendingEvent<A extends HubPendingAction>(db: Database.D
     noteHubAuditGap(db, event.action, event.at, affected);
     return false;
   }
+  const once = event.once === undefined ? null : `${event.action}/${event.reason}/${event.once}`;
+  // Asked first: an insert that finds its key taken still uses up a number, and a number without a row is a missing event (M-5864).
+  if (once !== null && db.prepare("SELECT 1 FROM hub_audit_pending WHERE once_key = ?").get(once)) return false;
   const written = db.prepare(`INSERT INTO hub_audit_pending(id, at, action, reason, channel, actor_kind, actor_id, target_kind, target_id, target_person, affected, once_key)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(once_key) DO NOTHING`).run(randomUUID(), event.at, event.action, event.reason, event.channel,
     event.actor.kind, event.actor.kind === "person" ? personKeyString(event.actor.person) : null, spec.target, event.targetId ?? null,
     event.targetPerson ? personKeyString(event.targetPerson) : null, affected,
-    event.once === undefined ? null : `${event.action}/${event.reason}/${event.once}`);
+    once);
+  if (written.changes === 1) signalHubAudit(db);
   return written.changes === 1;
 }
 
@@ -124,16 +129,20 @@ export function recordHubEnding(db: Database.Database, event: HubPendingEvent): 
 }
 
 const DAY_MS = 86_400_000;
+/** How much longer than its retention an event waits for a recorder that is stopped (the user's decision, 2026-12-30). */
+export const HUB_PENDING_HOLD_DAYS = 30;
 /**
  * Remove events older than the Hub's event retention, at most one day's worth in a run and `rows` at a time: a clock that
- * jumped ahead can't empty the table at once (Fable). Returns how many went.
+ * jumped ahead can't empty the table at once (Fable). `recordedTo`: a recorder is in use and has everything up to there;
+ * what it doesn't have yet stays `HUB_PENDING_HOLD_DAYS` longer. Returns how many went.
  */
-export function purgeHubPendingEvents(db: Database.Database, eventDays: number, now: number, rows = 500): number {
+export function purgeHubPendingEvents(db: Database.Database, eventDays: number, now: number, rows = 500, recordedTo?: number): number {
   const oldest = db.prepare("SELECT MIN(at) FROM hub_audit_pending").pluck().get() as number | null;
   if (oldest === null) return 0;
-  const before = Math.min(now - eventDays * DAY_MS, oldest + DAY_MS);
-  const remove = db.prepare("DELETE FROM hub_audit_pending WHERE sequence IN (SELECT sequence FROM hub_audit_pending WHERE at < ? ORDER BY sequence LIMIT ?)");
+  const before = Math.min(now - eventDays * DAY_MS, oldest + DAY_MS), held = recordedTo === undefined ? before : Math.min(before, now - (eventDays + HUB_PENDING_HOLD_DAYS) * DAY_MS);
+  const remove = db.prepare(`DELETE FROM hub_audit_pending WHERE sequence IN
+    (SELECT sequence FROM hub_audit_pending WHERE at < ? AND (sequence <= ? OR at < ?) ORDER BY sequence LIMIT ?)`);
   let gone = 0;
-  for (let n = rows; n === rows; gone += n) n = remove.run(before, rows).changes;
+  for (let n = rows; n === rows; gone += n) n = remove.run(before, recordedTo ?? Number.MAX_SAFE_INTEGER, held, rows).changes;
   return gone;
 }

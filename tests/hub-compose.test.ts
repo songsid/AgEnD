@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "linux")("owned TCP refusal probe", () => {
   });
 });
 
-function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log">> = {}) {
+function factory(home: string, http?: HubHttpEntry, extra: Partial<Pick<import("../src/hub/compose/server.js").HubServerFactoryOptions, "deviceGateReady" | "internalAddressFromOutside" | "retentionReady" | "retentionEveryMs" | "retentionFirstMs" | "browserCertificateReady" | "createDirectory" | "directoryReady" | "now" | "log" | "auditRecorder">> = {}) {
   const reports: { code: string; detail: string }[] = [];
   const directories: { bindPassword: string }[] = [];
   const create = createHubServerFactory({
@@ -2968,4 +2968,20 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    expect((await ask(auditor)).status,"audit.view only").toBe(403);
   }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
+});
+
+describe.skipIf(process.platform === "win32")("M-5864: the audit recorder beside a real Hub", () => {
+  it.each([[undefined, false], [true, true]])("with the switch %s it is there: %s", async (auditRecorder, there) => {
+    const hub = await initializedHub(), http = fakeHttp(), f = factory(hub.home, http.entry, { auditRecorder });
+    const service = await f.create(hub.config.hub, () => true);
+    try {
+      await service.start();
+      if (there) await vi.waitFor(() => expect(existsSync(join(hub.home, "hub/audit/record.sqlite"))).toBe(true), { timeout: 30_000 });
+      expect(existsSync(join(hub.home, "hub/audit"))).toBe(there);
+      expect((await get(hub.webPort, "/hub/v1/ping", hub.caPem)).status).toBe(200);
+    } finally { await service.close(); }
+    // Off again: the same Hub opens with what the recorder left behind.
+    const off = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
+    await off.start(); await off.close();
+  }, 60_000);
 });
