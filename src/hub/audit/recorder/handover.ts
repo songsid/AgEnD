@@ -18,7 +18,7 @@ interface Position { generation: string; sequence: number; mark: string | null; 
 export type HandoverBatch = Omit<RecorderBatch, "n"> & { /** There may be more right behind it. */ readonly full: boolean };
 const DAY_MS = 86_400_000;
 /** A change that is recorded once only (`once_key`) keeps its row this long, in case the Hub sees the change again. */
-const ONCE_DAYS = 30;
+const ONCE_DAYS = 30, RECLAIM_ROWS = 500;
 
 export class HubAuditHandover {
   private readonly at = new Map<AuditSource, Position>();
@@ -46,7 +46,7 @@ export class HubAuditHandover {
     this.pendingOldest = db.prepare("SELECT at FROM hub_audit_pending WHERE sequence > ? ORDER BY sequence LIMIT 1").pluck();
     this.pendingLeft = db.prepare("SELECT COUNT(*) FROM hub_audit_pending WHERE sequence > ?").pluck();
     this.reclaim = db.prepare(`DELETE FROM hub_audit_pending WHERE sequence IN
-      (SELECT sequence FROM hub_audit_pending WHERE sequence < ? AND (once_key IS NULL OR at < ?) ORDER BY sequence LIMIT 500)`);
+      (SELECT sequence FROM hub_audit_pending WHERE sequence < ? AND (once_key IS NULL OR at < ?) ORDER BY sequence LIMIT ${RECLAIM_ROWS})`);
   }
 
   /** The recorder has just started and says where it is. */
@@ -68,6 +68,9 @@ export class HubAuditHandover {
       const same = cursor.sequence <= end && (id === undefined || cursor.mark === null || this.codeOf("mark", id) === cursor.mark);
       this.at.set(source, same ? { generation: cursor.generation, sequence: cursor.sequence, mark: cursor.mark, fresh: false, restored: false }
         : { generation: randomUUID(), sequence: 0, mark: null, fresh: true, restored: true });
+      // The answer to the last batch may have been lost with the process that waited for it. Only with the row recognised:
+      // without it nobody can say that these rows are the recorded ones.
+      if (source === "pending" && same && id !== undefined) this.release(cursor.sequence);
     }
   }
 
@@ -108,7 +111,11 @@ export class HubAuditHandover {
     if (!from || from.generation !== batch.generation || from.sequence !== batch.from) throw new Error("Hub audit: an answer for another batch");
     this.at.set(batch.source, { generation: batch.generation, sequence: batch.to, mark: batch.mark, fresh: false, restored: false });
     if (batch.source === "denials") this.denials?.recorded(batch.to);
-    if (batch.source === "pending") this.reclaim.run(batch.to, this.now() - ONCE_DAYS * DAY_MS);
+    if (batch.source === "pending") this.release(batch.to);
+  }
+  private release(recordedTo: number): void {
+    const before = this.now() - ONCE_DAYS * DAY_MS;
+    while (this.reclaim.run(recordedTo, before).changes === RECLAIM_ROWS) { /* the next few */ }
   }
   /** What the recorder doesn't have yet: how many rows, and from when the oldest is. */
   waiting(): Readonly<Record<AuditSource, { rows: number; oldestAt: number | null }>> {

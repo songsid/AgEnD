@@ -70,6 +70,8 @@ export class HubAuditSupervisor {
   /** The recorder has just started: the first thing it hears is which Hub this is. */
   private opening = false;
   private leftOut: readonly AuditClass[] = [];
+  /** What the last batch was from: with both due, the other one is next, so neither can keep the other waiting. */
+  private last: "chain" | "pending" = "chain";
   private failures = 0;
   /** What reading the last batch took. */
   private took = 0;
@@ -209,15 +211,15 @@ export class HubAuditSupervisor {
     if (this.closed || !this.ready || this.sent) return;
     const began = performance.now();
     try {
-      // What waits in the Hub's pending table is short of room there, so it goes first.
       // Last what strangers cause.
-      const order: readonly AuditSource[] = this.opening ? ["denials", "pending", "chain"] : ["pending", "chain", "denials"];
+      const events = this.last === "pending" ? ["chain", "pending"] as const : ["pending", "chain"] as const;
+      const order: readonly AuditSource[] = this.opening ? ["denials", ...events] : [...events, "denials"];
       this.opening = false;
       for (const source of order) {
         if (!this.due.has(source)) continue;
         const batch = this.options.handover.next(source);
         if (batch) {
-          this.took = performance.now() - began;
+          this.took = performance.now() - began; if (source !== "denials") this.last = source;
           if (!batch.full) this.due.delete(source);   // now, not with the answer: what comes in between is due again
           this.send(batch);
           return;

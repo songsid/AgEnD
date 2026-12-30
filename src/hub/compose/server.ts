@@ -977,7 +977,8 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
                 try {
                   const res = await audit.purgeChunked(() => retention.read(), undefined, retainedContent, { current: live });
                   if (res.stopped || !live()) return;
-                  purgeHubPendingEvents(db, retention.read().eventDays, now(), 500, recorder ? recorder.recordedTo("pending") : undefined);
+                  // Switched on but not running: nothing counts as recorded, so its rows wait the longer time.
+                  purgeHubPendingEvents(db, retention.read().eventDays, now(), 500, options.auditRecorder ? recorder?.recordedTo("pending") ?? 0 : undefined);
                   // Files follow the content policy; expired uploads and unfinished transfers go too.
                   await attachments.purgeChunked(db, () => now() - retention.read().contentDays * 86_400_000, live);
                   // M-5135: what the purge freed goes back to the disk, a few pages at a time (a database created before
