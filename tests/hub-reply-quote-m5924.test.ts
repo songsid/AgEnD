@@ -3,7 +3,7 @@
  * the encrypted question, so it goes when the question does.
  * Actual Hub HTTP/SQLite with an inert member link; fixture names only.
  */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { page } from "./helpers/app-harness.js";
@@ -13,12 +13,13 @@ import { HubCore } from "../src/hub/http/core.js";
 import { HubPolicyService } from "../src/hub/policy.js";
 import { HubRoomsService } from "../src/hub/rooms.js";
 import { directMessages } from "../src/hub/rooms/direct-view.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { HubSessions } from "../src/hub/sessions.js";
 import type { HubExposure } from "../src/hub/types.js";
 
 type Rig = Awaited<ReturnType<typeof s3bRig>>;
 let r: Rig | undefined;
-afterEach(async () => { await r?.close(); r = undefined; });
+afterEach(async () => { vi.restoreAllMocks(); await r?.close(); r = undefined; });
 
 async function world(kind: "direct" | "group") {
   r = await s3bRig();
@@ -116,6 +117,22 @@ it("one-to-one: a retry is the same message only with the same reply", async () 
   const again = await w.send("Reply", { idempotencyKey, replyTo: one }); expect([again.status, again.json.id]).toEqual([200, first.json.id]);
   for (const other of [{ replyTo: two }, {}]) expect((await w.send("Reply", { idempotencyKey, ...other })).status).toBe(409);
   expect((await w.read()).filter(m => m.text === "Reply")).toHaveLength(1);
+});
+
+it.each(["deleted", "past retention"] as const)("one-to-one: once a reply is %s, a retry that names a reply is refused, with no event: nothing is left to check it against", async how => {
+  const w = await direct(), mine = await w.ask("Original"), key = randomUUID(), plainKey = randomUUID();
+  const theirs = (await w.send("Theirs", {}, w.sam, w.otherRoom)).json.id as string;
+  const reply = await w.ask("Reply", { idempotencyKey: key, replyTo: mine }), plain = await w.ask("Plain", { idempotencyKey: plainKey });
+  if (how === "deleted") for (const id of [reply, plain]) expect((await r!.call(w.a, "DELETE", `/hub/v1/rooms/${w.room}/messages/${id}`)).status).toBe(200);
+  else vi.spyOn(r!.httpDeps.content, "get").mockReturnValue(undefined);
+  const publish = vi.spyOn(HubGroupRooms.prototype, "publish");
+  for (const [idempotencyKey, text] of [[key, "Reply"], [plainKey, "Plain"]] as const) for (const replyTo of [theirs, mine, randomUUID()]) {
+    const got = await w.send(text, { idempotencyKey, replyTo });
+    expect([text, got.status, got.json.code, got.text.includes(replyTo)]).toEqual([text, 409, "conflict", false]);
+  }
+  expect(publish).not.toHaveBeenCalled();
+  // The same retry without a reply is still the same message, and names none.
+  const again = await w.send("Plain", { idempotencyKey: plainKey }); expect([again.status, again.json.id, again.json.replyTo]).toEqual([200, plain, undefined]);
 });
 
 it("one-to-one: the reply is not readable in the database, goes with a deleted message, and outlives the one it answers", async () => {
