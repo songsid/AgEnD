@@ -1,6 +1,6 @@
 /**
  * M-2255 / #2953 1.1, 1.8, 2.1, 2.2: Settings → Runtime's switches, as the page draws and saves them.
- *  - "Use this PC's Windows CLIs" and "Allow other Windows PCs to pair", each with its plain-language explanation (this
+ *  - "Use the AgEnD computer's Windows CLIs" and "Allow other Windows PCs to pair", each with its plain-language explanation (this
  *    computer stays the fleet; the other PC runs only a small runner), in English and zh-TW;
  *  - the connection guide in the page: Tailscale Serve with this fleet's own local address, an SSH tunnel with its port,
  *    never Funnel, no plain http:// on a LAN; available on demand without pushing computers below the guide;
@@ -56,10 +56,10 @@ describe("what the page says", () => {
     await mount();
     const local = input("runtimeWindowsCli"), remote = input("runtimeRemoteRuntime");
     expect([local.getAttribute("role"), local.checked, local.disabled, remote.checked, remote.disabled]).toEqual(["switch", false, false, false, false]);
-    expect(text()).toContain("Use this PC's Windows CLIs");
+    expect(text()).toContain("Use the AgEnD computer's Windows CLIs");
     expect(text()).toContain("with your Windows sign-ins");
     expect(text()).toContain("Allow other Windows PCs to pair");
-    expect(text()).toContain("This computer stays your fleet. Another Windows PC runs only a small runner, not a fleet");
+    expect(text()).toContain("The AgEnD computer stays your fleet. Another Windows PC runs only a small runner, not a fleet");
     expect(text()).toContain("Turning one on asks a fleet admin to confirm, like other access settings. Turning one off needs no fleet admin; it applies as soon as you confirm here.");
     expect([input("runtimeMaxAgents").value, input("runtimeMaxAgents").getAttribute("min"), input("runtimeMaxAgents").getAttribute("max")]).toEqual(["4", "1", "16"]);
     expect(text()).toContain("runs at most this many agents at the same time (1–16, default 4)");
@@ -90,9 +90,9 @@ describe("what the page says", () => {
   it("zh-TW: the same, in plain words", async () => {
     i18n.setLang("zh-TW", { store: false });
     await mount();
-    for (const s of ["使用這台電腦 Windows 上的 CLI", "允許其他 Windows 電腦配對", "這台電腦仍是你的 Fleet。另一台 Windows 電腦只執行一個小執行程式，不是 Fleet",
+    for (const s of ["使用 AgEnD 電腦 Windows 上的 CLI", "允許其他 Windows 電腦配對", "AgEnD 電腦仍是你的 Fleet。另一台 Windows 電腦只執行一個小執行程式，不是 Fleet",
       "每台 Windows 電腦同時執行的 Agent 數", "請勿使用 Tailscale Funnel", "另一台電腦如何連線", "開啟時，和其他存取設定一樣需要 Fleet 管理員確認；關閉不需 Fleet 管理員確認，你在這裡確認後就會立即生效。"]) expect(text(), s).toContain(s);
-    expect(text()).not.toContain("Use this PC's Windows CLIs");
+    expect(text()).not.toContain("Use the AgEnD computer's Windows CLIs");
   });
   it("a switch the environment sets: shown in force, not changeable here, and the page says which variable", async () => {
     view.switches.remote_runtime = { on: true, configured: false, environment: "on" };
@@ -133,7 +133,7 @@ describe("what the page sends", () => {
     await mount();
     await toggle("runtimeWindowsCli", false);
     expect([puts().length, input("runtimeWindowsCli").checked]).toEqual([0, true]);
-    expect(asked[0]).toContain("A Windows agent turn in progress on this PC stops");
+    expect(asked[0]).toContain("A Windows agent turn in progress there stops");
     (globalThis as any).confirm = () => true;
     await toggle("runtimeWindowsCli", false);
     expect([puts().map(r => r.body), input("runtimeWindowsCli").checked]).toEqual([[{ windows_cli: false }], false]);

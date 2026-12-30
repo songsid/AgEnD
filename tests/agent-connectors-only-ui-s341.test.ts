@@ -39,7 +39,7 @@ describe("the status lines under the switch", () => {
       "Checked at the last launch: this agent loads only AgEnD connectors.", "Left out at the last launch: git, wiki."]);
     expect(lines(true, true, { state: "partly", still_loads: ["fs"], left_out: [] })).toEqual(["Partly applied. These still load because AgEnD can't switch them off: fs."]);
     expect(lines(true, true, { state: "not-verified", left_out: [] })).toEqual(["Not verified: AgEnD couldn't read the AI tool's server list at the last launch."]);
-    expect(lines(true, true, { state: "not-applied", code: "managed_mcp" }, "claude-code")[0]).toMatch(/^Not applied: this computer has a managed MCP setup/);
+    expect(lines(true, true, { state: "not-applied", code: "managed_mcp" }, "claude-code")[0]).toMatch(/^Not applied: the AgEnD computer has a managed MCP setup/);
     expect(lines(true, true, { state: "not-applied", code: "kiro_resume" }, "kiro-cli")[0]).toMatch(/^Not applied: this resumed conversation keeps its saved Kiro agent/);
     expect(lines(true, true, { state: "not-applied", code: "kiro_shared", left_out: ["x"] }, "kiro-cli")).toEqual(["Not applied: this kiro-cli launch uses the shared MCP file, so its own servers load too."]);
     expect(lines(true, true, { state: "not-applied", code: "other" }, "kiro-cli")).toEqual(["Not applied at the last launch."]);

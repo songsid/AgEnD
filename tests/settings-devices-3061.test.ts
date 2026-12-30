@@ -129,10 +129,10 @@ describe("#3061 P2a: Settings → Devices & sign-in", () => {
     expect([w.text(w.$("#devBack")), w.text(w.$("#devDeny")), w.text(w.$("#devAllow"))]).toEqual(["Back", "Deny", "Allow"]);
   });
 
-  it("a request from this computer says so", async () => {
+  it("a request from the AgEnD computer says so", async () => {
     answers["POST /ui/devices/lookup"] = { status: 200, body: { request: { ...REQUEST, peer: "host", address: "127.0.0.1", expiresAt: Date.now() + 200_000 } } };
     const w = await toConfirm();
-    expect(w.text(w.$("#devFrom"))).toBe("This computer");
+    expect(w.text(w.$("#devFrom"))).toBe("The AgEnD computer");
   });
 
   it("Allow posts the approval for THAT code (as the server gave it) and says what happens; Done closes it", async () => {

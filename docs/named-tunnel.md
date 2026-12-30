@@ -144,7 +144,7 @@ web:
 
 With it, the fixed link's pages frame `https://<preview_hostname>/frame` and no
 temporary preview address is opened. AgEnD's preview port answers that name
-only while the fixed link is open. The dashboard on this computer keeps its
+only while the fixed link is open. The dashboard on the AgEnD computer keeps its
 own local preview port. `web.preview_origin`, when set, still comes first.
 
 ## Longer lifetime and reopening after a restart

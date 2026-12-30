@@ -268,6 +268,6 @@ describe("Needs you shows the line with Authorize this browser, in en and zh-TW"
   it("can't be authorized here (e.g. only this computer): says why instead of a button", async () => {
     authState = { state: "none", reason: "loopback_only" };
     await mount("en"); await settle(6);
-    expect(text()).toContain("Only this computer can authorize, and this browser is not on it.");
+    expect(text()).toContain("Only the AgEnD computer can authorize, and this browser is not on it.");
   });
 });

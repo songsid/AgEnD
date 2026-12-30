@@ -1,5 +1,5 @@
 /**
- * M-4267: Settings' "This computer's clock" row. host-clock.ts reads auto sync (timedatectl), the Windows clock on WSL
+ * M-4267: Settings' "The AgEnD computer's clock" row. host-clock.ts reads auto sync (timedatectl), the Windows clock on WSL
  * and whether this process may set the clock (root, or CAP_SYS_TIME with the hardware clock readable), and runs the one
  * command it chose. The routes: GET for an administrator (header token or session); POST …/sync only as a confirmed
  * Settings change replayed for a local administrator, never over the public link. A sync answers the offsets before and
@@ -240,8 +240,8 @@ describe("the clock routes", () => {
     expect(isSettingsMutation("POST", HOST_CLOCK_SYNC_PATH)).toBe(true);
     for (const [method, command] of [["hwclock", "hwclock -s"], ["timesyncd", "systemctl restart systemd-timesyncd"]]) {
       const effect = prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, { method }, { config: { instances: {} } as never, classic: {} });
-      expect(effect.diff?.summary).toEqual([`Set this computer's clock now: ${command}`]);
-      expect(effect.diff?.summary_i18n).toEqual([{ v: 1, fallback: `Set this computer's clock now: ${command}`, parts: [{ key: "host_clock.sync", args: [command] }] }]);
+      expect(effect.diff?.summary).toEqual([`Set the AgEnD computer's clock now: ${command}`]);
+      expect(effect.diff?.summary_i18n).toEqual([{ v: 1, fallback: `Set the AgEnD computer's clock now: ${command}`, parts: [{ key: "host_clock.sync", args: [command] }] }]);
     }
     const fingerprint = (method: string) => prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, { method }, { config: { instances: {} } as never, classic: {} }).diff?.fingerprint;
     expect(fingerprint("hwclock")).not.toBe(fingerprint("timesyncd"));

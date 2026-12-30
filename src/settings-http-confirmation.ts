@@ -310,7 +310,7 @@ export class SettingsHttpConfirmation {
     const policy = (): boolean => this.options.directCreationPolicy?.(req) !== false;
     const ordinaryInstall = this.options.directHostInstall === true && method === "POST" && isCliInstallPath(url.pathname);
     // M-3278 (decision 7933bf90): no public-link term — the link's admin session follows the same policy (an admin off the
-    // AgEnD computer whose own code switch is on, or "Only this computer can authorize", takes the held change).
+    // AgEnD computer whose own code switch is on, or "Only the AgEnD computer can authorize", takes the held change).
     const direct = (this.options.directAgentCreation === true && ordinaryCreate || ordinaryInstall) && principal.source === "web_session"
       && localAdmin?.() === true && policy();
     const companyPolicy = (): boolean => this.options.companyJoinPolicy?.(req) === true;

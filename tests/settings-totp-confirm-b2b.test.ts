@@ -11,7 +11,7 @@
  *     connection the change touches (and the host's own session) — never a guest, a header token, the web authorization switch off,
  *     a chat account that stopped being an admin, a link whose option is off; the code checked is THEIR app's, never another admin's;
  *   - who is not: switch off or no app (the switch cannot exist without one: Apply now, no code), a page on this computer (nothing
- *     asked, whatever the change class), "Only this computer can authorize" (`host_only`: no code, no Apply now), and a change that
+ *     asked, whatever the change class), "Only the AgEnD computer can authorize" (`host_only`: no code, no Apply now), and a change that
  *     opens a link is never code-confirmed over a link (`on_host` / `not_here`, even with a correct code, the code not spent);
  *   - a correct code confirms that one change (audited under its own label), bound to its digest, one use per time step of that app,
  *     the fleet-wide wrong-code limit pauses it for everyone; and it is asked again at execution (`current()`): the same session, role
@@ -278,7 +278,7 @@ describe("who is NOT asked for it", () => {
     // …and Apply now's own confirmation is asked again at execution from the same request.
     expect(f.any.settingsSelfConfirmation(f.store, s.req, p.view.id).current()).toBe(true);
   });
-  it("\"Only this computer can authorize\": from the LAN no code and no Apply now (host_only); this computer's own browser still confirms with Apply now", () => {
+  it("\"Only the AgEnD computer can authorize\": from the LAN no code and no Apply now (host_only); this computer's own browser still confirms with Apply now", () => {
     const f = fleet({ va: { loopback_only: true } }), lan = f.session(), here = f.session({ where: "here" }), p = f.propose();
     expect(f.asked(lan, p.view.id)).toEqual(["host_only", null]);
     expect(f.confirm(lan, p.view.id, codeAt(Date.now()))).toEqual({ error: "not_here" });
@@ -338,7 +338,7 @@ describe("confirming with the code", () => {
     };
     expect([await run(false), await run(true)]).toEqual([[1, "applied"], [0, "stale"]]);
   });
-  it("asked again at execution: \"Only this computer can authorize\" turned on while the change waits leaves it unapplied", async () => {
+  it("asked again at execution: \"Only the AgEnD computer can authorize\" turned on while the change waits leaves it unapplied", async () => {
     const f = fleet(); f.hold();
     const s = f.session(), p = f.propose();
     const r = f.confirm(s, p.view.id);

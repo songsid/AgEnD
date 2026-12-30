@@ -1,4 +1,4 @@
-// M-4267: "This computer's clock", next to Host monitoring (shown whether or not monitoring is on). It says whether
+// M-4267: "The AgEnD computer's clock", next to Host monitoring (shown whether or not monitoring is on). It says whether
 // automatic time sync is on and how far this computer's clock is from the Hub (while connected) and, on WSL, from
 // Windows. Sync time now runs one fixed command on the AgEnD computer — offered only where this process may set the
 // clock; elsewhere the row shows the command to run with sudo. Linux (WSL too) only, and only on the computer's own

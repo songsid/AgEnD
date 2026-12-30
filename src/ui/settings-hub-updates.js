@@ -12,7 +12,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 register("hubUpdates", {
   en: {
     switch: "Let this Hub's administrator update this Fleet",
-    lead: "When this is on, an administrator of {0} can start an AgEnD update on this computer. It installs only versions published by AgEnD, waits until your agents are idle, tells you before and after, and goes back to the previous version if the update fails. You can turn this off at any time.",
+    lead: "When this is on, an administrator of {0} can start an update on the AgEnD computer. It installs only versions published by AgEnD, waits until your agents are idle, tells you before and after, and goes back to the previous version if the update fails. You can turn this off at any time.",
     askTitle: "Let {0}'s administrator update this Fleet?", allow: "Allow",
     notService: "Not available: this AgEnD was started by hand, so a failed update could not be undone automatically.",
     hubOlder: "Not available yet: {0} runs an older AgEnD that can't update Fleets. This works once the Hub is updated.",
@@ -20,7 +20,7 @@ register("hubUpdates", {
   },
   "zh-TW": {
     switch: "允許這個 Hub 的管理員更新這個 Fleet",
-    lead: "開啟後，{0} 的管理員可以在這台電腦上啟動 AgEnD 更新。只會安裝 AgEnD 正式發布的版本，會等你的 Agent 都閒置才開始，更新前後都會通知你，失敗時會回到原本的版本。你隨時可以關閉。",
+    lead: "開啟後，{0} 的管理員可以在 AgEnD 電腦上啟動更新。只會安裝 AgEnD 正式發布的版本，會等你的 Agent 都閒置才開始，更新前後都會通知你，失敗時會回到原本的版本。你隨時可以關閉。",
     askTitle: "要允許 {0} 的管理員更新這個 Fleet 嗎？", allow: "允許",
     notService: "無法使用：這個 AgEnD 是手動啟動的，更新失敗時無法自動復原。",
     hubOlder: "目前無法使用：{0} 的 AgEnD 版本較舊，還不能更新 Fleet。Hub 更新之後就能使用。",

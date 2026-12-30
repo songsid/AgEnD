@@ -28,8 +28,8 @@ const EN = { recover: "Recover this connection", cancel: "Cancel connection" }, 
 
 describe("a held attempt that never reached the Hub as itself", () => {
   it.each([
-    ["en", "member-certificate", "hub.example.test:9443, the address the Hub uses to connect Fleets, answered with a certificate that is not the Hub's. Something on the network between this computer and the Hub, such as TLS inspection, may be answering in its place. Ask your network administrator to let this computer reach hub.example.test:9443 directly, then press Cancel connection and start again.", EN],
-    ["zh-TW", "member-certificate", "hub.example.test:9443 是 Hub 用來連接 Fleet 的位址，但它回應的憑證不是 Hub 的。這台電腦和 Hub 之間的網路設備（例如 TLS 檢查）可能代替 Hub 回應。請網路管理員讓這台電腦能直接連到 hub.example.test:9443，再按「取消連接」並重新開始。", ZH],
+    ["en", "member-certificate", "hub.example.test:9443, the address the Hub uses to connect Fleets, answered with a certificate that is not the Hub's. Something on the network between the AgEnD computer and the Hub, such as TLS inspection, may be answering in its place. Ask your network administrator to let that computer reach hub.example.test:9443 directly, then press Cancel connection and start again.", EN],
+    ["zh-TW", "member-certificate", "hub.example.test:9443 是 Hub 用來連接 Fleet 的位址，但它回應的憑證不是 Hub 的。AgEnD 電腦和 Hub 之間的網路設備（例如 TLS 檢查）可能代替 Hub 回應。請網路管理員讓那台電腦能直接連到 hub.example.test:9443，再按「取消連接」並重新開始。", ZH],
     ["en", "hub-unavailable", "The Hub is restarting or updating and can't take this connection right now. Wait a minute, then press Cancel connection and start again.", EN],
     ["zh-TW", "hub-unavailable", "Hub 正在重新啟動或更新，暫時無法接受這次連接。請等一分鐘，再按「取消連接」並重新開始。", ZH],
   ])("%s %s: its own words; Cancel is offered, Recover is not", async (lang, reason, text, b) => {
@@ -39,8 +39,8 @@ describe("a held attempt that never reached the Hub as itself", () => {
     expect(buttons(p)).not.toContain(b.recover); expect(buttons(p)).toContain(b.cancel);
   });
   it.each([
-    ["en", "member-certificate-recover", "The Hub may already have this request. Once this computer can reach hub.example.test:9443 directly, press Recover this connection.", EN],
-    ["zh-TW", "member-certificate-recover", "Hub 可能已經收到這次請求。等這台電腦能直接連到 hub.example.test:9443 後，請按「恢復這次連接」。", ZH],
+    ["en", "member-certificate-recover", "The Hub may already have this request. Once that computer can reach hub.example.test:9443 directly, press Recover this connection.", EN],
+    ["zh-TW", "member-certificate-recover", "Hub 可能已經收到這次請求。等那台電腦能直接連到 hub.example.test:9443 後，請按「恢復這次連接」。", ZH],
     ["en", "hub-unavailable-recover", "The Hub is restarting or updating. The Hub may already have this request. Wait a minute, then press Recover this connection.", EN],
     ["zh-TW", "hub-unavailable-recover", "Hub 正在重新啟動或更新。Hub 可能已經收到這次請求。請等一分鐘，再按「恢復這次連接」。", ZH],
   ])("%s %s: once the Hub may have the request, Recover is offered", async (lang, reason, text, b) => {
@@ -53,19 +53,19 @@ describe("the address lookup and Start", () => {
   it("a lookup answered by a redirect says so, naming the typed address", async () => {
     const { p } = await mount("en", path => path.endsWith("/probe") ? response({ ok: false, reason: "redirect" }) : response({ ok: true, operation: null }));
     const el = p.root.querySelector("#hubCompanyAddress"); el.value = "https://hub.example.test"; fire(el, "input"); await settle(4); fire(el, "blur"); await settle(10);
-    expect(p.root.textContent).toContain("hub.example.test answered with a redirect instead of the Hub. A network sign-in page or a proxy may be in the way. Open hub.example.test in a browser on this computer, finish any network sign-in, then try again.");
+    expect(p.root.textContent).toContain("hub.example.test answered with a redirect instead of the Hub. A network sign-in page or a proxy may be in the way. Open hub.example.test in a browser on the AgEnD computer, finish any network sign-in, then try again.");
     expect(p.root.textContent).not.toContain("is not an AgEnD Hub");
   });
   it("a Start refused before anything was sent: the words for each code, with the typed address", () => {
     const at = { address: "https://hub.example.test:8443" };
-    expect(refusal.refusalMessage("reach-redirect", at)).toBe("hub.example.test:8443 answered with a redirect instead of the Hub. A network sign-in page or a proxy may be in the way. Open hub.example.test:8443 in a browser on this computer, finish any network sign-in, then try again.");
+    expect(refusal.refusalMessage("reach-redirect", at)).toBe("hub.example.test:8443 answered with a redirect instead of the Hub. A network sign-in page or a proxy may be in the way. Open hub.example.test:8443 in a browser on the AgEnD computer, finish any network sign-in, then try again.");
     expect(refusal.refusalMessage("reach-unreachable", at)).toBe("hub.example.test:8443 cannot be reached. Check the address and that this computer is on your organization's network.");
     expect(refusal.refusalMessage("reach-not-hub", at)).toBe("hub.example.test:8443 is not an AgEnD Hub.");
     expect(refusal.refusalMessage("reach-certificate", at)).toContain("hub.example.test:8443");
-    expect(refusal.refusalMessage("local-write", at)).toBe("This Fleet couldn't save this connection attempt on this computer. Check that the disk has free space and that AgEnD can write to its folder, then start again.");
+    expect(refusal.refusalMessage("local-write", at)).toBe("This Fleet couldn't save this connection attempt on the AgEnD computer. Check that the disk has free space and that AgEnD can write to its folder, then start again.");
     i18n.setLang("zh-TW");
-    expect(refusal.refusalMessage("local-write", at)).toBe("這個 Fleet 無法在這台電腦上儲存這次連接的資料。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。");
-    expect(refusal.refusalMessage("reach-redirect", at)).toBe("hub.example.test:8443 回應的是轉址，而不是 Hub。可能有網路登入頁或 Proxy 擋在中間。請在這台電腦的瀏覽器開啟 hub.example.test:8443，完成網路登入後再試一次。");
+    expect(refusal.refusalMessage("local-write", at)).toBe("這個 Fleet 無法在 AgEnD 電腦上儲存這次連接的資料。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。");
+    expect(refusal.refusalMessage("reach-redirect", at)).toBe("hub.example.test:8443 回應的是轉址，而不是 Hub。可能有網路登入頁或 Proxy 擋在中間。請在 AgEnD 電腦的瀏覽器開啟 hub.example.test:8443，完成網路登入後再試一次。");
   });
   it("a held reason names the member address; a Start code the typed one; anything else is not said here", () => {
     const view = { memberOrigin: "https://hub.example.test:9443", webOrigin: "https://hub.example.test" };
