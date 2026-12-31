@@ -31,12 +31,17 @@ describe("D8 removes the legacy people-access code surface", () => {
 
   it("current EN/zh-TW guidance uses in-page allowed users, not code generation", () => {
     const paths = ["docs/reference/cli.md", "docs/reference/cli.zh-TW.md", "docs/reference/configuration.md", "docs/reference/configuration.zh-TW.md", "docs/use-cases.md", "docs/use-cases.zh-TW.md", "docs/concepts.md", "docs/concepts.zh-TW.md", "src/general-knowledge/skills/fleet-config/SKILL.md", "src/general-knowledge/skills/concepts/SKILL.md"];
+    let named = 0;
     for (const path of paths) {
       const text = read(path);
       expect(text, path).not.toMatch(/\/pair\b|agend access pair/);
+      // M-5983: concepts holds only words and rules; where a person is allowed stands in the other seven.
+      if (path.includes("concepts")) continue;
+      named++;
       expect(text, path).toMatch(/Settings → Chat & connections → Chat connections → the bot → Allowed users \(primary bot\)|設定 → 聊天與連線 → 聊天連線 → 該 bot → 允許使用者（主 bot）/);
     }
     expect(paths).toHaveLength(10);
+    expect(named).toBe(7);
   });
 
   it("does not advertise removed adapter methods to plugin authors", () => {

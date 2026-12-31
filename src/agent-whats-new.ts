@@ -179,6 +179,9 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // M-5963: `since` is this line's next beta (2.5.1-beta.15 is published without it).
   { id: "2.5-fleet-reach", since: "2.5.1-beta.16", tools: ["broadcast", "post_decision"],
     text: "Only General and agents with `tool_set: coordinator` can now use `broadcast` with `all: true` or `post_decision` with `scope: \"fleet\"`. Everyone else, `full` included, uses a team, named agents, or scope `team` or `project`; the refusal says which. Fleet decisions already posted stay active." },
+  // M-5987: a session keeps its old instructions, and a saved delegation may name the bot.
+  { id: "2.5-receipt-person", since: "2.5.1-beta.16", tools: ["delivery_status"],
+    text: "`delivery_status` now names the person behind a human receipt by chat app and user ID: `authority.actor` has `platform` and `user_id`. It no longer shows which bot carried the message, so compare only those two. If a delegation you saved names a bot and you can't match it to a chat app and user ID, ask a fleet administrator to renew it." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */

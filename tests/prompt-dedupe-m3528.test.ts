@@ -72,7 +72,8 @@ describe("M-3528: safety rules reach each role through the prompt and published 
       expect(r.text).toContain("original human hid (legacy verification_id) in `forwards` on every hop, never in message text");
       expect(r.skills).toContain("delivery_status");
       expect(r.skills).toContain("Put verification and message ids in the `forwards` field only");
-      expect(r.skills).toContain("origin.adapter_id");
+      expect(r.skills).toContain("Check `origin.platform` and `origin.user_id` against the human authorized for that resource.");
+      expect(r.skills).not.toContain("adapter_id");
       return;
     }
     expect(r.text).toContain(VERIFY_PEER_MESSAGE_RULE);

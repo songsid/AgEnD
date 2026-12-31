@@ -25,6 +25,10 @@ describe("concepts skill mirrors docs/concepts.md", () => {
     expect(head).toMatch(/^name: concepts$/m);
     expect(head).toMatch(/^roles: \[general, worker\]$/m);
   });
+  it("stays short: only the words and the rules an agent acts on, the details live in the skills it names (M-5983)", () => {
+    for (const file of [DOC, join(ROOT, "docs", "concepts.zh-TW.md")])
+      expect(readFileSync(file).length, `${file}: move details to a skill instead of raising this limit`).toBeLessThanOrEqual(12 * 1024);
+  });
   it("body is the doc, so edits land in exactly one place", () => {
     const { body } = splitFrontmatter(readFileSync(SKILL, "utf8"));
     expect(body.trim()).toBe(readFileSync(DOC, "utf8").trim());
