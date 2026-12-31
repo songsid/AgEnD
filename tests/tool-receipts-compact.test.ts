@@ -9,14 +9,18 @@ async function call(tool: string, ctx: any, args: Record<string, unknown>) {
   return { result, error };
 }
 const content = `Approve PR #3788. ` + 'padding '.repeat(40) + 'SHA beyond excerpt: abcdef0123456789';
-const page: any = { items: [{ delivery_id: "delivery-1", operation_id: "op-1", correlation_id: "cid-1", source_instance: "human:web:discord:user", target_instance: "sender", kind: "human_inbound", state: "delivered", attempt_no: 1, created_at: "2026-11-13T00:00:00Z", updated_at: "2026-11-13T00:00:01Z", status_summary: "Long repeated guidance", error_summary: null, safe_to_retry: false, message_id: "hmsg-1", content_sha256: createHash('sha256').update(content).digest('hex'), content, proof_kind: "unique-id-pane", delivered_at: "2026-11-13T00:00:01Z", origin: { platform: "web", adapter_id: null, user_id: null, username: null, platform_message_id: null, ingress: "web" }, authority: { kind: "web-verified", actor: { adapter_id: "discord", user_id: "user" }, authority_epoch: 1, session: { handle: "device-1", peer: "named", signed_in_at: "2026-11-13T00:00:00Z", authorized_at: "2026-11-13T00:00:00Z" } }, delivery_mode: "idle_queue", submission_mode: "idle_submit", consumed_at: null, consumed_via: null }], next_cursor: null };
+const page: any = { items: [{ delivery_id: "delivery-1", operation_id: "op-1", correlation_id: "cid-1", source_instance: "human:web:main:user", target_instance: "sender", kind: "human_inbound", state: "delivered", attempt_no: 1, created_at: "2026-11-13T00:00:00Z", updated_at: "2026-11-13T00:00:01Z", status_summary: "Long repeated guidance", error_summary: null, safe_to_retry: false, message_id: "hmsg-1", content_sha256: createHash('sha256').update(content).digest('hex'), content, proof_kind: "unique-id-pane", delivered_at: "2026-11-13T00:00:01Z", origin: { platform: "web", adapter_id: null, user_id: null, username: null, platform_message_id: null, ingress: "web" }, authority: { kind: "web-verified", actor: { adapter_id: "main", user_id: "user" }, authority_epoch: 1, session: { handle: "device-1", peer: "named", signed_in_at: "2026-11-13T00:00:00Z", authorized_at: "2026-11-13T00:00:00Z" } }, delivery_mode: "idle_queue", submission_mode: "idle_submit", consumed_at: null, consumed_via: null }], next_cursor: null };
+/** M-5987: the same page as an agent sees it — the person by chat app and account, no bot. */
+const seen: any = structuredClone(page); delete seen.items[0].origin.adapter_id;
+seen.items[0].source_instance = "human:web:discord:user"; seen.items[0].authority.actor = { platform: "discord", user_id: "user" };
+const fleetConfig = { channels: [{ id: "main", type: "discord" }] };
 
 describe("compact delivery verification", () => {
   it("retains proof/actor/origin/hash/state but no full content or repeated guidance", async () => {
-    const ctx = { queryDurableDeliveryStatus: vi.fn(() => structuredClone(page)) };
+    const ctx = { fleetConfig, queryDurableDeliveryStatus: vi.fn(() => structuredClone(page)) };
     const { result } = await call("delivery_status", ctx, { message_id: "hmsg-1" });
     const item = result.items[0];
-    expect(item).toMatchObject({ state: "delivered", proof_kind: "unique-id-pane", authority: page.items[0].authority, origin: page.items[0].origin, content_sha256: page.items[0].content_sha256, safe_to_retry: false });
+    expect(item).toMatchObject({ state: "delivered", proof_kind: "unique-id-pane", authority: seen.items[0].authority, origin: seen.items[0].origin, content_sha256: page.items[0].content_sha256, safe_to_retry: false });
     expect(item).not.toHaveProperty("content"); expect(item).not.toHaveProperty("status_summary");
     expect(item.excerpt.length).toBeLessThanOrEqual(200);
     expect(item.excerpt).toContain("PR #3788");
@@ -31,12 +35,12 @@ describe("compact delivery verification", () => {
     const hidden = { queryDurableDeliveryStatus: vi.fn(() => ({ items: [], next_cursor: null })) };
     expect((await call("delivery_status", hidden, { message_id: "hmsg-1", content_includes: "abcdef0123456789" })).error).toBe("Delivery not found");
   });
-  it("detail returns the exact existing full page", async () => {
-    expect((await call("delivery_status", { queryDurableDeliveryStatus: () => structuredClone(page) }, { message_id: "hmsg-1", detail: true })).result).toEqual(page);
+  it("detail returns the full page, with the person in place of the bot", async () => {
+    expect((await call("delivery_status", { fleetConfig, queryDurableDeliveryStatus: () => structuredClone(page) }, { message_id: "hmsg-1", detail: true })).result).toEqual(seen);
   });
   it("detail with content_includes preserves all original evidence and adds only the boolean", async () => {
-    const r = await call("delivery_status", { queryDurableDeliveryStatus: () => structuredClone(page) }, { message_id: "hmsg-1", detail: true, content_includes: "abcdef0123456789" });
-    expect(r.result).toEqual({ ...page, items: [{ ...page.items[0], content_includes: true }] });
+    const r = await call("delivery_status", { fleetConfig, queryDurableDeliveryStatus: () => structuredClone(page) }, { message_id: "hmsg-1", detail: true, content_includes: "abcdef0123456789" });
+    expect(r.result).toEqual({ ...seen, items: [{ ...seen.items[0], content_includes: true }] });
   });
   it("does not revive downgraded authority or fabricate a proof", async () => {
     const revoked = structuredClone(page); revoked.items[0].authority = { kind: "none", actor: null, authority_epoch: 2, downgraded: "revoked" }; revoked.items[0].proof_kind = null;

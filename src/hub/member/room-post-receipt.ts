@@ -9,8 +9,8 @@ export interface RoomReceiptProof { receiptId: string; current(): boolean; fresh
 export interface RoomReceiptOptions {
   /** Returns nothing unless the invoking agent received the receipt or an explicit forward. */
   lookup(agent: string, receiptId: string): RoomReceiptEvidence | null;
-  /** Current Fleet administrator in the invoking agent's adapter namespace, or the current web-only host operator. */
-  admin(agent: string, actor: NonNullable<HumanAuthority["actor"]>): boolean;
+  /** Is this person a Fleet administrator now? `platform` is the receipt's stored one: a chat person is judged by app and account, a web one by their sign-in connection. */
+  admin(agent: string, actor: NonNullable<HumanAuthority["actor"]>, platform: string): boolean;
   now?(): number;
 }
 export function verifyRoomReceipt(options: RoomReceiptOptions, agent: string, receiptId: string): RoomReceiptProof | null {
@@ -28,8 +28,9 @@ export function verifyRoomReceipt(options: RoomReceiptOptions, agent: string, re
           : row.proof_mode !== "idle_submit" && row.proof_mode !== "native_queue_handoff")
         || humanBodyHash(row.original_body) !== row.original_sha256 || row.wire_body === null
         || humanBodyHash(row.wire_body) !== row.wire_sha256 || !authority.actor
-        || authority.tier === "guest" || !options.admin(agent, authority.actor)) return null;
+        || authority.tier === "guest") return null;
       const origin = JSON.parse(row.origin_json);
+      if (!options.admin(agent, authority.actor, origin.platform)) return null;
       if (authority.kind === "platform") {
         if (!["discord", "telegram"].includes(origin.platform) || origin.adapter_id !== authority.actor.adapter_id
           || origin.user_id !== authority.actor.user_id) return null;
