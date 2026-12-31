@@ -389,7 +389,9 @@ describe("/update /doctor /dashboard /collab: the invoking adapter's fleet admin
   it("a second adapter with no admins of its own is off, even when the primary has some", async () => {
     const r = await rig({ primary: OPEN, second: { mode: "open", allowed_users: [] } });
     expect(await slash(r, "second", { command: "update", userId: "admin", guildId: "G2", channelId: "C-second" })).toEqual([t("update.disabled", "channels[id: second].access.allowed_users")]);
-    expect(await slash(r, "second", { command: "dashboard", userId: "admin", guildId: "G2", channelId: "C-second" })).toEqual([t("dashboard.disabled", "channels[id: second].access.allowed_users")]);
+    // M-5956: /web follows the person: the primary's admin is served through the second bot too; anyone else is not.
+    expect(await slash(r, "second", { command: "dashboard", userId: "admin", guildId: "G2", channelId: "C-second" })).not.toEqual([t("dashboard.disabled", "channels[id: second].access.allowed_users")]);
+    expect(await slash(r, "second", { command: "dashboard", userId: "member", guildId: "G2", channelId: "C-second" })).toEqual([t("dashboard.disabled", "channels[id: second].access.allowed_users")]);
     expect(spawned).toHaveLength(0);
   });
 
@@ -465,7 +467,8 @@ describe("the typed versions of /update /doctor /dashboard follow the same rule"
     const r = await rig({ primary: OPEN, second: { mode: "open", allowed_users: ["ops"] } });
     expect(await typed(r, "discord", "/doctor", "member")).toEqual([t("not_authorized")]);
     expect(await typed(r, "discord", "/update", "ops")).toEqual([t("not_authorized")]);       // ops is not an admin of "discord"
-    expect(await typed(r, "discord", "/dashboard", "ops")).toEqual([t("not_authorized")]);
+    expect(await typed(r, "discord", "/dashboard", "member")).toEqual([t("not_authorized")]);
+    expect(await typed(r, "discord", "/dashboard", "ops")).not.toContain(t("not_authorized"));   // M-5956: /web follows the person
     expect(await typed(r, "second", "/dashboard", "ops")).not.toEqual([t("not_authorized")]);  // but is one of "second"
     expect(spawned).toHaveLength(0);
   });

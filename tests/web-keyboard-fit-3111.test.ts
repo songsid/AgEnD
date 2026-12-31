@@ -640,7 +640,11 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     Object.defineProperty(pg.document, "visibilityState", { configurable: true, get: () => (on ? "visible" : "hidden") });
     fire(pg.document as any, "visibilitychange"); await settle();
   };
-  const fireWin = async (pg: any, type: string) => { pg.window.dispatchEvent(new (pg.window.Event ?? Event)(type)); await settle(); };
+  const fireWin = async (pg: any, type: string, persisted?: boolean) => {
+    const e = new (pg.window.Event ?? Event)(type);
+    if (persisted !== undefined) Object.defineProperty(e, "persisted", { value: persisted });
+    pg.window.dispatchEvent(e); await settle();
+  };
   const diag = () => JSON.parse((globalThis as any).localStorage.getItem("agend_kb_diag") || "[]");
 
   it("home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen", async () => {
@@ -663,12 +667,26 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
     const up = [t.kb(), t.vars()[0]];
     box.blur(); t.vv.height = 844;                           // gone while hidden: no focusout, no resize reached the page
-    await fireWin(t.pg, "pageshow");
+    await fireWin(t.pg, "pageshow", true);                   // the page restored
     await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
     const notes = diag();
     expect([up, t.kb()]).toEqual([[true, "490px"], false]);
     expect(notes.at(-1)).toMatchObject({ why: "back-with-gap:pageshow", field: false, viewH: 844 });
     expect(JSON.stringify(notes)).not.toContain("private");
+  });
+
+  // S-1622: a first load's own pageshow (not persisted) can come late, with someone composing already.
+  it("a first load's late pageshow mid-composition: the page isn't scrolled until the composition ends", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    await fireWin(t.pg, "pageshow", false);
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.kb(), t.vars()[0]]).toEqual([0, true, "490px"]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before > 0, t.vv.offsetTop]).toEqual([true, 0]);
   });
 
   // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
@@ -771,5 +789,35 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     const t = await phone({ standalone: true });
     await t.focus(); t.vv.height = 490; await fireWin(t.pg, "resize"); await wait(50); await settle();
     expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
+  });
+});
+
+describe("S-1616: the Hub's page holds still while an IME composes in its box", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  it("the Hub: a pan while composing: no scroll until the composition ends", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(1000); await settle();
+    expect([t.scrolls.length - before, t.kb()]).toEqual([0, true]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop]).toEqual([1, 0]);
+  });
+  it("the Hub: a view read tall for a moment mid-composition: its next keys still hold the page, until the IME is done", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    const key = (data: string, inputType = "insertCompositionText") => fire(box, "input", { isComposing: inputType === "insertCompositionText", inputType, data });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart");
+    t.vv.height = 844; t.vv.emit("resize"); await wait(800); await settle();   // long enough for the composition to be taken for over
+    t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    const before = t.scrolls.length;
+    key("ㄐ"); t.vv.offsetTop = 40; t.vv.emit("scroll"); await wait(400); await settle();
+    key("ㄐㄧ"); await wait(400); await settle();
+    expect(t.scrolls.length - before, "no scroll while the IME composes").toBe(0);
+    key("機", "insertFromComposition"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop, t.vars()[0]]).toEqual([1, 0, "490px"]);
   });
 });

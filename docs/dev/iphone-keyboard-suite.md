@@ -84,6 +84,8 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `settle-pan-composing-guard` | M-5944 | `settlePan` and `pressed()` ran `window.scrollTo(0, 0)` and `blur()`/`focus()` while an IME composed in `box`/`chat` modes. |
 | `push-ime-open-and-unpan-guard` | M-5944 | In `push` mode, `unpan` called `window.scrollTo(0, 0)` while composing and a transient full-height viewport reading during active `compositionupdate` cleared composing and `.kb-open`. |
 | `holds-tap-composer-padding` | M-5944 | `holdsTap` bypassed `tapQueue` for `[data-composer-focus]` composer padding taps in `box`/`chat` modes, dropping the lift before `click` could refocus. |
+| `hub-unpan-composing-guard` | S-1616, M-5944 | The Hub's shell called `window.scrollTo(0, 0)` while an IME was composing. |
+| `hub-implicit-composition` | S-1616, M-5944 | The Hub's shell took a composition for over when the view read tall for a moment, and scrolled the page at its next keys. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

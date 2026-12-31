@@ -14,7 +14,7 @@ roles: [general, worker]
 A schedule injects `message` into the `target` instance when it fires
 (`target` defaults to the current instance). With the worker or standard tool set you may
 manage only schedules that target you and that you created; for anything else ask the
-coordinator with `report_result`.
+coordinator with `report_result`. `coordinator`, `general` and `full` may manage other agents' schedules.
 
 ## Three ways to schedule
 

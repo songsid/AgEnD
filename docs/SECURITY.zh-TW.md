@@ -44,7 +44,7 @@ AgEnD 防範的對象：
 
 - 要限制 fleet 聊天存取，請明確設定 `access.mode: locked`，並縮小 `allowed_users` 名單。**整段 `access` 省略時，執行時會回退到 open。**
 - 已持久化的存取模式優先於 YAML；持久化與 YAML 的使用者名單取聯集。只從 YAML 刪除使用者，不一定會撤銷權限。見[設定參考](reference/configuration.zh-TW.md#channelaccess)。
-- Fleet 管理員必須明列在目標 instance 所屬 adapter 的 YAML `allowed_users`（沒有目標時為呼叫來源的 adapter）中。Open 模式或配對核准本身不會授予這個身分。ClassicBot 有自己的管理員與聊天允許名單；見[權限表](permissions.md)。
+- Fleet 管理員必須明列在目標 instance 所屬 adapter 的 YAML `allowed_users`（沒有目標時為呼叫來源的 adapter）中。Open 模式或配對核准本身不會授予這個身分。用聊天訊息或按鈕確認操作時，看的是人：只要這個 Fleet 在同一個平台（Discord 或 Telegram）的任何一個連線列出這個使用者 ID，收據就顯示 `authority.tier: admin`，不論訊息是哪個 bot 傳來的。每次讀取收據時，AgEnD 都會重新檢查。移除 bot 不會讓它傳來的確認失效。要讓確認失效，請把這個人從同一平台的所有名單移除。ClassicBot 有自己的管理員與聊天允許名單；見[權限表](permissions.md)。
 - 啟用帳號兩步驟驗證並保護 bot token。伺服器會對 AgEnD 操作執行 `tool_set` 限制，但這不限制後端自己的 shell、檔案或網路工具。
 
 ## 繞過權限 (`skipPermissions`)
@@ -95,7 +95,7 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 - **瀏覽器裡的最近聊天內容（#5882）**：管理員的瀏覽器會保留最近 agent 聊天的訊息文字，以 AES-GCM 加密，聊天名稱、時間和聊天標題列顯示的內容（例如 Agent 的顯示名稱、CLI 和模型）也會加密。除此之外，瀏覽器會記住你最後開啟的是哪個聊天。在可以保留這份內容的地方，也會記住這個聊天的外觀（主題、顏色和尺寸），讓下一次開啟的頁面一開始就是這個樣子。外觀資料不含 Agent 或使用者寫的文字。登出時會刪除外觀資料。如果沒有登出、登入工作階段就結束了，而且當時沒有開啟 AgEnD 的頁面，外觀資料會留到這個瀏覽器下次開啟 AgEnD 登入頁面時才刪除。從外部只看得出有這份內容、有幾個聊天，以及各自的大小。伺服器用 session 的 id 和 `~/.agend/web-chat-copy.json`（`0600`）裡的一個祕密值推導出金鑰，只放在那個已登入 session 的頁面裡。頁面會立刻取下金鑰，只以無法匯出的形式留在記憶體中。Session 結束後，就不會再給出這把金鑰。沒有金鑰的頁面會刪除這份內容，登出時也會刪除。`web.chat_copy: false`、`/web revoke` 和「退回」上一版都會讓先前保留的內容無法再讀取，匯出的封存檔也不會包含那個祕密值。如果有人能在你登入時使用這個瀏覽器，或有程式以你的身分在那台裝置上執行，這項機制無法防範，因為他們本來就能讀取聊天。
 - **回訪裝置（#1570）**：用 `/web` 私送的登入碼登入時，會另外設定第二個 cookie `agend_device`（https 與公開連結上為 `__Host-agend_device`；`HttpOnly`、`SameSite=Strict`、90 天）。它的值是隨機 128-bit id 加上以 `web.token` 推導金鑰的 HMAC，不含任何聊天或使用者 id。`~/.agend/web-devices.json`（`0600`）只存 id 的 SHA-256、收到那組碼的擁有者與 token epoch。只有這種瀏覽器能在登入頁要求新的登入碼（`POST /auth/request-code`，必須帶 `Origin`）。fleet 會重新確認擁有者仍是該 bot 與 General 的 fleet 管理員，並只以私訊送出（絕不發到群組，也沒有替代管道）；私訊會寫出瀏覽器與來源。限制：每個裝置每分鐘 1 次、每小時 5 次；整個 fleet 每 20 秒 1 次、每小時 20 次（單調時鐘）；輸錯碼的斷路器開啟時一律拒絕。公開連結的要求必須屬於目前開啟中的 exposure，碼只限該 exposure 使用，登入仍需確認公開通知送達。`/web revoke` 會清空登錄，`agend web-token rotate` 會讓所有裝置 cookie 失效（HMAC 金鑰與 epoch 都會改變）。
 
-這是共用的操作員憑證，不是個別使用者帳號或角色系統。`/web` 需要 fleet 管理員，但任何持有登入碼、session 或 header token 的人都能使用；本機 HTTP 操作不會逐次重查聊天允許名單。公開請求還必須確認發碼者的權限／綁定與入口仍有效。登入碼在用掉之前請視同密碼；選單的碼只會私送。
+這是共用的操作員憑證，不是個別使用者帳號或角色系統。`/web` 需要 fleet 管理員。管理員可以透過這個 Fleet 在同一平台的任何 bot 使用 `/web`；裝置登入碼由列有該管理員的 bot 傳送，而且只傳給本人的帳號。`/web revoke` 會登出所有人，仍然必須透過列有該管理員的 bot 使用。但任何持有登入碼、session 或 header token 的人都能使用；本機 HTTP 操作不會逐次重查聊天允許名單。公開請求還必須確認發碼者的權限／綁定與入口仍有效。登入碼在用掉之前請視同密碼；選單的碼只會私送。
 
 ## 臨時公開 gateway 與本機讀取
 
@@ -104,6 +104,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 每種連線方式（直接連線、臨時公開連結、固定的 named tunnel 網址）各自允許什麼，請逐項看[三種連線方式比較](web-dashboard.zh-TW.md#三種連線方式比較)。
 
 公開 cookie 為 Secure `__Host-`，綁定單次入口。 Gateway 拒絕本機 header token、cookie 與碼；公開碼與 session 都綁定單次入口。公開工作階段預設最長八小時、閒置 30 分鐘登出，並受帳號與公開連結的期限限制。關閉入口會使其失效，延長期限須使用固定主機名稱。每次公開登入都須在五秒內確認所屬 General 收到 🔐 公開通知，不受 `notify_login` 影響；確認前候選 session 不可用也不持久化。登入碼外洩仍可授予完整 web-admin 權限。Cloudflare 終止 TLS；光轉傳連結不會登入，但會暴露端點供猜碼、耗盡共用 breaker。完整 Origin 與 CSRF 保護瀏覽器寫入；Host 檢查不是身分認證。到期、停用、私送關閉、revoke、owner／binding 失效與 shutdown 都先關存取、撤回公開憑證，再清子行程；無法確認停止時封鎖下一條 tunnel。
+
+**「撤銷網頁授權」不會登出任何人。** 它會結束瀏覽器的授權，由已驗證的管理員操作時，可以保留自己這個瀏覽器的授權。瀏覽器仍保持登入，訊息在聯絡權限上仍會算作該帳號，已登入的管理員也仍能確認設定變更。裝置遺失時，請把它登出（**登出**或**全部登出**）。
 
 **透過管理員固定網域的網頁授權（#2453），自決策 7933bf90 起預設開啟（之前預設關閉）。** 除非設定 `web.verified_authority.named_link: false`，管理員自己 named tunnel 網域上的 session 也能取得授權（#1939 §0.2、§0.4）。預設值本身不會授予任何權限：每個 session 仍須由帳號證明，可用私下傳送的 /web 登入碼或確認卡。
 - **哪些請求算數。** 只有 gateway 鎖定的主機正好是設定的網域時，請求才會標為 named。任何 header 都無法設定或改變這一點。Quick tunnel 的請求由下方的臨時公開連結選項決定。
@@ -155,6 +157,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 機器人 token 和 API 金鑰以純文字儲存在 `~/.agend/.env`；`web.token` 與各 instance 的 `agent.token` 也都是純文字憑證。檔案權限限制存取，但不會加密內容。`web-sessions.json` 只存 session id 的雜湊值，裡面沒有任何能讓瀏覽器登入的東西。
 
+在 AgEnD 移除已儲存的 Claude 金鑰或 token，只會刪除 AgEnD 的那一份，不會在 Anthropic 撤銷這個憑證。
+
 最小 `agend export` 會包含存在的 `.env`；完整匯出也可能包含其他憑證檔案。gzip tar 封存檔未加密，指令會提醒安全傳輸。請把匯出與備份當成憑證保護。如果主機是共用的，請考慮使用檔案系統加密。
 
 ### 敏感 Settings 需要第二次確認
@@ -164,6 +168,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 **誰能確認：依角色，每次請求都重新判斷。** 使用 **網頁 cookie session** 登入的人類 fleet 管理員，可以對等待確認的變更按「直接套用」（`POST /api/settings/pending/<id>/confirm`，或存檔當下直接完成），不論從哪裡連到 dashboard：AgEnD 電腦自己的瀏覽器、直接的區域網路或 tailnet 連線，或公開連結。適用所有種類的變更（secret、存取名單、connection、對外 Hub、開啟連結），聊天型與 web-only fleet 相同。不需要先做任何每個瀏覽器一次的證明：不用 DM 確認（#1939）、不用「General 卡片發得出去」、不用跑到主機。詢問當下和變更執行時都會再檢查即時的 session（登出、過期、被撤銷或管理員身分被移除，變更就變成過期，什麼都不套用）：
 - 管理員等級的 cookie session；聊天帳號仍是自己 connection 的管理員，也是變更涉及的每個 connection 的管理員（帳號 id 以平台區分）；
 - 擁有者自己的開關仍然有效：網頁授權總開關（`web.verified_authority.enabled`）、**只有 AgEnD 電腦可以授權**（`loopback_only`：只有 AgEnD 電腦自己的瀏覽器能確認，有沒有驗證碼都一樣），以及經由臨時或固定連結時該連結的選項（`quick_link`、`named_link`）。web-only fleet 的 session 經由連結時，必須是用驗證器從外面登入的擁有者（#3008）。
+
+**透過公開連結時需要已驗證管理員的變更（#6243）。** 校正 AgEnD 電腦的時鐘就是其中一項：透過固定公開連結時，提出變更的瀏覽器，以及透過連結套用變更的瀏覽器，都必須屬於已驗證的管理員。也就是這個工作階段的帳號確認過這個瀏覽器、帳號仍是管理員、固定連結的選項已開啟，而且「只有 AgEnD 電腦可以授權」已關閉。變更執行時會再檢查一次。臨時連結不能提出這項變更。
 
 **絕不能確認的。** agent 絕不能確認自己的請求，包含被 prompt injection 牽著走的 agent。擋住它的是它沒有真人的瀏覽器 cookie session，不是它的位置：在主機上的 agent 同樣在 loopback。`agend settings confirm` 拒絕 agent 環境，agent token 也不是 session。訪客、唯讀 session、非管理員、header token（CLI 用的）、已配對的 Windows 電腦，都不能確認 Settings。聊天型 fleet 的 General 卡片仍是另一個確認管道；主機上的 `agend settings confirm <id>` 仍是主機與 setup 頁（fleet 尚未存在時）的做法。
 

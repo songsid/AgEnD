@@ -3,7 +3,7 @@ import { ServerResponse as Response } from "node:http";
 import { readBoundedWebBody } from "./web-body.js";
 import { requestSessionBinding } from "./connection-secrets.js";
 import { cacheSettingsBody, createSettingsReplay, settingsRequestExecution } from "./settings-request-capability.js";
-import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH, HUB_ACCOUNT_RECOGNITION_PATH, type SettingsEffectContext } from "./settings-effect.js";
+import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, linkVerifiedChange, LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH, HUB_ACCOUNT_RECOGNITION_PATH, type SettingsEffectContext } from "./settings-effect.js";
 import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView } from "./settings-confirmation.js";
 import { SettingsExecution, settingsFingerprint } from "./settings-transaction.js";
 import { gatewayRequestContext } from "./web-request-context.js";
@@ -69,7 +69,8 @@ export class SettingsHttpConfirmation {
     remote?(req: IncomingMessage): boolean;
     /** M-4291: a public-link request may propose an AgEnD connectors change (the fixed link, a verified admin). */
     connectorsOverLink?(req: IncomingMessage): boolean;
-    verifiedNamedLinkAdmin?(req: IncomingMessage): boolean;
+    /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
+    verifiedLinkAdmin?(req: IncomingMessage): boolean;
     /** A running Fleet may admit an ordinary New Agent request from its current local-dashboard admin.
      * Still uses the store's exact request claim, replay and execution fences; never grants this to agent requests. */
     directAgentCreation?: boolean;
@@ -200,12 +201,16 @@ export class SettingsHttpConfirmation {
     // handler asks the same; a stdio connector is a command run as the Fleet's account). Locally, as before.
     if (isConnectorMutation(method, url.pathname) && gatewayRequestContext(req) && this.options.connectorsOverLink?.(req) !== true)
       throw new SettingsConfirmationError(403, "connectors_local_only");
-    // M-4267: Sync time now sets this computer's clock — an administrator on its own dashboard only, never over the public link.
-    // M-5947: so is whose Hub account agents recognize.
+    // M-5947: whose Hub account agents recognize — an administrator on this Fleet's own dashboard only.
     if ((url.pathname === LOCAL_PANE_ROOT_PATH || url.pathname === HUB_ACCOUNT_RECOGNITION_PATH) && (gatewayRequestContext(req) || principal?.source !== "web_session" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
-    if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" || localAdmin?.() !== true))
+    // M-4267: Sync time now sets this computer's clock — an administrator's, from the dashboard.
+    if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" && principal?.source !== "public_link" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
+    // #6243: over the fixed public link, some changes are a verified admin's only — asked here, when it is applied, and at every step between.
+    const verifiedLink = linkVerifiedChange(method, url.pathname);
+    const linkVerified = () => !verifiedLink || !gatewayRequestContext(req) || this.options.verifiedLinkAdmin?.(req) === true;
+    if (!linkVerified()) throw new SettingsConfirmationError(403, "verified_admin_required");
     if (companyStart && (principal?.source !== "web_session" || localAdmin?.() !== true || !principal.localSession?.current()))
       throw new SettingsConfirmationError(403, "private_session_required");
     const key = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"]
@@ -227,8 +232,8 @@ export class SettingsHttpConfirmation {
     if (res.destroyed || req.aborted) return;
     // Both dashboard delete routes use this held change. For Windows, a public requester must remain an admin of the fixed link.
     const windowsLinkDelete = !!deleteTarget && baseline.config?.instances[decodeURIComponent(deleteTarget[1]!)]?.runtime === "windows";
-    const stillAllowed = () => !windowsLinkDelete ||
-      (link?.named === true && link.isCurrent() && localAdmin?.() === true && this.options.verifiedNamedLinkAdmin?.(req) === true);
+    const stillAllowed = () => linkVerified() && (!windowsLinkDelete ||
+      (link?.named === true && link.isCurrent() && localAdmin?.() === true && this.options.verifiedLinkAdmin?.(req) === true));
     if (!stillAllowed()) throw new SettingsConfirmationError(403, link?.named === true ? "admin_required" : "windows_delete_fixed_link_required");
     if (deleteTarget && reusePending()) return;
     if (method === "POST" && url.pathname === "/api/hub/member/agents/changes" && this.options.hubOwnerLabels && baseline.hubOwnerChanges) {
@@ -259,6 +264,7 @@ export class SettingsHttpConfirmation {
         && principal.current() && localAdmin?.() === true && principal.localSession?.current() === true } } : {}),
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
       ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
+      ...(verifiedLink ? { verifiedLink: true as const } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
       current: () => principal.current() && stillAllowed(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,

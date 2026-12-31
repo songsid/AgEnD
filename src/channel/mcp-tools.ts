@@ -109,7 +109,7 @@ const DEFS: Array<[string, ZodType, string]> = [
     + "Write @<instance> in your comment to wake one; watch / unwatch follows a card." + TASK_CARD_REF_HINT
     + " The task-board skill has every action and rule."],
   ["post_decision", schemas.PostDecisionArgs,
-    "Record a decision. scope='team' is visible to every member of a team, wherever they work — use it for your team's workflow rules, review policies and conventions; it is the default when you are in a team (pass team to choose when you are in several). scope='project' is visible only to instances in this exact working directory (the default when you are in no team). scope='fleet' is visible to EVERY instance on the fleet — only for rules every team follows; on a fleet with several teams, ask whether the other teams need it before posting it there."],
+    "Record a decision. scope='team' is visible to every member of a team, wherever they work — use it for your team's workflow rules, review policies and conventions; it is the default when you are in a team (pass team to choose when you are in several). scope='project' is visible only to instances in this exact working directory (the default when you are in no team). scope='fleet' (General and tool_set coordinator only) is visible to EVERY instance on the fleet — only for rules every team follows; on a fleet with several teams, ask whether the other teams need it before posting it there."],
   ["propose_sub_topic", schemas.ProposeSubTopicArgs,
     "Propose a child chat. Sub-topics cannot have children. Only a person can start it from the web card. A Fleet admin can also accept on Discord. Character limits: title 100, summary the child starts from 16,384, optional brief 4,000."],
   ["close_poll", schemas.ClosePollArgs,
@@ -119,7 +119,7 @@ const DEFS: Array<[string, ZodType, string]> = [
   ["update_decision", schemas.UpdateDecisionArgs,
     "Update or archive an existing decision."],
   ["broadcast", schemas.BroadcastArgs,
-    "Message a team, targets or tags (in order), or all running agents with all: true; none is refused. Ack: to, recipients, sent, queued, delivery_ids, failed; detail:true: legacy ack."],
+    "Message a team, targets or tags (in order), or all running agents with all: true (General and tool_set coordinator only); none is refused. Ack: to, recipients, sent, queued, delivery_ids, failed; detail:true: legacy ack."],
   ["send_to_assistant", schemas.SendToAssistantArgs,
     "Send text and up to five files from your working folder to the owner's personal assistant. Use relative paths. A queued result means the Fleet saved the message. It does not confirm that the assistant read it."],
   ["send_to_instance", schemas.SendToInstanceArgs,

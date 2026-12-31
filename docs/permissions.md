@@ -13,7 +13,7 @@ AgEnD checks chat admission, command roles, AgEnD tool profiles and HTTP credent
 | AgEnD tool profile | Instance `tool_set` | Server-side permission to invoke AgEnD tools |
 | Dashboard / agent HTTP | `web.token` / per-instance `agent.token` | Separate bearer credentials, not chat roles |
 
-**Open chat access and saved chat grants do not make a fleet admin.** F is an explicit entry in the owning bot's YAML list (invoking when there is no target); an empty list grants nobody F, and an unknown adapter fails closed. ClassicBot's empty admin list likewise grants nobody C. For new ClassicBot starts, omitted, empty or non-array guild/group/private-user lists admit nobody: non-C callers request approval in General. C may start directly. Existing registrations are unaffected.
+**Open chat access and saved chat grants do not make a fleet admin.** F is an explicit entry in the owning bot's YAML list (invoking when there is no target); an empty list grants nobody F, and an unknown adapter fails closed. The administrator tier on a chat receipt, used for go-aheads, accepts a listing on any configured bot of the same chat app. ClassicBot's empty admin list likewise grants nobody C. For new ClassicBot starts, omitted, empty or non-array guild/group/private-user lists admit nobody: non-C callers request approval in General. C may start directly. Existing registrations are unaffected.
 
 ## Fleet chat admission and persisted access
 

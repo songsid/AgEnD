@@ -83,7 +83,7 @@ function harness(withRemove = true, withTopic = false, windows = false) {
   let linkCurrent = true;
   const gate = new SettingsHttpConfirmation(store, { principal: req => ({ id: "browser", label: "browser",
     source: req.headers.host ? "public_link" : "web_session", current: () => true, localAdmin: () => req.headers.cookie !== "guest" }),
-    verifiedNamedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
+    verifiedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
   // Sync of 2.4.x (#5149) into 2.5: the third argument is either an idempotency key (2.5's discard-changes tests) or a
   // public link (#5149's Windows cases).
   const request = (method: string, target: string, opt?: string | { named: boolean; guest?: boolean }) => new Promise<any>((resolve, reject) => {

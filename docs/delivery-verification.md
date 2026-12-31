@@ -22,11 +22,11 @@ The target receives one `[hid:hmsg-…]` header. Legacy `agend-human-id` / `veri
 
 With `detail:true`, the result contains original `content`, `origin`, `content_sha256`, `wire_content_sha256`, `proof_kind` and `delivered_at`. Original input is snapshotted before attachments, Classic chat context and Web/slash action argument trimming; the wire digest covers the actual formatted, sanitized bytes. A receiver with an explicit grant reads the same immutable original, not the relay's summary. Other status selectors keep content redacted.
 
-- Native messages: `origin.platform`, `adapter_id` and `user_id` are separate authority facts. A display label is not an actor ID.
+- Native messages: `origin.platform` and `user_id` together name the person. A display label is not an actor ID. Agents don't see which bot carried the message; the stored record keeps it.
 - Button/slash actions: origin identifies the click/interaction and its anchor when available; `platform_message_id` is null because the bot reply is not a human-authored message. A button receipt's original content is its visible label; a hidden value is only in the wire body.
 - Web: platform is `web`, and platform actor/adapter/message IDs are null. It does not claim verified Telegram or Discord consent.
 
-Before an irreversible action, verify **both** the relaying peer's message and the original human receipt. Require delivered with a supported owned proof, the expected platform/adapter/actor authorized for that resource, and original content naming the exact operation/resource. A receipt proves acceptance by the CLI, not permission for every action. Check real refs/resources independently.
+Before an irreversible action, verify **both** the relaying peer's message and the original human receipt. Require delivered with a supported owned proof, the expected platform/actor authorized for that resource, and original content naming the exact operation/resource. A receipt proves acceptance by the CLI, not permission for every action. Check real refs/resources independently.
 
 ## Positive proof and limits
 

@@ -1447,9 +1447,6 @@ function WebSection({ ctx, staged, part = "all" }) {
   useEffect(() => { if (memory) memory.tabs.access = accessTab; }, [accessTab, memory]);
   const web = ctx.fleet.web || {}, local = (web.session && web.session.local) || {}, term = ctx.fleet.web_terminal || {};
   const plSession = (web.session && web.session.public_link) || {};   // #3708
-  // M-3278 (decision 7933bf90): over the public link an admin edits these as anywhere (Guests and Web authority included);
-  // the tunnel token and the Hub too (part 4).
-  const overPublicLink = false;
   const original = useMemo(() => ({
     notify: noticeMode(web.notify_login),
     echo: web.echo_to_channel ?? true,
@@ -1525,10 +1522,9 @@ function WebSection({ ctx, staged, part = "all" }) {
     plIdle: outOf(f.plIdle, 5, 1440) ? "publicSessionIdleRange" : !outOf(f.plAbs, 1, 168) && value(f.plIdle) !== null && plIdleAsked > plAbsAsked * 60 ? "publicSessionIdleOver" : "",
     termTtl: value(f.termTtl) !== null && (!Number.isInteger(value(f.termTtl)) || value(f.termTtl) < 1 || value(f.termTtl) > 20) ? "webTerminalTtlRange" : "",
   };
-  const ready = !overPublicLink && !Object.values(errors).some(Boolean);
+  const ready = !Object.values(errors).some(Boolean);
   const review = (quiet = false) => {
     // #2347: invalid text keeps the draft unsaved and Save waiting ("Fix 1 field to save"); no older valid draft is sent.
-    if (overPublicLink) return;
     if (!ready) {
       const at = { hostname: "#publicWebHostname", previewHost: "#publicWebPreviewHostname", originPort: "#publicWebOriginPort", ttl: "#publicWebTtl", abs: "#webSessionAbsolute", idle: "#webSessionIdle",
         plAbs: "#webPublicSessionAbsolute", plIdle: "#webPublicSessionIdle",
@@ -1617,7 +1613,7 @@ function WebSection({ ctx, staged, part = "all" }) {
   // One Web draft remains mounted across the Access tabs. A tab only changes what is visible;
   // validation, confirmation and staged writes continue to belong to the existing form.
   const has = (p) => part === "all" || part === p;
-  const lock = (body) => html`<fieldset class="s-web-fields" disabled=${overPublicLink}>${body}</fieldset>`;
+  const lock = (body) => html`<fieldset class="s-web-fields">${body}</fieldset>`;
   const tabs = [
     { id: "overview", label: accessOverviewLabel() },
     { id: "login", label: layoutText("accessLogin") },
@@ -1634,11 +1630,10 @@ function WebSection({ ctx, staged, part = "all" }) {
   </div>`;
   const configured = (path) => { const [top, key] = path.split("."); return (top === "web" ? web : term)[key] !== undefined; };
   return html`<div class=${`form s-web s-part-${part}`}>
-    ${overPublicLink && part !== "readonly" ? html`<p class="note s-access-notice" role="status" id="webPublicRefused">${tn("webPublicRefused")}</p>` : null}
     ${has("access") ? html`<${SettingsTabs} id="access" value=${accessTab} onChange=${setAccessTab} items=${tabs} />
       <div class="s-access-banner"><${Icon} name="info" size=${18} /><p>${layoutText("revAccessPolicy")}</p><details class="s-access-policy"><summary>${layoutText("revDetails")}</summary><p class="note">${tn("webLead")}</p></details></div>
       <${SettingsTabPanel} group="access" id="overview" active=${accessTab === "overview"}>
-        <${AccessOverview} web=${web} hub=${!!ctx.fleet.hub?.hubId} overPublicLink=${overPublicLink} active=${accessTab === "overview"}
+        <${AccessOverview} web=${web} hub=${!!ctx.fleet.hub?.hubId} active=${accessTab === "overview"}
           openTab=${(tab, anchor) => { setAccessTab(tab); if (anchor) setTimeout(() => globalThis.document?.getElementById(anchor)?.scrollIntoView({ block: "start" }), 50); }} />
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="login" active=${accessTab === "login"}>
@@ -1677,7 +1672,7 @@ function WebSection({ ctx, staged, part = "all" }) {
       <p class="note" id="webLoginQr-hint">${tn("webLoginQrHint")}</p>
       <details class="s-setting-details"><summary>${layoutText("revSessionDetails")}</summary><p class="note">${tn("publicSessionHint")}</p><p class="note">${tn("webNotifyLoginHint")}</p></details>
     </section>`)}
-          ${!overPublicLink ? html`<${WebAuthorityCard} ctx=${ctx} staged=${staged} />` : null}
+          <${WebAuthorityCard} ctx=${ctx} staged=${staged} />
           ${/* A tab whose shell is from before Settings → Hub (its app-route.js has no "hub"): the Hub cards stay here. */ ""}
           ${!SETTINGS_SECTIONS.includes("hub") ? html`<${HubSection} hubHost=${!!ctx.fleet.hub?.hubId} hubOrigin=${ctx.fleet.hub?.webOrigin} />` : null}
           <details class="drawer s-terminal-disclosure"><summary>${tn("webTerminalTitle")}</summary><div class="drawer-body">${lock(html`<section class="card s-access-terminal"><h3>${tn("webTerminalTitle")}</h3>
@@ -1692,10 +1687,10 @@ function WebSection({ ctx, staged, part = "all" }) {
         </div>
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="guests" active=${accessTab === "guests"}>
-        ${!overPublicLink ? html`<${GuestsCard} ctx=${ctx} staged=${staged} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
+        <${GuestsCard} ctx=${ctx} staged=${staged} />
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="muse" active=${accessTab === "muse"}>
-        ${!overPublicLink ? html`<${MuseDoorCard} openSharing=${() => setAccessTab("sharing")} hostname=${(web.public_link && web.public_link.hostname) || ""} active=${accessTab === "muse"} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
+        <${MuseDoorCard} openSharing=${() => setAccessTab("sharing")} hostname=${(web.public_link && web.public_link.hostname) || ""} active=${accessTab === "muse"} />
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="sharing" active=${accessTab === "sharing"}>
         <div class="s-access-stack">
@@ -1721,8 +1716,6 @@ function WebSection({ ctx, staged, part = "all" }) {
 
       <div class="s-public-credentials"><${PublicTunnelToken} /></div>
     </section>`)}
-          ${/* M-3278 (decision 7933bf90): the fixed link's token over the public link too, for its admin — outside the locked fields. */ ""}
-          ${overPublicLink ? html`<section class="card s-public-entry"><div class="s-public-credentials"><${PublicTunnelToken} /></div></section>` : null}
           <div class="s-sharing-list"><h3>${layoutText("revReadOnlySharing")}</h3><p class="note">${layoutText("revSharingOrigin")}</p><${OfficeSharesCard} /><${PageSharesCard} /></div>
         </div>
       </${SettingsTabPanel}>` : null}
@@ -1738,7 +1731,7 @@ function WebSection({ ctx, staged, part = "all" }) {
       ${toggleRow("levels", "webOfficeLevels", "webOfficeLevels", "webOfficeLevelsHint", "web.office_levels")}
       ${toggleRow("cdn", "webPreviewCdn", "webPreviewCdn", "webPreviewCdnHint", "web.preview_cdn")}
     </section>`) : null}
-    ${has("dashboard") && !overPublicLink ? html`<${LevelTitlesCard} />` : null}
+    ${has("dashboard") ? html`<${LevelTitlesCard} />` : null}
     ${has("dashboard") ? html`<${ArchiveFilesSetting} />` : null}
     ${has("dashboard") ? html`<${UploadLimitsSetting} web=${web} onSaved=${() => ctx.reload()} />` : null}
     ${has("readonly") ? html`<div class="s-effective-view"><p class="s-effective-notice"><${Icon} name="info" size=${18} />${layoutText("revEffectiveHint")}</p>

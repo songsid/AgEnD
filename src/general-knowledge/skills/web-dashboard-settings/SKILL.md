@@ -33,7 +33,7 @@ send is never retried automatically, and an operation ID no longer retained afte
 
 Sections (`/settings/<section>`, #2347), in two groups. **You**: **Preferences**, **Look**. **Fleet**: **Agents**,
 **Runtime** (Windows computers), **AI accounts & keys**, **AgEnD connectors**, **Shared agent settings**, **Notifications**, **Chat & connections**, **Web dashboard**,
-**Access & security** (request-based approvals: `concepts`), **Hub**, **Updates**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
+**Access & security**, **Hub**, **Updates**, **Advanced**. Old addresses (`device`, `appearance`, `general`, `bots`, `classic`,
 `web`, `windows-cli`, `update`) lead to the new sections. **Hub** is AgEnD Hub's own section: load the `hub-share-agents` skill, or `hub-admin` for **Run this Hub** and setting one up. **Search settings** (top of the sections, **/**;
 also Ctrl K → Settings) finds a setting by name, `fleet.yaml` key or synonym in either language and goes to the field.
 Header: version, **Setup wizard**, **Help**.
@@ -98,8 +98,24 @@ runs now. If the npm copy is still there, **Remove the npm copy** is a separate 
 runs `npm -g uninstall @anthropic-ai/claude-code` in that npm folder; the card offers it whenever Claude Code runs from the native
 install and an npm copy is still on the computer (also after a restart). This offer is only on AI accounts, not in Needs you.
 
-**Managed Claude credentials (M-3419)** (subscription login, setup-token, an Anthropic API key, **Get a token for me**):
-see the `concepts` skill, "managed Claude credentials".
+**Managed Claude credentials (M-3419).** Accounts → Connect (also Needs you → Connect account) offers the existing
+subscription login, a token made with `claude setup-token`, or an Anthropic API key.
+- **Who and where:** pasting or removing one needs the local dashboard and a verified administrator. Never put a key or token
+  in chat, a tool call or a proposal.
+- **State:** saving encrypts the value and sends no model request, so it starts unverified. The next normal request that
+  succeeds marks it **Verified** with the time. A 401 or 403 shows **Needs replacement**. A network error shows
+  **Unknown · request not confirmed** and doesn't mean that the credential is bad.
+- **Usage limits:** a setup-token connection can have its own **Usage sign-in** (Linux and Windows). Agents always use the
+  setup-token. Replacing or removing the Default token disconnects it.
+- **Changing one that is in use** lists the agents it affects and needs them idle. Busy, paused or unknown ones refuse the
+  change, and failed restarts are listed.
+- **Removing** leaves the profile disconnected; choose **Subscription login** to go back to its own login. It removes AgEnD's copy only
+  and **doesn't revoke the credential at Anthropic**. Remove it before you delete its profile.
+- **Get a token for me** opens a private sign-in on the AgEnD computer, with ten minutes to finish. The token goes straight to
+  encrypted storage. Cancelling or running out of time changes nothing. If saving is uncertain, read the account's state
+  before you try again.
+- **Limits:** organization-managed Claude settings aren't supported, and agents under the same OS user can still reach the
+  credential.
 
 In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. Fleet Usage keeps the totals already counted.
 
@@ -149,7 +165,9 @@ and removed with its topic, as `delete_instance` does, no restart). An agent's *
 categories **Overview**, **Basic info**, **Runtime & model**, **Workspace**, **Channels**, **Advanced**; changes are staged
 and written on **Save**. Basic info holds **Agent instructions** (was System prompt) with **Export** (the agent's portable
 settings as `<role>.agend-agent.yaml`; never accounts, folders, channel ids, keys or permissions) and **Load template**
-(shows what it fills in and skips, then fills the form). Runtime & model has **Account** (a disconnected one can't be
+(shows what it fills in and skips, then fills the form). **Owner and routine operations** (`operations`, up to 2,000 characters)
+says who owns the system the agent works on and what is routine there. It never approves an action that needs a go-ahead. An
+export leaves it out unless you tick it, because it names people and systems. Runtime & model has **Account** (a disconnected one can't be
 chosen) and **Reasoning effort** under the model (「推理強度」; **Model default** = not set; for OpenCode 2 with Gemini 4 Neon or Hydrogen on Google AI Plan, choose `low`, `medium`, `high` or `xhigh` — applies on restart, and OpenCode 2's footer may still show its saved preference). It writes `instances.<name>.*` (an "Inherit" box removes the key, and the field then says what it inherits:
 "Inherited: 30 min · change in Shared agent settings"; a value nobody set anywhere is marked "default"):
 | Label | Key | Applies |
@@ -181,7 +199,7 @@ If AgEnD refuses to create a persistent local Windows Agent because another Wind
 
 **Notifications → Host monitoring** (「主機監測」): **Monitor the AgEnD computer** is on by default. A saved `monitoring.enabled: false` stays off, including values saved automatically by earlier versions. **Include agent footprint** is off by default. If monitoring was saved as off, choose **Turn on** or **Don't show again** to clear the suggestion for the whole Fleet. On a supported computer, **View host health** opens Fleet → Host health. Sampling runs every 30–60 seconds; local history is capped at 64 MiB. It uses a background history worker; memory and write costs vary by computer. Agent footprint is a separate opt-in: one bounded process snapshot per minute. The administrator page shows CPU as a share of total computer capacity, descendant RSS estimates, known output-file sizes, and shared service overhead separately. Workspaces are not scanned. Turning monitoring off asks before deleting its history, then waits for physical close and cleanup; a failed cleanup is not a clean Off state. Off starts no monitoring collector, timer, worker or history file.
 
-**Notifications → The AgEnD computer's clock** (「AgEnD 電腦的時鐘」; Linux and WSL, on that computer's own dashboard only, shown whether or not monitoring is on): Automatic time sync on/off, and how far the clock is from the Hub (while connected) and, on WSL, from Windows. **Sync time now** (「立即校時」) is a confirmed change that runs `hwclock -s` on WSL (on other Linux, restarts systemd-timesyncd when it is the active time service, else `hwclock -s`), offered only when AgEnD runs as root or with CAP_SYS_TIME; otherwise the row shows the `sudo` command to copy. It shows the offsets before and after, and each sync goes to the event log.
+**Notifications → The AgEnD computer's clock** (「AgEnD 電腦的時鐘」; Linux and WSL, on the dashboard reached directly or for a verified admin over the fixed link, shown whether or not monitoring is on): Automatic time sync on/off, and how far the clock is from the Hub (while connected) and, on WSL, from Windows. **Sync time now** (「立即校時」) is a confirmed change that runs `hwclock -s` on WSL (on other Linux, restarts systemd-timesyncd when it is the active time service, else `hwclock -s`), offered only when AgEnD runs as root or with CAP_SYS_TIME; otherwise the row shows the `sudo` command to copy. It shows the offsets before and after, and each sync goes to the event log.
 
 Under **Host alert settings → Resource → Memory**, **Alert only at critical** (「只在嚴重時警示」) defaults on for a new macOS memory rule and off on Linux/WSL. An explicitly saved choice wins; an older saved memory rule without this option keeps it off. Turn it on to suppress Elevated warnings; Critical still needs its usual one-minute hold and Normal still needs two minutes to recover. Applying it retires an existing Elevated warning and its queued notice without sending a recovery message; an existing Critical incident stays open until normal recovery. The choice is saved with that memory rule in the separate alert-settings sidecar, not fleet.yaml. It changes alerts, not memory collection or the computer's pressure state. Reading the page does not rewrite saved rules. Saved rules also apply next time monitoring starts.
 
@@ -227,9 +245,20 @@ Later unrelated Settings applies/reloads do not restart an agent just for that d
 normal rules, and an agent's explicit restart adopts the saved defaults. This shared-settings path does not send a CLI `/model`
 command; an individual model switch keeps its existing backend-specific behavior.
 
-**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant** and **Recent failed sign-ins**.
+**Request-based contact approvals** (依請求核准聯絡; Settings → Access & security). With it on, one approval covers a request's
+onward contacts. It can't be turned on in 2.4 or 2.5: the card says only that, and nothing changes until then. A version that
+can turn it on lists what the switch waits for:
+- **Earlier messages AgEnD couldn't confirm**, one row per pair `A → B` with a count and the newest time. **Acknowledge** or
+  **Acknowledge all (N)** records that someone looked. It marks nothing as delivered and sends nothing again.
+- **Busy agents** and what each is doing, with the way out: **Wake** or **Stop** for a paused one, **Start** or **Stop** for one
+  that stopped unexpectedly, **Restart** for an idle one whose last conversation's end stays unconfirmed for two minutes. A
+  restart ends a turn that may still run. Nothing restarts by itself.
+With the switch on, each request is decided on its own card, **Clear retained origin** is gone, and the section reads
+**Retained origin (history)**.
 
-On the local dashboard, Settings → Access & security → Overview → Recent failed sign-ins shows the time, address and sign-in method of up to 100 attempts from the last 7 days. It clears when the Fleet restarts; the log keeps a per-minute summary.
+**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant**; **Recent failed sign-ins** and **Revoke other devices' authorization** need a verified admin on the fixed link.
+
+On the dashboard reached directly, or for a verified admin over the fixed link, Settings → Access & security → Overview → Recent failed sign-ins shows the time, address and sign-in method of up to 100 attempts from the last 7 days. It clears when the Fleet restarts; the log keeps a per-minute summary.
 
 | Label | Key |
 |---|---|

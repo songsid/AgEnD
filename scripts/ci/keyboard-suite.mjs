@@ -52,7 +52,7 @@ export const KEYBOARD_PATHS = [
   /^\.github\/workflows\/ci\.yml$/,
 ];
 
-const SHELL = "src/ui/shared/app-shell.js", COMPOSER = "src/ui/shared/chat-composer.js";
+const SHELL = "src/ui/shared/app-shell.js", HUBSHELL = "src/ui/shared/hub-shell.js", COMPOSER = "src/ui/shared/chat-composer.js";
 const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit-3111.test.ts";
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
@@ -280,6 +280,14 @@ export const CASES = [
     tests: { [T5944]: ["holdsTap keeps [data-composer-focus] padding taps in tapQueue so a grazed padding tap does not drop lift before click"] },
     smokes: [],
     revert: { file: SHELL, from: "      const hit = tapOn?.closest?.(CLICK_CONTROL) || (tapOn?.matches?.(\"[data-composer-focus]\") ? tapOn : null);", to: "      const hit = tapOn?.closest?.(CLICK_CONTROL);" } },
+  { id: "hub-unpan-composing-guard", refs: ["S-1616", "M-5944"], what: "The Hub's shell called window.scrollTo(0, 0) while an IME was composing (the Fleet's stopped in M-5944).",
+    tests: { [T3111]: ["the Hub: a pan while composing: no scroll until the composition ends"] },
+    smokes: [],
+    revert: { file: HUBSHELL, from: "if (isComposingNow()) { if (top > 0) deferredFit = true; return; } ", to: "" } },
+  { id: "hub-implicit-composition", refs: ["S-1616", "M-5944"], what: "The Hub's shell took a composition for over when the view read tall for a moment, and scrolled the page at its next keys.",
+    tests: { [T3111]: ["the Hub: a view read tall for a moment mid-composition: its next keys still hold the page, until the IME is done"] },
+    smokes: [],
+    revert: { file: HUBSHELL, from: "{ composing = e.target; implicitComposing = true; }", to: "{ /* not seen */ }" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

@@ -22,11 +22,11 @@ Agent 的摘要可能省略或改變使用者授權的內容。過去 `delivery_
 
 指定 `detail:true` 時，結果含原始 `content`、`origin`、`content_sha256`、`wire_content_sha256`、`proof_kind` 與 `delivered_at`。原文在附件處理、Classic 聊天脈絡加入與 Web／slash 操作參數去除首尾空白前保存；wire hash 則涵蓋實際格式化、清理後的投遞位元組。明確授權的收件者讀到同一份原文，不是轉交摘要。其他查詢形式仍不顯示內容。
 
-- 平台訊息：`origin.platform`、`adapter_id`、`user_id` 分別代表平台、bot 連線與使用者。顯示名稱不是身份 ID。
+- 平台訊息：`origin.platform` 加上 `user_id` 代表一個人。顯示名稱不是身分 ID。Agent 看不到是哪個 bot 傳來的訊息，但儲存的紀錄會保留。
 - 按鈕／slash 操作：記錄點擊或 interaction，已知時附其 anchor；`platform_message_id` 是 null，因為 bot 回覆不是人類撰寫的訊息。按鈕原文是使用者看見的 label，隱藏 value 只在 wire 內容中。
 - Web：platform 是 `web`，平台使用者／adapter／訊息 ID 為 null，不宣稱已驗證 Telegram 或 Discord 身份。
 
-不可逆操作前，同時核對**轉交 agent 的訊息**及原始使用者收據：必須是 delivered 且有支援的 owned proof，平台／adapter／actor 必須是對該資源有權授權的人，原文也必須明列確切操作和資源。收據證明 CLI 受理，不代表任何操作都有權限；仍要另外核對真實 ref／資源。
+不可逆操作前，同時核對**轉交 agent 的訊息**及原始使用者收據：必須是 delivered 且有支援的 owned proof，平台／actor 必須是對該資源有權授權的人，原文也必須明列確切操作和資源。收據證明 CLI 受理，不代表任何操作都有權限；仍要另外核對真實 ref／資源。
 
 ## 正向證據與限制
 

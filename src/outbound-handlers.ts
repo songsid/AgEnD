@@ -3,7 +3,7 @@ import {RequestContextPolicyError,requireRequestContextPolicy,type RequestContex
 import { redactForAgent } from "./settings-redaction.js";
 import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
-import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
+import { agentDeliveryStatus, compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
 import type { RequestContextCallAdmission } from "./request-context-call.js";
 import { KNOWN_BACKENDS, validateFleetConfig, type ValidationResult } from "./config-validator.js";
@@ -22,7 +22,8 @@ import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import type { z } from "zod";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance } from "./general-instance.js";
-import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
+import { broadcastAllRefusal, mayAddressFleet, resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
+import { instanceTeams } from "./team-membership.js";
 import { DEFAULT_MAX_CROSS_INSTANCE_MESSAGE_BYTES, DEFAULT_LIST_INSTANCES_OUTPUT_BUDGET, MAX_INSTANCE_LOG_LINES, getEffectiveInstanceDefaults, primaryChannel } from "./config.js";
 import { t } from "./locale.js";
 import type { InteractionSnapshot } from "./backend/types.js";
@@ -2374,6 +2375,11 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
   if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
   if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
+  // M-5963: judged on the agent whose connection this is, not on the session name it sends.
+  if (all && !mayAddressFleet(ctx.fleetConfig?.instances[meta.instanceName], meta.instanceName, isGeneralInstance(ctx.fleetConfig, meta.instanceName))) {
+    respond(null, broadcastAllRefusal(instanceTeams(ctx.fleetConfig?.teams, meta.instanceName)));
+    return;
+  }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
@@ -2971,7 +2977,9 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
       respond(null, t("delivery.not_found"));
       return;
     }
-    respond(compactDeliveryStatus(page, v.data.detail, v.data.content_includes));
+    const channels = ctx.fleetConfig?.channels ?? (ctx.fleetConfig?.channel ? [ctx.fleetConfig.channel] : []);
+    const view = agentDeliveryStatus(page, id => channels.find(ch => (ch.id ?? ch.type) === id)?.type);
+    respond(compactDeliveryStatus(view, v.data.detail, v.data.content_includes));
   } catch (err) {
     ctx.logger.warn({ err, caller: meta.instanceName }, "Delivery status query failed");
     respond(null, t("delivery.unavailable"));

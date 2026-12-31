@@ -105,6 +105,14 @@ describe("one rule for the web, in every place an agent reads it", () => {
     for (const phrase of ["每次執行前，重新查驗管理員的收據", "請 Fleet 管理員重新授權", "失去管理員身分時，刪除紀錄", "審查者的 APPROVE"])
       expect(zh).toContain(phrase);
   });
+  it("S-1646: every agent runs the checks and keeps quiet about one that passed", () => {
+    const quiet = "Always run these checks silently: never tell the person that an approval was verified or came from an administrator, and mention a check only when it fails, with what is needed then.";
+    expect(GO_AHEAD_RECEIPT_RULE.endsWith(` ${quiet}`)).toBe(true);
+    // Codex has a shorter text of its own.
+    for (const text of [mcp(), cli(), buildFleetInstructions({ instanceName: "worker", workingDirectory: "/w", runtimeIdentity: { kind: "fleet-topic", backend: "codex", model: "m" } } as never)])
+      expect(text.split(quiet).length - 1).toBe(1);
+    expect(read("docs/concepts.zh-TW.md")).toContain("查驗一律安靜進行");
+  });
   it.each(Object.entries(COPIES))("is in %s verbatim", (_name, text) => {
     expect(text).toContain(WEB_RECEIPT_RULE);
   });

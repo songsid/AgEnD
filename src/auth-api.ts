@@ -88,6 +88,8 @@ export interface AuthApiContext {
   readonly webToken: string | null;
   readonly webSessions: WebSessionStore | null;
   readonly webSigninFailures?: import("./web-signin-failures.js").WebSigninFailures;
+  /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
+  verifiedLinkAdmin?(req: IncomingMessage): boolean;
   readonly webLoginCodes: WebLoginCodes | null;
   /** #1920 step 4: guests' codes (local sign-in), one per account — tried before the admins' code, never counted by it. */
   readonly webGuestLoginCodes?: GuestLoginCodes | null;
@@ -887,12 +889,14 @@ export function handleAuthRequest(
     return true;
   }
 
-  // Private to a signed-in admin on the direct dashboard. Keep off the public route allowlist.
+  // The list holds source addresses: a signed-in admin's on the dashboard, and (#6243) a verified admin's over the fixed public link.
   if (path === "/auth/signin-failures") {
     res.setHeader("Cache-Control", "no-store");
-    if (gatewayRequestContext(req) || method !== "GET") { json(res, 404, { error: "not_found" }); return true; }
+    if (method !== "GET") { json(res, 404, { error: "not_found" }); return true; }
+    const link = gatewayRequestContext(req);
+    if (link && ctx.verifiedLinkAdmin?.(req) !== true) { json(res, 403, { error: "verified_admin_required" }); return true; }
     const auth = authorizeSession(gateReq, ctx.webToken, ctx.webSessions, { touch: false });
-    if (auth.kind === "reject" || auth.session.tier !== "admin" || auth.session.surface !== "local") {
+    if (auth.kind === "reject" || auth.session.tier !== "admin" || auth.session.surface !== (link ? "gateway" : "local")) {
       json(res, 403, { error: "admin_only" }); return true;
     }
     json(res, 200, { failures: ctx.webSigninFailures?.recent() ?? [] });

@@ -102,15 +102,17 @@ const DOUBLE_TAP_MS = 600;
  * `send`: { hidden, disabled, label, onClick } — keep it shown (disabled when there is nothing to send) so the box keeps one width. `controls` / `expanded` / `activeDescendant`: the box's palette ARIA.
  * `held`: the box is drawn in its place but takes nothing yet (read-only); `attach.disabled` holds Attach's place the same way.
  * `notYet` (M-5491): what stands beside the box looks as it will but can't be pressed; the box itself takes text (a draft).
+ * `imeRef` (S-1616): the caller's ref; it gets a function that says whether an IME composes in the box now (what redraws beside the box waits).
  * `secret` (M-4302): { title, onClick } — "Send a secret", or null (none). M-4312: with it, Attach opens a small menu — attach
  *   a file (the system picker, as before; `attach.menuLabel` names it) or send a secret — instead of a second button. Paste
  *   and drop still attach at once (the caller's). Without it, Attach opens the picker directly.
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, notYet = false, firstReply = null, secret = null }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, notYet = false, firstReply = null, secret = null, imeRef = null }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
   const pickFiles = () => fileIn.current && fileIn.current.click();
   const composing = useRef(false);
+  if (imeRef) imeRef.current = () => composing.current;
   // A render while composing (another part of the page changed) gives the box what it holds, so it never writes it.
   const boxValue = composing.current && input.current ? input.current.value : value;
   // Grow with the text, up to a limit. Empty, it is one line (#2478 — a long name's placeholder made the box two lines).

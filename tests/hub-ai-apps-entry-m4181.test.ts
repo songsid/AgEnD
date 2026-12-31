@@ -129,21 +129,45 @@ describe("S-326: My AI apps on My agents", () => {
     expect(pg.root.querySelector(`main a[href="${AI_APPS}"]`)?.textContent).toBe("Open My AI apps");
   });
 
-  it("the copied setup prompt: the positive copy, then the whole config block, for Claude Code and Codex, en and zh-TW", async () => {
+  it("the copied setup prompt: the AI adds the server, stops, and tells the person that app's own sign-in step (M-5977)", async () => {
     const { hubConnectorPrompt } = await import("/assets/connector-prompt.js");
-    const { ha } = await import("/ui/js/hub-ai-apps-strings.js");
+    const { setupWords } = await import("/ui/js/hub-ai-apps.js");
     const url = "https://hub.example.com/mcp";
-    const claude = JSON.stringify({ mcpServers: { agend_hub: { type: "http", url } } }, null, 2);
-    const codex = `[mcp_servers.agend_hub]\nurl = "${url}"`;
-    i18n.setLang("en", { store: false });
-    expect(hubConnectorPrompt(url, "claude", ha)).toBe("Connect Claude Code to my Hub: add the remote HTTP MCP server below, then sign in and approve in the browser. "
-      + "This setting is all it needs, and the certificate is checked as usual.\n\nRemote MCP configuration:\n" + claude);
-    expect(hubConnectorPrompt(url, "codex", ha)).toBe("Connect Codex to my Hub: add the remote HTTP MCP server below, then sign in and approve in the browser. "
-      + "This setting is all it needs, and the certificate is checked as usual.\n\nRemote MCP configuration:\n" + codex);
-    i18n.setLang("zh-TW", { store: false });
-    expect(hubConnectorPrompt(url, "claude", ha)).toBe("請把 Claude Code 連接到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連接時照常檢查憑證。\n\n遠端 MCP 設定：\n" + claude);
-    expect(hubConnectorPrompt(url, "codex", ha)).toBe("請把 Codex 連接到我的 Hub：加入下方的遠端 HTTP MCP 伺服器，再用瀏覽器登入並按同意。只需要這一段設定，連接時照常檢查憑證。\n\n遠端 MCP 設定：\n" + codex);
-    expect(claude).toContain('"type": "http"');
+    const config = { claude: JSON.stringify({ mcpServers: { agend_hub: { type: "http", url } } }, null, 2), codex: `[mcp_servers.agend_hub]\nurl = "${url}"`,
+      generic: JSON.stringify({ url, transport: "streamable-http" }, null, 2) } as Record<string, string>;
+    const words = {
+      en: { stop: "Once the server is added, stop and tell me", mine: /only I can do/, setting: "This setting is all it needs, and the certificate is checked as usual.", label: "Remote MCP configuration:", allow: "press Allow",
+        claude: "start a new Claude Code session, type /mcp, select agend_hub, choose Authenticate", codex: "run codex mcp login agend_hub in a terminal", codexNot: "Don't run codex mcp add or codex mcp login" },
+      "zh-TW": { stop: "加入伺服器後就停下來，", mine: /只有我能/, setting: "只需要這一段設定，連接時照常檢查憑證。", label: "遠端 MCP 設定：", allow: "按「允許」",
+        claude: "開一個新的 Claude Code 對話，輸入 /mcp，選 agend_hub，再選 Authenticate", codex: "在終端機執行 codex mcp login agend_hub", codexNot: "不要執行 codex mcp add 或 codex mcp login" },
+    } as const;
+    for (const lang of ["en", "zh-TW"] as const) {
+      i18n.setLang(lang, { store: false });
+      const w = words[lang], of = (app: string) => hubConnectorPrompt(url, app, setupWords(app));
+      for (const app of ["claude", "codex", "generic"]) {
+        const [text, ...rest] = of(app).split("\n\n");
+        expect(rest.join("\n\n"), `${lang} ${app}: the whole config block`).toBe(`${w.label}\n${config[app]}`);
+        expect(text).toContain(w.stop); expect(text).toMatch(w.mine); expect(text).toContain(w.setting);
+        expect(text, `${lang} ${app}: no text key or placeholder left`).not.toMatch(/hubApp|\{\w+\}/);
+      }
+      expect(of("claude")).toContain(w.claude); expect(of("claude")).toContain(w.allow);
+      expect(of("codex")).toContain(w.codex); expect(of("codex")).toContain(w.codexNot); expect(of("codex")).toContain(w.allow);
+    }
+  });
+
+  it("the server the steps name is the one the config adds, so a rename can't leave them apart (M-5977)", async () => {
+    const { hubConnectorPrompt } = await import("/assets/connector-prompt.js");
+    const { setupWords } = await import("/ui/js/hub-ai-apps.js");
+    for (const lang of ["en", "zh-TW"]) {
+      i18n.setLang(lang, { store: false });
+      const parts = (app: string) => { const p = hubConnectorPrompt("https://hub.example.com/mcp", app, setupWords(app)), at = p.indexOf("\n\n"); return { text: p.slice(0, at), config: p.slice(p.indexOf("\n", at + 2) + 1) }; };
+      const claude = parts("claude"), codex = parts("codex");
+      const [claudeName, ...more] = Object.keys(JSON.parse(claude.config).mcpServers);
+      const codexName = /^\[mcp_servers\.([^\]]+)\]$/m.exec(codex.config)![1]!;
+      expect(more).toEqual([]);
+      expect(/\/mcp\W+(?:select|選) (\w+)/.exec(claude.text)?.[1]).toBe(claudeName);
+      expect([...codex.text.matchAll(/codex mcp login (\w+)(?= in a terminal|，在瀏覽器)/g)].map(m => m[1])).toEqual([codexName]);
+    }
   });
 
   it("the config label takes its language's colon, in the Hub's prompt and the Fleet's connector prompt alike", async () => {
@@ -161,12 +185,12 @@ describe("S-326: My AI apps on My agents", () => {
 
   it("the manual text shows whole: rows for every line (7 rows cut Claude Code's JSON after its first lines), and it sizes to its content", async () => {
     const { hubConnectorPrompt } = await import("/assets/connector-prompt.js");
-    const { ha } = await import("/ui/js/hub-ai-apps-strings.js");
-    const { manualRows } = await import("/ui/js/hub-ai-apps.js");
+    const { manualRows, setupWords } = await import("/ui/js/hub-ai-apps.js");
     for (const lang of ["en", "zh-TW"]) for (const app of ["claude", "codex"]) {
       i18n.setLang(lang, { store: false });
-      const text = hubConnectorPrompt("https://hub.example.com/mcp", app, ha), lines = text.split("\n").length;
-      expect(manualRows(text), `${lang} ${app}`).toBeGreaterThanOrEqual(lines + 2);
+      const text = hubConnectorPrompt("https://hub.example.com/mcp", app, setupWords(app)), [prompt, ...rest] = text.split("\n");
+      const wrapped = Math.ceil((prompt!.length * (lang === "en" ? 1 : 1.5)) / 60);   // M-5977: the prompt is one long line
+      expect(manualRows(text), `${lang} ${app}`).toBeGreaterThanOrEqual(wrapped + rest.length + 2);
     }
     expect(manualRows("")).toBe(7);
     const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-ai-apps.css"), "utf8");

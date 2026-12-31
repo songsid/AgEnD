@@ -11,7 +11,7 @@ import { TOOLS } from "../src/channel/mcp-tools.js";
 const meta: OutboundMeta = { instanceName: "sender", requestId: 1, fleetRequestId: undefined, senderSessionName: undefined, operationId: "op-1" };
 function context() {
   const running = ["target", "target2", "target3"];
-  return { fleetConfig: { defaults: {}, instances: { sender: {}, target: { tags: ["ops"] }, target2: {}, target3: {} }, teams: { crew: { members: ["sender", "target2"] } } },
+  return { fleetConfig: { defaults: {}, instances: { sender: { tool_set: "coordinator" }, target: { tags: ["ops"] }, target2: {}, target3: {} }, teams: { crew: { members: ["sender", "target2"] } } },
     adapter: null, logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
     instanceIpcClients: new Map(running.map(n => [n, { connected: true, send: vi.fn() }])), sessionRegistry: new Map(),
     lifecycle: { daemons: new Map(), isPaused: () => false }, classicChannels: null, eventLog: { logActivity: vi.fn(), insert: vi.fn() },
