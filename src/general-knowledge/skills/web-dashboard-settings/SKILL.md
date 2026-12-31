@@ -103,13 +103,13 @@ subscription login, a token made with `claude setup-token`, or an Anthropic API 
 - **Who and where:** pasting or removing one needs the local dashboard and a verified administrator. Never put a key or token
   in chat, a tool call or a proposal.
 - **State:** saving encrypts the value and sends no model request, so it starts unverified. The next normal request that
-  succeeds marks it **Verified** with the time. A 401 or 403 shows **Needs replacement**. A network error stays **Unknown** and
-  doesn't mean that the credential is bad.
+  succeeds marks it **Verified** with the time. A 401 or 403 shows **Needs replacement**. A network error shows
+  **Unknown · request not confirmed** and doesn't mean that the credential is bad.
 - **Usage limits:** a setup-token connection can have its own **usage sign-in** (Linux and Windows). Agents always use the
   setup-token. Replacing or removing the Default token disconnects it.
 - **Changing one that is in use** lists the agents it affects and needs them idle. Busy, paused or unknown ones refuse the
   change, and failed restarts are listed.
-- **Removing** leaves the profile disconnected; choose Subscription to go back to its own login. It removes AgEnD's copy only
+- **Removing** leaves the profile disconnected; choose **Subscription login** to go back to its own login. It removes AgEnD's copy only
   and **doesn't revoke the credential at Anthropic**. Remove it before you delete its profile.
 - **Get a token for me** opens a private sign-in on the AgEnD computer, with ten minutes to finish. The token goes straight to
   encrypted storage. Cancelling or running out of time changes nothing. If saving is uncertain, read the account's state

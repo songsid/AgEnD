@@ -55,8 +55,8 @@ Agent 可以呼叫的工具，每次呼叫都會檢查。被拒絕時，訊息�
 
 - **排程**：定時傳訊息給 Agent。worker 只能為自己建立排程。見 `scheduling`。
 - **卡片**：`M-n` 是成果，`S-n` 是步驟。受阻的卡片需要人或交辦者回答。見 `task-board`。
-- **決議**：記錄下來的共識。套用前先讀全文（`list_decisions` 加 `id` 和 `detail: true`）。範圍可以是你的 Team（預設）、這個工作目錄（不在任何 Team 時的預設），或整個 Fleet。
-- 只有 General 和設定 `tool_set: coordinator` 的 Agent 可以發布整個 Fleet 的決議，或廣播給所有執行中的 Agent。其他 Agent（包括 `full`）請用 Team、指定的 Agent 或專案。
+- **決策**：記錄下來的共識。套用前先讀全文（`list_decisions` 加 `id` 和 `detail: true`）。範圍可以是你的 Team（預設）、這個工作目錄（不在任何 Team 時的預設），或整個 Fleet。
+- 只有 General 和設定 `tool_set: coordinator` 的 Agent 可以發布整個 Fleet 的決策，或廣播給所有執行中的 Agent。其他 Agent（包括 `full`）請用 Team、指定的 Agent 或專案。
 
 ## 危險指令防護
 
@@ -71,7 +71,7 @@ AgEnD 會在執行前擋下部分刪除指令。回覆會說明是防護機制�
 
 - 儲存的模型、這次對話的模型，以及最後回答的模型可能不同。`describe_instance` 會顯示切換。關於哪個模型寫了回答，不要說得比它顯示的更多。
 - `get_usage_report` 的金額是換算成 API 的價格，不是帳單。說某個數字是估計值之前，先用 `detail: true` 查看標記。
-- **帳號設定檔（credential profile）**：某個 CLI 的具名帳號。`/login <backend> <profile>` 可以從聊天登入，只支援 Claude Code、Codex 和 Kiro。聊天不支援 `/login agy`：Antigravity 帳號在儀表板連接。
+- **憑證設定檔（credential profile）**：某個 CLI 的具名帳號。`/login <backend> <profile>` 可以從聊天登入，只支援 Claude Code、Codex 和 Kiro。聊天不支援 `/login agy`：Antigravity 帳號在儀表板連接。
 - `list_instances` 和 `describe_instance` 會回傳 `credential_profile`。`list_instances({ credential_profile })` 依完全相同的值篩選（`"default"` 是共用登入）。
 
 [English](concepts.md)
