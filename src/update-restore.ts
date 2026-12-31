@@ -27,7 +27,7 @@ import { dirname, join } from "node:path";
 import { classify, isAgentSecretUserState, isAssistantInboxState, isLinuxPairingState, preserveOnRestore } from "./update-snapshot-scope.js";
 import { keepWithdrawnWebSignins } from "./update-restore-web-signin.js";
 import { keepWithdrawnCredentials } from "./update-restore-credentials.js";
-import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
+import { readManifest, sha256File, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
 
 export const RESTORE_LOG = "restore.log";
 export const REPLACED_DIR = "replaced";
@@ -61,7 +61,6 @@ class Manual extends Error {}
 class Retryable extends Error {}
 
 const fsyncPath = (p: string) => { const fd = openSync(p, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
-const sha256File = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
 const parentRel = (rel: string) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
 const under = (rel: string, u: string) => rel === u || rel.startsWith(`${u}/`);
 

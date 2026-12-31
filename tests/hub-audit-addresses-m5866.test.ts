@@ -189,9 +189,16 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
       try { return await work(r); } finally { await r.close(); db.close(); }
     };
     const turn = (on: boolean, who: { who: string } | null = null) => run(r => r.addresses.turn(on, r.addresses.read().revision, who));
-    const update = () => { const s = takeSnapshot(home, attempt, gone); if (!s.ok) throw new Error(s.reason); };
-    return { home, w, notes, logs, run, turn, read: () => run(r => r.addresses.read()), update, back: () => expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }) };
+    // Going back leaves the switch's database alone (S-1539). `putBack`: somebody puts an older copy of the disk back, too.
+    const people = join(home, "hub", "audit", "people.sqlite"); let copy: Buffer | null = null;
+    const update = () => { copy = existsSync(people) ? readFileSync(people) : null; const s = takeSnapshot(home, attempt, gone); if (!s.ok) throw new Error(s.reason); };
+    const goBack = () => expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }), putBack = () => { for (const end of ["", "-wal", "-shm"]) rmSync(people + end, { force: true }); if (copy) writeFileSync(people, copy, { mode: 0o600 }); };
+    return { home, w, notes, logs, run, turn, read: () => run(r => r.addresses.read()), update, goBack, putBack, back: () => { goBack(); putBack(); } };
   }
+  it("going back keeps the last choice, whichever it was, and no stored address (S-1539)", async () => {
+    const off = world(); await off.turn(true); off.update(); await off.turn(false, { who: "phone" }); const said = await off.read(); off.notes.length = 0; off.goBack(); expect(await off.read()).toEqual(said); expect(said).toMatchObject({ on: false, revision: 3 }); expect(off.notes).toEqual([]);
+    const on = world(); await on.turn(true); await on.turn(false); on.update(); await on.turn(true); writeFileSync(join(on.home, "hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite"), "203.0.113.9"); on.goBack(); expect(files(on.home)).toEqual([]); expect(await on.read()).toMatchObject({ on: true, revision: 4 });
+  });
   it("turned off after the update: it stays off, and the audit gets to know again who did it and when", async () => {
     const x = world(); await x.turn(true); x.update(); const OFF_AT = x.w.now += 5_000; await x.turn(false, { who: "phone" });
     x.notes.length = 0; x.w.now += DAY; x.back();
@@ -271,7 +278,7 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
       expect(restoreHome(x.home, attempt, deps)).toEqual({ ok: false, manual: false, reason: "hub/audit/address-switch.json can't be updated to keep full IP addresses off. Remove that file by hand." });
       expect(existsSync(join(x.home, "fleet.yaml"))).toBe(true); expect(existsSync(join(attempt, "restore.log"))).toBe(false);
     } finally { chmodSync(folder, 0o700); }
-    expect(restoreHome(x.home, attempt, deps)).toEqual({ ok: true }); expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await x.read()).toMatchObject({ on: false }); expect(x.notes).toHaveLength(1);
+    expect(restoreHome(x.home, attempt, deps)).toEqual({ ok: true }); x.putBack(); expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await x.read()).toMatchObject({ on: false }); expect(x.notes).toHaveLength(1);
     // It says on again, and can't be read just now: that isn't the same as no file. The restore waits for it.
     const z = world(), says = join(z.home, FILE), audit = join(z.home, "hub", "audit"), tries = join(z.home, "..", "attempt");
     await z.turn(true); writeFileSync(join(z.home, "hub", "hub.sqlite"), "hub"); const stale = readFileSync(says, "utf8"); z.update(); await z.turn(false);
@@ -279,7 +286,7 @@ describe("the switch, after AgEnD went back to an earlier version (#6201 review)
     try { expect(restoreHome(z.home, tries, deps)).toMatchObject({ ok: false, manual: false, reason: expect.stringMatching(/^hub\/audit\/address-switch\.json can't be updated/) }); expect(existsSync(join(tries, "restore.log"))).toBe(false); }
     finally { chmodSync(audit, 0o700); }
     chmodSync(says, 0o600); expect(readFileSync(says, "utf8"), "it did say on").toBe(stale); chmodSync(says, 0o000);
-    expect(restoreHome(z.home, tries, deps)).toEqual({ ok: true }); expect(JSON.parse(readFileSync(says, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await z.read()).toMatchObject({ on: false });
+    expect(restoreHome(z.home, tries, deps)).toEqual({ ok: true }); z.putBack(); expect(JSON.parse(readFileSync(says, "utf8"))).toMatchObject({ on: false, revision: 3 }); expect(await z.read()).toMatchObject({ on: false });
     // On, and the file can't be read just now: it stays as it is.
     const w = world(), kept = join(w.home, FILE); await w.turn(true); chmodSync(kept, 0o000); expect(settleAddressSwitch(w.home)).toBeNull(); chmodSync(kept, 0o600); expect(await w.read()).toMatchObject({ on: true, revision: 2 });
     // The switch's own database is damaged: nobody knows, so it is off. And on stays on.

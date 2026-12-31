@@ -8,9 +8,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openHubDatabase } from "../../db.js";
+import { HUB_AUDIT_PEOPLE_FILE } from "../record-files.js";
 import { RECORDER_CLEANING_ROWS } from "./protocol.js";
 
-export const HUB_AUDIT_PEOPLE_FILE = "hub/audit/people.sqlite";
+export { HUB_AUDIT_PEOPLE_FILE };
 const KEPT = 2_048;
 const today = (now: () => number): number => Math.floor(now() / 86_400_000);
 

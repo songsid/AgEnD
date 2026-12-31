@@ -6,8 +6,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "../../../child-proce
 import { fileURLToPath } from "node:url";
 import { AUDIT_SOURCES, FrameReader, RECORDER_KEEP_DAYS, RECORDER_LIMITS, RECORDER_PROTOCOL, encodeFrame, isKeepDays, readRecorderAnswer, type AuditClass, type AuditSource, type HubToRecorder, type AuditFilter, type AuditPlace, type RecorderFound, type RecorderKept, type RecorderToHub } from "./protocol.js";
 import type { HandoverBatch, HubAuditHandover } from "./handover.js";
+import { HUB_AUDIT_RECORD_FILE } from "../record-files.js";
 
-export const HUB_AUDIT_RECORD_FILE = "hub/audit/record.sqlite";
+export { HUB_AUDIT_RECORD_FILE };
 export interface RecorderTiming {
   /** From an event's commit to its batch. */
   readonly flushMs: number;

@@ -170,13 +170,29 @@ export class HubAuditRecord {
     if (batch.from !== source.sequence) return "mismatch";
     const event = db.prepare(`INSERT INTO audit_events(source_id, sequence, recorded_at, at, class, action, result, reason, actor_kind, actor, target_kind, target, room, fleet, operation, flow, affected, last_at, network)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    const kept = this.leaveOut(source.id, batch.events, free, at);
+    const kept = this.leaveOut(source.id, this.unknown(source.id, batch), free, at);
     for (const e of kept) { const row = event.run(source.id, e.sequence, at, e.at, e.class, e.action, e.result, e.reason, e.actorKind, e.actor, e.targetKind, e.target, e.room, e.fleet, e.operation, e.flow, e.affected, e.last, e.network); this.stored.push({ sequence: e.sequence, id: Number(row.lastInsertRowid), at: e.at, class: e.class, known: e.target !== null }); }
     const gap = db.prepare("INSERT INTO audit_gaps(source_id, reason, first_sequence, last_sequence, missing, recorded_at) VALUES(?,?,?,?,?,?)");
     for (const g of batch.gaps) gap.run(source.id, g.reason, g.first, g.last, g.missing, at);
     db.prepare("UPDATE audit_sources SET sequence=?, mark=?, updated_at=? WHERE id=?").run(batch.to, batch.mark, at, source.id);
     this.whole(batch.whole);
     return null;
+  }
+
+  /**
+   * S-1539: after AgEnD went back to an earlier version, the Hub's database is an older one and its numbering starts over here.
+   * Its rows from before the update are in an earlier generation already: the same number, and the same in every field. Those
+   * aren't stored again. Whatever differs is another event.
+   */
+  private unknown(source: number, batch: RecorderBatch): readonly AuditEvent[] {
+    if (batch.source === "denials") return batch.events;   // each start of the Hub counts these anew
+    const known = this.db.prepare("SELECT MAX(sequence) FROM audit_sources WHERE source=? AND id<>?").pluck().get(batch.source, source) as number | null;
+    if (known === null || known <= batch.from) return batch.events;
+    const same = this.db.prepare(`SELECT 1 FROM audit_events WHERE source_id IN (SELECT id FROM audit_sources WHERE source=? AND id<>?) AND sequence=?
+      AND at=? AND class=? AND action=? AND result=? AND reason IS ? AND actor_kind=? AND actor IS ? AND target_kind IS ? AND target IS ? AND room IS ? AND fleet IS ?
+      AND operation IS ? AND flow IS ? AND affected=? AND last_at IS ? AND network IS ? LIMIT 1`).pluck();
+    return batch.events.filter(e => same.get(batch.source, source, e.sequence, e.at, e.class, e.action, e.result, e.reason, e.actorKind, e.actor, e.targetKind, e.target, e.room, e.fleet,
+      e.operation, e.flow, e.affected, e.last, e.network) === undefined);
   }
 
   /** The events there is room for. The others are one gap per class for as long as it lasts, with how many and from when to when. */

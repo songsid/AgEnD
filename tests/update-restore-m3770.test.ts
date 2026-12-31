@@ -161,15 +161,34 @@ describe("M-3770 §5.5: the restore", () => {
     const { home, attempt } = scenario(), root = tmp(), again = join(root, "attempt"), folder = join(home, "hub", "audit"), file = join(folder, "addresses-00000000-0000-4000-8000-0000000000e1.sqlite");
     mkdirSync(again); mkdirSync(folder); writeFileSync(join(folder, "record.sqlite"), "events-1"); writeFileSync(file, "203.0.113.9"); writeFileSync(`${file}-journal`, "203.0.113.9");
     const snap = takeSnapshot(home, again, gone); expect(snap.ok).toBe(true);
-    expect(Object.values(state(again)).join()).not.toContain("203.0.113.9"); expect(readFileSync(join(again, "snapshot", "hub", "audit", "record.sqlite"), "utf8")).toBe("events-1");
+    expect(Object.values(state(again)).join()).not.toContain("203.0.113.9"); expect(existsSync(join(again, "snapshot", "hub", "audit", "record.sqlite"))).toBe(false);
     writeFileSync(join(folder, "record.sqlite"), "events-2"); writeFileSync(file, "203.0.113.10");
     // Gone before anything moves, so a crash right after leaves none.
     let crash = true; const io: RestoreIo = { step: name => { if (crash && name === "header") { crash = false; throw new Error("crash"); } } };
     expect(() => restoreHome(home, again, { ...gone, io })).toThrow("crash"); expect(readdirSync(folder)).toEqual(["record.sqlite"]);
-    expect(restoreHome(home, again, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]); expect(readFileSync(join(folder, "record.sqlite"), "utf8")).toBe("events-1");
+    expect(restoreHome(home, again, gone)).toEqual({ ok: true }); expect(readdirSync(folder)).toEqual(["record.sqlite"]); expect(readFileSync(join(folder, "record.sqlite"), "utf8")).toBe("events-2");
     expect(Object.values(state(again)).join()).not.toContain("203.0.113");
     // Back to a version from before there was an audit record at all: nothing of them stays either.
     writeFileSync(file, "203.0.113.11"); expect(restoreHome(home, attempt, gone)).toEqual({ ok: true }); expect(existsSync(file)).toBe(false); expect(readFileSync(join(home, "hub", "b.json"), "utf8")).toBe("old-b");
+  });
+
+  it.each(["none", "after the update", "before it", "in an older updater's backup"])("the audit log's record stays through going back, with who its codes stand for (S-1539): in the backup or made %s", when => {
+    const { home } = scenario(), attempt = join(tmp(), "attempt"), folder = join(home, "hub", "audit"), files = ["record.sqlite", "record.sqlite-wal", "people.sqlite"];
+    const write = (dir: string, text: string) => { mkdirSync(dir, { recursive: true }); for (const f of files) writeFileSync(join(dir, f), `${text} ${f}`); };
+    mkdirSync(attempt); writeFileSync(join(home, "hub", "hub.sqlite.txt"), "hub-1"); if (when === "before it" || when.startsWith("in an")) write(folder, "events-1");
+    expect(takeSnapshot(home, attempt, gone).ok).toBe(true);
+    const copied = join(attempt, "snapshot", "hub", "audit"); expect(existsSync(copied) ? readdirSync(copied) : []).toEqual([]);
+    if (when.startsWith("in an")) {   // it copied them too, and wrote them down
+      const path = join(attempt, "snapshot.json"), manifest = JSON.parse(readFileSync(path, "utf8")) as { entries: object[] };
+      for (const f of files) { const text = `events-1 ${f}`; writeFileSync(join(copied, f), text, { mode: 0o644 }); chmodSync(join(copied, f), 0o644);
+        manifest.entries.push({ rel: `hub/audit/${f}`, type: "file", mode: 0o644, size: text.length, sha256: createHash("sha256").update(text).digest("hex") }); }
+      writeFileSync(path, JSON.stringify(manifest));
+    }
+    writeFileSync(join(home, "hub", "hub.sqlite.txt"), "hub-2"); if (when !== "none") write(folder, "events-2");
+    expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });
+    expect(readFileSync(join(home, "hub", "hub.sqlite.txt"), "utf8")).toBe("hub-1");
+    if (when === "none") expect(existsSync(folder)).toBe(false);
+    else for (const f of files) expect(readFileSync(join(folder, f), "utf8")).toBe(`events-2 ${f}`);
   });
 
   it.runIf(process.getuid?.() !== 0)("addresses that can't be deleted: nothing is moved; once they can be, the restore completes with the events kept (M-5866)", () => {

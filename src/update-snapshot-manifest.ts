@@ -4,7 +4,7 @@
  * from a snapshot (§6.1).
  */
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 export const SNAPSHOT_DIR = "snapshot";
@@ -15,7 +15,13 @@ export interface ManifestEntry { rel: string; type: EntryType; mode: number; siz
 export interface DatabaseRecord { rel: string; userVersion: number; schemaSha256: string }
 export interface SnapshotManifest { schema: 1; home: string; entries: ManifestEntry[]; databases: DatabaseRecord[] }
 
-const sha256File = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+/** In pieces: a file read whole can't be over 2 GiB (S-1539). */
+export function sha256File(path: string): string {
+  const hash = createHash("sha256"), piece = Buffer.allocUnsafe(1024 * 1024), fd = openSync(path, "r");
+  try { for (let read; (read = readSync(fd, piece, 0, piece.length, null)) > 0;) hash.update(piece.subarray(0, read)); }
+  finally { closeSync(fd); }
+  return hash.digest("hex");
+}
 
 /** The manifest as written, or null when it can't be read or isn't one. */
 export function readManifest(attemptDir: string): SnapshotManifest | null {

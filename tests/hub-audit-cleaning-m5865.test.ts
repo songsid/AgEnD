@@ -129,8 +129,8 @@ describe("a step", () => {
   });
   it("takes gaps and ended generations with them, but never where the Hub goes on", () => {
     const w = world(); w.keep();
-    const batch = (generation: string, gaps: RecorderBatch["gaps"]): RecorderBatch => ({ t: "batch", addresses: [], n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, whole: null, gaps, events: [event(2)] });
-    w.store.accept(batch("00000000-0000-4000-8000-0000000000b1", [{ reason: "purged", first: 1, last: 1, missing: 1 }])); w.store.accept(batch("00000000-0000-4000-8000-0000000000b2", []));
+    const batch = (generation: string, gaps: RecorderBatch["gaps"], at: number): RecorderBatch => ({ t: "batch", addresses: [], n: 1, source: "pending", generation, fresh: true, from: 0, to: 2, mark: null, whole: null, gaps, events: [{ ...event(2), at }] });
+    w.store.accept(batch("00000000-0000-4000-8000-0000000000b1", [{ reason: "purged", first: 1, last: 1, missing: 1 }], 1)); w.store.accept(batch("00000000-0000-4000-8000-0000000000b2", [], 2));
     const rows = (table: string) => w.look.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get();
     w.until(START + 90 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([2, 1, 2]);
     w.until(START + 91 * DAY); expect([rows("audit_events"), rows("audit_gaps"), rows("audit_sources")]).toEqual([0, 0, 1]);
@@ -139,7 +139,7 @@ describe("a step", () => {
   it("is 500 ended generations at most, never beside something else", () => {
     const w = world(); w.keep(); w.put();
     const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, sources = () => w.look.prepare("SELECT COUNT(*) FROM audit_sources").pluck().get() as number;
-    for (let i = 1; i <= 2; i++) expect(w.store.accept({ t: "batch", addresses: [], n: 1, source: "pending", generation: id(i), fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: i === 1 ? [{ reason: "purged", first: 1, last: 1, missing: 1 }] : [], events: [event(1)] }).t).toBe("ack");
+    for (let i = 1; i <= 2; i++) expect(w.store.accept({ t: "batch", addresses: [], n: 1, source: "pending", generation: id(i), fresh: true, from: 0, to: 1, mark: null, whole: null, gaps: i === 1 ? [{ reason: "purged", first: 1, last: 1, missing: 1 }] : [], events: [{ ...event(1), at: i }] }).t).toBe("ack");
     w.look.transaction(() => { const add = w.look.prepare("INSERT INTO audit_sources(source, generation, sequence, mark, started_at, updated_at) VALUES('pending',?,1,NULL,?,?)"); for (let i = 3; i <= 1_201; i++) add.run(id(i), START, START); })();
     w.clock.now += HOUR; const taken: number[] = [], rows = () => (w.look.prepare("SELECT (SELECT COUNT(*) FROM audit_events) + (SELECT COUNT(*) FROM audit_gaps) + (SELECT COUNT(*) FROM audit_sources)").pluck().get() as number);
     w.until(START + 90 * DAY + 23 * HOUR); w.clock.now = START + 91 * DAY;
