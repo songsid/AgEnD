@@ -1,5 +1,6 @@
 import {hostAlertDefaults,detectMonitoringPlatform} from './host-monitoring-defaults.js';
 import {parseHostAlertSettings} from './host-monitoring-alert-settings.js';
+import { previewRunning } from "./dashboard-preview.js";
 import { HOST_MONITORING_PAGE_AVAILABLE, monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
 import { handleHubWebInitHttp } from "./hub/init/web-http.js";
 import { connectInstallInfo } from "./connect/install.js";
@@ -943,8 +944,9 @@ export function handleSettingsRequest(
   // badge per field, which could disagree with what the fleet actually does.
   if (method === "GET" && path === "/api/settings/schema") {
     const monitorPlatform=ctx.hostMonitoringPlatform?.()??detectMonitoringPlatform();
-    json(res, 200, {
+    const answer = (running: boolean) => json(res, 200, {
       ...buildSettingsImpactSchema(),
+      dashboard_preview_running: running,
       host_monitoring: ctx.hostMonitoringAvailable?.() === true,
       host_monitoring_page: HOST_MONITORING_PAGE_AVAILABLE,
       host_monitoring_agents: true,
@@ -961,6 +963,8 @@ export function handleSettingsRequest(
       // #2346: a new connection starts without a restart while another one runs (#1519 P6); the first one needs one.
       connections_start_live: ctx.connectionsStartLive?.() === true,
     });
+    const preview = previewRunning(ctx.dataDir);
+    if (preview) void preview.then(answer); else answer(false);
     return true;
   }
   // #2347: what the app-wide "Restart now" banner reads — small, so every page can ask after a Save settles.

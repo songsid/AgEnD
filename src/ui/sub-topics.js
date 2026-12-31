@@ -20,7 +20,6 @@ register("subTopic", {
     convertHint: "The new agent starts a fresh conversation and stays private until you share it. The sub-topic will be archived.",
     handoff: "Handoff summary", handoffHint: "Review the summary and remove anything you don't want the new agent to know.",
     readOnly: "Read-only", readOnlyHint: "This agent can read files only in its own folder. It can't change files or run commands.",
-    readOnlyDisabled: "This CLI can't be locked to read-only yet.",
     account: "Account for the new agent: {0}", cliDefault: "CLI default account",
     emptyFolder: "New empty folder", existingFolder: "Let it use an existing folder", folderPath: "Folder path",
     referenceHint: "The new agent starts in its own new folder and can also work in the folder you choose. Nothing is moved or copied.",
@@ -69,7 +68,6 @@ register("subTopic", {
     convertHint: "新 Agent 會從新的對話開始，在你分享之前只有你看得到。原本的子主題會封存。",
     handoff: "交接摘要", handoffHint: "請檢查摘要，刪掉不想讓新 Agent 知道的內容。",
     readOnly: "唯讀", readOnlyHint: "這個 Agent 只能讀取自己資料夾裡的檔案，不能修改檔案或執行指令。",
-    readOnlyDisabled: "這個 CLI 還不能鎖成唯讀。",
     account: "新 Agent 使用的帳號：{0}", cliDefault: "CLI 預設帳號",
     emptyFolder: "新的空白資料夾", existingFolder: "讓它使用現有資料夾", folderPath: "資料夾路徑",
     referenceHint: "新 Agent 會在自己的新資料夾裡開始，也能在你選的資料夾裡工作。不會搬移或複製任何檔案。",
@@ -577,9 +575,9 @@ function ConversionDialog({ child }) {
       <p>${[source.backend, source.model, source.effort].filter(Boolean).join(" · ")}</p>
       <label class="field">${ts("tools")}<select value=${profile} onChange=${e => setProfile(e.target.value)}>
         ${source.profiles.map(id => html`<option key=${id} value=${id}>${id}</option>`)}</select></label>
-      <label class="field"><span><input type="checkbox" checked=${readOnly} disabled=${existing || !source.canReadOnly}
+      ${source.canReadOnly && !existing ? html`<label class="field"><span><input type="checkbox" checked=${readOnly}
         onChange=${e => setReadOnly(e.target.checked)} /> ${ts("readOnly")}</span>
-        <small class="note">${ts(source.canReadOnly ? "readOnlyHint" : "readOnlyDisabled")}</small></label>
+        <small class="note">${ts("readOnlyHint")}</small></label>` : null}
       ${source.instructions && html`<label class="field"><span><input type="checkbox" checked=${instructions} onChange=${e => setInstructions(e.target.checked)} /> ${ts("instructions")}</span>
         <textarea rows="3" readOnly value=${source.instructions}></textarea></label>`}
       ${!readOnly && source.connectors.length > 0 && html`<fieldset class="field"><legend>${ts("connectors")}</legend>

@@ -53,7 +53,7 @@ export function previewList(status: unknown) {
 
 // Fixed loopback target, no redirects, no incoming headers or cookies. Verify
 // the bytes against the private local pin, even if the port has been reused.
-function readSnapshot(p: Preview, bundle: boolean): Promise<string> {
+function readSnapshot(p: Preview, bundle: boolean, limitMs = 4000): Promise<string> {
   return new Promise((resolve, reject) => {
     const request = get({
       hostname: "127.0.0.1", port: p.port, path: bundle ? "/bundle" : "/alive",
@@ -75,10 +75,16 @@ function readSnapshot(p: Preview, bundle: boolean): Promise<string> {
         else resolve(bytes.toString());
       });
     });
-    const timer = setTimeout(() => request.destroy(new Error("timeout")), 4000);
+    const timer = setTimeout(() => request.destroy(new Error("timeout")), limitMs);
     request.on("close", () => clearTimeout(timer));
     request.on("error", reject);
   });
+}
+
+/** Whether a preview program runs on this computer now (Settings says so beside the switch): no at once if none is registered; a registration can outlast a crash, so the program is asked. */
+export function previewRunning(dir: string): false | Promise<boolean> {
+  const p = current(dir);
+  return p ? readSnapshot(p, false, 1000).then(() => true, () => false) : false;
 }
 
 export async function dashboardPreview(req: IncomingMessage, res: ServerResponse, url: URL,

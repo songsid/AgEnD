@@ -115,7 +115,7 @@ Configure host alerts and account quota reminders. Fleet administrators can chan
 
 - **Monitor the AgEnD computer** starts on; a setting saved as off, including one saved by an earlier version, stays off. **Include agent footprint** starts off. Turning monitoring off asks before deleting stored history. On WSL the backing drive is detected automatically; choose it manually if detection is unavailable.
 - **Host alert settings** defaults to **Needs you** on and **General** off. Select a resource to edit its warning, urgent and recovery thresholds. The explanatory text gives the fixed time each condition must persist. CPU defaults to 90/98/80% used; filesystems and inodes to 85/95/80% used; WSL backing drive to 60/30/65 GiB free. Memory follows pressure states. **Alert only at critical** starts on for a new macOS memory rule and off on Linux/WSL.
-- **Quota notices** start on at 10% remaining for the weekly period, sent to General. Select the Fleet, backend, agent or ClassicBot rule, choose inherit/on/off, edit percentages and periods, then save. The reminder is shared by agents using that account.
+- **Quota notices** start on at 10% remaining for the weekly period, sent to General. Select the Fleet, backend, agent or ClassicBot rule, choose Same as default, On or Off, edit percentages and periods, then save. The reminder is shared by agents using that account.
 
 <img src="/AgEnD/assets/settings-guide/notifications.en.png" width="1320" height="940" alt="Notifications tab in the example Fleet" loading="lazy">
 
@@ -136,7 +136,7 @@ Fleet administrators manage connections, web echo and ClassicBot rooms here. A w
 Manage Fleet-wide dashboard features, storage and branding. Fleet administrators edit these controls; identity-card upload limits are offered from the regular dashboard.
 
 - **Agent log tab** and **Show thinking** start off. Thinking is admin-only. **Usage over the public link** and **Office levels** start on. **CDN libraries in HTML previews** starts off.
-- **Dashboard previews** (`web.dashboard_preview`) starts off and asks for confirmation when turned on. While a preview is running on the AgEnD computer, signed-in administrators can open `/preview` to try the agent list with live status. Changes stay in that browser, and the preview cannot send messages or operate agents.
+- **Dashboard previews** (`web.dashboard_preview`) starts off and asks for confirmation when turned on. While a preview is running on the AgEnD computer, signed-in administrators can open `/preview` to try the agent list with live status. Changes stay in that browser, and the preview cannot send messages or operate agents. When no preview program is running, the switch says so.
 - **Level titles for every office** uses built-in titles until you supply custom ranges or fixed titles. **Insert example** fills the editor; **Save titles** applies it.
 - **Archived chat files** defaults to 5 GB shared by all agents. Save a new limit after checking current usage. The oldest attachments go first when the limit is reached.
 - **App icon** starts with the AgEnD icon; choose a square image or restore the original. **Identity card upload limits** defaults: portraits 1024 × 1536 and 1536 KiB; banners 1600 × 600 and 768 KiB; 8 files and 4 MiB per agent. Raising limits requires confirmation.

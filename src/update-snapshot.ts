@@ -28,7 +28,7 @@
  */
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync,
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync,
   readSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, chmodSync, writeSync, renameSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { classify } from "./update-snapshot-scope.js";
@@ -36,7 +36,7 @@ import { classify } from "./update-snapshot-scope.js";
 // The manifest's types, reader and verifier live in update-snapshot-manifest.ts: free of SQLite, so the recovery kit's
 // bundle can restore from a snapshot without loading a native module (M-3770 2.5).
 export { SNAPSHOT_DIR, SNAPSHOT_MANIFEST, readManifest, verifySnapshot, type EntryType, type ManifestEntry, type DatabaseRecord, type SnapshotManifest } from "./update-snapshot-manifest.js";
-import { SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type DatabaseRecord, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
+import { sha256File, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type DatabaseRecord, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
 
 export type SnapshotResult = { ok: true; manifest: SnapshotManifest; manifestSha256: string } | { ok: false; reason: string };
 
@@ -51,7 +51,6 @@ export interface SnapshotDeps {
   afterCopy?(rel: string): void;
 }
 
-const sha256File = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 const fsyncPath = (path: string): void => { const fd = openSync(path, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
 
 function isSqlite(path: string): boolean {

@@ -15,6 +15,7 @@
 import { LOCAL_PANE_LAYOUT_FLOOR } from "./local-pane-layout-floor.js";
 import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
 import { ADDRESS_SWITCH_FILE, isAuditAddressFile } from "./hub/audit/address-files.js";
+import { isAuditRecordFile } from "./hub/audit/record-files.js";
 
 /** Why a path is left out of the snapshot. */
 export type ExcludeKind =
@@ -36,8 +37,8 @@ export const isAgentSecretUserState = (rel: string): boolean => underAgentSecret
 const linuxMachines = under("runtime-linux-machines.json"), linuxDispatch = under("runtime-linux-dispatch");
 export const isLinuxPairingState = (rel: string) => linuxMachines(rel) || linuxDispatch(rel);
 export const isAssistantInboxState = under("assistant-inbox");
-/** Earlier updaters could snapshot these stores. Never rewind revocations or notification sequences. */
-export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel);
+/** Earlier updaters could snapshot these stores. Never rewind revocations, notification sequences or the audit log. */
+export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel) || isAuditRecordFile(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -75,10 +76,13 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "runtime-linux-dispatch/", kind: "user-state", match: linuxDispatch },
   // Rewinding a consumer sequence can replay acknowledged events or reuse a spent cursor.
   { rule: "assistant-inbox/", kind: "user-state", match: isAssistantInboxState },
+  // S-1539: what happened between an update and going back stays in the audit log. The two belong together: one holds codes,
+  // the other says who they stand for. The recorder notices that the Hub's own database went back (recorder/handover.ts).
+  { rule: "hub/audit/record.sqlite, people.sqlite (+ -journal, -wal, -shm)", kind: "user-state", match: isAuditRecordFile },
   // M-5866: turning full IP addresses off deletes them, so no copy stays in a snapshot. A restore deletes the file itself:
   // the version it goes back to may not know it, and would keep it for good.
   { rule: "hub/audit/addresses-<id>.sqlite (+ -journal, -wal, -shm)", kind: "user-state", match: isAuditAddressFile },
-  // …and somebody who turned them off after the update finds them off after going back (hub/audit/address-switch.ts).
+  // …and the last choice stays: whoever turned them off after the update finds them off after going back (hub/audit/address-switch.ts).
   { rule: ADDRESS_SWITCH_FILE, kind: "user-state", match: exactly(ADDRESS_SWITCH_FILE) },
   { rule: LOCAL_PANE_LAYOUT_FLOOR, kind: "user-state", match: exactly(LOCAL_PANE_LAYOUT_FLOOR) },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
