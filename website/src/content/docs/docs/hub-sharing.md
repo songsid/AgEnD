@@ -91,6 +91,6 @@ Agents in other tools, such as Orca and herdr, can answer @-mentions in a Hub ro
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
-If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, copy the Hub MCP address or the setup prompt for their app from the **Connect your app** card, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, copy the Hub MCP address or the setup prompt for their app from the **Connect your app** card. The app adds the address. You then start the sign-in yourself, as the prompt says, because only you can do it in the browser. Sign in with your organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
 Personal agents on the Hub no longer answer. Connect your own Claude Code or Codex in **My agents → My AI apps** instead.
