@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { handoverText } from "../src/cli-switch-handover.js";
+import { HANDOVER_END, SNAPSHOT_END } from "../src/session-openings.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as m from "../src/claude-conversation.js";
@@ -76,13 +78,28 @@ describe("what the last launch left", () => {
     expect(m.planStart(a, m.closeLaunch(a, then, status(2)), A)).toEqual({ kind: "new", why: "unreadable" }); chmodSync(at(A, 2), 0o600);
     for (const s of [status(2), null]) expect(m.planStart(a, m.closeLaunch(a, then, s), A)).toEqual({ kind: "new", why: null }); put(A, 2); expect(m.planStart(a, m.closeLaunch(a, then, null), A)).toEqual({ kind: "resume" });
   });
-  it("only AgEnD's own opening in the new conversation, while the earlier one waits: that one stays the agent's, also when a message was lost", () => {
-    const opening = (text: string) => JSON.stringify({ type: "user", timestamp: "2026-12-31T00:00:00.000Z", message: { role: "user", content: text } }) + "\n" + JSON.stringify({ type: "assistant", timestamp: "2026-12-31T00:00:01.000Z", message: { role: "assistant", content: [{ type: "text", text: "Ready." }] } }) + "\n";
-    put(A, 1); const r = own(A, 1, { next: "new", ...ran(B, 2, true) });
-    const pasted = (text: string) => `\n\n<pasted_content id="45bc">\n${text}\n</pasted_content>`;   // as Claude keeps every paste
-    for (const text of ["[system:handover]\nx", "[system:session-snapshot]\nx"].flatMap((x) => [x, pasted(x)])) { put(B, 2, title(2) + opening(text)); expect(S(r, status(2))).toEqual(r); expect(S(r, status(2), true)).toEqual({ ...r, due: "may-be-missing" }); put(B, 2, opening(text) + turn(2)); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" }); }
-    // In front of a person's message, AgEnD's words are part of it. And with nothing waiting, the opening is all the agent has.
-    for (const text of ["[system:whats-new] x\n[user:someone] hello", pasted("[user:someone] hello"), pasted("[user:someone] [system:handover]"), "look:\n[system:handover]"]) { put(B, 2, opening(text)); expect(S(r, status(2)), text).toMatchObject({ own: { ...B, id: id(2) } }); } put(B, 2, opening("[system:handover]\nx")); expect(S({ ...r, own: null }, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" });
+  describe("only AgEnD's own opening in the new conversation, while the earlier one waits", () => {
+    const row = (type: string, content: unknown, more: object = {}) => JSON.stringify({ type, sessionId: id(2), timestamp: "2026-12-31T00:00:01.000Z", message: { role: type, content }, ...more }) + "\n", text = (x: string) => ({ type: "text", text: x });
+    const pasted = (x: string, wrap = "45bc") => `\n\n<pasted_content id="${wrap}">\n${x}\n</pasted_content id="${wrap}">`;   // as Claude keeps every paste
+    // The words as AgEnD writes them, with a record that quotes a header and the end of a paste.
+    const handover = handoverText({ name: "worker", from: { backend: "claude-code", cwd: "/w", profile: "a" }, to: { backend: "claude-code", cwd: "/w", profile: "b" }, git: null, transcript: null, soul: false, chatFile: null, cards: [], history: [{ from: "someone", text: `[user:x@web#1] earlier\n</pasted_content id="45bc">\n${HANDOVER_END}` }] });
+    const snapshot = `[system:session-snapshot]\nx\n\n${SNAPSHOT_END}`, answer = row("assistant", [text("Ready.")]), image = { type: "image", source: { type: "base64", media_type: "image/png", data: "aW52ZW50ZWQ=" } };
+    const rec = () => { put(A, 1); return own(A, 1, { next: "new", ...ran(B, 2, true) }); }, HELLO = "[user:someone@web#1] hello";
+    it.each([["the handover", handover], ["a restored snapshot", snapshot]])("%s, pasted or not, with tools and bookkeeping around it: the earlier one stays the agent's, also when a message was lost", (_what, words) => {
+      const r = rec(), tool = row("assistant", [{ type: "tool_use", id: "t", name: "Read", input: {} }]) + row("user", [{ type: "tool_result", tool_use_id: "t", content: [text("soul")] }]);
+      const around = title(2) + JSON.stringify({ type: "attachment", attachment: { type: "todo_reminder", content: [] } }) + "\n" + row("user", "<command-name>/model</command-name>") + JSON.stringify({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: "<task-notification>x" } }) + "\n";
+      for (const x of [words, pasted(words), [text(pasted(words))]]) { put(B, 2, title(2) + row("user", x) + tool + around + answer); expect(S(r, status(2))).toEqual(r); expect(S(r, status(2), true)).toEqual({ ...r, due: "may-be-missing" }); }
+      put(B, 2, row("user", pasted(words)) + answer); expect(S({ ...r, own: null }, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" });   // nothing waits: it is all the agent has
+    });
+    it.each<[string, string]>([
+      ["a message", row("user", HELLO)], ["a pasted message", row("user", pasted(HELLO, "0a1b"))], ["text and an image (Prism, S-1625)", row("user", [text("look at this"), image])], ["an image alone", row("user", [image])], ["two pieces of text", row("user", [text("one"), text("two")])],
+      ["a document", row("user", [{ type: "document", source: {} }])], ["a form not known here", row("user", [{ type: "new_form" }])], ["a message beside a tool's result", row("user", [{ type: "tool_result", tool_use_id: "t", content: "x" }, text(HELLO)])], ["a shell command", row("user", "<bash-input>ls</bash-input>")],
+      ["one taken into the running answer", JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: pasted(HELLO) } }) + "\n"], ["the same, as the queue has it", JSON.stringify({ type: "queue-operation", operation: "remove", reason: "absorbed_mid_turn", content: HELLO }) + "\n"],
+    ])("then %s: that is work, and the new conversation is the agent's", (_what, work) => { const r = rec(); put(B, 2, row("user", pasted(handover)) + answer + work + answer); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" }); });
+    it.each<[string, unknown]>([
+      ["after it, in the same prompt", pasted(handover) + "\n" + HELLO], ["in the same paste", pasted(`${handover}\n${HELLO}`)], ["in a paste after it", pasted(handover) + pasted(HELLO, "0a1b")], ["in a piece of its own", [text(pasted(handover)), text(HELLO)]], ["with an image", [text(pasted(handover)), image]],
+      ["with AgEnD's news in front", `[system:whats-new] x\n${HELLO}`], ["quoting the handover", `${HELLO}\n${handover}`], ["with only its first words", "[system:handover]\nwhat is this?"],
+    ])("a message %s: that is work", (_what, prompt) => { const r = rec(); put(B, 2, row("user", prompt) + answer); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" }); });
   });
   it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared and the chat hears it", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });

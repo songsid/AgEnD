@@ -146,6 +146,7 @@ import { codexAppliedFromRollout, codexRunningVersion, codexSupportsInlineModel,
 import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitchBefore, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
+import { SNAPSHOT_END } from "./session-openings.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -16997,7 +16998,7 @@ export class Daemon extends EventEmitter {
     try {
       // Messages can arrive during a restart and be queued on pasteLock before the
       // snapshot lands; both write to the pane, so both go through the same lock.
-      const restoreNotice = `[system:session-snapshot]\n${snapshot}\n\nThis is a background context restore — do NOT reply to or acknowledge this message. Simply resume normal operation when the next user or instance message arrives.`;
+      const restoreNotice = `[system:session-snapshot]\n${snapshot}\n\n${SNAPSHOT_END}`;
       const injected = await this.paneWriteLock.run(() => {
         admission?.(); return this.submitSystemPaste(restoreNotice, "session-snapshot-restore", undefined, admission);
       });

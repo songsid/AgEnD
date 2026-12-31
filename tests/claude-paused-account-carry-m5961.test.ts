@@ -18,6 +18,7 @@ import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { freshStartAsked, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
+import { HANDOVER_END } from "../src/session-openings.js";
 import { peekInFlightTurnMarker } from "../src/turn-resume.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
@@ -108,7 +109,7 @@ describe("the account is changed", () => {
     r.put("after", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given.count()).toBe(2);
   });
   /** What Claude writes when AgEnD's handover is pasted into a new conversation, and its answer: nobody has said anything yet. */
-  const opened = (r: Awaited<ReturnType<typeof rig>>, text = "\n\n<pasted_content id=\"45bc\">\n[system:handover]\nYou now use the account\n</pasted_content>") => {
+  const opened = (r: Awaited<ReturnType<typeof rig>>, text = `\n\n<pasted_content id="45bc">\n[system:handover]\nYou now use the account "x".\n\n${HANDOVER_END}\n</pasted_content id="45bc">`) => {
     const l = r.last(), row = (type: string, content: unknown, s: number) => JSON.stringify({ type, sessionId: l.id, isSidechain: false, timestamp: `2026-12-31T00:30:0${s}.000Z`, message: { role: type, content } }) + "\n";
     r.put(l.account!, row("user", text, 1) + row("assistant", [{ type: "tool_use", id: "t", name: "Read", input: {} }], 2) + row("user", [{ type: "tool_result", tool_use_id: "t", content: "soul" }], 3) + row("assistant", [{ type: "text", text: "Ready." }], 4), l.id); r.line(l.id);
   };
@@ -119,9 +120,11 @@ describe("the account is changed", () => {
     const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine); expect(given.count()).toBe(2); expect(heard(fm)).toEqual([expect.stringContaining(BACK)]);
   });
   it("the same, straight back to the old account: the earlier conversation, untouched; with a person's message in the new one, that one comes along instead", async () => {
-    for (const worked of [false, true]) {
-      const given = handovers(), r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); await r.start(r.boot("after")); given.last().accept(); opened(r); const id = r.last().id; if (worked) r.says("real work"); await r.start(r.boot("before"));
-      expect(r.last()).toMatchObject({ account: "before", resume: true, id: worked ? id : SID }); expect(r.read("before")).toBe(mine); vi.restoreAllMocks();
+    for (const worked of [false, "text", "image"]) {
+      const given = handovers(), r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); await r.start(r.boot("after")); given.last().accept(); opened(r); const id = r.last().id; if (worked === "text") r.says("real work");
+      if (worked === "image") r.put("after", r.read("after", id)! + JSON.stringify({ type: "user", sessionId: id, isSidechain: false, timestamp: "2026-12-31T00:31:00.000Z", message: { role: "user", content: [{ type: "text", text: "look at this" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "aW52ZW50ZWQ=" } }] } }) + "\n", id);
+      const after = r.read("after", id); if (worked) { const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id }); await r.wake(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id }); } await r.start(r.boot("before"));
+      expect(r.last()).toMatchObject({ account: "before", resume: true, id: worked ? id : SID }); if (worked) expect(r.read("before", id)).toBe(after); expect(r.read("before")).toBe(mine); vi.restoreAllMocks();
     }
   });
   it("woken in the same process after the failed copy: on with the opened conversation, which has the handover, and the earlier one still waits; a /clear ends both", async () => {

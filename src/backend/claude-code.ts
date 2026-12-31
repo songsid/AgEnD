@@ -1,3 +1,5 @@
+import { isAgendOpening } from "../session-openings.js";
+import { claudeAbsorbedText } from "../transcript-needles.js";
 import type { ComposerFaint } from "../ansi-faint.js";
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
@@ -809,29 +811,42 @@ function claudeSaid(e: Record<string, unknown>): string | null | undefined {
   const message = e.message as { role?: unknown; content?: unknown } | undefined;
   if (e.isSidechain === true || e.isMeta === true || !message || typeof message !== "object" || e.type !== "assistant" && e.type !== "user") return undefined;
   const text = e.type === "assistant" ? null : typeof message.content === "string" ? message.content : Array.isArray(message.content) && message.content.length === 1 && (message.content[0] as { type?: unknown })?.type === "text" ? String((message.content[0] as { text?: unknown }).text) : null;
-  return text !== null && /^\s*<(?:command-name|command-message|local-command-)/.test(text) ? undefined : text;
+  return text !== null && CLAUDE_COMMAND_ENTRY.test(text) ? undefined : text;
 }
-/** AgEnD's own opening of a new session, a paste of its own: the handover (S-1599) or a restored snapshot. Claude keeps a paste in `<pasted_content>`. */
-const AGEND_OPENING = /^\s*(?:<pasted_content id="[0-9a-f]{1,16}">\s*)?\[system:(?:handover|session-snapshot)\]/;
+/** A `/clear`, `/model` and the like, as Claude writes them down: "user" entries that say nothing. */
+const CLAUDE_COMMAND_ENTRY = /^\s*<(?:command-name|command-message|local-command-)/;
 /**
- * M-5961: whether this conversation holds nothing but AgEnD's own opening and what Claude did with it. Read from the start, where
- * that stands: any other conversation is told by its first prompt. One that can't be read, or is too long to be only that, is not.
+ * M-5961: whether this conversation holds nothing but AgEnD's own opening and what Claude did with it. Everything a person, another
+ * agent or a schedule can have put into it says no: a prompt in any form, and a message taken into the running answer. So does a
+ * file that can't be read, or is too long to be only that. Read from the start: any other conversation is told by its first prompt.
  */
 export function claudeOnlyOpened(transcript: string): boolean {
   const CHUNK = 1 << 20, LIMIT = 16 << 20;
   let fd: number, opened = false;
+  /** false: somebody's work. */
+  const harmless = (e: Record<string, unknown>): boolean => {
+    if (e.isSidechain === true || e.isMeta === true) return true;
+    const absorbed = claudeAbsorbedText(e as Record<string, any>);
+    if (absorbed !== null) return (e.attachment as { commandMode?: unknown } | undefined)?.commandMode === "task-notification" || /^\s*<task-notification>/.test(absorbed) || isAgendOpening(absorbed);
+    if (e.type === "assistant") return opened;
+    if (e.type !== "user") return true;   // bookkeeping
+    const content = (e.message as { content?: unknown } | undefined)?.content, parts = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content as Array<{ type?: unknown; text?: unknown }> : [];
+    return parts.every(p => {
+      if (p?.type === "tool_result") return opened;
+      if (p?.type !== "text" || typeof p.text !== "string") return false;   // an image, a document, or a form not known here
+      if (parts.length === 1 && CLAUDE_COMMAND_ENTRY.test(p.text)) return true;
+      return isAgendOpening(p.text) && (opened = true);
+    });
+  };
   try { fd = openSync(transcript, "r"); } catch { return false; }
   try {
     let at = 0, rest = Buffer.alloc(0);
     for (;;) {
       const buf = Buffer.alloc(CHUNK), n = readSync(fd, buf, 0, CHUNK, at), data = Buffer.concat([rest, buf.subarray(0, n)]), cut = n === 0 ? data.length : data.lastIndexOf(0x0a) + 1;
       for (const line of data.subarray(0, cut).toString("utf8").split("\n")) {
-        if (!line.includes('"role"')) continue;
-        let text: string | null | undefined;
-        try { text = claudeSaid(JSON.parse(line) as Record<string, unknown>); } catch { continue; }
-        if (typeof text !== "string") { if (text === null && !opened) return false; continue; }
-        if (!AGEND_OPENING.test(text)) return false;
-        opened = true;
+        let e: unknown;
+        try { e = JSON.parse(line); } catch { continue; }   // empty, or cut off as Claude was killed
+        if (e && typeof e === "object" && !Array.isArray(e) && !harmless(e as Record<string, unknown>)) return false;
       }
       if (n === 0) return opened;
       rest = data.subarray(cut); at += n;
