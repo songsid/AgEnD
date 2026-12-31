@@ -122,7 +122,7 @@ import {
   type AgentMode,
 } from "./cross-instance-envelope.js";
 import type { SpawnGate } from "./spawn-gate.js";
-import { agendMessageInInput, bottomRowIsReady, inputAreaText, inputShowsPastedText, lastNonBlankRow, pastedTextSignature, pasteLeftInInput, strandedAgendMessageInInput } from "./pane-input-residue.js";
+import { agendMessageInInput, bottomRowIsReady, inputAreaText, inputShowsPastedText, lastNonBlankRow, pastedTextEnd, pastedTextSignature, pasteLeftInInput, strandedAgendMessageInInput } from "./pane-input-residue.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageView } from "./backend-outage.js";
 import { TurnReplyGuard, formatReplyDropDetection, turnExpectsPersonReply, type TurnReplySnapshot, type TurnReplyTarget } from "./turn-reply-guard.js";
@@ -660,6 +660,8 @@ interface PaneEvidence {
   queued: number;
   /** Occurrences of this message's identifying signature. */
   payload: number;
+  /** The same for the end of the text (SubmissionSignature.end). */
+  endings?: number;
   /** Whether the input area ALREADY showed that signature. */
   strandedInput: boolean;
   /**
@@ -693,6 +695,8 @@ interface PaneEvidence {
  */
 interface SubmissionSignature {
   value: string;
+  /** S-1613: the end of a system text of several lines, which stays on screen when the text is taller than the pane. Counts as `value` does. */
+  end?: string;
   unique: boolean;
   /**
    * M-3098: this delivery's own `[agend-delivery-id:…]` lead marker. Positive where the backend shows it as taken
@@ -15725,7 +15729,7 @@ export class Daemon extends EventEmitter {
     if (!this.readsInput() && !(signature.requireTakenMarker && this.backend?.busyQueueInput)) {
       const seen = this.paneEvidence(pane, signature);
       if (signature.unique && seen.payload > 0) return "unverifiable";
-      return seen.payload > (baseline?.payload ?? Infinity) || seen.queued > (baseline?.queued ?? Infinity)
+      return this.textGrew(seen, baseline) || seen.queued > (baseline?.queued ?? Infinity)
         ? "unverifiable"
         : "unproven";
     }
@@ -15737,12 +15741,12 @@ export class Daemon extends EventEmitter {
     if (this.backend?.isDeliveryInputReadyPane
       && !this.backend.isDeliveryInputReadyPane(pane)
       && !this.backend.getBusyPattern?.()?.test(pane)) {
-      return after.payload > 0 ? "unverifiable" : "unproven";
+      return after.payload > 0 || after.endings ? "unverifiable" : "unproven";
     }
     // A structural reader (claude-code) that finds no input box on this screen — a dialog in front of it, a layout it
     // does not know — cannot place our text on either side of the box: the same verdicts as a readerless backend.
     if (this.backend?.readInputRow && !after.inputReadable) {
-      return after.payload > 0 ? "unverifiable" : "unproven";
+      return after.payload > 0 || after.endings ? "unverifiable" : "unproven";
     }
 
     // 1. Disqualifying evidence, checked FIRST and never overridden by the
@@ -15801,7 +15805,7 @@ export class Daemon extends EventEmitter {
       // A queue is new only against a box that was read before the paste (a reader backend): an unreadable baseline
       // says nothing about whether the queue was already there.
       if (after.queued > baseline.queued && (!this.backend?.readInputRow || baseline.inputReadable) && this.queueGrowthIsOurs(baseline, after, signature)) return this.submittedProof();
-      if (after.payload > baseline.payload) return this.submittedProof();
+      if (this.textGrew(after, baseline)) return this.submittedProof();
       // 4. Nothing new of ours anywhere: the paste was swallowed by a redraw.
       return "unproven";
     }
@@ -15893,7 +15897,13 @@ export class Daemon extends EventEmitter {
       && after.queueTail !== null && signature.queueEntryIsOurs?.(after.queueTail) === true;
   }
 
+  /** Whether the pane shows more of this text than before: its beginning, or its end. */
+  private textGrew(after: PaneEvidence, before: PaneEvidence | null): boolean {
+    return after.payload > (before?.payload ?? Infinity) || (after.endings ?? 0) > (before ? before.endings ?? 0 : Infinity);
+  }
+
   private paneEvidence(pane: string, signature: SubmissionSignature): PaneEvidence {
+    const shown = (this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, "");
     const input = signature.requireTakenMarker && this.backend?.busyQueueInput ? this.backend.busyQueueInput(pane) : this.inputRegion(pane);
     // A structural box reader vouches for the queue itself (InputBox.queued): a marker's words elsewhere on the pane —
     // a reply quoting it, an old block — are not a queue (#1169 review). Other backends count their marker rows.
@@ -15902,8 +15912,9 @@ export class Daemon extends EventEmitter {
       queued: this.backend?.readInputRow
         ? (input?.queued ? input.queuedEntries ?? 1 : 0)
         : marker ? pane.split(/\r?\n/).filter(row => marker.test(row)).length : 0,
-      payload: countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), signature.value),
-      strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
+      payload: countOccurrences(shown, signature.value),
+      endings: signature.end ? countOccurrences(shown, signature.end) : 0,
+      strandedInput: input != null && (inputShowsPastedText(input.text, signature.value) || inputShowsPastedText(input.text, signature.end ?? "")),
       collapsedPastes: input?.collapsedPastes ?? 0,
       working: this.tracksWorkingSubmit() && this.backend?.getBusyPattern?.()?.test(pane),
       inputReadable: input != null,
@@ -15959,7 +15970,7 @@ export class Daemon extends EventEmitter {
     // the handoff metadata identifies THIS delivery.
     const id = trustedId?.trim();
     if (id) return { value: verification ? humanReceiptMarker(id, dialect).slice(1, -1) : "message_id:" + id, unique: true };
-    return { value: pastedTextSignature(formatted), unique: false };
+    return { value: pastedTextSignature(formatted), end: pastedTextEnd(formatted), unique: false };
   }
 
   /**
@@ -16048,11 +16059,10 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     // A structural box reader sees the paste in the box until the CLI digests the Enter (claude-code repaints a moment
     // later): give that a bounded window before calling it stranded or lost, as the delivery ladder does.
-    // Codex draws the submitted text and its box in steps: until both are there, the text is missing or its place unknown.
-    // The same window for those; text still in the box is Entered again at once.
+    // Codex's box can't be read at all until it is painted again under the submitted text: the same window, for that alone.
     if (this.backend?.readInputRow || this.backend?.isDeliveryInputReadyPane) {
       const deadline = Date.now() + POST_ENTER_PROOF_WINDOW_MS;
-      while ((this.backend.readInputRow ? proof !== "submitted" : proof !== "submitted" && proof !== "stranded") && Date.now() < deadline) {
+      while ((this.backend.readInputRow ? proof !== "submitted" : proof === "unverifiable") && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
         if (current && !current()) return false;
         proof = await this.confirmSubmitted(signature, baseline);

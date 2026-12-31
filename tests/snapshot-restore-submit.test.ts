@@ -71,9 +71,8 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
   }, 15_000);
   // S-1613, seen in a real round: Codex had the handover, but its box wasn't painted again yet when AgEnD looked, once.
-  // In the next round its box was there first, and the text above it only a moment later.
   const BOX = "› Ask Codex to do anything\n  Context 100% left";
-  it.each([["the text without a box", 600, 1], ["the text without a box", 60_000, 0], ["the box without the text", 600, 1], ["the box without the text", 60_000, 0]])("Codex first draws %s, the rest %i ms after Enter: taken %i times, never pasted or entered twice", async (first, after, taken) => {
+  it.each([[600, 1], [60_000, 0]])("Codex's box is painted again %i ms after Enter: taken %i times, never pasted or entered twice", async (after, taken) => {
     const h = makeDaemon(), note = handover();
     h.daemon.setSwitchHandover(note);
     let entered = 0;
@@ -85,7 +84,20 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     h.daemon.tmux.sendSpecialKey = enter;
     const drawn = h.daemon.tmux.capturePane;
     h.daemon.tmux.capturePane = async () => !entered ? drawn() : Date.now() - entered < after
-      ? first === "the box without the text" ? BOX : `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n${BOX}`;
+      ? `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n${BOX}`;
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
+  }, 20_000);
+  // S-1613, a real round: with a few messages in it the note is taller than the pane, and its beginning is gone at the first look.
+  it.each([["taken", 1], ["still in the box: its Enter was dropped", 0], ["gone, and an older text on screen ends the same way", 0]])("a handover taller than the pane: %s", async (what, taken) => {
+    const h = makeDaemon(), end = "Do NOT reply to this message: wait for the next one.", note = handover();
+    note.text = ["[system:handover]", "You now run on Codex instead of Claude Code.", ...Array.from({ length: 40 }, (_, i) => `web-user: message ${i}`), "", end].join("\n");
+    h.daemon.setSwitchHandover(note);
+    const view = (screen: string) => screen.split("\n").slice(-36).join("\n"), before = what.startsWith("gone") ? `› an older text\n  ${end}\n\n• Noted.\n\n${BOX}` : BOX;
+    h.setPane(before);
+    h.paste.mockImplementation(async (text: string) => { h.setPane(view(what.startsWith("gone") ? before : `› ${text}\n\n  Context 100% left`)); return true; });
+    const enter = vi.fn(async () => { if (taken) h.setPane(view(`› ${note.text}\n\n• Noted.\n\n${BOX}`)); return true; });
+    h.daemon.tmux.sendSpecialKey = enter;
     await h.daemon.giveSwitchHandover();
     expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
   }, 20_000);

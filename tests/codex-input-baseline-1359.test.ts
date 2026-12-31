@@ -42,14 +42,14 @@ describe("fresh structured-input proof after the system retry delay", () => {
     "• Messages to be submitted after next tool call (press esc to interrupt and send immediately)",
     `  ↳ ${TEXT}`, "› Ask Codex to do anything", "  Context 63% left"].join("\n");
   it.each([
-    ["readable owned strand persists", IDLE, OLDER, OLDER, true, 2, 0],
-    ["initially unproven but a readable baseline owns the fresh strand", IDLE, WARNING, OLDER, true, 2, 1],
-    ["owned strand becomes unreadable during the delay", IDLE, OLDER, WARNING, false, 1, 0],
-    ["owned strand submits itself during the delay", IDLE, OLDER, SUBMITTED, true, 1, 0],
-    ["unknown baseline gains a new positive echo", WARNING, WARNING, SUBMITTED, true, 1, 0],
-    ["unknown baseline gains a new positive queue", WARNING, WARNING, queued, true, 1, 0],
-    ["unknown screen remains unknown", WARNING, WARNING, WARNING, false, 1, 12],
-  ] as const)("%s", async (_name, before, first, later, ok, keys, more) => {
+    ["readable owned strand persists", IDLE, OLDER, OLDER, true, 2],
+    ["initially unproven but a readable baseline owns the fresh strand", IDLE, WARNING, OLDER, true, 2],
+    ["owned strand becomes unreadable during the delay", IDLE, OLDER, WARNING, false, 1],
+    ["owned strand submits itself during the delay", IDLE, OLDER, SUBMITTED, true, 1],
+    ["unknown baseline gains a new positive echo", WARNING, WARNING, SUBMITTED, true, 1],
+    ["unknown baseline gains a new positive queue", WARNING, WARNING, queued, true, 1],
+    ["unknown screen remains unknown", WARNING, WARNING, WARNING, false, 1],
+  ] as const)("%s", async (_name, before, first, later, ok, keys) => {
     vi.useFakeTimers(); vi.setSystemTime(0);
     const { daemon } = makeDaemon();
     let pane: string = before;
@@ -61,13 +61,12 @@ describe("fresh structured-input proof after the system retry delay", () => {
       sendSpecialKey: enter, getLastSendSpecialKeyError: () => null });
     const done = daemon["submitSystemPaste"](TEXT, "retry-proof-control");
     setTimeout(() => { pane = later; }, 750);
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(await done).toBe(ok);
     expect(enter).toHaveBeenCalledTimes(keys);
     expect(paste).toHaveBeenCalledExactlyOnceWith(TEXT);
     // Baseline, proof and fresh proof (and the retry's proof), plus the look every Enter takes for a dialog (M-5231).
-    // `more`: while nothing of ours is seen, or its place isn't known, it looks every 250 ms for 3 s (S-1613).
-    expect(capture).toHaveBeenCalledTimes((keys === 2 ? 4 : 3) + keys + more);
+    expect(capture).toHaveBeenCalledTimes((keys === 2 ? 4 : 3) + keys);
   });
   it.each([OLDER, SUBMITTED])("revocation during the fresh capture refuses even a late owned/positive result", async later => {
     vi.useFakeTimers();
@@ -234,7 +233,7 @@ describe("Codex baseline ownership (#1359), native 0.160.0 frames", () => {
     });
     const done = daemon["submitSystemPaste"](TEXT, "late-viewer-recovery");
     setTimeout(() => { pane = OLDER; }, 750); // normal user Escape/resize, AFTER the unproven capture at 500 ms
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(await done).toBe(false);
     expect(captures).toContainEqual({ at: 500, pane: WARNING });
     expect(oldDraftSubmissions).toBe(0);
