@@ -15407,8 +15407,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     const decision = decideCommand(spec, scope, {
-      // #5711: a ClassicBot room's fleet admin is listed on any same-platform connection, not only the arriving one.
-      fleetAdmin: () => scope === "classic"
+      // #5711: a ClassicBot room's fleet admin is listed on any same-platform connection, not only the arriving one —
+      // except for /web with a word (revoke signs everyone out): the asked bot's own list, in every room (webAskAdmin).
+      fleetAdmin: () => scope === "classic" && !(data.command === "dashboard" && webArg !== "")
         ? this.classicFleetAdminGate(data.userId, this.contactAdminAdapterIds(adapter))
         // M-5956: /web signs the person in, whichever of the fleet's bots they asked.
         : data.command === "dashboard" && this.webAskAdmin(data.userId, adapterId, webArg) ? "ok"

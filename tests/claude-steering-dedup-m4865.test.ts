@@ -45,7 +45,8 @@ describe("M-4865: Claude Code uses the deduplicated steering", () => {
     const full = Buffer.byteLength(buildFleetInstructions(makeParams("opencode", { description: "Role.", decisions })));
     expect(full - claude).toBeGreaterThan(3_500);
     // #6068 adds only the reviewed receipt rules to the byte budget: header (+67), web chat (+399) and peer verification (+398).
-    expect(Buffer.byteLength(buildFleetInstructions(makeParams("claude-code")))).toBeLessThan(7_500 + 864);
+    // S-1646 adds one reviewed sentence: the checks run silently (+183).
+    expect(Buffer.byteLength(buildFleetInstructions(makeParams("claude-code")))).toBeLessThan(7_500 + 864 + 183);
   });
 
   it("keeps every verbatim safety, routing, memory and decision rule, in order", () => {
