@@ -705,6 +705,15 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await setVisible(t.pg, false); box.focus(); await setVisible(t.pg, true);
     expect(t.pg.document.activeElement === box).toBe(false);
   });
+  it("the Hub, a home-screen app: a first load's late pageshow leaves the box to who types in it; a restored page's lets it go", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); await fireWin(t.pg, "pageshow");
+    expect(t.pg.document.activeElement === box).toBe(true);
+    const back = new (t.pg.window.Event ?? Event)("pageshow"); Object.defineProperty(back, "persisted", { value: true });
+    t.pg.window.dispatchEvent(back); await settle();
+    expect(t.pg.document.activeElement === box).toBe(false);
+  });
   it.each([["Safari's own tab", IPHONE_UA], ["Android", undefined]] as const)("the Hub in %s: left and back, the box keeps the focus", async (_name, ua) => {
     const t = await phone({ hub: true, ua });
     const box = t.pg.root.querySelector("#box") as any;

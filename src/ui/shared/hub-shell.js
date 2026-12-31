@@ -292,16 +292,16 @@ function useKeyboardFit(root) {
       }
       focusTaken(e);
     };
-    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
-    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
-    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
     // S-1616: a home-screen app on iOS left with a text field focused (its keyboard up, or never raised: a chat opened gives
     // its box the focus) came back with no candidates above the keyboard, in any chat, until it was closed and opened again.
     // The field is let go as the page is left, or on the way back if that came too late; what is typed stays, and iOS shows
     // no keyboard on the way back anyway.
     const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el)) el.blur?.(); };
-    const resync = () => {
-      letGo();
+    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
+    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
+    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
+    const resync = (e) => {
+      if (e?.type !== "pageshow" || e.persisted) letGo();   // a first load's pageshow can come late, with someone typing already
       if (!visible()) return;
       turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0; roomSince = 0;
@@ -311,7 +311,7 @@ function useKeyboardFit(root) {
     };
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
-    const refocused = () => (isTextEntry(document.activeElement) ? check() : resync());
+    const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
     const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
     // M-5944: each key of the IME; and a composition iOS went on with, with no new compositionstart, counts from its first key.
     const beat = (e) => {
