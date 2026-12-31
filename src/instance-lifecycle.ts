@@ -361,6 +361,8 @@ export interface LifecycleContext {
    * legacy contexts and test doubles counts as dispatched.
    */
   notifyInstanceTopic(name: string, text: string): boolean | void;
+  /** M-5961: a launch of this agent has worked: its chat hears, once, what became of its conversation. */
+  sayConversationNotice?(name: string): void;
   /** Notify the blocked instance and offer an interactive assist action in General. */
   notifyInteractivePrompt(name: string, kind: string): Promise<void>;
   /** #2675: a card the CLI shows in place of its composer: put it to the people who talk to the instance, with its answers. */
@@ -1839,6 +1841,9 @@ export class InstanceLifecycle {
       this.ctx.onAttentionChanged?.(name);
       if (announce && this.ctx.instanceNoticeRoute?.(name) !== "fallback") this.ctx.notifyInstanceTopic(name, t("needs.reason.claude_safeguard", model));
     });
+    daemon.on("claude_conversation_started", () => this.ctx.sayConversationNotice?.(name));
+    // M-5961: the person has read that the /clear was sent. It wasn't: what can't be noted is not typed.
+    daemon.on("clear_not_noted", () => this.ctx.notifyInstanceTopic(name, t("clear.failed", name, t("clear.not_noted"))));
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
     // M-4600 (#5372): a claude.ai connector sign-in held for the person began or ended — Needs you lists it while it lasts.

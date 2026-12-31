@@ -56,7 +56,7 @@ export function markerConsumed(kind: TranscriptMarkerKind | null | undefined): k
 }
 
 /** Claude Code's record of a queued message absorbed into the running turn: the message's own text, or null. */
-function claudeAbsorbedText(value: Record<string, any>): string | null {
+export function claudeAbsorbedText(value: Record<string, any>): string | null {
   if (value.type === "attachment" && value.attachment?.type === "queued_command" && typeof value.attachment.prompt === "string") {
     return value.attachment.prompt;
   }

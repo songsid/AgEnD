@@ -37,8 +37,10 @@ export const isAgentSecretUserState = (rel: string): boolean => underAgentSecret
 const linuxMachines = under("runtime-linux-machines.json"), linuxDispatch = under("runtime-linux-dispatch");
 export const isLinuxPairingState = (rel: string) => linuxMachines(rel) || linuxDispatch(rel);
 export const isAssistantInboxState = under("assistant-inbox");
+/** M-5961: which conversation is an agent's own. The conversations themselves (each account's folder) are not taken back either: an older record would send the agent back to an older one. */
+const isConversationRecord = (rel: string): boolean => /^instances\/[^/]+\/claude-conversation\.json$/.test(rel);
 /** Earlier updaters could snapshot these stores. Never rewind revocations, notification sequences or the audit log. */
-export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel) || isAuditRecordFile(rel);
+export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel) || isAuditRecordFile(rel) || isConversationRecord(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -57,6 +59,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "cx/", kind: "user-state", match: under("cx") },
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
   // home, the same kind as cx/ and credential-profiles/ (Fable #4523 F3).
+  { rule: "instances/*/claude-conversation.json", kind: "user-state", match: isConversationRecord },
   { rule: "instances/*/muse-xdg/", kind: "user-state", match: rel => /^instances\/[^/]+\/muse-xdg(\/|$)/.test(rel) },
   // M-5948 (Fable design review): Claude safeguard transcript backups & last-trim metadata stay out of update snapshots
   // (the transcripts themselves aren't snapshotted either, and a rollback must not resurrect expired copies).
