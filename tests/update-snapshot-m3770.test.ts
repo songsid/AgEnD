@@ -4,11 +4,13 @@
 // verification, a writer appearing mid-copy (discarded), and the refusals.
 import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, takeSnapshot, verifySnapshot, walkScope } from "../src/update-snapshot.js";
+import { sha256File } from "../src/update-snapshot-manifest.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -129,6 +131,18 @@ describe("M-3770 §5.2–5.3: the snapshot", () => {
 });
 
 describe("M-3770 §4.4, §5.2: what refuses the snapshot (nothing partial is left)", () => {
+  it("a checksum is the file's own, whatever its size, also over 2 GiB, which can't be read whole (S-1539)", () => {
+    const dir = tmp(), path = join(dir, "f"), piece = 1024 * 1024;
+    for (const size of [0, 1, piece - 1, piece, piece + 1, 2 * piece + 7]) {
+      const bytes = Buffer.alloc(size, "0123456789abcdef-"); writeFileSync(path, bytes);
+      expect(sha256File(path), String(size)).toBe(createHash("sha256").update(bytes).digest("hex"));
+    }
+    if (process.platform === "win32") return;   // there an empty file this long takes the space
+    truncateSync(path, 0); truncateSync(path, 2 ** 31 + 1);
+    expect(() => readFileSync(path)).toThrow(/2 GiB/);
+    expect(sha256File(path)).toBe("b8030a8ab89280935633d8d991da3d9907c0f12e8b6fc3bfc515f4d440872b6e");
+  }, 60_000);
+
   it("a writer present before, or appearing during the copy: refused and discarded", () => {
     const home = seed(), attempt = tmp("attempt-");
     expect(takeSnapshot(home, attempt, { proveWritersGone: () => ({ ok: false, reason: "pid 99 has fleet.yaml open" }) })).toMatchObject({ ok: false, reason: expect.stringMatching(/writers are present: pid 99/) });

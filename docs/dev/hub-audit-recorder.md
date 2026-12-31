@@ -59,8 +59,10 @@ no answer, and its events wait.
 `activity` and `access` last 90 days at five events a second for twelve hours a day. A Hub that is busier than that round the
 clock fills `activity` sooner; then the newest are left out, as above, and `status().tight` says so from 80 % on.
 
-An update's backup copies `hub/audit/record.sqlite` and `people.sqlite` (not the full IP addresses), so a full record needs up to
-about 8 GB more free disk for an update.
+An update's backup (`AGEND_UPDATE_TX=1`) leaves out `hub/audit/record.sqlite` and `people.sqlite`, so going back keeps the events
+from after the update. The Hub's own database does go back: that is "A backup of the Hub's database was put back", below. A
+backup of an earlier AgEnD may hold the two files; they aren't put back from there either. An AgEnD from before the recorder
+leaves the record as it is and deletes nothing from it.
 
 ### Measured
 
