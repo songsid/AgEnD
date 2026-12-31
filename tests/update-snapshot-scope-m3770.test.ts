@@ -20,6 +20,14 @@ describe("M-3770 §5.1: the scope", () => {
     expect(preserveOnRestore("runtime-linux-dispatch-other")).toBe(false);
   });
 
+  it("keeps the Hub's audit record, and who its codes stand for, out of snapshots and older restore plans (S-1539)", () => {
+    for (const file of ["record", "people"]) for (const end of ["", "-journal", "-wal", "-shm"]) {
+      expect(classify(`hub/audit/${file}.sqlite${end}`)).toMatchObject({ included: false, kind: "user-state" });
+      expect(preserveOnRestore(`hub/audit/${file}.sqlite${end}`)).toBe(true);
+    }
+    for (const rel of ["hub/audit/record.sqlite.bak", "hub/hub.sqlite"]) expect(preserveOnRestore(rel), rel).toBe(false);
+  });
+
   it("excludes exactly §5.1's list, each with its kind", () => {
     const cases: Array<[string, string]> = [
       [".update-journal", "journal"], [".update-journal/attempts/x/attempt.json", "journal"], ["update-in-progress.json", "journal"],
@@ -41,7 +49,7 @@ describe("M-3770 §5.1: the scope", () => {
   });
 
   it("is precise at the edges: a name that merely starts like an excluded one is included", () => {
-    for (const rel of ["hub/audit", "hub/audit/record.sqlite", "hub/audit/people.sqlite", "hub/audit/addresses-x.sqlite", "hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite.bak", "addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/safeguard-backupsx", "instances/a/codex-home", "muse-xdg"]) {
+    for (const rel of ["hub/audit", "hub/audit/record.sqlite.bak", "hub/audit/records.sqlite", "hub/record.sqlite", "people.sqlite", "hub/audit/addresses-x.sqlite", "hub/audit/addresses-00000000-0000-4000-8000-0000000000e1.sqlite.bak", "addresses-00000000-0000-4000-8000-0000000000e1.sqlite", "workspaces-old", "agent-secrets-old", "secret-keys-old", "cachex", "tmux-migration.json", "search", "fleet.lockfile", "logs-archive.json", "instances/a/output.logx", "instances/a/muse-xdgx", "instances/a/safeguard-backupsx", "instances/a/codex-home", "muse-xdg"]) {
       expect(classify(rel), rel).toEqual({ included: true });
     }
   });
