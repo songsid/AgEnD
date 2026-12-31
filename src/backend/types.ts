@@ -145,6 +145,8 @@ export interface CliBackendConfig {
   conversionReference?: string;
   /** Daemon-owned same-session CLI repair only; never a new conversation fallback. */
   resumeSessionId?: string;
+  /** M-5961 (claude-code): exactly this conversation, resumed or begun under this id. The daemon's record decides; nothing else is asked. */
+  claudeConversation?: { id: string; resume: boolean };
   /** Fleet instructions content to inject into the CLI's additive system prompt mechanism. */
   instructions?: string;
   /** Agent communication mode: "mcp" (default) or "cli" (HTTP endpoint). */

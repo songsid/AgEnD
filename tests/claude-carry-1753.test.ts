@@ -6,6 +6,8 @@
  *
  * Real files in scratch dirs; the restart and the handler with their own collaborators faked at the edges.
  */
+import { emptyRecord, noteLaunch, placeOf, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +40,7 @@ function world(opts: { transcript?: string } = {}) {
   writeFileSync(join(from, "file-history", SID, "snap@v1"), "before");
   return { root, work, from, to, fromProj, toProj, key };
 }
-const lines = (n: number, from = 0) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: "user", sessionId: SID, uuid: `u${from + i}`, message: "x".repeat(100) }) + "\n").join("");
+const lines = (n: number, from = 0) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: "user", sessionId: SID, uuid: `u${from + i}`, message: { role: "user", content: "x".repeat(100) } }) + "\n").join("");
 const carry = (w: ReturnType<typeof world>, extra: Record<string, unknown> = {}) =>
   carryClaudeConversation({ sessionId: SID, workingDirectory: w.work, fromConfigDir: w.from, toConfigDir: w.to, freeBytes: async () => 1e12, ...extra });
 const hidden = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith(".")) : []);
@@ -138,6 +140,17 @@ describe("which backends carry", () => {
 
 // ── The restart: between the old CLI's stop and the new one's start ─────────
 
+/**
+ * M-5961: the start itself takes the conversation along (prepareClaudeConversation), and the daemon's launch follows the record.
+ * These rigs replace the start; this is what a real one does of it, and whether it resumed.
+ */
+async function startsWith(fm: any, dataDir: string, config: any): Promise<"start-resume" | "start-fresh"> {
+  await fm.prepareClaudeConversation("worker", config);
+  const dir = fm.getInstanceDir("worker"), place = placeOf(config.backend_options?.["claude-code"]?.credential_profile ?? null, config.working_directory);
+  const noted = noteLaunch({ dataDir }, readConversationRecord(dir) ?? emptyRecord(), randomUUID(), place); writeConversationRecord(dir, noted.record);
+  return noted.launch.began ? "start-fresh" : "start-resume";
+}
+
 describe("the restart carries between the stop and the start, or starts fresh", () => {
   let fleetModule: typeof import("../src/fleet-manager.js");
   // Each case still gets fresh modules; their cold import has its own setup budget.
@@ -164,7 +177,9 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     const order: string[] = [];
     // The CLI writes its last line as it stops: the copy must come after it.
     fm.stopInstance = vi.fn(async () => { order.push("stop"); if (opts.extraLine) writeFileSync(join(w.fromProj, `${SID}.jsonl`), lines(4)); });
-    fm.startAfterRestart = vi.fn(async () => { order.push(existsSync(join(instanceDir, "crash-state.json")) ? "start-fresh" : "start-resume"); });
+    const launched = { working_directory: w.work, backend_options: { "claude-code": { credential_profile: "team" } } };
+    fm.startAfterRestart = vi.fn(async () => { order.push(await startsWith(fm, dataDir, launched)); });
+    if (opts.namedSource) writeConversationRecord(instanceDir, { ...emptyRecord(), own: { ...placeOf("previous", w.work), id: SID }, next: "resume" });
     // Switch from the default or a named profile into team.
     const credentialProfileHome = (await import("../src/backend/credential-profile.js")).credentialProfileHome;
     const team = credentialProfileHome(dataDir, "claude-code", "team");
@@ -179,7 +194,7 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     const prevEnv = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = w.from;
     const carryOpts = { carry: { backend: "claude-code", from: opts.namedSource ? "previous" : null, to: "team", result: null as any } };
     // The configuration the restart launches: the switch is saved before its restart (update_instance_config).
-    try { await fm.doRestartWithSlot("worker", carryOpts, {}, { working_directory: w.work, backend_options: { "claude-code": { credential_profile: "team" } } }, false); }
+    try { await fm.doRestartWithSlot("worker", carryOpts, {}, launched, false); carryOpts.carry.result ??= fm.claudeCarryResult("worker", "team"); }
     finally {
       if (prevEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevEnv;
       fm.lifecycle.daemons.delete("worker"); fm.stormWindow.shutdown(); fm.spawnGate.shutdown();
@@ -188,7 +203,7 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     return { fm, w, copy, old, source, team, order, result: carryOpts.carry.result, copied: existsSync(copy) ? readFileSync(copy, "utf8") : null };
   }
 
-  it("carried: copied after the stop (with the CLI's last line), no fresh-start marker — the new CLI resumes", async () => {
+  it("carried: copied after the stop (with the CLI's last line), the new CLI resumes", async () => {
     const r = await restart({ carryable: true, extraLine: true });
     expect([r.order, r.result?.carried, r.copied === lines(4)]).toEqual([["stop", "start-resume"], true, true]);
   });
@@ -235,8 +250,8 @@ describe("the restart carries between the stop and the start, or starts fresh", 
       await held;
       return { carried: false, reason: "synthetic stop" };
     } });
-    const switching = fm.switchConversation("worker", { backend: "claude-code", from: "team",
-      to: "other", workingDirectory: w.work });
+    const own = { ...placeOf("team", w.work), id: SID };
+    const switching = fm.copyClaudeConversation("worker", own, { ...own, account: "other" }, w.work);
     try {
       await started;
       expect(await list()).toBeNull();
@@ -260,9 +275,9 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     } finally { fm.lifecycle.daemons.delete("worker"); }
   });
 
-  it("not carried (the session is not there): the fresh-start marker, and the reason handed back", async () => {
+  it("not carried (the session is not there): a fresh start, and the reason handed back", async () => {
     const r = await restart({ carryable: false });
-    expect([r.order, r.result?.carried, r.result?.reason]).toEqual([["stop", "start-fresh"], false, "the session's transcript is not in the old profile"]);
+    expect([r.order, r.result?.carried, r.result?.reason]).toEqual([["stop", "start-fresh"], false, "the agent had no conversation to go on with"]);
   });
 });
 
@@ -292,7 +307,9 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
     const stop = gate("stop"), start = gate("start");
     const order: string[] = [];
     fm.stopInstance = vi.fn(async () => { order.push("stop"); await stop.p; });
-    fm.startAfterRestart = vi.fn(async () => { order.push(existsSync(join(instanceDir, "crash-state.json")) ? "start-fresh" : "start-resume"); await start.p; });
+    let room: string | null | undefined;
+    const launched = () => room === undefined ? fm.fleetConfig.instances.worker : { working_directory: w.work, ...(room ? { backend_options: { "claude-code": { credential_profile: room } } } : {}) };
+    fm.startAfterRestart = vi.fn(async () => { order.push(await startsWith(fm, dataDir, launched())); await start.p; });
     fm.doRestartSingleInstance = (name: string, opts: any, transition: any) => fm.doRestartWithSlot(name, opts, transition, fm.fleetConfig.instances[name], false);
     const team = (await import("../src/backend/credential-profile.js")).credentialProfileHome(dataDir, "claude-code", "team");
     mkdirSync(team, { recursive: true });
@@ -305,6 +322,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
     const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
     /** A ClassicBot room instead (not in fleet.yaml): its login is the room's, as the classic start reads it. */
     const classic = (profile: string | null) => {
+      room = profile;
       fm.fleetConfig = { defaults: {}, instances: {} };
       fm.classicChannels = {
         getChannelIdByInstance: () => "room", getAdapterIdByInstance: () => "owner", getBackendByInstance: () => "claude-code",
@@ -330,7 +348,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
     } finally { r.done(); }
   });
 
-  it("joined after the restart's stop → start gap: not carried, and said so (the CLI is already starting without it)", async () => {
+  it("joined after the restart's stop → start gap, which launches this login already: it went along with that start, and the answer says so", async () => {
     const r = await rig();
     try {
       const first = r.fm.restartSingleInstance("worker");
@@ -339,7 +357,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", sw);
       r.start.open();
       await Promise.all([first, joined]);
-      expect([sw.carry.result, r.copied()]).toEqual([{ carried: false, reason: "joined a restart in flight past its stop" }, false]);
+      expect([sw.carry.result?.carried, r.copied()]).toEqual([true, true]);
     } finally { r.done(); }
   });
 
@@ -353,11 +371,11 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", sw);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launches the default login, not profile "team"' }, false, ["stop", "start-resume"]]);
+      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched the default login, not profile "team"' }, false, ["stop", "start-resume"]]);
     } finally { r.done(); }
   });
 
-  it("a restart that launches a third login: not carried, said so, and a fresh start (no older copy is resumed)", async () => {
+  it("a restart that launches a third login: not carried to the one asked for, said so; the conversation goes along to the one it launches", async () => {
     const r = await rig();
     try {
       r.launches("other");
@@ -367,7 +385,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", sw);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launches profile "other", not profile "team"' }, false, ["stop", "start-fresh"]]);
+      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched profile "other", not profile "team"' }, false, ["stop", "start-resume"]]);
     } finally { r.done(); }
   });
 
@@ -385,7 +403,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
         out.push([sw.carry.result?.carried, sw.carry.result?.carried ? null : sw.carry.result?.reason, r.copied()]);
       } finally { vi.useRealTimers(); r.done(); }
     }
-    expect(out).toEqual([[true, null, true], [false, 'the restart launches the default login, not profile "team"', false]]);
+    expect(out).toEqual([[true, null, true], [false, 'the restart launched the default login, not profile "team"', false]]);
   });
 
   it("joined while the restart carries another switch: not carried, and said so; the first switch's carry runs", async () => {
@@ -398,7 +416,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", second);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([firstSw.carry.result?.carried, second.carry.result]).toEqual([true, { carried: false, reason: "a restart in flight carries another switch" }]);
+      expect([firstSw.carry.result?.carried, second.carry.result]).toEqual([true, { carried: false, reason: 'the restart launched profile "team", not profile "other"' }]);
     } finally { r.done(); }
   });
 });
