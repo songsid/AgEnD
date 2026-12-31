@@ -4518,10 +4518,17 @@ export class Daemon extends EventEmitter {
   }
 
   private startupAdmission: (() => void) | undefined;
+  /**
+   * M-6003: throws once this start was superseded (a stop, a restart). Asked only while the start waits for its CLI: a stop waits for the
+   * start, and a CLI that prints nothing kept both waiting for the whole output time. Unlike `startupAdmission`, every start has it.
+   */
+  private startStillWanted: (() => void) | undefined;
+  /** Set before start(), for that start only: start() itself is called as it always was, also through an adapter. */
+  setStartStillWanted(stillWanted: () => void): void { this.startStillWanted = stillWanted; }
   async start(admission?: () => void): Promise<void> {
     this.startupAdmission = admission;
     try { admission?.(); await this.startAdmitted(); admission?.(); }
-    finally { this.startupAdmission = undefined; }
+    finally { this.startupAdmission = undefined; this.startStillWanted = undefined; }
   }
 
   private async startAdmitted(): Promise<void> {
@@ -12754,13 +12761,14 @@ export class Daemon extends EventEmitter {
     return state === "dead" || state === "gone";
   }
 
-  /** Waits for `wait`, but no longer than the CLI lives: true once it is over (M-5999). Its output can be missed when it exits at once. */
+  /** Waits for `wait`, but no longer than the CLI lives (true once it is over, M-5999: its output can be missed when it exits at once) or the start is wanted (throws, M-6003). */
   private async endedDuring(wait: Promise<unknown>, pollMs = 500): Promise<boolean> {
     let waiting = true;
     const done = wait.then(() => { waiting = false; return false; }, err => { waiting = false; throw err; });
     const ended = (async () => {
       while (waiting) {
         await new Promise(r => setTimeout(r, pollMs));
+        if (waiting) this.startStillWanted?.();
         if (waiting && await this.cliEnded()) return true;
       }
       return false;
@@ -18785,7 +18793,7 @@ export class Daemon extends EventEmitter {
       return true;
     };
     do {
-      this.startupAdmission?.();
+      this.startupAdmission?.(); this.startStillWanted?.();
       attempts++;
       if (!owned()) {
         this.logger.info("Startup dialog scan superseded by a newer launch, pause or stop — retiring without answering");
