@@ -816,6 +816,8 @@ const DIALOG_ANSWER_BACKOFF_MS = 30_000;
 const AGEND_ANSWER_GRACE_MS = 20_000;
 /** How many "dialog painted just before the write → wait → retry" rounds a delivery tolerates. */
 const LATE_DIALOG_WRITE_ROUNDS = 3;
+/** How often a prepared, unwritten message is counted again in a conversation that began meanwhile. */
+const HUMAN_RESTAMP_MAX = 3;
 /** How many times a delivery redoes itself when a spawn starts between its settle wait and its pane write. */
 const DELIVERY_SPAWN_RACE_MAX_ROUNDS = 3;
 /**
@@ -3721,8 +3723,10 @@ export class Daemon extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void } | null = null;
-  setSwitchHandover(handover: { readonly text: string; accept(): void }): void { this.switchHandover = handover; }
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void } | null = null;
+  /** This start tried and the CLI didn't take it (its sign-in screen, say): the next launch of this CLI tries again. */
+  private handoverMissed = false;
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void }): void { this.switchHandover = handover; }
 
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
   private thinkingSummaries: (() => boolean) | undefined;
@@ -11115,6 +11119,19 @@ export class Daemon extends EventEmitter {
     return prepared.wire;
   }
 
+  /**
+   * A person's message that was prepared and bound but not written, after AgEnD noticed a new conversation: the same
+   * bytes, counted in the new one. The hints they carry stay what they were, so the new conversation still owes its own.
+   * False when that isn't what stopped it, or the CLI it was bound to is no longer this one.
+   */
+  private restampUnwrittenHuman(meta: Record<string, string> | undefined): boolean {
+    const preparation = meta?.human_prepare_token ? this.humanPreparations?.get(meta.human_prepare_token) : undefined, prepared = preparation?.prepared;
+    if (!preparation || !prepared || this.humanReminders.current(prepared.stamp) || this.captureHumanReceiptOwner() !== prepared.meta.human_daemon_owner) return false;
+    prepared.stamp = Object.freeze({ ...this.humanReminders.prepare(preparation.receiptId, prepared.stamp.emptyWebChat), replyHint: prepared.stamp.replyHint, quickReplyHint: prepared.stamp.quickReplyHint });
+    this.humanReminderAttempts.set(preparation.receiptId, prepared.stamp);
+    return true;
+  }
+
   private formatInboundMessage(content: string, meta: Record<string, string>): string {
     let historicalHandoff = false;
     if (meta.handoff_redelivery) {
@@ -12072,10 +12089,10 @@ export class Daemon extends EventEmitter {
     // Long idle/dialog waits stay outside because the runtime dismisser may be
     // what makes progress. The one under-lock wait below is explicitly passive:
     // it clears by itself and closes a repaint race immediately before paste.
-    let hubContactCurrent: (() => boolean) | undefined;
+    let hubContactCurrent: (() => boolean) | undefined, restamps = 0;
     for (let round = 0; ; round++) {
       if (this.safeguardHold && !await this.waitForSafeguard(cancelled, status)) return false;
-      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "safeguard" | "dialog" | "spawn-started" | "request-context-held" | "handoff-wire-too-long" | KiroPendingDelivery> => {
+      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "safeguard" | "dialog" | "spawn-started" | "request-context-held" | "handoff-wire-too-long" | "unwritten" | KiroPendingDelivery> => {
         if (cancelled()) return false;
         if (this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted) return "request-context-held";
         // A spawn that started after the settle wait above invalidates the
@@ -12188,6 +12205,13 @@ export class Daemon extends EventEmitter {
         if (written === "pane-in-mode") return "dialog";
         // A publication fence before input keeps this attempt at its producer; never turn the wait into failure.
         if (written === false && this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted) return "request-context-held";
+        // S-1599: nothing of it reached the pane, and only its reminders are of an earlier conversation (AgEnD saw a new
+        // session while it was being written: the first one after a change of CLI): the same bytes go again, a few times.
+        if (written === false && !verdict.reached && !verdict.pasteAttempted && !verdict.paneWriteStarted && !verdict.durableBeginCommitted && writeCurrent()
+          && restamps < HUMAN_RESTAMP_MAX && this.restampUnwrittenHuman(opts?.humanMeta)) { restamps++; verdict.fenced = false; return "unwritten"; }
+        if (written === false && !verdict.reached && !verdict.pasteAttempted && !verdict.phase) this.logger.info({ cancelled: cancelled(), spawning: this.spawning, spawnMoved: settleGeneration !== this.spawnGeneration,
+          launchMoved: settleFence !== this.launchFenceEpoch, frozen: this.runtimeMonitorsFrozen, stopping: this.deliveryWritesStopping, receiptCurrent: verdict.humanReceipt?.current() ?? null },
+        "This message was not written: what it was admitted for had changed");
         // Fenced before its first write: not attempted — redo after a spawn, else drop without a ❌.
         return written === false && verdict.fenced ? stale() : written;
       });
@@ -12218,9 +12242,10 @@ export class Daemon extends EventEmitter {
         return this.deliverMessage(formatted, status, { ...opts, spawnRetry: retries });
       }
       if (typeof outcome === "object") {
-        return this.observeKiroSubmission(formatted, outcome, status, verdict, cancelled);
+        return this.messageTaken(await this.observeKiroSubmission(formatted, outcome, status, verdict, cancelled), !!verdict.trackHandoff);
       }
-      if (outcome !== "dialog") return outcome;
+      if (outcome === "unwritten") { round--; continue; }
+      if (outcome !== "dialog") return this.messageTaken(outcome, !!verdict.trackHandoff);
       // Wait OUTSIDE the lock (holding it would starve the runtime dismisser),
       // then try the write again — bounded, so a dialog nobody answers ends in
       // an honest failure rather than a message that never lands.
@@ -16919,7 +16944,18 @@ export class Daemon extends EventEmitter {
     };
   }
 
-  /** S-1599: the handover, before any waiting message (the same lock). Not taken: the next start gives it again. */
+  /** A message the CLI took (not a typed `/raw` command) begins its conversation: a handover after it would no longer be true. */
+  private messageTaken(sent: boolean, message: boolean): boolean {
+    if (sent && message && this.switchHandover) {
+      this.logger.warn("The CLI took a message before the handover from before the switch — the handover is dropped");
+      this.switchHandover.lapse?.();
+      this.switchHandover = null;
+      this.handoverMissed = false;
+    }
+    return sent;
+  }
+
+  /** S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again. */
   private async giveSwitchHandover(): Promise<void> {
     const handover = this.switchHandover, admission = this.startupAdmission;
     if (!handover) return;
@@ -16933,7 +16969,9 @@ export class Daemon extends EventEmitter {
       }, admission); });
       admission?.();
     } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
-    if (!taken) { this.logger.error("The CLI did not take the handover from before the switch — the next start gives it again"); return; }
+    if (!taken) { this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again"); return; }
+    if (this.switchHandover !== handover) return;
+    this.handoverMissed = false;
     handover.accept();
     this.switchHandover = null;
     this.logger.info({ chars: handover.text.length }, "Gave the new session the handover from before the switch");
@@ -17901,6 +17939,8 @@ export class Daemon extends EventEmitter {
       // failed attempt. getSessionId() may instead be a stale or cwd-wide hint.
       if (this.backend?.workingSessionId) this.recordWorkingSession(this.backend.workingSessionId());
       await this.ensureKiroSessionProof();
+      // S-1599: the start itself gives it once; missed there, this launch (a wake after the sign-in, a recovery) does.
+      if (this.handoverMissed) await this.giveSwitchHandover();
     }
     this.startupAdmission?.();
     return ready;

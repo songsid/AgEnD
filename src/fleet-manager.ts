@@ -9399,6 +9399,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
     // General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says.
     const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
+    // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
+    const limited = this.classicContactRestricted(name);
     const handover = moving ? null : await dueHandover(name, dir, now, {
       history: () => this.webChatHistory.list(name)
         // A message still waiting is delivered after the note; one that was dropped was never for this agent.
@@ -9413,9 +9415,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return [...work.doing.map(row("in progress")), ...work.blocked.map(row("blocked")), ...work.review.map(row("in review")), ...active];
       },
       // Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's.
-      transcript: async from => from.backend !== "claude-code" && this.cacheInstances().some(i => i.name !== name && i.backend === from.backend && i.workingDirectory === from.cwd)
-        ? null : oldTranscript(from.backend, from.cwd, dir),
-      chatFile: () => { const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
+      transcript: async from => {
+        if (limited || from.backend !== "claude-code" && this.cacheInstances().some(i => i.name !== name && i.backend === from.backend && i.workingDirectory === from.cwd)) return null;
+        const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;
+        return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
+      },
+      chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
     });
     if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
     return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now),

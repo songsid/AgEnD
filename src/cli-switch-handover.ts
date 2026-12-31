@@ -7,7 +7,7 @@
  * and the old CLI is never asked for anything (it may be signed out or out of quota). The note is built from AgEnD's own
  * records each time it is due and never stored. It stays due (`owes`) until the CLI has taken it.
  */
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -33,18 +33,23 @@ function launchOf(value: unknown): Launch | null {
   return { backend: v.backend, cwd: v.cwd, ...(typeof v.profile === "string" || v.profile === null ? { profile: v.profile } : {}), ...(v.windows === true ? { windows: true } : {}) };
 }
 
-/** The record, or what an earlier version left: the CLI that owned the saved session. */
+/**
+ * The record. Every version of AgEnD also writes which CLI owns the saved session when a terminal CLI comes up: that one
+ * counts when there is no record (from before this), or when it is newer and says otherwise (an older AgEnD ran in between).
+ */
 function readRecord(instanceDir: string, cwd: string): LaunchRecord | null {
+  let record: LaunchRecord | null = null, recordAt = 0;
   try {
-    const raw = JSON.parse(readFileSync(join(instanceDir, LAST_LAUNCH_FILE), "utf8")) as Record<string, unknown>;
+    const file = join(instanceDir, LAST_LAUNCH_FILE), raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     const launch = launchOf(raw?.launch), owes = launchOf(raw?.owes);
-    if (launch) return { launch, ...(owes ? { owes } : {}) };
+    if (launch) { record = { launch, ...(owes ? { owes } : {}) }; recordAt = statSync(file).mtimeMs; }
   } catch { /* none yet, or unreadable */ }
   try {
-    const backend = readFileSync(join(instanceDir, "session-id.backend"), "utf8").trim();
-    if (Object.hasOwn(BACKEND_LABELS, backend)) return { launch: { backend, cwd } };
+    const file = join(instanceDir, "session-id.backend"), backend = readFileSync(file, "utf8").trim();
+    if (Object.hasOwn(BACKEND_LABELS, backend) && (!record || record.launch.backend !== backend && statSync(file).mtimeMs > recordAt))
+      return { launch: { backend, cwd }, ...(record?.owes ? { owes: record.owes } : {}) };
   } catch { /* it never started, or never on a terminal CLI */ }
-  return null;
+  return record;
 }
 
 function writeRecord(instanceDir: string, record: LaunchRecord): void {
@@ -74,7 +79,8 @@ export function leftBehind(instanceDir: string, now: Launch, startsFresh = false
   const otherAccount = last.profile !== undefined && now.profile !== undefined && last.profile !== now.profile;
   // Kiro keeps its conversations beside the login. Claude Code's are copied along, and the switch asks for a fresh start when that failed.
   if (otherAccount && credentialSwitchStartsFresh(now.backend) && (startsFresh || !credentialSwitchCarriesConversation(now.backend))) return { from: last, moved: false };
-  return record.owes ? { from: record.owes, moved: false } : null;
+  const owes = record.owes;   // back on what the note was about: nothing to tell
+  return owes && !(owes.backend === now.backend && !!owes.windows === !!now.windows && (owes.profile ?? null) === (now.profile ?? null)) ? { from: owes, moved: false } : null;
 }
 
 export interface HandoverCard { readonly code: string; readonly title: string; readonly status: string }
@@ -149,12 +155,15 @@ export async function gitState(cwd: string): Promise<HandoverFacts["git"]> {
 /** One due handover, from the start that found it to the moment the CLI took it. */
 export class SwitchHandover {
   private given = false;
+  private lapsed = false;
   private started = false;
   private readonly waiting = new Set<() => void>();
   constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, readonly text: string) {}
   get accepted(): boolean { return this.given; }
   /** The CLI took the note: it isn't due again. */
   accept(): void { this.given = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
+  /** The CLI took a message without it: too late to say "this is a new session". It isn't due again. */
+  lapse(): void { this.lapsed = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
   /** Whether the CLI has taken it, waiting at most `ms` (an ACP agent gets it as its first turn, after its start). */
   async taken(ms: number): Promise<boolean> {
     if (this.given || ms <= 0) return this.given;
@@ -165,7 +174,7 @@ export class SwitchHandover {
   }
   /** The new CLI is up: from here on it is what the agent last ran on. */
   up(): void { this.started = true; this.record(); }
-  private record(): void { recordLaunch(this.instanceDir, this.now, this.given ? undefined : this.from); }
+  private record(): void { recordLaunch(this.instanceDir, this.now, this.given || this.lapsed ? undefined : this.from); }
 }
 
 export function recordLaunch(instanceDir: string, now: Launch, owes?: Launch): void {
@@ -201,10 +210,14 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
   const left = leftBehind(instanceDir, now, freshStartAsked(instanceDir));
   if (!left) return null;
   const { from } = left;
-  if (left.moved) startFresh(instanceDir);
+  if (left.moved) {
+    startFresh(instanceDir);
+    // Due from here on: the new CLI may come up (and own the session) in a start that still fails afterwards.
+    recordLaunch(instanceDir, from, from);
+  }
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
   const here = !now.windows;   // on a Windows computer this computer's files can't be read
-  const [git, transcript] = await Promise.all([here ? gitState(now.cwd) : null, here ? sources.transcript(from).catch(() => null) : null]);
+  const [git, transcript] = await Promise.all([here ? gitState(now.cwd) : null, here && !from.windows ? sources.transcript(from).catch(() => null) : null]);
   const text = handoverText({ name, from, to: now, git, transcript,
     history: attempt(() => sources.history(), []), cards: attempt(() => sources.cards(), []).slice(0, MAX_CARDS),
     soul: here && existsSync(join(now.cwd, "soul.md")), chatFile: here ? attempt(() => sources.chatFile(), null) : null });

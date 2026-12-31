@@ -4,11 +4,11 @@
  * with what the agent last ran on; nothing is asked of the old CLI. Real FleetManager, lifecycle and Daemon; no CLI runs.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { gitState, handoverText, LAST_LAUNCH_FILE, SwitchHandover, type HandoverFacts } from "../src/cli-switch-handover.js";
+import { dueHandover, gitState, handoverText, LAST_LAUNCH_FILE, SwitchHandover, type HandoverFacts } from "../src/cli-switch-handover.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
 import type { InstanceConfig } from "../src/types.js";
@@ -109,6 +109,39 @@ describe("S-1599: when a handover is due", () => {
     expect(await a.lifecycle.handoverChars("worker")).toBe(0);
     takes = true;
     expect(await a.start(config("codex"))).toContain("instead of Claude Code.");
+    expect(await a.start(config("codex"))).toBeNull();
+  });
+
+  it("a start that fails after the new CLI came up still leaves it due; back on the old CLI there is nothing to tell", async () => {
+    const a = agend();
+    await a.start(config("claude-code"));
+    dies = true;
+    await expect(a.start(config("codex"))).rejects.toThrow("did not start");
+    writeFileSync(join(dir(), "session-id.backend"), "codex");           // it owned the session before the start failed
+    dies = false;
+    expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
+    dies = true;
+    await expect(a.start(config("grok"))).rejects.toThrow("did not start");
+    dies = false;
+    expect(await a.start(config("codex"))).toBeNull();
+  });
+
+  it("an older AgEnD ran in between and changed the CLI: its record of the session's owner counts, when it is newer", async () => {
+    const a = agend(), owner = join(dir(), "session-id.backend"), at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+    await a.start(config("claude-code"));
+    writeFileSync(owner, "codex"); utimesSync(owner, at(-5), at(-5));
+    expect(await a.start(config("claude-code"))).toBeNull();
+    utimesSync(owner, at(5), at(5));
+    expect(await a.start(config("claude-code"))).toContain("You now run on Claude Code instead of Codex.");
+  });
+
+  it("a handover that lapsed (the CLI took a message first) is not due again, and wasn't given", async () => {
+    const a = agend();
+    await a.start(config("claude-code"));
+    takes = false;
+    await a.start(config("codex"));
+    (boots.at(-1)!.handover as unknown as SwitchHandover).lapse();
+    expect(await a.lifecycle.handoverChars("worker")).toBe(0);
     expect(await a.start(config("codex"))).toBeNull();
   });
 
@@ -248,6 +281,29 @@ describe("S-1599: what goes into it", () => {
       await a.start(config("codex"));
       (a.fm.fleetConfig!.instances as Record<string, InstanceConfig>).twin = config("codex");
       expect(await a.start(config("claude-code"))).not.toContain("full transcript");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("nothing is looked up here for a conversation that was on a Windows computer; a room with limits gets no file paths", async () => {
+    const a = agend(), chat = join(home, "workspaces", "worker", "web-chat.json");
+    mkdirSync(join(home, "workspaces", "worker"), { recursive: true }); writeFileSync(chat, "{}");
+    const claude = join(home, "claude"), session = join(claude, "projects", "-work", "019fa7a4-0000-7000-8000-000000000001.jsonl");
+    mkdirSync(join(claude, "projects", "-work"), { recursive: true }); writeFileSync(session, "{}\n");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", claude);
+    try {
+      const status = () => writeFileSync(join(dir(), "statusline.json"), JSON.stringify({ transcript_path: session }));
+      await a.start(config("claude-code")); status();
+      const open = await a.start(config("codex"));
+      expect(open).toContain(session); expect(open).toContain(chat);
+      await a.start(config("claude-code")); status();
+      vi.spyOn(a.fm, "classicContactRestricted").mockReturnValue(true);
+      const limited = await a.start(config("codex"));
+      expect(limited).toContain("You now run on Codex instead of Claude Code.");
+      expect(limited).not.toContain(home + "/claude"); expect(limited).not.toContain(chat);
+      const asked = vi.fn(async () => null);
+      writeFileSync(join(dir(), LAST_LAUNCH_FILE), JSON.stringify({ launch: { backend: "claude-code", cwd: "C:\\work", windows: true } }));
+      const due = await dueHandover("worker", dir(), { backend: "codex", cwd: join(home, "work") }, { history: () => [], cards: () => [], transcript: asked, chatFile: () => null });
+      expect([due?.text.includes("instead of Claude Code."), asked.mock.calls.length]).toEqual([true, 0]);
     } finally { vi.unstubAllEnvs(); }
   });
 

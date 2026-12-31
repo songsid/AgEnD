@@ -592,6 +592,29 @@ describe("compact owned human presentation (#3074)", () => {
     expect(row.state).toBe("delivered");
     expect(row.wire_body).toContain("Answer with the reply tool");
   });
+  // S-1599: a message handed to a busy CLI is put on record first, and reading the transcript for that record is what
+  // may tell AgEnD of the new session: seen in a real round, the message that woke the agent was marked failed.
+  it.each([1, 3])("a new session noticed while the message is being written (%i times): the same bytes go, once", async times => {
+    const h = harness("native"); h.daemon.installCompactInboundInstructions();
+    let seen = 0;
+    h.daemon.transcriptMonitor = { stop() {}, reconciliationCheckpoint: async () => { if (seen++ < times) h.daemon.resetInboundPresentation(); return { path: join(h.root, "t.jsonl"), offset: 0, sessionId: "s" }; } };
+    const failed = vi.fn(); h.daemon.on("message_failed", failed);
+    const r = await deliver(h);
+    expect([seen, h.tmux.pasteBuffer.mock.calls.length, failed.mock.calls.length]).toEqual([times + 1, 1, 0]);
+    expect(r.row?.state).toBe("delivered");
+    expect(humanBodyHash(h.state.wire)).toBe(r.row?.wire_sha256);
+    expect(h.daemon.handoffStore().list()).toHaveLength(1);
+    expect(h.daemon.humanReminders.prepare("next").replyHint).toBe(false);   // counted in the new session
+  });
+  it("a session that keeps changing ends the message as failed, unwritten; so does one whose CLI was replaced", async () => {
+    for (const replace of [false, true]) {
+      const h = harness("native"); h.daemon.installCompactInboundInstructions();
+      h.daemon.transcriptMonitor = { stop() {}, reconciliationCheckpoint: async () => { h.daemon.resetInboundPresentation(); if (replace) h.daemon.launchAttempt++; return { path: join(h.root, "t.jsonl"), offset: 0, sessionId: "s" }; } };
+      const failed = vi.fn(); h.daemon.on("message_failed", failed);
+      await deliver(h);
+      expect([h.tmux.pasteBuffer.mock.calls.length, failed.mock.calls.length, h.daemon.handoffStore().list().length]).toEqual([0, 1, 0]);
+    }
+  });
   it("does not rebind potentially-written bytes after a reset", async () => {
     const h = harness(); h.daemon.installCompactInboundInstructions();
     h.fm.instanceIpcClients.get("leader").send.mockImplementation(() => true);

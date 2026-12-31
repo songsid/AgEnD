@@ -28,6 +28,16 @@ describe("S-1599: the last transcript of a CLI", () => {
     expect(await find("claude-code")).toEqual({ path, bytes: 3 });
     put(join(inst, "statusline.json"), JSON.stringify({ transcript_path: put(join(home, "secret.json"), "x") }));
     expect(await find("claude-code")).toBeNull();
+    // The agent can write that file: a session file elsewhere, or a link out of the folder, isn't named.
+    const elsewhere = put(join(home, "private", `${B}.jsonl`), "{}\n"), link = join(home, ".claude", "projects", "-work", `${C}.jsonl`);
+    symlinkSync(elsewhere, link);
+    for (const p of [elsewhere, link, join(home, ".claude", "projects", "..", "..", "private", `${B}.jsonl`)]) {
+      put(join(inst, "statusline.json"), JSON.stringify({ transcript_path: p }));
+      expect(await find("claude-code"), p).toBeNull();
+    }
+    put(join(inst, "statusline.json"), JSON.stringify({ transcript_path: put(join(home, "other", "projects", "-work", `${B}.jsonl`), "{}\n") }));
+    expect(await find("claude-code")).toBeNull();
+    expect(await oldTranscript("claude-code", work, inst, { home, claudeDirs: [join(home, ".claude"), join(home, "other")] })).toMatchObject({ bytes: 3 });
   });
 
   it("Codex: the newest rollout of this folder started by the CLI", async () => {

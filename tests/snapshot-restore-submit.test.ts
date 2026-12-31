@@ -70,6 +70,26 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     await h.daemon.giveSwitchHandover();
     expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
   }, 15_000);
+  it("missed at the sign-in screen, it goes at the CLI's next launch, before any message", async () => {
+    const h = makeDaemon(), note = handover();
+    let signedIn = false;
+    h.daemon.backend.signInScreenActive = () => !signedIn;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.handoverMissed]).toEqual([0, true]);
+    signedIn = true;
+    h.paste.mockImplementation(async (text: string) => { h.setPane(`› ${text}\n• Working (1s)\n› Ask Codex to do anything\n  Context 100% left`); return true; });
+    h.daemon.trySpawnInsideGate = async () => true;
+    for (const step of ["ensureBackendAgent", "ensureKiroSessionProof"]) h.daemon[step] = async () => {};
+    await h.daemon.trySpawn(true);
+    expect([note.taken, h.daemon.handoverMissed]).toEqual([1, false]);
+  }, 30_000);
+  it("a message the CLI took first ends it: the note would no longer be true. A refused one, or /raw, doesn't", () => {
+    const h = makeDaemon(), note = { ...handover(), lapsed: 0, lapse() { note.lapsed++; } };
+    h.daemon.setSwitchHandover(note);
+    expect([h.daemon.messageTaken(false, true), h.daemon.messageTaken(true, false), note.lapsed]).toEqual([false, true, 0]);
+    expect([h.daemon.messageTaken(true, true), h.daemon.messageTaken(true, true), note.lapsed, h.daemon.switchHandover]).toEqual([true, true, 1, null]);
+  });
 });
 
 describe("session snapshot restore", () => {
