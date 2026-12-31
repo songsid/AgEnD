@@ -60,3 +60,9 @@ export function forwardedInbound(typed: string, messages: readonly ForwardedMess
   const quote = messages.map(message => forwardedQuote(message, by)).join("\n\n");
   return { text: `${receiptBody}\n\n${quote}`, receiptBody, kind, quote };
 }
+
+/** `change` applied to what the sender wrote around the quote; the quoted words stay exactly as they were. */
+export function inSenderWords(text: string, quote: string | undefined, change: (own: string) => string): string {
+  const at = quote ? text.indexOf(quote) : -1;
+  return at < 0 ? change(text) : change(text.slice(0, at)) + quote + change(text.slice(at + quote!.length));
+}

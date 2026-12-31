@@ -526,20 +526,21 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private emitSecretStart(id: string, userId: string, notice: (text: string) => void): void {
     if (!this.emit("secret_request_click", { id, userId, notice })) notice(t("secret.ask_gone"));
   }
-  private takeSecretUpdate(m: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; text?: string }): boolean {
+  private takeSecretUpdate(m: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; text?: string; forward_origin?: unknown }): boolean {
     const from = m.from?.id;
     if (from == null || m.chat?.type !== "private" || m.chat.id !== from) return false;
     const userId = String(from);
     const text = typeof m.text === "string" ? m.text : undefined;
     const start = text !== undefined ? TELEGRAM_SECRET_DEEP_LINK.exec(text) : null;
     if (start) {
+      if (m.forward_origin !== undefined) return true;   // M-5992: a forward runs nothing; the link still goes no further (log, agent)
       this.emitSecretStart(start[1]!, userId, notice => { void this.bot.api.sendMessage(from, notice).catch(() => {}); });
       return true;
     }
     return false;
   }
   /** #5582: consume `/start gi_<token>` in a private chat before any raw-text logging or ClassicBot /start handling. */
-  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string }): boolean {
+  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string; forward_origin?: unknown }): boolean {
     const from = m.from?.id;
     if (from == null || m.from?.is_bot === true || m.chat?.type !== "private" || m.chat.id !== from) return false;
     const text = typeof m.text === "string" ? m.text : undefined;
@@ -547,6 +548,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (!match) return false;
     const mention = match[1];
     const botUsername = this.bot.botInfo?.username;
+    if (m.forward_origin !== undefined) return true;   // M-5992: a forwarded invite redeems nothing, whichever bot it names; its token goes no further
     if (mention && botUsername && mention.toLowerCase() !== botUsername.toLowerCase()) return false;
     const token = match[2]!;
     const userId = String(from);
@@ -1107,12 +1109,13 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     message_thread_id?: number;
     text?: string;
     caption?: string;
+    forward_origin?: unknown;
   }): void {
     const userId = msg.from?.id;
     if (userId == null || msg.chat?.id == null) return;
     const text = String(msg.text ?? msg.caption ?? "").replace(/\s+/g, " ").trim();
     const botUser = this.bot.botInfo?.username;
-    const mentionsBot = !!botUser && text.toLowerCase().includes(`@${botUser.toLowerCase()}`);
+    const mentionsBot = !!botUser && msg.forward_origin === undefined && text.toLowerCase().includes(`@${botUser.toLowerCase()}`);
     const preview = text.length > 160 ? `${text.slice(0, 159)}…` : text;
     const threadId = msg.message_thread_id != null ? String(msg.message_thread_id) : undefined;
     const payload: MissedOfflineInbound = {
