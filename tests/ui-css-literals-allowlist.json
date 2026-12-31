@@ -652,7 +652,7 @@
     "radius-px border-radius: 8px": 2,
     "spacing-px gap: 8px": 2,
     "spacing-px margin-bottom: 16px": 2,
-    "spacing-px margin: 0 0 12px": 2,
+    "spacing-px margin: 0 0 12px": 1,
     "spacing-px margin: 0 0 12px 50px": 1,
     "spacing-px margin: 0 0 16px": 1,
     "spacing-px margin: 0 0 6px": 3,

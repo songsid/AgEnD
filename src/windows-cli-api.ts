@@ -10,6 +10,7 @@ import type { FleetWindowsRuntime } from "./fleet-windows-runtime.js";
 import { isSettingsReplay, settingsRequestLocalAdmin } from "./settings-request-capability.js";
 import { isRuntimeCliInstallPath } from "./settings-effect.js";
 import { withNativePaneVerification } from "./runtime-pane-native.js";
+import { gatewayRequestContext } from "./web-request-context.js";
 
 export interface WindowsCliApiContext {
   readonly webToken: string | null;
@@ -19,6 +20,8 @@ export interface WindowsCliApiContext {
   nativeInstanceRuntime?(): FleetWindowsRuntime;
   deliverToInstance?(name:string,payload:Record<string,unknown>,options?:{stillCurrent?:()=>boolean}):Promise<boolean|void>;
   emitSseEvent?(event:string,data:unknown):void;
+  /** #6243: this request is a verified admin's over the fixed public link, or over either with "any" (FleetManager.verifiedLinkAdmin). */
+  verifiedLinkAdmin?(req:IncomingMessage,scope?:"fixed"|"any"):boolean;
 }
 function json(res: ServerResponse, code: number, value: unknown): void {
   if (res.destroyed || res.writableEnded) return;
@@ -48,12 +51,13 @@ export function nativeCliAuthorization(req: IncomingMessage, url: URL, ctx: Wind
 /**
  * #3327: who may create a pairing code or approve a computer — an administrator SESSION on the directly reached dashboard
  * (cookie and CSRF: the page's own Connect a computer and Approve computer buttons). Never the bare header token, a replayed
- * confirmation, a guest or a read session (M-3278: the public link's admin session may). The threat model (fleet decision 64a289a0): a
+ * confirmation, a guest or a read session. Over a public link a computer outlasts the browser that let it in, so there it
+ * is a verified admin's (#6243): over either link for Windows, `"fixed"` for what the temporary link never had. The threat model (fleet decision 64a289a0): a
  * process running as this fleet's OS user is its owner, so this is defence in depth — a raw API call cannot pair a
  * computer; the person's existing click on the page can, with no step added.
  */
-export function runtimePairingAdmin(req: IncomingMessage, url: URL, ctx: WindowsCliApiContext): boolean {
-  return accountIdentityVisible(req, url, ctx);
+export function runtimePairingAdmin(req: IncomingMessage, url: URL, ctx: WindowsCliApiContext, scope: "fixed" | "any" = "any"): boolean {
+  return accountIdentityVisible(req, url, ctx) && (!gatewayRequestContext(req) || ctx.verifiedLinkAdmin?.(req, scope) === true);
 }
 export function accountIdentityVisible(req: IncomingMessage, url: URL, ctx: WindowsCliApiContext): boolean {
   if (isSettingsReplay(req)) return false;

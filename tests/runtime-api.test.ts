@@ -271,18 +271,39 @@ describe("runtime package download", () => {
     }
     expect(bundle).not.toHaveBeenCalled(); expect(coordinator).not.toHaveBeenCalled();
   });
-  it("M-3278 (Fable on #4107, N2): an admin session over the public link is told to use the AgEnD computer's dashboard — no package, no installer pin", () => {
-    const { ctx, bundle, coordinator, download } = setup(), store = new WebSessionStore(); Object.assign(ctx, { webSessions: store });
-    const session = store.create({ tier: "admin", surface: "gateway", exposureId: "a".repeat(32), label: "link", tokenEpoch: tokenEpoch(token) });
-    for (const p of [path, "/ui/runtimes/installer"]) {
-      const req = request(p); delete req.headers["x-agend-token"]; req.headers.cookie = `${WEB_SESSION_COOKIE}=${session.sessionId}`;
-      req.headers.host = "public.example"; req.headers.origin = "https://public.example";
-      bindGatewayRequest(req, { surface: "gateway", exposureId: "a".repeat(32), expectedOrigin: "https://public.example", isCurrent: () => true });
-      const res = download(req);
-      expect([p, res.status], p).toEqual([p, 403]);
-      expect(res.body, p).toContain("the AgEnD computer's own dashboard");
+  /** #6243: an administrator session on the fixed link; `verified`: what the Fleet's one check answers, read at each step. */
+  function overLink(verified: { now: boolean }) {
+    const all = setup(), store = new WebSessionStore(), check = vi.fn((_req: IncomingMessage, scope?: string) => verified.now && scope === "fixed"); Object.assign(all.ctx, { webSessions: store, verifiedLinkAdmin: check });
+    const { sessionId } = store.create({ tier: "admin", surface: "gateway", exposureId: "a".repeat(32), label: "link", tokenEpoch: tokenEpoch(token) });
+    const ask = (p: string, method = "GET", body?: unknown) => {
+      const req = request(p, method, body); delete req.headers["x-agend-token"];
+      Object.assign(req.headers, { host: "public.example", origin: "https://public.example", cookie: `${WEB_SESSION_COOKIE_SECURE}=${sessionId}`, "x-agend-csrf": csrfTokenFor(sessionId) });
+      bindGatewayRequest(req, { surface: "gateway", named: true, exposureId: "a".repeat(32), expectedOrigin: "https://public.example", isCurrent: () => true });
+      return all.download(req);
+    };
+    return { ...all, check, ask };
+  }
+  it("#6243: over the public link an administrator who isn't verified gets no package and no installer pin, and is told who does", () => {
+    const { bundle, coordinator, ask } = overLink({ now: false });
+    for (const [p, method] of [[path, "POST"], [path, "GET"], [path, "HEAD"], ["/ui/runtimes/installer", "GET"]] as const) {
+      const res = ask(p, method, { server: "https://agend.lan:8443" });
+      expect([p, res.status, JSON.parse(res.body).code], p).toEqual([p, 403, "verified_admin_required"]);
     }
     expect(bundle).not.toHaveBeenCalled(); expect(coordinator).not.toHaveBeenCalled();
+  });
+  it("#6243: a verified one gets both, the package only with an address the Runtime can reach directly", async () => {
+    const { bundle, file, ctx, ask } = overLink({ now: true }), pin = { version: "2.3.3", scriptSha256: "b".repeat(64), scriptBytes: 1, bundleSha256: "a".repeat(64) }; Object.assign(ctx, { runtimeInstaller: () => ({ installer: () => pin }) });
+    expect(JSON.parse(ask("/ui/runtimes/installer").body)).toEqual(pin);
+    const ok = ask(path, "POST", { server: "https://agend.lan:8443" }); await vi.waitFor(() => expect(ok.status).toBe(200)); expect(ok.bytes).toEqual(file.bytes); expect(bundle).toHaveBeenLastCalledWith({ serverOrigin: "https://agend.lan:8443" });
+    bundle.mockClear();
+    for (const server of ["https://public.example", "https://PUBLIC.example/", "https://public.example:8443", "https://public.example.", "http://agend.lan"]) {
+      const res = ask(path, "POST", { server }); await vi.waitFor(() => expect(res.status, server).toBe(400)); expect(JSON.parse(res.body).code, server).toBe(server.startsWith("http:") ? undefined : "link_address");
+    }
+    expect(ask(path).status).toBe(400); expect(ask(path, "HEAD").status).toBe(400); expect(bundle).not.toHaveBeenCalled();
+  });
+  it("#6243: no longer verified once the address arrived: no package", async () => {
+    const verified = { now: true }, { bundle, ask } = overLink(verified), res = ask(path, "POST", { server: "https://agend.lan:8443" }); verified.now = false;
+    await vi.waitFor(() => expect(res.status).toBe(403)); expect(JSON.parse(res.body).code).toBe("verified_admin_required"); expect(bundle).not.toHaveBeenCalled();
   });
   it("rejects caller-selected paths and remains unavailable when the preview is disabled", () => {
     const { bundle, coordinator, download } = setup();
@@ -354,7 +375,7 @@ describe("local Linux pairing (#5285)", () => {
     await vi.waitFor(() => expect(res.status).toBe(403));
     expect(issue).not.toHaveBeenCalled();
   });
-  it("keeps Linux pairing local even for an authenticated gateway administrator", () => {
+  it("keeps Linux pairing from a gateway administrator who isn't verified there", () => {
     const {ctx,hub}=context(true), store=new WebSessionStore();
     Object.assign(ctx,{webSessions:store});
     const exposureId="e".repeat(32), origin="https://public.example";
