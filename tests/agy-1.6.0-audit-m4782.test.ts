@@ -118,6 +118,27 @@ describe("M-4782: 1.6.0's \"Failed to resolve model selection\" screen is held, 
     expect([runtime(p), startup(p)]).toEqual([[], []]);
   });
 
+  // The 1.6.7 binary changed both shortcut labels. The model-error layout remains synthetic.
+  it("holds the 1.6.7 pair only on an active model error", () => {
+    const footer = "Press enter to retry or esc to close.";
+    const updated = (pane: string) => pane.replace("Press Enter to retry or Esc to close.", footer);
+    const p = updated(fixture("synthetic-model-resolve-alone.txt"));
+    for (const matches of [startup(p), runtime(p)]) {
+      expect(matches).toMatchObject([{ holdOnly: true, blocksDelivery: true, inputBlocked: true, keys: [] }]);
+      expect(matches[0]!.remoteCard?.(p)).toMatchObject({ humanOnly: true, noSkip: true });
+    }
+    for (const other of [
+      footer, p.replace(" or esc", " or Esc"), p.replace(footer, footer + " extra"),
+      updated(fixture("synthetic-model-resolve-open-fence.txt")),
+      updated(fixture("synthetic-model-resolve-quoted-reply.txt")),
+      updated(queuedPair), updated(staleUnderTurn),
+      p + "\n  press ↑ to edit queued messages\n",
+    ]) {
+      expect(agyModelResolveCard(other)).toBeNull();
+      expect([runtime(other), startup(other)]).toEqual([[], []]);
+    }
+  });
+
   it.each(CAPTURED)("%s (real): never this screen", name => {
     expect(agyModelResolvePrompt(fixture(name))).toBeNull();
   });

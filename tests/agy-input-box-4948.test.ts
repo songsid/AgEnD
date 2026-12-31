@@ -55,6 +55,9 @@ describe("readAgyInputBox on agy 1.5.25 captures", () => {
     expect(collapsed).toMatchObject({ text: "[Pasted text #1 +42 lines]", collapsedPastes: 1, queued: true });
     const queued = pane(RIG, "human-queued-busy.txt");
     expect(readAgyInputBox(queued)).toEqual({ ...EMPTY, queued: true });
+    const updated = queued.replace("Press up to edit queued messages", "press ↑ to edit queued messages");
+    expect(updated).not.toBe(queued);
+    expect(readAgyInputBox(updated)).toEqual({ ...EMPTY, queued: true });
     expect(readAgyTakenMarkers(queued)).toContain("[hid:hmsg-0e0e0e0e-1111-2222-3333-444444444444]");
     expect(queued).not.toContain("1500000000000000002");   // a queued envelope shows its first row only
     expect(readAgyInputBox(pane(RIG, "busy-draft.txt"))).toEqual({ text: "typed while busy", collapsedPastes: 0 });
