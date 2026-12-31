@@ -107,6 +107,39 @@ describe("the account is changed", () => {
     await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id }); expect(given.count()).toBe(2); given.last().accept(); await r.start(r.boot("after")); expect(given.count()).toBe(2);
     r.put("after", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given.count()).toBe(2);
   });
+  /** What Claude writes when AgEnD's handover is pasted into a new conversation, and its answer: nobody has said anything yet. */
+  const opened = (r: Awaited<ReturnType<typeof rig>>, text = "\n\n<pasted_content id=\"45bc\">\n[system:handover]\nYou now use the account\n</pasted_content>") => {
+    const l = r.last(), row = (type: string, content: unknown, s: number) => JSON.stringify({ type, sessionId: l.id, isSidechain: false, timestamp: `2026-12-31T00:30:0${s}.000Z`, message: { role: type, content } }) + "\n";
+    r.put(l.account!, row("user", text, 1) + row("assistant", [{ type: "tool_use", id: "t", name: "Read", input: {} }], 2) + row("user", [{ type: "tool_result", tool_use_id: "t", content: "soul" }], 3) + row("assistant", [{ type: "text", text: "Ready." }], 4), l.id); r.line(l.id);
+  };
+  it("after a failed copy the new conversation holds only the handover: the earlier one is still the agent's, tried again under the new account and there on the way back", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); await r.start(r.boot("after")); expect(r.last().resume).toBe(false); expect(given.count()).toBe(1); given.last().accept(); opened(r);
+    // It fails once more: another new conversation, which knows nothing, so it gets the handover too.
+    failCopy(); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ account: "after", resume: false }); expect(given.count()).toBe(2); expect(given.last().text).toContain('You now use the account "after" instead of the account "before".'); given.last().accept(); opened(r);
+    const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine); expect(given.count()).toBe(2); expect(heard(fm)).toEqual([expect.stringContaining(BACK)]);
+  });
+  it("the same, straight back to the old account: the earlier conversation, untouched; with a person's message in the new one, that one comes along instead", async () => {
+    for (const worked of [false, true]) {
+      const given = handovers(), r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); await r.start(r.boot("after")); given.last().accept(); opened(r); const id = r.last().id; if (worked) r.says("real work"); await r.start(r.boot("before"));
+      expect(r.last()).toMatchObject({ account: "before", resume: true, id: worked ? id : SID }); expect(r.read("before")).toBe(mine); vi.restoreAllMocks();
+    }
+  });
+  it("woken in the same process after the failed copy: on with the opened conversation, which has the handover, and the earlier one still waits; a /clear ends both", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); failCopy(); const fm = r.boot("after"); await r.start(fm); given.last().accept(); opened(r); const id = r.last().id;
+    for (let i = 0; i < 2; i++) { await r.wake(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id }); expect(readConversationRecord(r.instance)).toMatchObject({ own: { account: "before", id: SID }, next: "new" }); }
+    await r.start(r.boot("after")); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(given.count()).toBe(1);
+    const s = await rig(); await s.start(s.boot("before")); s.says("mine"); failCopy(); const gm = s.boot("after"); await s.start(gm); opened(s); s.put("after", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); s.line(OTHER); await s.wake(gm); expect(s.last().resume).toBe(false); expect(readConversationRecord(s.instance)!.own).toBeNull();
+  });
+  it("nothing waits to come along: a conversation that holds only the handover is the agent's own, and goes on", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); rmSync(r.file("before")); await r.start(r.boot("after")); expect(given.count()).toBe(1); given.last().accept(); opened(r); const id = r.last().id;
+    await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id }); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: true, id }); expect(given.count()).toBe(1);
+  });
+  it.each([["works", 0], ["fails", 1]] as const)("the account is changed once more while the start prepares: what counts is the last one, and its copy %s", async (_what, handed) => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"), fm = r.boot("after"), config = fm.fleetConfig.instances.worker; let saves = 0;
+    const real = fm.prepareSwitchHandover.bind(fm); vi.spyOn(fm, "prepareSwitchHandover").mockImplementation((async (n: string, c: any, b: string) => {
+      const answer = await real(n, c, b); if (saves++ === 0) { expect(fm.claudeStarts.get("worker").copied).not.toBeNull(); config.backend_options = { "claude-code": { credential_profile: "third" } }; if (handed) failCopy(); } return answer; }) as never);
+    await r.start(fm); expect(saves).toBe(2); expect(r.last()).toMatchObject(handed ? { account: "third", resume: false } : { account: "third", resume: true, id: SID }); if (!handed) expect(r.read("third")).toBe(mine); expect(given.count()).toBe(handed); expect(heard(fm)).toEqual(handed ? [expect.stringContaining(LEFT)] : []);
+  });
   it("gone under the old account: the switch gives the handover", async () => {
     const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(given.count()).toBe(1); expect(heard(fm)).toEqual([expect.stringContaining("no longer be found")]);
   });

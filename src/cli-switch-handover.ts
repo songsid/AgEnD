@@ -281,9 +281,9 @@ export interface HandoverSources {
   shown?(from: Launch): string | null;
   /**
    * M-5961: what this start has decided about a Claude conversation, which it takes along itself: "along" from another account,
-   * "left" behind against its will. Null: neither, a `/clear` for one.
+   * or left behind against its will, under the account named. Null: neither, a `/clear` for one.
    */
-  conversation?(): "along" | "left" | null;
+  conversation?(): "along" | { readonly left: string | null } | null;
   /** The new CLI is up, and the record says so: whatever may only be given up from then on. */
   up?(): void;
 }
@@ -292,7 +292,9 @@ export interface HandoverSources {
 export async function dueHandover(name: string, instanceDir: string, now: Launch, sources: HandoverSources): Promise<SwitchHandover | null> {
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
   const claude = now.backend === "claude-code" ? sources.conversation?.() ?? null : null;
-  const left = leftBehind(instanceDir, now, claude === "left" || freshStartAsked(instanceDir));
+  const behind = claude !== null && claude !== "along";
+  // Left behind once more, at a later start on the same account: that start begins a new conversation too, which knows nothing yet.
+  const left: ReturnType<typeof leftBehind> = leftBehind(instanceDir, now, behind || freshStartAsked(instanceDir)) ?? (behind && claude.left !== (now.profile ?? null) ? { from: { ...now, profile: claude.left }, moved: false } : null);
   // It came along after all: a note still due would be wrong now, but for the one line after a change that failed.
   if (!left || claude === "along" && !left.moved && !left.back) return null;
   const { from, tried } = left;

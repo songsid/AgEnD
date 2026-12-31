@@ -1,6 +1,6 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
-import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place } from "./claude-conversation.js";
+import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, openedBefore, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -18986,14 +18986,15 @@ export class Daemon extends EventEmitter {
     if (!place || !launch) return config;
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
     let record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
+    const opened = openedBefore(accounts, record, place);
     record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
     if (general) record = goesOn(record, { ...place, id: general });
     else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);
-    const noted = noteLaunch(accounts, record, launch, place);
+    const noted = noteLaunch(accounts, record, launch, place, undefined, record.next === "new" ? opened : null);
     writeConversationRecord(this.instanceDir, noted.record);
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
-    return { ...config, claudeConversation: { id: noted.launch.id, resume: !noted.launch.began } };
+    return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
   /** M-5961: AgEnD's own /clear reached the CLI. */

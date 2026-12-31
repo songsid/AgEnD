@@ -798,13 +798,46 @@ export function claudeSessionResumable(transcript: string): boolean {
  */
 export function claudeLastSaid(transcript: string): { at: number | null } | null | "unreadable" {
   return lastTranscriptEntry(transcript, '"role"', e => {
-    const message = e.message as { role?: unknown; content?: unknown } | undefined;
-    if (e.isSidechain === true || e.isMeta === true || !message || typeof message !== "object" || e.type !== "assistant" && e.type !== "user") return undefined;
-    const text = e.type === "assistant" ? null : typeof message.content === "string" ? message.content : Array.isArray(message.content) && message.content.length === 1 && (message.content[0] as { type?: unknown })?.type === "text" ? String((message.content[0] as { text?: unknown }).text) : null;
-    if (text !== null && /^\s*<(?:command-name|command-message|local-command-)/.test(text)) return undefined;
+    const text = claudeSaid(e);
+    if (text === undefined) return undefined;
     const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
     return { at: Number.isFinite(at) ? at : null };
   });
+}
+/** What this entry says: a prompt's own text, null for an answer or a tool's result; undefined: nothing, a command or bookkeeping. */
+function claudeSaid(e: Record<string, unknown>): string | null | undefined {
+  const message = e.message as { role?: unknown; content?: unknown } | undefined;
+  if (e.isSidechain === true || e.isMeta === true || !message || typeof message !== "object" || e.type !== "assistant" && e.type !== "user") return undefined;
+  const text = e.type === "assistant" ? null : typeof message.content === "string" ? message.content : Array.isArray(message.content) && message.content.length === 1 && (message.content[0] as { type?: unknown })?.type === "text" ? String((message.content[0] as { text?: unknown }).text) : null;
+  return text !== null && /^\s*<(?:command-name|command-message|local-command-)/.test(text) ? undefined : text;
+}
+/** AgEnD's own opening of a new session, a paste of its own: the handover (S-1599) or a restored snapshot. Claude keeps a paste in `<pasted_content>`. */
+const AGEND_OPENING = /^\s*(?:<pasted_content id="[0-9a-f]{1,16}">\s*)?\[system:(?:handover|session-snapshot)\]/;
+/**
+ * M-5961: whether this conversation holds nothing but AgEnD's own opening and what Claude did with it. Read from the start, where
+ * that stands: any other conversation is told by its first prompt. One that can't be read, or is too long to be only that, is not.
+ */
+export function claudeOnlyOpened(transcript: string): boolean {
+  const CHUNK = 1 << 20, LIMIT = 16 << 20;
+  let fd: number, opened = false;
+  try { fd = openSync(transcript, "r"); } catch { return false; }
+  try {
+    let at = 0, rest = Buffer.alloc(0);
+    for (;;) {
+      const buf = Buffer.alloc(CHUNK), n = readSync(fd, buf, 0, CHUNK, at), data = Buffer.concat([rest, buf.subarray(0, n)]), cut = n === 0 ? data.length : data.lastIndexOf(0x0a) + 1;
+      for (const line of data.subarray(0, cut).toString("utf8").split("\n")) {
+        if (!line.includes('"role"')) continue;
+        let text: string | null | undefined;
+        try { text = claudeSaid(JSON.parse(line) as Record<string, unknown>); } catch { continue; }
+        if (typeof text !== "string") { if (text === null && !opened) return false; continue; }
+        if (!AGEND_OPENING.test(text)) return false;
+        opened = true;
+      }
+      if (n === 0) return opened;
+      rest = data.subarray(cut); at += n;
+      if (at >= LIMIT) return false;
+    }
+  } catch { return false; } finally { closeSync(fd); }
 }
 /** The release that added `-n, --name` (2.1.75's cli.js has no such option; 2.1.76's has it). */
 const CLAUDE_NAME_SINCE = [2, 1, 76] as const;

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { placeOf } from "../src/claude-conversation.js";
 import { dueHandover, gitState, handoverText, LAST_LAUNCH_FILE, SwitchHandover, type HandoverFacts } from "../src/cli-switch-handover.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
@@ -411,11 +412,13 @@ describe("S-1599: when a handover is due", () => {
     writeFileSync(join(dir(), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));   // switchConversation: not carried
     expect(await start(config("claude-code"))).toContain('You now use the default account instead of the account "second".'); consumed();
     // M-5961: the start takes a Claude conversation along itself and says what became of it, without the marker (claude-paused-account-carry-m5961).
-    const decided = (d: { copied: object | null; reason?: string }) => (fm as unknown as { claudeStarts: Map<string, object> }).claudeStarts.set("worker", d);
-    decided({ copied: { bytes: 1, ms: 1, replacedOlderCopy: false } }); expect(await start(config("claude-code", account("claude-code", "second")))).toBeNull();
-    decided({ copied: null }); expect(await start(config("claude-code"))).toBeNull();   // nothing to take along: cleared before
-    decided({ copied: null, reason: "copy failed" }); expect(await start(config("claude-code", account("claude-code", "second")))).toContain('You now use the account "second" instead of the default account.');
-    await start(config("codex")); consumed(); decided({ copied: { bytes: 1, ms: 1, replacedOlderCopy: false } }); expect(await start(config("claude-code"))).toContain("You now run on Claude Code instead of Codex.");   // another CLI comes first
+    const decided = (to: string | null, d: { copied: object | null; reason?: string; left?: string | null }) => (fm as unknown as { claudeStarts: Map<string, object> }).claudeStarts.set("worker", { place: placeOf(to, config("claude-code").working_directory), left: null, ...d });
+    const copied = { bytes: 1, ms: 1, replacedOlderCopy: false }, second = config("claude-code", account("claude-code", "second"));
+    decided("second", { copied }); expect(await start(second)).toBeNull();
+    decided(null, { copied: null }); expect(await start(config("claude-code"))).toBeNull();   // nothing to take along: cleared before
+    decided("second", { copied: null, reason: "copy failed" }); expect(await start(second)).toContain('You now use the account "second" instead of the default account.');
+    decided("second", { copied: null, reason: "copy failed" }); expect(await start(second)).toContain('You now use the account "second" instead of the default account.');   // and again at the next start, which begins a new one too
+    await start(config("codex")); consumed(); decided(null, { copied }); expect(await start(config("claude-code"))).toContain("You now run on Claude Code instead of Codex.");   // another CLI comes first
   });
 
   it("an ACP agent's saved session is set aside: the other CLI never loads it", async () => {
