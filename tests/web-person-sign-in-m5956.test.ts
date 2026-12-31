@@ -51,6 +51,13 @@ function fleet(platform: "discord" | "telegram", o: { dm?: boolean; guests?: boo
   return { s, main, persona, answers, slash, typed, redeem, texts };
 }
 
+/** A ClassicBot room of persona's, where other commands take an administrator from any bot of the app (#5711). */
+function classicRoom(h: ReturnType<typeof fleet>): string {
+  const room = (id: string) => id === "C1";
+  Object.assign(h.s.classicChannels, { isClassicChannel: room, hasChannel: room, getInstanceByChannel: (id: string) => room(id) ? "classic-c1" : undefined });
+  return "C1";
+}
+
 describe("Discord /web asked through a bot that does not list the administrator", () => {
   it("signs in with the bot that lists them: its account, its DM, and no code in the room", async () => {
     const h = fleet("discord");
@@ -76,6 +83,11 @@ describe("Discord /web asked through a bot that does not list the administrator"
     const cross = fleet("telegram", { personaType: "discord" });
     await cross.slash("7");
     for (const x of [h, cross]) { expect(x.main.sendDirect).not.toHaveBeenCalled(); expect(x.persona.sendDirect).not.toHaveBeenCalled(); }
+  });
+  it("in a ClassicBot room a plain /web signs them in too", async () => {
+    const h = fleet("discord");
+    await h.slash("7", classicRoom(h));
+    expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ kind: "ok", tier: "admin", recipient: { adapterId: "main", userId: "7" } });
   });
   it("other commands keep the owning bot's list", async () => {
     const h = fleet("discord"), handler = vi.spyOn(h.s, "handleRestartSlash").mockResolvedValue(undefined);
@@ -114,14 +126,14 @@ describe("Telegram /web asked through a bot that does not list the administrator
 });
 
 /** `/web revoke` signs everyone out and closes the public link, so it never follows the person: the asked bot's list decides. */
-describe.each(["discord", "telegram"] as const)("%s /web revoke asked through a bot that does not list the administrator", platform => {
+describe.each([["discord", "a worker's topic"], ["discord", "a ClassicBot room"], ["telegram", "General"]] as const)("%s /web revoke in %s, asked through a bot that does not list the administrator", (platform, place) => {
   const setup = (guests: boolean) => {
-    const h = fleet(platform, { guests }), everyone = vi.spyOn(h.s, "revokeWebSessions");
+    const h = fleet(platform, { guests }), channelId = place === "a ClassicBot room" ? classicRoom(h) : "T1", everyone = vi.spyOn(h.s, "revokeWebSessions");
     const session = (tier: "admin" | "guest", adapterId: string, userId: string) => h.s.webSessions.create({ tier, surface: "local", label: "x", tokenEpoch: tokenEpoch(TOKEN), owner: { adapterId, userId } }).sessionId as string;
     const ids = { admin: session("admin", "main", "9"), own: session("guest", "persona", "7"), other: session("guest", "persona", "8") };
     const alive = () => Object.entries(ids).filter(([, id]) => h.s.webSessions.authenticate(id, tokenEpoch(TOKEN), { touch: false })).map(([who]) => who);
     const ask = async (text: string) => {
-      if (platform === "discord") return h.slash("7", "T1", { action: text.split(" ")[1]! });
+      if (platform === "discord") return h.slash("7", channelId, { action: text.split(" ")[1]! });
       await h.s.topicCommands.handleGeneralCommand(h.typed("7", text), "general");
       return h.texts(h.persona.sendText);
     };
