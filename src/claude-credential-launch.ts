@@ -189,15 +189,51 @@ export function prepareManagedClaudeLaunch(binding:ManagedClaudeBinding, instanc
   return [...prefix,"launch",path].map(shellQuote).join(" ");
  }};
 }
-/** No network/provider validation: this asks the CLI only which local source it selected. */
-export function probeManagedClaudeSource(spec:ManagedClaudeSpec,env:NodeJS.ProcessEnv):boolean {
- const index=spec.args.indexOf("--settings"),settings=index>=0?spec.args[index+1]:null;if(!settings)return false;
+/** M-5996: why the launcher refused a start: fixed words for the log and the pane, never a value it read. */
+export type ManagedClaudeRefusal = "account-changed" | "settings-refused" | "settings-changed" | "check-slow" | "check-failed" | "signed-out" | "other-source";
+const REFUSAL_WORDS: Readonly<Record<ManagedClaudeRefusal, string>> = {
+ "account-changed": "the account changed while the start was being prepared",
+ "settings-refused": "a settings file cannot be read or may change how Claude signs in",
+ "settings-changed": "the settings changed during the sign-in check",
+ "check-slow": "Claude's sign-in check did not answer in time",
+ "check-failed": "Claude's sign-in check gave no usable answer",
+ "signed-out": "Claude says this account is not signed in",
+ "other-source": "Claude would use a different sign-in than the chosen one",
+};
+export const refusalLine = (why: ManagedClaudeRefusal): string => `AgEnD did not start Claude: ${REFUSAL_WORDS[why]}.`;
+/** All tries together. It was 5 s for one try: a check that took longer ended the start, and nothing said why (M-5996). */
+export const SOURCE_CHECK_MS = 30_000;
+/** No network/provider validation of ours: this asks the CLI only which local source it selected. Null: the chosen one. */
+export function probeManagedClaudeSource(spec:ManagedClaudeSpec,env:NodeJS.ProcessEnv,timeoutMs=SOURCE_CHECK_MS):ManagedClaudeRefusal|null {
+ const index=spec.args.indexOf("--settings"),settings=index>=0?spec.args[index+1]:null;if(!settings)return "settings-refused";
  const isolated=spec.args.indexOf("--setting-sources");
  const args=["--settings",settings,...(isolated>=0?["--setting-sources",spec.args[isolated+1]!]:[]),"auth","status","--json"];
- const r=spawnSync(spec.binary,args,{cwd:spec.cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:5000,maxBuffer:32768});
- try{const data=JSON.parse(r.stdout||"{}");return r.status===0&&data.loggedIn===true&&data.apiProvider==="firstParty"&&
-  (spec.binding.kind==="subscription"?data.authMethod==="claude.ai":spec.binding.kind==="setup-token"?data.authMethod==="oauth_token":data.authMethod==="api_key_helper"&&data.apiKeySource==="apiKeyHelper");}
- catch{return false;}
+ const r=spawnSync(spec.binary,args,{cwd:spec.cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:Math.max(1,Math.ceil(timeoutMs)),maxBuffer:32768});
+ if((r.error as NodeJS.ErrnoException|undefined)?.code==="ETIMEDOUT")return "check-slow";
+ let data:Record<string,unknown>;try{data=JSON.parse(r.stdout||"");}catch{return "check-failed";}
+ if(!data||typeof data!=="object")return "check-failed";
+ if(data.loggedIn===false)return "signed-out";
+ if(r.status!==0||data.loggedIn!==true)return "check-failed";
+ return data.apiProvider==="firstParty"&&(spec.binding.kind==="subscription"?data.authMethod==="claude.ai":spec.binding.kind==="setup-token"?data.authMethod==="oauth_token":data.authMethod==="api_key_helper"&&data.apiKeySource==="apiKeyHelper")?null:"other-source";
+}
+/**
+ * The whole proof before a start: the same account, the settings unchanged around the check, and the CLI on the chosen source.
+ * A refusal that can pass by itself gets one more full proof while time is left; a changed account never does. The second
+ * proof is as strict as the first: nothing carries over from the refused one.
+ */
+export function proveManagedClaudeSource(spec:ManagedClaudeSpec,env:NodeJS.ProcessEnv,limitMs=SOURCE_CHECK_MS):ManagedClaudeRefusal|null {
+ const until=performance.now()+limitMs;let why:ManagedClaudeRefusal|null=null;
+ // A refusal that names its key (M-3558) keeps its own words; any other becomes the fixed ones.
+ const inputs=():string|null=>{try{return managedClaudeAuthInputs(spec);}catch(e){if(e instanceof UnsupportedCliError&&/remote-settings/.test(e.message))throw e;return null;}};
+ for(let turn=0;turn<2;turn++){
+  const left=until-performance.now();if(turn&&left<=0)break;
+  const before=inputs();if(before===null){why="settings-refused";continue;}
+  why=probeManagedClaudeSource(spec,env,left);
+  if(!currentManagedClaude(spec.binding))return "account-changed";
+  if(!why&&inputs()!==before)why="settings-changed";
+  if(!why||why==="check-slow")return why;
+ }
+ return why;
 }
 
 /** Keep the Buffer alive until the private pipe has accepted it, then erase our copy. */
