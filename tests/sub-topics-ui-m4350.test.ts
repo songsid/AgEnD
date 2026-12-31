@@ -216,7 +216,8 @@ describe("the header and the child's notice", () => {
     sub.startStore.set({ open: null });
   });
   it("S-1553: Read-only shows only where it works, and never beside an existing folder", async () => {
-    const topic = child("open"), { pg, sub } = await load([parent, topic]);
+    const topic = child("open"), { pg, sub } = await load([parent, topic]), nav = await import("/assets/app-nav.js") as any;
+    nav.startRouter(pg.window);                                // Convert ends in the new agent's chat
     const calls = fetchStub({ "/ui/sub-topics/preview_conversion": { token: "example", title: "Review", profiles: ["minimal"], summary: "Draft",
       backend: "claude-code", connectors: ["examples"], canReadOnly: true, canReference: true }, "/ui/sub-topics/convert": { ok: true, name: "review" } });
     sub.subTopicMenuItems(topic.name, topic, [parent, topic]).find((x: any) => x.key === "subTopicConvert").onSelect();
@@ -230,6 +231,7 @@ describe("the header and the child's notice", () => {
     expect(folder()).toBeUndefined();                          // and the folder choice is gone while Read-only is on, as before
     fire(pg.root.querySelector(".btn-primary") as any, "click"); await settle();
     expect(calls.find((c: any) => c.body?.token)?.body).toMatchObject({ readOnly: true, path: "", connectors: [] });
+    expect(pg.window.location.pathname).toBe("/ui/chat/review");
     sub.startStore.set({ open: null });
   });
   it("no open sub-topic: New sub-topic opens the form; some: the chip counts them; a child or a Windows agent: none", async () => {
