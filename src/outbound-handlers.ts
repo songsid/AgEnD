@@ -2068,6 +2068,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
       applied: patch,
       restarted: false,
       warning: `Config saved, but the restart failed: ${(err as Error).message}. The new backend_options take effect on the next start.`,
+      restart_error: (err as Error).message,
     }),
   );
 }

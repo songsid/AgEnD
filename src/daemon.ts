@@ -4714,7 +4714,7 @@ export class Daemon extends EventEmitter {
     const resumed = await this.spawnClaudeWindow(); this.startupAdmission?.();
     this.isNewSession = !resumed;
     if (this.switchHandover) {
-      await this.giveSwitchHandover(); this.startupAdmission?.();
+      await this.giveHandoverAtStart(resumed); this.startupAdmission?.();
       // The note stands for it: a snapshot describes the CLI the agent left.
       try { unlinkSync(join(this.instanceDir, "rotation-state.json")); } catch { /* may not exist */ }
     } else if (!resumed) {
@@ -17096,10 +17096,13 @@ export class Daemon extends EventEmitter {
     try { return this.backend?.signInScreenActive?.(await this.tmux!.capturePane()) === true; } catch { return true; }   // unreadable: not known to be up
   }
 
-  /** S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again. */
-  private async giveSwitchHandover(): Promise<void> {
+  /**
+   * S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again.
+   * True when it was not taken and the CLI is known to be over: a later look without an answer doesn't undo that (M-6000).
+   */
+  private async giveSwitchHandover(): Promise<boolean> {
     const handover = this.switchHandover, admission = this.startupAdmission;
-    if (!handover) return;
+    if (!handover) return false;
     handover.launched?.(this.launchConversation !== "fresh", this.backend?.workingSessionId?.());
     let taken = false;
     try {
@@ -17112,15 +17115,33 @@ export class Daemon extends EventEmitter {
       admission?.();
     } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
     if (!taken) {
-      this.switchedCliUp = await this.paneLiveness() === "alive" && !await this.atSignInScreen();
+      const state = await this.paneLiveness();
+      this.switchedCliUp = state === "alive" && !await this.atSignInScreen();
       this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again");
-      return;
+      return state === "dead" || state === "gone";
     }
-    if (this.switchHandover !== handover) return;
+    if (this.switchHandover !== handover) return false;
     this.handoverMissed = false;
     handover.accept();
     this.switchHandover = null;
     this.logger.info({ chars: handover.text.length }, "Gave the new session the handover from before the switch");
+    return false;
+  }
+
+  /**
+   * M-6000: the handover of a start. A CLI can pass the start check and end before it took the note: that start failed, and whoever
+   * asked for the change hears so. Closed by a stop or pause it is a cancelled launch, as in the check before (M-5999).
+   */
+  private async giveHandoverAtStart(resumed: boolean): Promise<void> {
+    const launchFence = this.launchFenceEpoch;
+    const over = await this.giveSwitchHandover();
+    if (!over && (!this.handoverMissed || !await this.cliEnded())) return;
+    this.startupAdmission?.();
+    if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while its CLI was starting");
+    await this.logFailedStart(resumed ? "resume" : "fresh", 1); this.startupAdmission?.();
+    await this.killProcessTree("SIGTERM", "spawn: the CLI ended right after it started"); this.startupAdmission?.();
+    await this.tmux!.killWindow(); this.startupAdmission?.();
+    throw new Error("CLI failed to start: it ended right after it started");
   }
 
   /**
