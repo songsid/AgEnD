@@ -185,7 +185,7 @@ describe("S-1599: when a handover is due", () => {
       expect(saved("session-id")).toBe("conv-1");
       expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
       expect(await a.start(config("codex"))).toBeNull();
-      expect(readFileSync(at(LAST_LAUNCH_FILE), "utf8")).not.toMatch(/kept|conv-1|tried|back/);
+      expect(readFileSync(at(LAST_LAUNCH_FILE), "utf8")).not.toMatch(/"(?:kept|tried|moving|back|owes)"|conv-1/);
     });
 
     it("the new CLI came up and its start failed afterwards: still no change", async () => {
@@ -209,16 +209,15 @@ describe("S-1599: when a handover is due", () => {
       expect(saved("session-id")).toBe("conv-1");
     });
 
-    it.each<[string, string, { was?: Partial<InstanceConfig>; elsewhere?: boolean; twin?: boolean; id?: null }]>([
+    it.each<[string, string, { elsewhere?: boolean; twin?: boolean; id?: null }]>([
       ["no conversation was saved", "claude-code", { id: null }],
       ["in another folder", "claude-code", { elsewhere: true }],
-      ["run another way", "grok", { was: { cli_adapter: "acp" } as Partial<InstanceConfig> }],
       ["a CLI that finds conversations by folder, with another agent of it in that folder", "grok", { twin: true }],
       ["Codex, last seen in none", "codex", {}],
-    ])("not where that isn't safe: %s", async (_why, cli, { was, elsewhere, twin, id }) => {
+    ])("not where that isn't safe: %s", async (_why, cli, { elsewhere, twin, id }) => {
       const a = agend(), name = { grok: "Grok", codex: "Codex" }[cli] ?? "Claude Code";
       if (twin) (a.fm.fleetConfig!.instances as Record<string, InstanceConfig>).twin = config(cli);
-      await on(a, config(cli, was)); if (id === null) rmSync(at("session-id"));
+      await on(a, config(cli)); if (id === null) rmSync(at("session-id"));
       await fail(a, config("opencode"));
       resumes = false;
       expect(await a.start(config(cli, elsewhere ? { working_directory: home } : {}))).toContain(full("OpenCode", name));
@@ -244,7 +243,7 @@ describe("S-1599: when a handover is due", () => {
       expect(freshAsked()).toBe(false);
     });
 
-    it("an ACP agent: its own saved session", async () => {
+    it("an ACP agent: its own saved session, and only while it still runs over ACP", async () => {
       const a = agend(), acp = (cli: string) => config(cli, { cli_adapter: "acp" } as Partial<InstanceConfig>);
       const { fm } = a;
       const up = async (c: InstanceConfig) => { const s = await fm.prepareSwitchHandover("worker", c, c.backend!); s.handover?.accept(); s.up(); return s.handover?.text ?? null; };
@@ -254,6 +253,9 @@ describe("S-1599: when a handover is due", () => {
       expect(saved("acp-session-id")).toBeNull();
       expect(await up(acp("grok"))).toBe(wentOn("Antigravity", "Grok"));
       expect([saved("acp-session-id"), freshAsked()]).toEqual(["acp-1", false]);
+      await fm.prepareSwitchHandover("worker", acp("antigravity"), "antigravity");
+      expect(await up(config("grok"))).toContain(full("Antigravity", "Grok"));             // back in a terminal: that conversation is not there
+      expect([saved("acp-session-id"), freshAsked()]).toEqual([null, true]);
     });
 
     it("/backend knows beforehand whether it will", async () => {
