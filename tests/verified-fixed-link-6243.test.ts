@@ -297,7 +297,7 @@ describe("Hub items over the fixed link", () => {
     const f = mine(), s = f.any.hubCompanySession(f.browser().req); expect(s.current()).toBe(true); change(f); expect(s.current()).toBe(false);
   });
 
-  it.each([["start", START, "sign in"], ["reconnect", CURRENT, "reconnect"]] as const)("a verified administrator's %s runs at once, for the link's address, and posts a Notice", async (step, body) => {
+  it.each([["start", START], ["reconnect", CURRENT]] as const)("a verified administrator's %s runs at once, for the link's address, and posts a Notice", async (step, body) => {
     const h = hub(), r = await h.browser().call("POST", `${JOIN}/${step}`, body);
     expect(r.status).toBe(202); expect(await h.settled(r)).toBe("applied");
     expect(h.ran).toEqual([[step, expect.objectContaining({ address: HUB, fleetOrigin: `https://${HOST}` })]]);
