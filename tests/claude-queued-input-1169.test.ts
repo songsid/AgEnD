@@ -185,7 +185,7 @@ async function deliverToBusyClaude(screen: (s: Screen) => string, messageId = "x
   for (let i = 0; i < 120 && !(tmux.pasteBuffer.mock.calls.length > 0 && outbox.get(row.deliveryId)?.state !== "delivering"); i++) {
     await vi.advanceTimersByTimeAsync(1_000);
   }
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(10_000);   // M-5995: the second look after the turn takes up to 5 s
   const attempt = (outbox as any).db.prepare("SELECT evidence FROM delivery_attempts WHERE delivery_id=?").get(row.deliveryId) as { evidence: string | null };
   return { state: outbox.get(row.deliveryId)?.state, evidence: attempt?.evidence ?? null, tmux, control, failed, s };
 }
