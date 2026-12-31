@@ -44,7 +44,7 @@ AgEnD 防範的對象：
 
 - 要限制 fleet 聊天存取，請明確設定 `access.mode: locked`，並縮小 `allowed_users` 名單。**整段 `access` 省略時，執行時會回退到 open。**
 - 已持久化的存取模式優先於 YAML；持久化與 YAML 的使用者名單取聯集。只從 YAML 刪除使用者，不一定會撤銷權限。見[設定參考](reference/configuration.zh-TW.md#channelaccess)。
-- Fleet 管理員必須明列在目標 instance 所屬 adapter 的 YAML `allowed_users`（沒有目標時為呼叫來源的 adapter）中。Open 模式或配對核准本身不會授予這個身分。ClassicBot 有自己的管理員與聊天允許名單；見[權限表](permissions.md)。
+- Fleet 管理員必須明列在目標 instance 所屬 adapter 的 YAML `allowed_users`（沒有目標時為呼叫來源的 adapter）中。Open 模式或配對核准本身不會授予這個身分。用聊天訊息或按鈕確認操作時，看的是人：只要這個 Fleet 在同一個平台（Discord 或 Telegram）的任何一個連線列出這個使用者 ID，收據就顯示 `authority.tier: admin`，不論訊息是哪個 bot 傳來的。每次讀取收據時，AgEnD 都會重新檢查。ClassicBot 有自己的管理員與聊天允許名單；見[權限表](permissions.md)。
 - 啟用帳號兩步驟驗證並保護 bot token。伺服器會對 AgEnD 操作執行 `tool_set` 限制，但這不限制後端自己的 shell、檔案或網路工具。
 
 ## 繞過權限 (`skipPermissions`)
