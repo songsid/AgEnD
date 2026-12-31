@@ -1,3 +1,4 @@
+import { isCrashLoopMark } from "./crash-state.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -4516,10 +4517,7 @@ export class Daemon extends EventEmitter {
             // Crash loop detected, but the session is not proven broken.
             // Try resume first; if it dies before reaching ready, the next
             // boot will see resumeFailed and go fresh (PR #2809).
-            const isCrashLoop = (state.reason === undefined || state.reason === "crash_loop")
-              && Number.isInteger(state.crashesInWindow) && state.crashesInWindow >= 3
-              && Number.isFinite(state.lastCrashAt) && state.lastCrashAt > 0;
-            if (isCrashLoop) {
+            if (isCrashLoopMark(state)) {
               this.bootCrashLoopResume = true;
               this.logger.warn("Previous crash loop detected — attempting resume (will fall back to fresh if session is broken)");
             } else {

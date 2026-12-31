@@ -18,6 +18,8 @@ import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { claudeAccountToCarryFrom, readClaudeLastAccount, writeClaudeLastAccount } from "../src/claude-last-account.js";
+import { startsFresh } from "../src/crash-state.js";
+import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
 
@@ -41,6 +43,8 @@ async function rig(profile: string | null = "before") {
   const path = join(dir, "fleet.yaml"), config = (p: string | null) => yaml.dump({ defaults: { backend: "claude-code", model: "sonnet" }, instances: { worker: { working_directory: work, ...(p ? { backend_options: { "claude-code": { credential_profile: p } } } : {}) } } });
   const launch = (daemon: any) => {
     daemon.backend.binaryPath = helper;
+    const mark = join(daemon.instanceDir, "crash-state.json");   // Daemon.start reads this one-shot mark; it is replaced here
+    if (existsSync(mark)) { if (startsFresh(JSON.parse(readFileSync(mark, "utf8")))) daemon.skipResume = true; rmSync(mark); }
     execFileSync("/bin/sh", ["-c", daemon.backend.buildCommand(daemon.buildBackendConfig())], { env: { HOME: dir, AGEND_HOME: dir, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, WAKE_CAPTURE: capture }, timeout: 5000 });
     clearPausedMarker(daemon.instanceDir);
   };
@@ -106,7 +110,8 @@ describe("an agent last started before AgEnD kept this record", () => {
   it("under two others, as an earlier switch leaves it: the copy with the latest turn, wherever it is", async () => {
     for (const [older, newer] of [["third", "before"], ["before", "third"], [null, "third"]] as const) { const r = await rig(older); r.put(newer, FIRST + LATER); await r.start(r.boot("after")); resumed(r, "after"); expect(r.read("after")).toBe(FIRST + LATER); expect(r.read(older)).toBe(FIRST); }
   });
-  it("under two others and which is later can't be told: not guessed", async () => { const r = await rig("third"); r.put("before", "{broken\n"); await r.start(r.boot("after")); began(r); expect(r.read("after")).toBeNull(); expect(r.read("third")).toBe(FIRST); });
+  it("under two others and which is later can't be told: not guessed, both kept, and the chat says so", async () => { const r = await rig("third"); r.put("before", "{broken\n"); const fm = r.boot("after"); await r.start(fm); began(r); expect(r.read("after")).toBeNull(); expect(r.read("third")).toBe(FIRST); expect(r.read("before")).toBe("{broken\n");
+    expect(fm.notice).toHaveBeenCalledTimes(1); expect(readClaudeLastAccount(r.instance)?.leftBehind?.profiles.slice().sort()).toEqual(["before", "third"]); });
   it("already under the new one: left as it is", async () => { const r = await rig("third"); r.put("after", LATER); await r.start(r.boot("after")); resumed(r, "after"); expect(r.read("after")).toBe(LATER); });
 });
 
@@ -117,6 +122,10 @@ describe("what it leaves alone", () => {
     await fm.startInstance("worker", fm.fleetConfig.instances.worker, false); expect(carry).toHaveBeenCalledTimes(1); expect(r.read("after")).toBe(FIRST);
   });
   it("a person asked for a fresh start: it starts fresh", async () => { const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true })); await r.start(r.boot("after")); expect(r.read("after")).toBeNull(); });
+  it("after a crash loop AgEnD still tries to resume, so the conversation goes along; one that died on resume does not", async () => {
+    const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "crash_loop", crashesInWindow: 3, lastCrashAt: 1 })); await r.start(r.boot("after")); resumed(r, "after");
+    const q = await rig(); await q.start(q.boot("before")); writeFileSync(join(q.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await q.start(q.boot("after")); began(q); expect(q.read("after")).toBeNull();
+  });
   it("another folder, no conversation, or a link in its place", async () => {
     const r = await rig(), ask = (more = {}) => claudeAccountToCarryFrom({ dataDir: r.dir, instanceDir: r.instance, to: "after", workingDirectory: r.work, ...more });
     writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: r.work }); expect(await ask()).toEqual({ from: "before", sessionId: SID });
@@ -133,8 +142,25 @@ describe("when it can't be taken along", () => {
     const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(credentialProfileHome(r.dir, "claude-code", "after"), "projects"), "not a folder");
     const fm = r.boot("after"); await r.start(fm); began(r); expect(r.read("before")).toBe(FIRST);
     expect(fm.notice).toHaveBeenCalledTimes(1); const text = String(fm.notice.mock.calls[0][1]); expect(text).toContain("still saved"); expect(text).not.toMatch(/before|after/);
-    expect(readClaudeLastAccount(r.instance)).toMatchObject({ profile: "after", leftBehind: { sessionId: SID, profile: "before" } });
-    await r.start(r.boot("after")); expect(readClaudeLastAccount(r.instance)?.leftBehind?.sessionId).toBe(SID);   // still on record later
+    expect(readClaudeLastAccount(r.instance)).toMatchObject({ profile: "after", leftBehind: { sessionId: SID, profiles: ["before"], said: true } });
+    const later = r.boot("after"); await r.start(later); expect(later.notice).not.toHaveBeenCalled(); expect(readClaudeLastAccount(r.instance)?.leftBehind?.sessionId).toBe(SID);   // said once, still on record
+  });
+  it("there and back while paused, and the copy fails: the older version is not passed off as the conversation", async () => {
+    const r = await rig(); await r.start(r.boot("before")); await r.start(r.boot("after")); r.put("after", FIRST + LATER);   // it went on under "after"; "before" has the older copy
+    const fm = r.boot("before"); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValue({ carried: false, reason: "not enough free space" }); await r.start(fm);
+    began(r); expect(fm.notice).toHaveBeenCalledTimes(1); expect(r.read("after")).toBe(FIRST + LATER); expect(r.read("before")).toBe(FIRST);
+    expect(readClaudeLastAccount(r.instance)).toMatchObject({ profile: "before", leftBehind: { sessionId: SID, profiles: ["after"], said: true } });
+  });
+  it("the start after a failed copy ends early: the next one still says it, once", async () => {
+    const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(credentialProfileHome(r.dir, "claude-code", "after"), "projects"), "not a folder");
+    const first = r.boot("after"); vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("signed out"); }); await expect(r.start(first)).rejects.toThrow("signed out"); expect(first.notice).not.toHaveBeenCalled();
+    const second = r.boot("after"); await r.start(second); began(r); expect(second.notice).toHaveBeenCalledTimes(1); const third = r.boot("after"); await r.start(third); expect(third.notice).not.toHaveBeenCalled();
+  });
+  it("a switch on a running agent whose copy fails says it too", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); writeFileSync(join(credentialProfileHome(r.dir, "claude-code", "after"), "projects"), "not a folder"); await r.save(fm, "after"); began(r); expect(fm.notice).toHaveBeenCalledTimes(1);
+  });
+  it("an account name in the record that no account can have is not used as a path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-5961r-")); try { for (const profile of ["../../x", "default", "", 7]) { writeFileSync(join(dir, "claude-last-account.json"), JSON.stringify({ profile, workingDirectory: "/w" })); expect(readClaudeLastAccount(dir)).toBeNull(); } } finally { rmSync(dir, { recursive: true }); }
   });
   it("the new account has a newer version of the same conversation: that one goes on, nothing is overwritten", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.put("after", LATER); const fm = r.boot("after"); await r.start(fm); resumed(r, "after"); expect(r.read("after")).toBe(LATER); expect(fm.notice).not.toHaveBeenCalled();

@@ -24,7 +24,9 @@ export type CarryResult =
       backedUp?: string;
       /** …and its session folder, when it had one. */
       backedUpFolder?: string }
-  | { carried: false; reason: string };
+  | { carried: false; reason: string;
+      /** M-5961: nothing was copied because the target's own version of this conversation is proven at least as new. */
+      targetIsCurrent?: true };
 
 export interface CarryRequest {
   /** The instance's session id (`<instanceDir>/session-id`), as read. */
@@ -159,9 +161,9 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
       // its last turn is later; the target's copy is then kept beside it, never lost. Newer, the same, or unknown: refused.
       const [sourceAt, targetAt] = await Promise.all([lastTurnAt(source).catch(() => null), lastTurnAt(target).catch(() => null)]);
       if (sourceAt === null || targetAt === null || !(sourceAt > targetAt)) {
-        return { carried: false, reason: sourceAt === null || targetAt === null
-          ? "the new profile already holds a different version of this conversation, and which is newer can't be told"
-          : "the new profile already holds a version of this conversation at least as new" };
+        return sourceAt === null || targetAt === null
+          ? { carried: false, reason: "the new profile already holds a different version of this conversation, and which is newer can't be told" }
+          : { carried: false, reason: "the new profile already holds a version of this conversation at least as new", targetIsCurrent: true };
       }
       if (!before || !await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
       backup = carryBackupName(name, (req.now ?? Date.now)());
