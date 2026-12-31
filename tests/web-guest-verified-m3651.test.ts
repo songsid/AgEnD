@@ -301,11 +301,12 @@ describe("a guest's /web: its private code signs it in verified as its account (
 
   it("D1 on the current tip (#4435, #4447): a verified guest whose account is a Fleet admin on a second bot is still no contact actor, and Needs you gives it no verify line and no request", async () => {
     const h = rig();
+    // M-5956: an administrator on any bot of the app signs in as one, so this guest session is from before that listing.
+    const { rec, cookie } = await h.signIn(await h.web());
     // #4435: the same person across bot connections — alice is a Fleet admin of a second Discord connection.
     const second = { id: "second", type: "discord", group_id: "G2", bot_token_env: "NONE", access: { mode: "allowlist", allowed_users: ["alice"] } };
     (h.fm.fleetConfig as any).channels = [...(h.fm.fleetConfig as any).channels, second];
     expect(h.s.isFleetAdmin("alice", "second"), "alice is an admin — as an account on the second bot").toBe(true);
-    const { rec, cookie } = await h.signIn(await h.web());
     expect([rec.tier, h.kind(rec)]).toEqual(["guest", "web-guest"]);
     const req = h.call("GET", "/auth/session", undefined, cookie).req;
     expect(h.s.contactActor(req, new URL("http://127.0.0.1:19280/ui/fleet/authorizations")), "a guest is never a contact actor").toBeNull();

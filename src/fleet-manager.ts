@@ -12353,10 +12353,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return runner && adapterOf(runner)?.id === "acp" ? (runner as unknown as AcpRunner).interruptMode(meta, admin) : undefined;
   }
 
-  /** A chat person the platform vouches for who is a fleet admin of that connection. A web origin is never one here: the web passes its own admission. */
+  /** A chat person the platform vouches for who is a fleet admin, by a chat receipt's rule (platformReceiptAdmin). A web origin is never one here: the web passes its own admission. */
   humanOriginIsAdmin(origin: HumanOrigin | undefined): boolean {
     if (!origin || origin.platform === "web" || !origin.adapter_id || !origin.user_id) return false;
-    try { return this.isFleetAdmin(origin.user_id, origin.adapter_id); } catch { return false; }   // an admin list that cannot be read grants nothing
+    try { return this.platformReceiptAdmin(origin.platform, origin.adapter_id, origin.user_id); } catch { return false; }   // an admin list that cannot be read grants nothing
   }
 
   /** The context an ACP agent reports itself, for the places that otherwise read it off a screen (/ctx, /status, the dashboard). */
@@ -14803,6 +14803,28 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.classicFleetAdminGate(userId, this.contactAdminAdapterIds({ id: adapterId, type: platform })) === "ok";
   }
 
+  /**
+   * M-5956: the connection that makes this person an administrator — the one asked through when its list has them, else
+   * a sibling of the same chat app that does (platformReceiptAdmin's rule; a running one first), null when none. `/web`
+   * signs in through it.
+   */
+  personAdminConnection(userId: string, adapterId: string): string | null {
+    if (this.isFleetAdmin(userId, adapterId)) return adapterId;
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    const type = channels.find(ch => (ch.id ?? ch.type) === adapterId)?.type;
+    if (!type || !this.platformReceiptAdmin(type, adapterId, userId)) return null;
+    return this.contactAdminAdapterIds({ id: adapterId, type: type as ChannelAdapter["type"] }).filter(id => this.isFleetAdmin(userId, id))
+      .sort((a, b) => Number(this.adapters.has(b)) - Number(this.adapters.has(a)))[0] ?? null;
+  }
+
+  /**
+   * The connection a `/web` runs under as an administrator's, or null. Only a plain `/web` follows the person, because it
+   * signs in no one but them. `/web revoke` signs everyone out, so it (and any other word) keeps the asked bot's own list.
+   */
+  webAskAdmin(userId: string, adapterId: string, arg: string): string | null {
+    return arg === "" ? this.personAdminConnection(userId, adapterId) : this.isFleetAdmin(userId, adapterId) ? adapterId : null;
+  }
+
   /** Evidence-only admission. Bots/system/agent payloads have no trusted origin. */
   private humanReceiptPayload(instanceName: string, payload: Record<string, unknown>, origin: HumanOrigin | undefined, originalBody: string): Record<string, unknown> {
     // #1939 S3: "via web (verified)" comes only from the receipt written here — never from a caller's meta.
@@ -15357,10 +15379,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1920 step 4: a non-admin's /web while guest sign-in is on is theirs to sign in as a guest (or revoke their own)
     // — before the table, which keeps /web for fleet admins. Per account: it touches no instance binding.
     // Decided synchronously, so an admin's /web still reaches the table with no await after the door (#1399).
-    if (data.command === "dashboard" && this.isGuestWebAsk(adapterId, data.userId)) {
+    const webArg = String(data.options?.action ?? "").trim().toLowerCase();
+    if (data.command === "dashboard" && this.isGuestWebAsk(adapterId, data.userId, webArg)) {
       noteDeprecatedDashboard();
       await this.guestWebCommand({ adapterId, userId: data.userId, username: data.username,
-        arg: String(data.options?.action ?? "").trim().toLowerCase(), replyHere: text => data.respond(text), replyPrivately: text => data.respond(text) });
+        arg: webArg, replyHere: text => data.respond(text), replyPrivately: text => data.respond(text) });
       return;
     }
 
@@ -15371,9 +15394,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return;
     }
     const decision = decideCommand(spec, scope, {
-      // #5711: a ClassicBot room's fleet admin is listed on any same-platform connection, not only the arriving one.
-      fleetAdmin: () => scope === "classic"
+      // #5711: a ClassicBot room's fleet admin is listed on any same-platform connection, not only the arriving one —
+      // except for /web with a word (revoke signs everyone out): the asked bot's own list, in every room (webAskAdmin).
+      fleetAdmin: () => scope === "classic" && !(data.command === "dashboard" && webArg !== "")
         ? this.classicFleetAdminGate(data.userId, this.contactAdminAdapterIds(adapter))
+        // M-5956: /web signs the person in, whichever of the fleet's bots they asked.
+        : data.command === "dashboard" && this.webAskAdmin(data.userId, adapterId, webArg) ? "ok"
         : this.fleetAdminGate(data.userId, adapterId),
       channelAdmin: () => this.isModelAdmin(data.userId, data.channelId, adapterId),
       classicAdmin: () => !!this.classicChannels?.isAdmin(data.userId),
@@ -15513,7 +15539,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Slash commands are Discord-only; use plain lines (no markdown table)
       await this.topicCommands.sendSysInfo(text => data.respond(text), { platform: "discord" });
     } else if (data.command === "dashboard") {
-      if (String(data.options?.action ?? "").trim().toLowerCase() === "revoke") {
+      if (webArg === "revoke") {
         const result = this.revokeWebSessions();
         await data.respond(result.durable ? t("dashboard.revoked", result.count) : t("dashboard.revoked_not_durable", result.count));
       } else {
@@ -17688,10 +17714,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.tgWebStartWindows.delete(key);
     return until !== undefined && performance.now() < until;
   }
+  /**
+   * M-5956: Telegram's `/web` or `/start web` asked of a bot that does not list this fleet admin: the sign-in code comes
+   * from the sibling bot that does, by DM only. False when this bot lists them itself, or none does.
+   */
+  private async signInThroughSibling(msg: InboundMessage, adapter: ChannelAdapter): Promise<boolean> {
+    const through = msg.adapterId ? this.personAdminConnection(msg.userId, msg.adapterId) : null;
+    if (!through || through === msg.adapterId) return false;
+    await this.signInByDm(msg, adapter);
+    return true;
+  }
+  /** A typed `/web` answered by DM only: where it was typed gets one short line, never the page's address or a code. */
+  private async signInByDm(msg: InboundMessage, adapter: ChannelAdapter): Promise<void> {
+    await this.sendLocalDashboard({ userId: msg.userId, username: msg.username,
+      respond: async text => (await adapter.sendText(msg.chatId, text, { threadId: msg.threadId })).messageId }, msg.adapterId!, false);
+  }
   /** #1742: `/start web` from a fleet admin: the /web menu right here in the DM, for the General this bot serves. */
   private async startWebInDm(msg: InboundMessage, adapter: ChannelAdapter | undefined): Promise<void> {
     if (!adapter) return;
     const owner = msg.chatId === msg.userId ? this.dmDashboardOwner(msg.userId, msg.adapterId ?? "", msg.username) : null;
+    if (!owner && await this.signInThroughSibling(msg, adapter)) return;
     if (!owner) { await adapter.sendText(msg.chatId, t("dashboard.start_web_ack")); return; }
     if (!await this.showDashboardMenu(owner, undefined, undefined, msg.chatId)) {
       await adapter.sendText(msg.chatId, t("dashboard.menu_failed")).catch(() => undefined);
@@ -17825,9 +17867,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       { threadId: open.owner.threadId, allowedMentions: { parse: [] } });
     if (!admitted()) throw new Error("guest public sign-in changed");
   }
-  /** Telegram's typed command enters through the same strict owner and nonce path as Discord. */
+  /** Telegram's typed command enters through the same strict owner and nonce path as Discord. Discord's menu needs its slash command: typed, it goes by DM. */
   async dashboardMenu(msg: InboundMessage): Promise<void> {
-    const id = msg.adapterId;
+    const id = msg.adapterId, asked = id ? this.adapters.get(id) : undefined;
+    if (asked && msg.source !== "telegram") { await this.signInByDm(msg, asked); return; }
+    if (asked && await this.signInThroughSibling(msg, asked)) return;
     const owner = id ? this.dashboardOwner(msg.userId, id, msg.chatId, msg.threadId, msg.username) : null;
     if (!owner) {
       const adapter = id ? this.adapters.get(id) : undefined;
@@ -17848,11 +17892,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return null;
     return `https://t.me/${username}?start=web`;
   }
-  private async sendLocalDashboard(data: ClassicStartSlashData, adapterId: string): Promise<void> {
+  private async sendLocalDashboard(data: Pick<ClassicStartSlashData, "userId" | "username" | "respond">, askedThrough: string, privateReply = true): Promise<void> {
+    // M-5956: asked through a bot that does not list this person, the sign-in is with the one that does: its account, its DM.
+    const adapterId = this.personAdminConnection(data.userId, askedThrough) ?? askedThrough;
     if (this.shuttingDown || !this.hasFleetAdmins(adapterId) || !this.isFleetAdmin(data.userId, adapterId)) { await data.respond(t("not_authorized")); return; }
     const text = this.topicCommands.getDashboardText();
     const adapter = this.adapters.get(adapterId);
     const token = this.webToken;
+    // Asked where others read along, the address stays out of the answer too (here: that bot is not running, or no token yet).
+    if (!privateReply && !(adapter && token)) { await data.respond(t(adapter ? "dashboard.starting" : "dashboard.private_failed")); return; }
     if (!adapter || !token) { await data.respond(text); return; }
     this.initializeWebSessions();
     // #1827: the code goes privately to this account (a DM, or else this slash command's ephemeral answer): whoever
@@ -17872,6 +17920,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       } catch (err) {
         this.logDashboardDmFailure(err);
         if (!current()) throw new Error("owner changed");
+        if (!privateReply) throw new Error("no private answer here");      // asked in a group: a code is never posted there
         const id = await withinBudget(data.respond(privateText), deadline); // native slash response is already ephemeral
         if (!id) throw new Error("private delivery unconfirmed");
       }
@@ -18551,9 +18600,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { name, platform: this.worlds.get(owner.adapterId)?.adapter.type ?? owner.adapterId };
   }
 
-  /** #1920 step 4: whether a `/web` is a guest's — guest sign-in on, and not from a fleet admin (theirs runs as before). */
-  isGuestWebAsk(adapterId: string | undefined, userId: string): boolean {
-    return !!adapterId && this.fleetConfig?.web?.guests?.enabled === true && !this.isFleetAdmin(userId, adapterId);
+  /** #1920 step 4: whether a `/web` is a guest's — guest sign-in on, and not an administrator's (webAskAdmin). */
+  isGuestWebAsk(adapterId: string | undefined, userId: string, arg: string): boolean {
+    return !!adapterId && this.fleetConfig?.web?.guests?.enabled === true && !this.webAskAdmin(userId, adapterId, arg);
   }
 
   /** #1920 step 4 (auth-api): a guest code's account may still sign in — guests on, and something in its scope now. */
@@ -18593,7 +18642,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     replyHere: (text: string) => Promise<unknown>;
     replyPrivately?: (text: string) => Promise<unknown>;
   }): Promise<boolean> {
-    if (!this.isGuestWebAsk(ask.adapterId, ask.userId)) return false;
+    if (!this.isGuestWebAsk(ask.adapterId, ask.userId, ask.arg)) return false;
     const owner = { adapterId: ask.adapterId, userId: ask.userId };
     const say = (text: string) => ask.replyHere(text).catch(() => undefined);
     if (ask.arg === "revoke") {
@@ -22493,15 +22542,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
         // #1920 step 4b-3: /web typed in a ClassicBot room (a group: `/web@ThisBot`) by someone who is not a fleet admin,
         // while guest sign-in is on: their guest code, privately — as anywhere else. An admin's goes on as before.
-        if (/^\/(?:web|dashboard)(?:\s|$)/i.test(text) && msgAdapter && this.isGuestWebAsk(msg.adapterId, msg.userId)) {
+        const webArg = text.replace(/^\/(?:web|dashboard)/i, "").trim().toLowerCase();
+        if (/^\/(?:web|dashboard)(?:\s|$)/i.test(text) && msgAdapter && this.isGuestWebAsk(msg.adapterId, msg.userId, webArg)) {
           // #2359: this door must not skip the deprecation notice TopicCommands shows on /dashboard.
           if (/^\/dashboard(?:\s|$)/i.test(text)) {
             await msgAdapter.sendText(chatId, t("dashboard.deprecated")).catch(() => {});
           }
           await this.guestWebCommand({ adapterId: msg.adapterId!, userId: msg.userId, username: msg.username,
-            arg: text.replace(/^\/(?:web|dashboard)/i, "").trim().toLowerCase(), replyHere: body => msgAdapter.sendText(chatId, body) });
+            arg: webArg, replyHere: body => msgAdapter.sendText(chatId, body) });
           return;
         }
+        // M-5956: a fleet admin this bot does not list, but a sibling bot does.
+        if (/^\/(?:web|dashboard)\s*$/i.test(text) && msgAdapter && await this.signInThroughSibling(msg, msgAdapter)) return;
 
         // Handle /start command
         if (text === "/start" || text.startsWith("/start ")) {
@@ -22510,9 +22562,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const requestedBackend = text.slice("/start".length).trim().split(/\s+/, 1)[0] || undefined;
           // #1742: a bare /start from a fleet admin whose /web just failed to reach them privately is that /start web
           // (Telegram's START button sends it bare) — once, within the window; any other bare /start is ClassicBot's.
-          const admin = isPrivateChat && this.isFleetAdmin(msg.userId, msg.adapterId ?? "");
+          const admin = isPrivateChat && !!this.personAdminConnection(msg.userId, msg.adapterId ?? "");
           // #1920 step 4b-3: a guest's too (guest sign-in on, not an admin) — its /web reached it no other way.
-          const guest = isPrivateChat && !admin && this.isGuestWebAsk(msg.adapterId, msg.userId);
+          const guest = isPrivateChat && !admin && this.isGuestWebAsk(msg.adapterId, msg.userId, "");
           const webStart = isPrivateChat && (requestedBackend === "web"
             || (text === "/start" && (admin || guest) && this.takeTgWebStartWindow(msg.adapterId ?? "", msg.userId)));
           if (webStart) {
