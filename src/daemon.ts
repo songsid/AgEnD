@@ -15169,8 +15169,9 @@ export class Daemon extends EventEmitter {
         // itself — paste-buffer writes at the cursor — and the next Enter then
         // submits the message twice over. That is the trap this fix would walk
         // into if it treated "not confirmed" as one state.
-        // M-5995: a text taller than the screen has pushed its own marker off it, so the same second look as after an idle
-        // submission: the scrollback, for this marker, under the same judge. Only this window and this start of the CLI count.
+        // M-5995: the turn had just ended, so the CLI took the text at once, with no queue to see, and a text taller than the
+        // screen has pushed its own marker off it. That is an idle submission, so it gets the same second look: the scrollback,
+        // for this marker, under the same judge. Only this window and this start of the CLI count.
         const settled = signature.unique && this.structuredInputEvidence()
           ? await this.lateCodexSubmissionProof(signature, pasteBaseline, false, () => this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite)
           : await this.confirmSubmitted(signature, pasteBaseline);

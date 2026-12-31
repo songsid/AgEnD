@@ -1,8 +1,8 @@
 /**
- * M-5995: a person's message taller than the screen, sent to a busy agent, stayed "uncertain" although the CLI had taken it.
- * What proves a receipt is its own marker, in the first line; a tall text pushes that line off the screen. The idle path also
- * reads the scrollback; the busy path looked at the screen only and gave up. Now it takes the same second look: the same
- * marker, the same judge, never a second paste and never another Enter. The screens are captures of the real CLIs.
+ * M-5995: a person's message taller than the screen stayed "uncertain" when it came just as the agent's turn ended. AgEnD still
+ * counted the agent as busy, so it looked for a queue; the CLI took the text at once, and the receipt's own marker, in the first
+ * line, left the screen. The idle path also reads the scrollback; the busy path looked at the screen only and gave up. Now it takes
+ * the same second look: same marker, same judge, never a second paste or another Enter. The screens are captures of the real CLIs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -32,7 +32,7 @@ const person = nativeHumanOrigin("telegram", "bot-one", "42", "person", false, "
 
 interface State { wire: string; enters: number; idled: boolean; looks: number }
 interface Case {
-  /** The screen after the Enter; by default nothing of ours is on it. */
+  /** The screen after the Enter; by default the end of our text above the CLI's screen, its beginning gone. */
   after?: (s: State, cli: Cli) => string;
   /** The scrollback; by default the whole message above the CLI's screen. */
   history?: (s: State, cli: Cli) => string;
@@ -60,7 +60,8 @@ async function send(cli: Cli, c: Case = {}) {
     dir, false, (cli === "codex" ? new CodexBackend(dir) : new ClaudeCodeBackend(dir)) as any, undefined, log);
   open.push({ root, outbox, daemon });
   const s: State = { wire: "", enters: 0, idled: false, looks: 0 }, screens = SCREENS[cli];
-  const screen = () => s.enters && c.after ? c.after(s, cli) : s.idled ? screens.idle : screens.busy;
+  const now = () => s.idled ? screens.idle : screens.busy, tail = () => s.wire.split("\n").slice(-20).join("\n");
+  const screen = () => !s.enters ? now() : c.after ? c.after(s, cli) : `${tail()}\n${now()}`;
   const tmux = {
     getWindowId: () => "@private", getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
     capturePane: vi.fn(async () => screen()),
@@ -92,7 +93,7 @@ async function send(cli: Cli, c: Case = {}) {
 }
 const once = (r: Awaited<ReturnType<typeof send>>) => { expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1); expect(r.s.enters).toBe(1); };
 
-describe("M-5995: a tall message from a person to a busy agent", () => {
+describe("M-5995: a tall message from a person, just as the agent's turn ends", () => {
   it.each(CLIS)("%s: its marker, scrolled off the screen, is found in the scrollback: delivered, one paste, one Enter", async cli => {
     const r = await send(cli);
     expect(r.s.wire.split("\n").length).toBeGreaterThan(78);
