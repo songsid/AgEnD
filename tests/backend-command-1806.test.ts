@@ -137,14 +137,25 @@ describe("the steps", () => {
     const busy = await backendStep(deps({ state: () => ({ running: true, busy: true, status: "running" }) }), "w", ["codex", "default", "default"]);
     expect(busy.kind === "confirm" && busy.text.split("\n").slice(-3)).toEqual(["backend.confirm_restart|w", "backend.confirm_fresh|codex", "backend.confirm_busy|w"]);
     const paused = await backendStep(deps({ state: () => ({ running: false, busy: false, status: "paused" }) }), "w", ["codex", "default", "default"]);
-    expect(paused.kind === "confirm" && paused.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running|w|paused|codex"]);
+    expect(paused.kind === "confirm" && paused.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running|w|state.paused|codex"]);
+  });
+
+  it("S-1613: every text for an agent that isn't running names its state in the person's language, never the raw word", () => {
+    const previous = getLocale(); setLocale("zh-TW");
+    try {
+      for (const [status, word] of [["paused", "已暫停"], ["stopped", "已停止"], ["crashed", "已當機"]] as const) for (const goesOn of ["", "_goes_on"]) {
+        const asked = t(`backend.confirm_not_running${goesOn}`, "w", t(`state.${status}`), "codex"), saved = t(`backend.switched_not_running${goesOn}`, "w", "codex", "m", "—", t(`state.${status}`));
+        expect(asked).toContain(`w 目前${word}，所以現在不會重新啟動`); expect(saved).toContain(`它目前${word}，所以沒有重新啟動。`);
+        expect(asked + saved).not.toMatch(/paused|stopped|crashed|state\./);
+      }
+    } finally { setLocale(previous); }
   });
 
   it("S-1613: back on the CLI it never really left, it goes on with its conversation, and says so", async () => {
     const goesOn = (_i: string, b: string) => b === "codex", args = ["codex", "default", "default"];
     const runs = await backendStep(deps({ goesOn }), "w", args), stopped = await backendStep(deps({ goesOn, state: () => ({ running: false, busy: false, status: "stopped" }) }), "w", args);
     expect(runs.kind === "confirm" && runs.text.split("\n").slice(-3)).toEqual(["backend.confirm_restart|w", "backend.confirm_goes_on|w", "backend.confirm_turn"]);
-    expect(stopped.kind === "confirm" && stopped.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running_goes_on|w|stopped|codex"]);
+    expect(stopped.kind === "confirm" && stopped.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running_goes_on|w|state.stopped|codex"]);
     const fresh = await backendStep(deps({ goesOn: () => false }), "w", args);
     expect(fresh.kind === "confirm" && fresh.text.split("\n").slice(-3)).toEqual(["backend.confirm_restart|w", "backend.confirm_fresh|codex", "backend.confirm_turn"]);
   });

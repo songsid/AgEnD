@@ -38446,7 +38446,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!saved.ok) return t("backend.failed", instanceName, plan.backend, saved.error);
       return this.withHubShareLapse(instanceName, this.getInstanceStatus(instanceName) === "running"
         ? t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort)
-        : t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+        : t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, t(`state.${this.getInstanceStatus(instanceName)}`)));
     }
     const { value, error } = await new Promise<{ value: unknown; error?: string }>(resolve => {
       applyInstanceConfigPatch(this, instanceName, { backend: plan.backend, model: plan.model, effort: plan.effort }, (value, error) => resolve({ value, error }));
@@ -38455,7 +38455,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const result = (value ?? {}) as { restarted?: boolean; warning?: string };
     if (result.warning) return t("backend.restart_failed", instanceName, plan.backend, result.warning);
     if (result.restarted) return this.withHubShareLapse(instanceName, t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort));
-    return this.withHubShareLapse(instanceName, t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+    return this.withHubShareLapse(instanceName, t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, t(`state.${this.getInstanceStatus(instanceName)}`)));
   }
 
   /** M-3543: a switched agent that is shared on the Hub needs sharing again (#3147: consent never carries over) — say so. */

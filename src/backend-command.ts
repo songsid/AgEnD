@@ -205,7 +205,7 @@ export async function backendStep(deps: BackendCommandDeps, instance: string, ar
     lines.push(t("backend.confirm_restart", instance), goesOn ? t("backend.confirm_goes_on", instance) : t("backend.confirm_fresh", backend));
     lines.push(state.busy ? t("backend.confirm_busy", instance) : t("backend.confirm_turn"));
   } else {
-    lines.push(t(goesOn ? "backend.confirm_not_running_goes_on" : "backend.confirm_not_running", instance, state.status, backend));
+    lines.push(t(goesOn ? "backend.confirm_not_running_goes_on" : "backend.confirm_not_running", instance, t(`state.${state.status}`), backend));
   }
   const notice = deps.confirmationNotice?.(instance, plan);
   if (notice) lines.push("", notice);
