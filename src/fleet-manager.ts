@@ -1,4 +1,5 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
+import { resumeHeldFor } from "./resume-held.js";
 import { cleared, closeLaunch, decideStart, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
@@ -350,7 +351,7 @@ import { effortOfferedUnasked, readEffortMetadata, readGrokEffortLevels } from "
 import { codexEffort, flagEffort } from "./backend/launch-effort.js";
 import { codexMetadataHomes, readCodexModelEffortLevels, resolveCodexLaunchModel } from "./backend/codex-metadata.js";
 import { readGrokModelCache } from "./backend/grok-model-cache.js";
-import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, type BackendCliVersionSnapshot } from "./backend/types.js";
+import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, ResumeHeldError, type BackendCliVersionSnapshot } from "./backend/types.js";
 import { createLogger, rotateLogIfNeeded, type Logger } from "./logger.js";
 import { processAttachments } from "./channel/attachment-handler.js";
 import { routeToolCall } from "./channel/tool-router.js";
@@ -11393,6 +11394,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.sessionOomStopped(target)) return this.sessionOomStopReason(target);
     const signIn = this.signInLostHold(target);
     if (signIn) return signIn;
+    if (!this.daemons.has(target) && resumeHeldFor(this.getInstanceDir(target))) return t("inst.resume_held_hint");
     if (this.lifecycle.isPaused(target)) return t("delivery.hold_state", "paused");
     return this.daemons.get(target)?.notAcceptingReason?.() ?? null;
   }
@@ -16810,6 +16812,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private stopOnUnsupportedCli(name: string, err: unknown, what: string): boolean {
     if (!(err instanceof UnsupportedCliError)) return false;
+    if (err instanceof ResumeHeldError) { this.logger.error({ name, attempts: err.attempts }, `Not starting ${what}: its conversation could not be resumed, a person is asked`); return true; }
     if (err instanceof ResumeBlockedError) {
       this.logger.error({ name, reason: err.message }, `Not starting ${what}: retained session needs store repair`);
       void this.notifyFleetError(t("fleet.resume_blocked", name, err.message, err.remedy));
@@ -30704,7 +30707,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.notifyNormalExit(instanceName, unclear ? "unclear" : true);
   }
 
-  async notifyNormalExit(instanceName: string, oom: boolean | "unclear" = false): Promise<void> {
+  /** M-5996: the conversation could not be resumed after repeated starts. It is kept: the same card and rights as an out-of-memory stop. */
+  async notifyResumeHeld(instanceName: string, attempts: number): Promise<void> {
+    for (const [nonce, p] of [...this.pendingNonceButtons]) if (p.resumeHeld && p.instanceName === instanceName) {   // one card: the newest
+      this.pendingNonceButtons.delete(nonce);
+      if (p.messageId) await this.retireNonceButtons(p, p.messageId, { text: t("restart.superseded", this.shownInstanceName(instanceName)), web: "stale" });
+    }
+    await this.notifyNormalExit(instanceName, false, attempts);
+  }
+
+  async notifyNormalExit(instanceName: string, oom: boolean | "unclear" = false, resumeHeld?: number): Promise<void> {
     if(this.classicHubPrivateBlocked(instanceName))return;
     const daemon = oom === "unclear" ? this.daemons.get(instanceName) : undefined;
     const owner = daemon ? { ...daemon.getInteractionSnapshot().owner } : undefined;
@@ -30719,17 +30731,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (oom && [...this.pendingNonceButtons.values()].some(p => p.prefix === OOM_RETRY_CALLBACK_PREFIX
       && p.instanceName === instanceName && p.sessionOomRetry?.revision === sessionOomRetry?.revision
       && (oom !== "unclear" || p.confirmationCurrent?.() === true))) return;
-    const prefix = oom ? OOM_RETRY_CALLBACK_PREFIX : EXIT_RESTART_CALLBACK_PREFIX;
-    const message = oom === "unclear" ? t("inst.oom_unclear_choice", instanceName) : oom && proof
+    const prefix = oom || resumeHeld ? OOM_RETRY_CALLBACK_PREFIX : EXIT_RESTART_CALLBACK_PREFIX;
+    const message = resumeHeld ? t("inst.resume_held", this.shownInstanceName(instanceName), String(resumeHeld)) : oom === "unclear" ? t("inst.oom_unclear_choice", instanceName) : oom && proof
       ? t("inst.session_oom_choice", instanceName, describeSelfOom(proof))
       : t("exit.general_notice", placeRef({ kind: "instance", name: instanceName }, instanceName));
-    const choices = oom
-      ? [{ action: "resume", label: t("inst.session_oom_resume") }, { action: "fresh", label: t("inst.session_oom_fresh") }]
+    const choices = resumeHeld
+      ? [{ action: "resume", label: t("inst.resume_held_retry") }, { action: "fresh", label: t("inst.resume_held_fresh") }]
+      : oom ? [{ action: "resume", label: t("inst.session_oom_resume") }, { action: "fresh", label: t("inst.session_oom_fresh") }]
       : [{ action: "restart", label: t("exit.restart") }, { action: "ignore", label: t("exit.ignore") }];
-    const extra = sessionOomRetry ? { sessionOomRetry, ...(current ? { confirmationCurrent: current } : {}) } : undefined;
+    const extra = resumeHeld ? { resumeHeld: true as const } : sessionOomRetry ? { sessionOomRetry, ...(current ? { confirmationCurrent: current } : {}) } : undefined;
     const web = this.webOnlyPromptPlace();
     // A pointer to General's controls; on a web-only fleet (#2910 D2) the controls are in Needs you and nothing points there.
-    if (!web) this.notifyInstanceTopic(instanceName, (oom ? message : t("exit.instance_notice", instanceName)) + placeSuffix({ kind: "general" }, "General"));
+    if (!web && !(resumeHeld && this.isClassicInstance(instanceName))) this.notifyInstanceTopic(instanceName, (oom || resumeHeld ? message : t("exit.instance_notice", instanceName)) + placeSuffix({ kind: "general" }, "General"));
 
     if (web) {
       await this.postNonceButtonPrompt({
@@ -30791,7 +30804,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1490 row 27: the lifecycle the button was offered for — a replacement since (removal does not clear prompts) is stale.
     const current = pending.lifecycleCurrent ?? this.lifecyclePin(pending.instanceName);
 
-    this.eventLog?.insert(pending.instanceName, oom ? "session_oom_action" : "normal_exit_action", { action, userId: data.userId });
+    this.eventLog?.insert(pending.instanceName, pending.resumeHeld ? "resume_held_action" : oom ? "session_oom_action" : "normal_exit_action", { action, userId: data.userId });
     if (action === "ignore") {
       await this.retireNonceButtons(
         pending,

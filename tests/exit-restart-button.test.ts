@@ -128,6 +128,42 @@ describe("normal CLI exit restart controls", () => {
     );
   });
 
+  describe("M-5996: a conversation that could not be resumed", () => {
+    const pressed = async (label: "Try again" | "New conversation", userId?: string) => {
+      const s = setup();
+      await s.fm.notifyResumeHeld("worker", 3);
+      const alert = s.notifyAlert.mock.calls[0]![1];
+      const id = alert.choices.find((c: { label: string }) => c.label === label).id as string;
+      await (s.fm as any).handleExitRestartPrompt(callback(id, userId), "telegram-main");
+      return { ...s, alert };
+    };
+
+    it("says that the conversation is kept, with both choices", async () => {
+      const { alert } = await pressed("Try again");
+      expect(alert.message).toContain("could not be resumed after 3 tries. The conversation is kept.");
+      expect(alert.choices.map((c: { label: string }) => c.label)).toEqual(["Try again", "New conversation"]);
+    });
+
+    it("Try again resumes, New conversation starts over, each as a person's own restart", async () => {
+      expect((await pressed("Try again")).restartSingleInstance).toHaveBeenCalledWith("worker", expect.objectContaining({ explicit: true, freshStart: false }));
+      expect((await pressed("New conversation")).restartSingleInstance).toHaveBeenCalledWith("worker", expect.objectContaining({ explicit: true, freshStart: true }));
+    });
+
+    it("someone without the right to decide changes nothing", async () => {
+      expect((await pressed("New conversation", "user")).restartSingleInstance).not.toHaveBeenCalled();
+    });
+
+    it("a further failed try replaces the card: the older one decides nothing any more", async () => {
+      const { fm, notifyAlert, restartSingleInstance } = setup();
+      await fm.notifyResumeHeld("worker", 3);
+      await fm.notifyResumeHeld("worker", 4);
+      const old = notifyAlert.mock.calls[0]![1].choices[1].id as string;
+      await (fm as any).handleExitRestartPrompt(callback(old), "telegram-main");
+      expect(restartSingleInstance).not.toHaveBeenCalled();
+      expect([...(fm as any).pendingNonceButtons.values()].filter((p: { resumeHeld?: true }) => p.resumeHeld)).toHaveLength(1);
+    });
+  });
+
   it("Ignore removes buttons, while a non-admin click cannot consume the action", async () => {
     const { fm, notifyAlert, editMessageRemoveButtons, restartSingleInstance } = setup();
     await fm.notifyNormalExit("worker");

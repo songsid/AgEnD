@@ -263,7 +263,7 @@ defaults:
         Authorization: "Bearer token"
 ```
 
-The events sent are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `cost_warning`, `cost_limit`, `schedule_deferred`, `model_failover`, `model_recovered` and `context_lost` (an instance started over without its conversation). `events: ["*"]` subscribes to all of them.
+The events sent are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `cost_warning`, `cost_limit`, `schedule_deferred`, `model_failover`, `model_recovered`, `context_lost` (a new conversation began because the old one no longer exists) and `resume_held` (an instance stopped because its conversation could not be resumed). `events: ["*"]` subscribes to all of them.
 
 ## Credential profiles
 

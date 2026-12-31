@@ -394,6 +394,7 @@ export interface LifecycleContext {
   /** Notify a clean CLI exit and offer an admin-only restart action in General. */
   notifyNormalExit(name: string): Promise<void>;
   notifySessionOomStop?(name: string, unclear?: boolean): Promise<void>;
+  notifyResumeHeld?(name: string, attempts: number): Promise<void>;
   /** A pre-launch refusal is still a visible wait when no daemon was published. */
   setKiroCompatibilityHold?(name: string, message: string | null): void;
   /** Tell every General, as an agent, that kiro-cli can no longer run this instance as configured. */
@@ -1226,15 +1227,18 @@ export class InstanceLifecycle {
    * exactly when the user expects the conversation to carry on. A ClassicBot's
    * channel is the end user's chat, so its notice goes to General only.
    */
-  attachContextLostHandler(name: string, daemon: IncidentEventSource): void {
-    daemon.on("context_lost", safeHandler((_name: string, reason: string, attempts?: number) => {
-      this.ctx.eventLog?.insert(name, "context_lost", { reason, ...(attempts != null ? { attempts } : {}) });
-      this.ctx.logger.warn({ name, reason, attempts }, "Instance started a fresh conversation — previous context lost");
-      const tries = attempts != null ? String(attempts) : "?";
-      if (!this.ctx.isClassicInstance?.(name)) this.ctx.notifyInstanceTopic(name, t("inst.context_lost", name, tries));
-      const general = this.findGeneralInstance();
-      if (general && general !== name) this.ctx.notifyInstanceTopic(general, t("inst.context_lost_general", name, tries));
-      this.ctx.webhookEmit("context_lost", name, { reason, ...(attempts != null ? { attempts } : {}) });
+  attachResumeHeldHandler(name: string, daemon: IncidentEventSource): void {
+    daemon.on("resume_held", safeHandler(async (_name: string, attempts: number) => {
+      this.ctx.eventLog?.insert(name, "resume_held", { attempts });
+      this.ctx.logger.warn({ name, attempts }, "The conversation could not be resumed — stopped, a person is asked");
+      this.ctx.webhookEmit("resume_held", name, { attempts });
+      await this.ctx.notifyResumeHeld?.(name, attempts);
+    }, this.ctx.logger, `daemon.resume_held[${name}]`));
+    // The CLI itself said that the stored conversation does not exist: nothing to decide, but never a silent new start.
+    daemon.on("context_lost", safeHandler((_name: string, reason: string, say: boolean) => {
+      this.ctx.eventLog?.insert(name, "context_lost", { reason });
+      this.ctx.webhookEmit("context_lost", name, { reason });
+      if (say) this.ctx.notifyInstanceTopic(name, t("conversation.gone"));
     }, this.ctx.logger, `daemon.context_lost[${name}]`));
   }
 
@@ -1515,7 +1519,7 @@ export class InstanceLifecycle {
       this.notifyIncident(name, "snapshot_failed", t("inst.restarted_no_context", name));
     }, this.ctx.logger, `daemon.snapshot_failed[${name}]`));
 
-    daemon.on("supervision_ended", safeHandler(async (data: { name: string; reason: string; remedy: string; exitCode?: number; cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked" }) => {
+    daemon.on("supervision_ended", safeHandler(async (data: { name: string; reason: string; remedy: string; exitCode?: number; cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked" | "resume_held" }) => {
       // The instance is dead and nothing will restart it. Say so where the operator
       // is looking, and mark the topic — otherwise messages routed here just queue
       // or fail with a bare ❌ and the dashboard still looks normal.
@@ -1537,6 +1541,7 @@ export class InstanceLifecycle {
         if (this.daemons.get(name) !== daemon) return;
       }
       this.ctx.logger.error({ name, reason: data.reason }, "Instance is no longer supervised");
+      if (data.cause === "resume_held") { this.ctx.setTopicIcon(name, "red"); return; }   // its card asks (notifyResumeHeld)
       this.notifyIncident(
         name,
         "supervision_ended",
@@ -2615,7 +2620,7 @@ export class InstanceLifecycle {
     // warning synchronously inside Daemon.start, long before
     // attachIncidentHandlers runs (#984).
     this.attachLaunchWarningHandler(name, daemon);
-    this.attachContextLostHandler(name, daemon);
+    this.attachResumeHeldHandler(name, daemon);
     daemon.on("durable_delivery_deferred", (data: {
       deliveryId: string;
       attemptNo: number;

@@ -61,6 +61,16 @@ describe("M-4238 the real 2.1.339 account question", () => {
     for (const n of ["copied", "next-message", "relaunch"]) expect(claudeAccountOwnerDialogActive(fixture(n)), n).toBe(false);
   });
 
+  it("M-5996: 2.1.358 asks the same question for --resume <id>, with a small first letter in its footer: AgEnD walks to Copy", () => {
+    const real = readFileSync(new URL("./fixtures/claude-2.1.358-account-m5996/dialog.pane.txt", import.meta.url), "utf8");
+    expect(real).toContain("enter to confirm · esc to exit");
+    const { backend } = withRecord({});
+    for (const [cursor, key] of [["Exit Claude Code", "Down"], ["Change login", "Down"], [`Copy to ${ACCOUNT} and continue`, "Enter"]] as const) {
+      const screen = real.replace("❯ Exit Claude Code", "  Exit Claude Code").replace(`  ${cursor}`, `❯ ${cursor}`);
+      for (const [table, t] of tables(backend)) expect(first(t, screen)?.keys, `${cursor} ${table}`).toEqual([key]);
+    }
+  });
+
   it("a quote of either step above the live composer is not the question", () => {
     for (const n of ["dialog", "down2", "confirm", "confirm-up"]) {
       expect(claudeAccountOwnerDialogActive(`${fixture(n).trimEnd()}\n● That was Claude's account question.\n${composer}`), n).toBe(false);
