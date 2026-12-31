@@ -576,6 +576,10 @@ const menuCommands = (which: TelegramMenu): Array<{ command: string; description
 /** #2870: an id Telegram can take as a chat id (a user's private chat, or a group): an integer of at most 16 digits. */
 const isTelegramChatId = (id: string): boolean => /^-?\d{1,16}$/.test(id) && Number.isSafeInteger(Number(id));
 
+/** What follows a typed `/web` (or `/dashboard`): "" to sign in, "revoke" to sign out. */
+const webArg = (msg: InboundMessage): string =>
+  (msg.text ?? "").trim().replace(/^\/(?:dashboard|web)(?:@\S+)?/i, "").trim().toLowerCase();
+
 export class TopicCommands {
   constructor(private ctx: ExecutionFleetContext) {}
 
@@ -607,9 +611,9 @@ export class TopicCommands {
     return decision.reply as [string, ...unknown[]];
   }
 
-  /** M-5956: `/web` signs the person in: a fleet admin is one whichever of the fleet's bots of that chat app they asked. */
+  /** M-5956: a plain `/web` signs the person in, whichever of the fleet's bots of that chat app they asked (webAskAdmin). */
   private webAdmin(msg: InboundMessage): boolean {
-    return !!msg.adapterId && !!this.ctx.personAdminConnection?.(msg.userId, msg.adapterId);
+    return !!msg.adapterId && !!this.ctx.webAskAdmin?.(msg.userId, msg.adapterId, webArg(msg));
   }
 
   /** Where the adapter's fleet-admin list is in fleet.yaml (the fleet's answer; a bare key without it). */
@@ -665,7 +669,7 @@ export class TopicCommands {
     const text = msg.text?.trim();
     if (!text) return false;
     const command = typedCommand(GENERAL_FORMS, text, msg.source);
-    if (command === "dashboard" && this.ctx.isGuestWebAsk?.(msg.adapterId, msg.userId)) {
+    if (command === "dashboard" && this.ctx.isGuestWebAsk?.(msg.adapterId, msg.userId, webArg(msg))) {
       await this.noteDeprecatedDashboard(msg);
       return this.guestWeb(msg);
     }
@@ -778,7 +782,7 @@ export class TopicCommands {
   private async guestWeb(msg: InboundMessage): Promise<boolean> {
     const adapter = this.getReplyAdapter(msg);
     if (!adapter || !msg.adapterId || !this.ctx.guestWebCommand) return false;
-    const arg = (msg.text ?? "").trim().replace(/^\/(?:dashboard|web)(?:@\S+)?/i, "").trim().toLowerCase();
+    const arg = webArg(msg);
     return this.ctx.guestWebCommand({ adapterId: msg.adapterId, userId: msg.userId, username: msg.username, arg,
       replyHere: text => adapter.sendText(msg.chatId, text, { threadId: msg.threadId }) });
   }
@@ -808,7 +812,7 @@ export class TopicCommands {
     if (!listed && !this.ctx.hasFleetAdmins(msg.adapterId)) { await adapter.sendText(chatId, t("dashboard.disabled", this.adminListKey(msg.adapterId)), { threadId }); return; }
     if (!listed && !this.ctx.isFleetAdmin(msg.userId, msg.adapterId)) { await adapter.sendText(chatId, t("not_authorized"), { threadId }); return; }
 
-    const arg = (msg.text ?? "").trim().replace(/^\/(?:dashboard|web)(?:@\S+)?/i, "").trim().toLowerCase();
+    const arg = webArg(msg);
     if (arg === "revoke") {
       const result = this.ctx.revokeWebSessions?.() ?? { count: 0, durable: true };
       // Not durable: they are signed out now, but a restart may bring them back — say so, never "done".
@@ -832,7 +836,7 @@ export class TopicCommands {
     // to General (#1148) instead of handing it to the agent. No branch below runs it.
     const command = typedCommand(INSTANCE_FORMS, text, msg.source)
       ?? (inGeneral ? undefined : typedCommand(GENERAL_FORMS, text, msg.source));
-    if (command === "dashboard" && this.ctx.isGuestWebAsk?.(msg.adapterId, msg.userId)) {
+    if (command === "dashboard" && this.ctx.isGuestWebAsk?.(msg.adapterId, msg.userId, webArg(msg))) {
       await this.noteDeprecatedDashboard(msg);
       return this.guestWeb(msg);
     }

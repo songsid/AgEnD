@@ -65,7 +65,7 @@ describe("Discord /web asked through a bot that does not list the administrator"
   });
   it("with guest sign-in on, they are an administrator, not a guest", async () => {
     const h = fleet("discord", { guests: true });
-    expect([h.s.isGuestWebAsk("persona", "7"), h.s.isGuestWebAsk("persona", "8")]).toEqual([false, true]);
+    expect([h.s.isGuestWebAsk("persona", "7", ""), h.s.isGuestWebAsk("persona", "8", "")]).toEqual([false, true]);
     await h.slash("7");
     expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ tier: "admin" });
   });
@@ -110,6 +110,51 @@ describe("Telegram /web asked through a bot that does not list the administrator
     await h.s.startWebInDm(h.typed("7", "/start web", "7", undefined), h.persona);
     expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ kind: "ok", recipient: { adapterId: "main", userId: "7" } });
   });
+});
+
+/** `/web revoke` signs everyone out and closes the public link, so it never follows the person: the asked bot's list decides. */
+describe.each(["discord", "telegram"] as const)("%s /web revoke asked through a bot that does not list the administrator", platform => {
+  const setup = (guests: boolean) => {
+    const h = fleet(platform, { guests }), everyone = vi.spyOn(h.s, "revokeWebSessions");
+    const session = (tier: "admin" | "guest", adapterId: string, userId: string) => h.s.webSessions.create({ tier, surface: "local", label: "x", tokenEpoch: tokenEpoch(TOKEN), owner: { adapterId, userId } }).sessionId as string;
+    const ids = { admin: session("admin", "main", "9"), own: session("guest", "persona", "7"), other: session("guest", "persona", "8") };
+    const alive = () => Object.entries(ids).filter(([, id]) => h.s.webSessions.authenticate(id, tokenEpoch(TOKEN), { touch: false })).map(([who]) => who);
+    const ask = async (text: string) => {
+      if (platform === "discord") return h.slash("7", "T1", { action: text.split(" ")[1]! });
+      await h.s.topicCommands.handleGeneralCommand(h.typed("7", text), "general");
+      return h.texts(h.persona.sendText);
+    };
+    return { h, everyone, alive, ask };
+  };
+  it("guest sign-in off: refused, and everyone stays signed in", async () => {
+    const x = setup(false);
+    const answers = await x.ask("/web revoke");
+    expect(x.everyone).not.toHaveBeenCalled();
+    expect(x.alive()).toEqual(["admin", "own", "other"]);
+    expect(answers).toHaveLength(1);
+    expect(answers).not.toContain(t("dashboard.revoked", 3));
+  });
+  it("guest sign-in on: only their own guest sessions end", async () => {
+    const x = setup(true);
+    expect(await x.ask("/web revoke")).toEqual([t("web.guest_revoked", 1)]);
+    expect(x.everyone).not.toHaveBeenCalled();
+    expect(x.alive()).toEqual(["admin", "other"]);
+  });
+  it.each([false, true])("listed on the asked bot itself (guest sign-in %s): everyone is signed out, as before", async guests => {
+    const x = setup(guests);
+    x.h.s.fleetConfig.channels[1].access = { mode: "locked", allowed_users: ["7"] };
+    expect(await x.ask("/web revoke")).toEqual([t("dashboard.revoked", 3)]);
+    expect(x.alive()).toEqual([]);
+  });
+});
+
+it("Telegram /web revoke in a worker's topic, or with the bot's name, is no way around it", async () => {
+  for (const text of ["/web revoke", "/web@persona_bot revoke", "/WEB  Revoke", "/dashboard revoke"]) {
+    const h = fleet("telegram"), everyone = vi.spyOn(h.s, "revokeWebSessions");
+    await h.s.topicCommands.handleGeneralCommand(h.typed("7", text), "general");
+    await h.s.topicCommands.handleInstanceCommand(h.typed("7", text, "G2", "T1"), "worker");
+    expect(everyone, text).not.toHaveBeenCalled();
+  }
 });
 
 it("an administrator's steer counts through any bot of the app, as their chat receipt does", () => {
