@@ -300,7 +300,12 @@ function useKeyboardFit(root) {
     // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
     // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
     // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
+    // The first reading on the way back can still be short by the keyboard of the app that was left: measured again once that
+    // has gone, as iOS may report nothing then.
+    let backTimers = [];
+    const stopBack = () => { if (typeof clearTimeout === "function") backTimers.forEach((h) => clearTimeout(h)); backTimers = []; };
     const resync = (e) => {
+      stopBack();
       if (e?.type !== "pageshow" || e.persisted) letGo();   // a first load's pageshow can come late, with someone typing already
       if (!visible()) return;
       turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
@@ -308,6 +313,7 @@ function useKeyboardFit(root) {
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
       check();
+      if (typeof setTimeout === "function") backTimers = [DOWN_HOLD_MS + 20, FOLLOW_MS + 20].map((ms) => setTimeout(check, ms));
     };
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
@@ -333,6 +339,7 @@ function useKeyboardFit(root) {
     document.addEventListener("compositionupdate", beat, true); document.addEventListener("input", beat, true);
     return () => {
       document.removeEventListener("visibilitychange", resync);
+      stopBack();
       window.removeEventListener("pagehide", letGo); window.removeEventListener("pageshow", resync); window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true);
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit);

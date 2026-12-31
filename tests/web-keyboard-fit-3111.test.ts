@@ -699,6 +699,27 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   };
   it("the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(490));
   it("the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(844));
+  // The user's steps: a chat opened (its box has the focus, no keyboard), AgEnD's box tapped, and back to the Hub with
+  // AgEnD's keyboard still up: the view is read a keyboard short at first, and iOS tells nothing when it has grown.
+  it("the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); await wait(900); await settle();
+    await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
+    expect([t.pg.document.activeElement === box, t.kb(), t.vars()[0]]).toEqual([false, false, null]);
+    t.vv.height = 844; await wait(1000); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
+    await t.focus(); t.vv.height = 500; t.vv.emit("resize"); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([true, "500px"]);
+  });
+  it("the Hub in a tab, the box still focused: a first reading short by the other app's keyboard is measured again", async () => {
+    const t = await phone({ hub: true });
+    await t.focus(); await wait(900); await settle();
+    await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
+    t.vv.height = 844;                                       // grown, with no event
+    await wait(1300); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
+  });
   it("the Hub, a home-screen app: focused again before it came back: let go on the way back", async () => {
     const t = await phone({ standalone: true, hub: true });
     const box = t.pg.root.querySelector("#box") as any;

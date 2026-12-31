@@ -296,7 +296,7 @@ export const CASES = [
     smokes: [],
     revert: { file: HUBSHELL, from: "{ composing = e.target; implicitComposing = true; }", to: "{ /* not seen */ }" } },
   { id: "hub-left-with-box-focused", refs: ["S-1616"], what: "Hub home-screen app, 注音: left for another app with its message box focused, it came back with no candidates above the keyboard, in any chat, until it was closed and opened again.",
-    tests: { [T3111]: ["the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Hub, a home-screen app: focused again before it came back: let go on the way back"] },
+    tests: { [T3111]: ["the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Hub, a home-screen app: focused again before it came back: let go on the way back", "the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh"] },
     smokes: [],
     revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el)) el.blur?.();", to: "" } },
 ];
