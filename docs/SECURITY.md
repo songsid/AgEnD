@@ -117,6 +117,8 @@ Public cookies are Secure `__Host-` cookies and bind one exposure. The gateway r
 - **Re-verifying.** Once the authorization runs out on a still-live session, re-verifying still takes the card (or a new sign-in with `/web`).
 - **Accepted risk:** a stolen signed-in admin browser has host-level power remotely. The mitigations are the private-code sign-in, the notice with Not me, and `/web revoke`.
 
+**Revoke web authority signs nobody out.** It ends the browsers' authorizations; a verified administrator who presses it can keep their own browser's. The browsers stay signed in, their messages still name the account for contact permissions, and a signed-in admin can still confirm Settings changes. For a lost device, sign it out (**Sign out** or **Sign out everywhere**).
+
 **Web authority over the admin's named link (#2453), on by default since decision 7933bf90 (off before).** A session on the admin's own named-tunnel hostname may be authorized too, unless `web.verified_authority.named_link: false` is set (#1939 §0.2, §0.4). The default itself grants nothing: each session still needs its account's proof, a private /web code or the Confirm card.
 - **Which requests count.** The gateway marks a request as named only when its pinned host is exactly the configured hostname. No header can set or change that. A quick-tunnel request is governed by the quick-link option below.
 - **Turning it back on** (from `false`, by `true` or by removing the key) is a held Settings change like any other, judged on the value in force, and an admin session can propose it over the public link too (M-3278). Since AGEND-122 a signed-in admin confirms it with Apply now from wherever they reach the dashboard (see [Sensitive Settings](#sensitive-settings-need-a-second-confirmation)), or with the confirming admin's own authenticator code while their own switch is on — but never over a link while a code is asked. Every confirmation from another device posts a Notice, because a change that opens a link is the one that lets the internet in. "On the AgEnD computer" means a loopback request with a loopback Host and no forwarding header. A local port-forward (`ssh -L`, an IDE's port forwarding) arrives exactly like that, so it counts as the AgEnD computer. Whoever can create one already has the host, so this is consistent with the threat model. The quick-link option follows the same rule.
@@ -166,6 +168,8 @@ This check limits DNS rebinding from a browser. It is **not authentication**: an
 ## Secrets storage
 
 Bot tokens and API keys are stored in plaintext at `~/.agend/.env`; `web.token` and per-instance `agent.token` are plaintext credentials too. Filesystem permissions restrict access but do not encrypt these files. `web-sessions.json` holds only hashes of session ids, not anything that signs a browser in.
+
+Removing a saved Claude key or token in AgEnD deletes AgEnD's copy only. It does not revoke the credential at Anthropic.
 
 Minimal `agend export` includes `.env` when present; a full export can also include other credential files. The gzip tar archive is not encrypted, and the command warns about secure transfer. Protect exports and backups as credentials. Consider filesystem encryption if the host is shared.
 

@@ -20,7 +20,8 @@ roles: [general, worker]
 - **done** — mark it complete, from open or claimed. A card that waits for confirmation goes to `review` instead: the person
   confirms the cards they handed out, the dispatcher an agent's card, finishing it from review with `done`.
 - **update** — status, priority, assignee, or the board fields: `state`, `log`, `comment`, `check` / `uncheck`, `project`
-  (a main task's project id, or null to take it out; you may move a main task you can edit; sub tasks follow).
+  (a main task's project id, or null to take it out; sub tasks follow). You may move a main task that is unassigned, yours, or that you opened or handed
+  out. An archived project is refused.
 - **mine** — your work, including what was sent back and why: start here after a reset.
 - **move** — to a status; blocked/cancelled need a `reason`, finishing needs a `result`.
 - **projects** (each with its id), **create_project** (name, description; changing or archiving a project is a person's),

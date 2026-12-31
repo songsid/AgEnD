@@ -105,6 +105,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 公開 cookie 為 Secure `__Host-`，綁定單次入口。 Gateway 拒絕本機 header token、cookie 與碼；公開碼與 session 都綁定單次入口。公開工作階段預設最長八小時、閒置 30 分鐘登出，並受帳號與公開連結的期限限制。關閉入口會使其失效，延長期限須使用固定主機名稱。每次公開登入都須在五秒內確認所屬 General 收到 🔐 公開通知，不受 `notify_login` 影響；確認前候選 session 不可用也不持久化。登入碼外洩仍可授予完整 web-admin 權限。Cloudflare 終止 TLS；光轉傳連結不會登入，但會暴露端點供猜碼、耗盡共用 breaker。完整 Origin 與 CSRF 保護瀏覽器寫入；Host 檢查不是身分認證。到期、停用、私送關閉、revoke、owner／binding 失效與 shutdown 都先關存取、撤回公開憑證，再清子行程；無法確認停止時封鎖下一條 tunnel。
 
+**「撤銷網頁授權」不會登出任何人。** 它會結束瀏覽器的授權，由已驗證的管理員操作時，可以保留自己這個瀏覽器的授權。瀏覽器仍保持登入，訊息在聯絡權限上仍會算作該帳號，已登入的管理員也仍能確認設定變更。裝置遺失時，請把它登出（**登出**或**全部登出**）。
+
 **透過管理員固定網域的網頁授權（#2453），自決策 7933bf90 起預設開啟（之前預設關閉）。** 除非設定 `web.verified_authority.named_link: false`，管理員自己 named tunnel 網域上的 session 也能取得授權（#1939 §0.2、§0.4）。預設值本身不會授予任何權限：每個 session 仍須由帳號證明，可用私下傳送的 /web 登入碼或確認卡。
 - **哪些請求算數。** 只有 gateway 鎖定的主機正好是設定的網域時，請求才會標為 named。任何 header 都無法設定或改變這一點。Quick tunnel 的請求由下方的臨時公開連結選項決定。
 - **開啟**和其他被擋下的設定變更一樣，管理員工作階段也能透過公開連結提出（M-3278）。自 AGEND-122 起，已登入的管理員可以從任何能連到 dashboard 的地方按「直接套用」確認（見[敏感 Settings 需要第二次確認](#敏感-settings-需要第二次確認)）；確認者自己開啟了「要我的驗證碼」開關時改用驗證碼，但要求驗證碼時不能透過連結確認。從另一台裝置確認時一定會發 Notice，因為開啟連結就是讓網際網路進來的那項變更。「在 AgEnD 電腦上」指 loopback 請求、loopback Host、沒有轉送 header。本機的 port-forward（`ssh -L`、IDE 的連接埠轉送）到達時一模一樣，所以也算 AgEnD 電腦；能建立它的人本來就有主機，這與威脅模型一致。quick-link 選項規則相同。
@@ -154,6 +156,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 ## 機密資訊儲存
 
 機器人 token 和 API 金鑰以純文字儲存在 `~/.agend/.env`；`web.token` 與各 instance 的 `agent.token` 也都是純文字憑證。檔案權限限制存取，但不會加密內容。`web-sessions.json` 只存 session id 的雜湊值，裡面沒有任何能讓瀏覽器登入的東西。
+
+在 AgEnD 移除已儲存的 Claude 金鑰或 token，只會刪除 AgEnD 的那一份，不會在 Anthropic 撤銷這個憑證。
 
 最小 `agend export` 會包含存在的 `.env`；完整匯出也可能包含其他憑證檔案。gzip tar 封存檔未加密，指令會提醒安全傳輸。請把匯出與備份當成憑證保護。如果主機是共用的，請考慮使用檔案系統加密。
 
