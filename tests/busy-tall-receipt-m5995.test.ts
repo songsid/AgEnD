@@ -96,10 +96,11 @@ async function send(cli: Cli, c: Case = {}) {
     lifecycle: { daemons: new Map([["worker", daemon]]), epochOf: () => 0, isPaused: () => false },
     instanceIpcClients: new Map([["worker", { connected: true, send: vi.fn((p: any) => {
       marker = `[hid:${p.meta.verification_id}]`;
-      if (c.again) vi.spyOn(daemon, "redeliveryStillOurs").mockReturnValue(true);
-      // As redeliverSignInHeld sends it: without the receipt's binding, but still with its marker.
-      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...bare } = p.meta;
-      daemon.pushChannelMessage(p.content, c.again ? { ...bare, handoff_redelivery: "kept-1", handoff_redeliveries: "1", signin_held_at: "1798700000000" } : p.meta, undefined, p.delivery_epoch); return true; }) }]]),
+      if (!c.again) { daemon.pushChannelMessage(p.content, p.meta, undefined, p.delivery_epoch); return true; }
+      // The real way back of a message a sign-in failure swallowed: its first text word for word, from AgEnD's record of it.
+      const entry = { id: "kept-1", marker, backend: cli, path: join(root, "none.jsonl"), offset: 0, content: p.content, wire: `${marker}\n[user:person@tg#42] ${BODY}`,
+        meta: { ...p.meta, human_wire_dialect: "compact" }, holder: daemon.handoffHolder(), createdAt: Date.now(), redeliveries: 0, signInHeldAt: Date.now() - 60_000 };
+      daemon.handoffStore().put(entry); expect(daemon.redeliverSignInHeld(entry, entry.holder, daemon.deliveryEpoch)).toBe("redelivered"); return true; }) }]]),
   });
   const payload = { type: "fleet_inbound", content: BODY, meta: { message_id: "900", chat_id: "room", user: "person", user_id: "42", source: "telegram", adapter_id: "bot-one" } };
   await fm.deliverHumanToInstance("worker", payload, person, BODY);

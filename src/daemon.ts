@@ -697,6 +697,11 @@ interface SubmissionSignature {
   takenMarker?: string;
   requireTakenMarker?: boolean;
   /**
+   * S-1723: how often `value` stood on the screen and in the scrollback before a paste of a message AgEnD delivers again: its
+   * first copy carries the same marker, so only one more than that is this paste. Absent: a first delivery, none can be there.
+   */
+  earlier?: { screen: number; history: number };
+  /**
    * #5068: set by a busy hand-off into a reader that counts queue entries (muse), once the box showed THIS paste before
    * the Enter: whether a queue entry is that paste. Without it a new entry in such a queue proves nothing.
    */
@@ -14688,6 +14693,7 @@ export class Daemon extends EventEmitter {
       // Read the pane BEFORE writing to it, so the submission check can require
       // evidence this paste ADDED rather than evidence that was already there.
       const pasteBaseline = await this.capturePaneEvidence(signature);
+      if (signature.unique && (verdict.trackHandoff?.id || (durableAttempt?.attemptNo ?? 1) > 1)) signature.earlier = await this.earlierCopies(signature.value, pasteBaseline);
       // Every attempt, retries included: a stop or respawn during a recovery wait ends it unwritten.
       // After a durable begin, the caller's abort path owns the row; only an attempt with no begin may be redone.
       if (stillCurrent && !stillCurrent()) { verdict.fenced = !verdict.durableBeginCommitted; return false; }
@@ -15171,10 +15177,8 @@ export class Daemon extends EventEmitter {
         // into if it treated "not confirmed" as one state.
         // M-5995: the turn had just ended, so the CLI took the text at once, with no queue to see, and a text taller than the
         // screen has pushed its own marker off it. That is an idle submission, so it gets the same second look: the scrollback,
-        // for this marker, under the same judge, with an empty box. Only this window and this start of the CLI count. Never for
-        // a message AgEnD delivers again: its first copy carries the same marker and may still be up there.
-        const deliveredAgain = !!verdict.trackHandoff?.id || (durableAttempt?.attemptNo ?? 1) > 1;
-        const settled = signature.unique && this.structuredInputEvidence() && !deliveredAgain
+        // for this marker, under the same judge, with an empty box. Only this window and this start of the CLI count.
+        const settled = signature.unique && this.structuredInputEvidence()
           ? await this.lateCodexSubmissionProof(signature, pasteBaseline, false, () => this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite, true)
           : await this.confirmSubmitted(signature, pasteBaseline);
         if (settled === "submitted") {
@@ -15597,7 +15601,7 @@ export class Daemon extends EventEmitter {
     if (owned && !owned()) return "unproven";
     if (signature.transcript?.validate && !await signature.transcript.validate()) return "unproven";
     if (owned && !owned()) return "unproven";
-    const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline);
+    const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline, signature.earlier?.screen);
     if (onPane === "submitted") return onPane;
     // Only the initial live viewport can prove the transition. Never use scrollback,
     // a retry, or this fallback for a human receipt. A draft or queue vetoes it.
@@ -15712,7 +15716,7 @@ export class Daemon extends EventEmitter {
    * reads. One judge for both, so a history read cannot vouch for what the live one refuses: an unreadable box, or our
    * text still in it (#1353 review).
    */
-  private judgeSubmission(pane: string, signature: SubmissionSignature, baseline: PaneEvidence | null): SubmitProof {
+  private judgeSubmission(pane: string, signature: SubmissionSignature, baseline: PaneEvidence | null, earlier = 0): SubmitProof {
 
     // Without a way to tell the input row from the transcript, "the text is on
     // screen" cannot distinguish submitted from stranded — that ambiguity IS
@@ -15787,8 +15791,9 @@ export class Daemon extends EventEmitter {
     //    message can carry this delivery's message_id, so finding it outside
     //    the input row is proof in itself — which also means a momentary
     //    failure to read the pane BEFORE pasting cannot turn a delivered
-    //    message into a re-paste.
-    if (signature.unique && after.payload > 0) {
+    //    message into a re-paste. A message delivered again is the exception:
+    //    its first copy may be there, so it takes one more (`earlier`, S-1723).
+    if (signature.unique && after.payload > earlier) {
       if (after.inputReadable) signature.humanPositive?.("unique-id-pane");
       return this.submittedProof();
     }
@@ -15815,6 +15820,16 @@ export class Daemon extends EventEmitter {
     return "unverifiable";
   }
 
+  /** S-1723: the copies of a marker that stand there before its message is pasted once more. What can't be read proves nothing later. */
+  private async earlierCopies(value: string, baseline: PaneEvidence | null): Promise<{ screen: number; history: number }> {
+    let history = Infinity;
+    try {
+      const pane = await this.tmux?.capturePaneWithHistory?.(300);
+      if (typeof pane === "string") history = countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), value);
+    } catch { /* stays unproven */ }
+    return { screen: baseline?.payload ?? Infinity, history };
+  }
+
   /** Only positive echo/queue evidence may turn an ambiguous Codex write into ✅. */
   private async lateCodexSubmissionProof(
     signature: SubmissionSignature, baseline: PaneEvidence | null, waitThroughStranded = false, owned?: () => boolean, boxMustBeFree = false,
@@ -15837,7 +15852,7 @@ export class Daemon extends EventEmitter {
           if (owned && !owned()) return "unproven";
           // `boxMustBeFree` (M-5995): a tall text can stand in the box with only its end showing, while an older frame further
           // up still has its first line. With the box of this same snapshot positively empty, the text can't be in it.
-          if ((!boxMustBeFree || this.continuationBoxFree(history)) && this.judgeSubmission(history, signature, baseline) === "submitted") return this.submittedProof();
+          if ((!boxMustBeFree || this.continuationBoxFree(history)) && this.judgeSubmission(history, signature, baseline, signature.earlier?.history) === "submitted") return this.submittedProof();
         } catch { /* a failed history read proves neither delivery nor loss */ }
       }
       if (Date.now() >= deadline) return proof;
