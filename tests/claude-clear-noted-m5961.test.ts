@@ -34,10 +34,10 @@ it("taken back when nothing was typed: the conversation goes on; but not one tha
   expect(r.d.noteClaudeCleared()).toBe(true); await r.clear(); expect(r.pasted).toHaveLength(2); expect(r.note()).toBe(true);
 }, 20_000);
 it("not typed when it can't be written down (Prism, S-1707): the terminal gets nothing, the conversation goes on, and the next /clear works", async () => {
-  const r = rig(async () => true); r.d.deliveryWritesStopping = false; chmodSync(join(dir, "inst"), 0o500); await r.clear(); expect(r.pasted).toEqual([]); expect(r.note()).toBe(false); expect(r.close()).toMatchObject({ own: { id: ID }, next: "resume", due: [] });
-  chmodSync(join(dir, "inst"), 0o700); void r.clear(); await vi.waitFor(() => expect(r.pasted).toEqual(["/clear"]), { timeout: 8000 }); expect(r.note()).toBe(true); r.d.deliveryWritesStopping = true;
+  const r = rig(async () => true), refused = vi.fn(); r.d.on("clear_not_noted", refused); chmodSync(join(dir, "inst"), 0o500); await r.clear(); expect(r.pasted).toEqual([]); expect(refused).toHaveBeenCalledTimes(1); expect(r.note()).toBe(false); expect(r.close()).toMatchObject({ own: { id: ID }, next: "resume", due: [] });
+  chmodSync(join(dir, "inst"), 0o700); void r.clear(); await vi.waitFor(() => expect(r.pasted).toEqual(["/clear"]), { timeout: 8000 }); expect(r.note()).toBe(true); expect(refused).toHaveBeenCalledTimes(1); r.d.deliveryWritesStopping = true;
 }, 20_000);
 it("not typed when the record of this launch can't be read; a launch that no record knows is no reason", async () => {
-  const r = rig(async () => true), path = join(dir, "inst", "claude-conversation.json"); writeFileSync(path, "{broken"); await r.clear(); expect(r.pasted).toEqual([]); expect(readFileSync(path, "utf8")).toBe("{broken");
+  const r = rig(async () => true), refused = vi.fn(), path = join(dir, "inst", "claude-conversation.json"); r.d.on("clear_not_noted", refused); writeFileSync(path, "{broken"); await r.clear(); expect(r.pasted).toEqual([]); expect(refused).toHaveBeenCalledTimes(1); expect(readFileSync(path, "utf8")).toBe("{broken");
   r.d.notedClaudeLaunch = null; void r.clear(); await vi.waitFor(() => expect(r.pasted).toEqual(["/clear"]), { timeout: 8000 }); r.d.deliveryWritesStopping = true;
 }, 20_000);

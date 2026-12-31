@@ -7120,7 +7120,7 @@ export class Daemon extends EventEmitter {
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
           ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
           // M-5961: noted before it is typed. The proof that it arrived can take longer than the CLI lives, and a start meanwhile has to know.
-          ...(contextReset === "clear" || notifyWritten ? { beforePaneWrite: () => { if (contextReset === "clear") clearNoted = this.noteClaudeCleared() || clearNoted; if (notifyWritten) takeCheckpoint(); } } : {}),
+          ...(contextReset === "clear" || notifyWritten ? { beforePaneWrite: () => { if (contextReset === "clear") try { clearNoted = this.noteClaudeCleared() || clearNoted; } catch (err) { this.emit("clear_not_noted"); throw err; } if (notifyWritten) takeCheckpoint(); } } : {}),
           ...(notifyWritten ? { ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)

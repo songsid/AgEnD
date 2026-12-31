@@ -242,6 +242,9 @@ describe("other ways a conversation changes", () => {
     const ipc = { send: vi.fn(), connected: true }; fm.instanceIpcClients.set("worker", ipc); vi.spyOn(fm, "restartSingleInstance").mockImplementation(async (_n: any, o: any) => { o.carry.result = fm.claudeCarryResult("worker", o.carry.to); }); vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running"); let answer: any;
     applyInstanceConfigPatch(fm, "worker", { backend_options: { "claude-code": { credential_profile: "after" } } } as never, (v: unknown) => { answer = v; }); await vi.waitFor(() => expect(answer).toBeDefined()); expect(answer).toMatchObject({ restarted: true, conversation_carried_over: false }); expect(JSON.stringify(answer)).toContain("the restart launched"); expect(ipc.send).not.toHaveBeenCalled();
   });
+  it("a /clear that could not be noted was not typed, and the chat hears it", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); fm.daemons.get("worker").emit("clear_not_noted"); expect(heard(fm)).toEqual([expect.stringMatching(/Failed to clear worker: .*nothing was sent and the conversation goes on/)]);
+  });
   it("a wake says what is due, and what it finds itself, as every launch does; so does a repair of the CLI in place", async () => {
     const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); inFlight(r); fm.notice.mockImplementationOnce(() => false); await respawn(fm); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(heard(fm)).toHaveLength(1); expect(dueNow(r)).toEqual(["may-be-missing"]);
     await r.wake(fm); expect(heard(fm)).toHaveLength(2); expect(dueNow(r)).toEqual([]); await fm.lifecycle.pause("worker"); inFlight(r); await fm.explicitWake("worker", 30_000, false, "message"); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(heard(fm)).toHaveLength(3); expect(dueNow(r)).toEqual([]);
