@@ -290,6 +290,18 @@ describe("a guest's /web: its private code signs it in verified as its account (
     expect((await late.signIn(code)).status).toBe(401);
     expect([late.s.webSessions.list(undefined, () => true).length, late.notices().length]).toEqual([0, 0]);
   });
+  it("M-5982: the code a guest's returning browser asks for: verified as before; refused once the bot's id went to the other chat app", async () => {
+    for (const moved of [false, true]) {
+      const h = rig();
+      const device = h.s.verifyReturningDevice(h.s.rememberGuestDevice(ALICE, { surface: "local", label: "Firefox" }));
+      expect(await h.s.requestReturningCode(device, { surface: "local", label: "Firefox" })).toEqual({ kind: "sent" });
+      const code = CODE.exec(h.adapter.sendDirect.mock.calls.map(c => String(c[1])).find(x => CODE.test(x))!)![0];
+      if (moved) h.s.fleetConfig = { ...h.s.fleetConfig, channel: other, channels: [other] };
+      vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+      const signed = await h.signIn(code);
+      expect([signed.status, signed.rec ? h.kind(signed.rec) : null]).toEqual(moved ? [401, null] : [200, "web-guest"]);
+    }
+  });
   it("M-5982: a card sent before the bot left fleet.yaml gives no grant, and no new card is sent", async () => {
     const { h, rec, request, press } = await guestCard();
     h.s.fleetConfig = { ...h.s.fleetConfig, channel: undefined, channels: [] };
