@@ -308,7 +308,7 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 @keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }   /* never near-invisible on a dark surface */
 
 .scrim { display: none; }
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip; position: relative; }   /* S-1549: clip, because a script's scrollIntoView (and the browser, for a focused field) still scrolls a hidden frame: a phone's top bar then left the screen. hidden is for browsers without clip */
 .main:focus { outline: none; }   /* the skip link's target: focus lands here, the next Tab goes on inside it */
 .conn { flex-shrink: 0; padding: var(--s-1) var(--s-4); text-align: center; font-size: var(--fs-xs); color: var(--text-2); background: var(--surface); }
 .tabs { display: none; }
