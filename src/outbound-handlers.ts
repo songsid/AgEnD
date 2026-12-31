@@ -3,7 +3,7 @@ import {RequestContextPolicyError,requireRequestContextPolicy,type RequestContex
 import { redactForAgent } from "./settings-redaction.js";
 import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
-import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
+import { agentDeliveryStatus, compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
 import type { RequestContextCallAdmission } from "./request-context-call.js";
 import { KNOWN_BACKENDS, validateFleetConfig, type ValidationResult } from "./config-validator.js";
@@ -2972,7 +2972,9 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
       respond(null, t("delivery.not_found"));
       return;
     }
-    respond(compactDeliveryStatus(page, v.data.detail, v.data.content_includes));
+    const channels = ctx.fleetConfig?.channels ?? (ctx.fleetConfig?.channel ? [ctx.fleetConfig.channel] : []);
+    const view = agentDeliveryStatus(page, id => channels.find(ch => (ch.id ?? ch.type) === id)?.type);
+    respond(compactDeliveryStatus(view, v.data.detail, v.data.content_includes));
   } catch (err) {
     ctx.logger.warn({ err, caller: meta.instanceName }, "Delivery status query failed");
     respond(null, t("delivery.unavailable"));

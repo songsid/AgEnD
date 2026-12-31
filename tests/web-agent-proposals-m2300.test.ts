@@ -250,12 +250,13 @@ describe("M-4326: a chat fleet's web-verified admin decides an agent's request i
       expect((await c.list(s.cookie)).proposals).toEqual([]);
     } finally { await c.stop(); }
   }, 20_000);
-  it("a mixed Discord and Telegram fleet: a Telegram-verified admin decides only requests whose card is a Telegram card", async () => {
+  it.each(["running", "stopped"])("a mixed Discord and Telegram fleet: a Telegram-verified admin decides only requests whose card is a Telegram card (their sign-in bot %s)", async bot => {
     const c = await startFleet({ channels: [
       { id: "tg", type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } },
       { id: "dc", type: "discord", mode: "topic", bot_token_env: "D", group_id: "200", access: { mode: "locked", allowed_users: ["1"] } }],
       instances: { general: { general_topic: true, topic_id: 1, channel_id: "tg" } } });
-    c.fm.adapters.set("tg", { id: "tg", type: "telegram" } as never); c.fm.adapters.set("dc", { id: "dc", type: "discord" } as never);
+    if (bot === "running") c.fm.adapters.set("tg", { id: "tg", type: "telegram" } as never);   // stopped: its chat app is read from fleet.yaml (M-5987)
+    c.fm.adapters.set("dc", { id: "dc", type: "discord" } as never);
     vi.spyOn(c.fm, "webAuthority").mockImplementation(((input: { session: SessionRecord | null }) => input.session
       ? { authority: { kind: "web-verified", actor: { adapter_id: "tg", user_id: "1" }, session: { handle: input.session.handle } } }
       : { authority: { kind: "none" }, refusal: "not_verified" }) as never);

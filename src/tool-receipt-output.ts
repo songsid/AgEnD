@@ -1,5 +1,7 @@
 /** Render only after the existing ACL and current-authority checks. No store/proof mutation. */
-import type { DeliveryStatusPage } from "./delivery-outbox.js";
+import type { DeliveryStatusItem, DeliveryStatusPage } from "./delivery-outbox.js";
+import { isWebSessionIdentity, type HumanOrigin, type WebSessionIdentity } from "./human-delivery-receipts.js";
+import { HOST_OPERATOR, type HumanAuthority } from "./authority/web-authority.js";
 
 /** Best-effort display redaction, not a replacement for receipt ACL or exact-content detail access. */
 export function receiptExcerpt(text: string): string {
@@ -12,7 +14,44 @@ export function receiptExcerpt(text: string): string {
     .slice(0, 200);
 }
 
-export function compactDeliveryStatus(page: DeliveryStatusPage, detail = false, content_includes?: string) {
+/** A receipt as an agent sees it: people by chat app and account. */
+export type AgentDeliveryStatusItem = Omit<DeliveryStatusItem, "authority" | "origin"> & {
+  authority?: Omit<HumanAuthority, "actor"> & { actor: { platform: string; user_id: string } | null };
+  origin?: Omit<HumanOrigin, "adapter_id" | "authority" | "web_identity"> & { web_identity?: Omit<WebSessionIdentity, "adapter_id"> };
+};
+export interface AgentDeliveryStatusPage { items: AgentDeliveryStatusItem[]; next_cursor: DeliveryStatusPage["next_cursor"] }
+
+/**
+ * M-5987: what `delivery_status` tells an agent about a human receipt. A person is their chat app and their account there;
+ * which bot carried the message is left out, so no agent compares it. The stored record keeps it. The app comes from the
+ * record; `connectionApp` (fleet.yaml) answers only for a web receipt written before the record named one.
+ */
+export function agentDeliveryStatus(page: DeliveryStatusPage, connectionApp: (id: string) => string | undefined): AgentDeliveryStatusPage {
+  return { ...page, items: page.items.map(item => {
+    if (!item.authority && !item.origin) return item as AgentDeliveryStatusItem;
+    const { authority, origin, ...rest } = item;
+    const web = origin?.platform === "web";
+    const identity = web && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
+    const person = (actor: { adapter_id: string; user_id: string }) => ({ user_id: actor.user_id,
+      platform: origin && !web ? origin.platform
+        : actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId ? "host"
+        : identity?.platform ?? connectionApp(actor.adapter_id) ?? "unknown" });
+    const signedIn = (authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized") && authority.actor || identity;
+    const view: AgentDeliveryStatusItem = { ...rest };
+    if (web && signedIn && item.source_instance !== "human:web:unknown") {
+      const who = person(signedIn);
+      view.source_instance = "human:web:" + who.platform + ":" + who.user_id;
+    }
+    if (authority) view.authority = { ...authority, actor: authority.actor && person(authority.actor) };
+    if (origin) {
+      const { adapter_id: _bot, authority: _authority, web_identity: _identity, ...facts } = origin;
+      view.origin = { ...facts, ...(identity ? { web_identity: { platform: identity.platform, user_id: identity.user_id, session_handle: identity.session_handle } } : {}) };
+    }
+    return view;
+  }) };
+}
+
+export function compactDeliveryStatus(page: AgentDeliveryStatusPage, detail = false, content_includes?: string) {
   if (detail && content_includes === undefined) return page;
   return {
     items: page.items.map(item => {

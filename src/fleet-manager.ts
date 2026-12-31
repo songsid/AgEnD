@@ -5188,17 +5188,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           roomNotify: input => this.deliverHubRoomNotification(input),
           // M-3313: a sign-in token in what the Hub sends is taken back the moment the link receives it.
           sawText: text => this.sawHubText(text),
-          roomReceipt: (caller, receiptId) => verifyRoomReceipt({
-            lookup: (agent, id) => {
-              const item = this.queryDurableDeliveryStatus(agent, {messageId:id}).items[0];
-              if (item?.message_id !== id || !item.authority) return null;
-              const row = this.deliveryOutbox?.getHumanReceipt(id.slice(5));
-              return row ? {row,authority:item.authority} : null;
-            },
-            admin: (agent, actor) => actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId
-              ? this.isWebOnlyFleet()
-              : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
-          }, caller.agent, receiptId),
+          roomReceipt: (caller, receiptId) => verifyRoomReceipt(this.roomReceiptOptions(), caller.agent, receiptId),
           attachExposures: api => this.attachHubMemberExposures(api),
           attachOwnerQuestions: inbox => { this.ownerQuestionInbox = inbox; },
           ownerQuestionsChanged: () => this.emitSseEvent("needs", { items: this.needsYouItems() }),
@@ -7931,7 +7921,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       may: id => {
         if (!same()) return false;
         const authority = this.settingsChatAuthority(store, id);
-        return !!authority && this.adapters.get(actor.adapter_id)?.type === authority.platform && authority.admin(actor.user_id);
+        return !!authority && this.connectionApp(actor.adapter_id) === authority.platform && authority.admin(actor.user_id);
       } };
   }
 
@@ -12375,8 +12365,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** A chat person the platform vouches for who is a fleet admin, by a chat receipt's rule (platformReceiptAdmin). A web origin is never one here: the web passes its own admission. */
   humanOriginIsAdmin(origin: HumanOrigin | undefined): boolean {
-    if (!origin || origin.platform === "web" || !origin.adapter_id || !origin.user_id) return false;
-    try { return this.platformReceiptAdmin(origin.platform, origin.adapter_id, origin.user_id); } catch { return false; }   // an admin list that cannot be read grants nothing
+    if (!origin || origin.platform === "web" || !origin.user_id) return false;
+    try { return this.platformReceiptAdmin(origin.platform, origin.user_id); } catch { return false; }   // an admin list that cannot be read grants nothing
   }
 
   /** The context an ACP agent reports itself, for the places that otherwise read it off a screen (/ctx, /status, the dashboard). */
@@ -14772,8 +14762,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const identity = origin.platform === "web" && isWebSessionIdentity(origin.web_identity) ? origin.web_identity : undefined;
     const actor = origin.platform === "web" ? identity ?? (authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized" ? authority.actor : null)
       : { adapter_id: origin.adapter_id, user_id: origin.user_id };
-    const adapter = actor?.adapter_id ? this.adapters.get(actor.adapter_id) : undefined;
-    const platform = origin.platform === "web" ? identity?.platform ?? adapter?.type : origin.platform;
+    const platform = origin.platform === "web" ? identity?.platform ?? (actor?.adapter_id ? this.connectionApp(actor.adapter_id) : undefined) : origin.platform;
     return actor?.adapter_id && actor.user_id
       && (platform === "discord" || platform === "telegram" || (actor.adapter_id === "host" && actor.user_id === "operator"))
       ? { platform: actor.adapter_id === "host" ? "host" : platform as "discord" | "telegram",
@@ -14806,21 +14795,45 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private platformReceiptTier(origin: HumanOrigin): "admin" | "guest" | undefined {
-    if (origin.platform === "web" || !origin.user_id || !origin.adapter_id) return undefined;
-    return this.platformReceiptAdmin(origin.platform, origin.adapter_id, origin.user_id) ? "admin" : "guest";
+    if (origin.platform === "web" || !origin.user_id) return undefined;
+    return this.platformReceiptAdmin(origin.platform, origin.user_id) ? "admin" : "guest";
   }
 
   /**
-   * M-5956: a chat receipt's administrator is the person, whichever of the fleet's bots carried the message. Asked when
-   * the receipt is written and each time it is read. The arriving connection must be in fleet.yaml and still be of the
-   * receipt's own platform; any connection of that platform may list the person. Only Discord and Telegram: their user
-   * ids belong to the account and are the same for every bot. Commands keep adminGate, the owning connection's list.
+   * M-5956 / M-5987: a chat receipt's administrator is the person — the chat app and their account there. Asked when the
+   * receipt is written and each time it is read: does any connection of that app in fleet.yaml list them? Which bot
+   * carried the message, and whether the fleet still has that bot, decides nothing. `platform` is the receipt's stored
+   * one, a word the chat adapter wrote; without it nobody is an administrator. Only Discord and Telegram: their user ids
+   * belong to the account and are the same for every bot. Commands keep adminGate, the owning connection's list.
    */
-  private platformReceiptAdmin(platform: string | undefined, adapterId: string, userId: string): boolean {
+  private platformReceiptAdmin(platform: string | undefined, userId: string): boolean {
     if (platform !== "discord" && platform !== "telegram") return false;
     const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
-    if (channels.find(ch => (ch.id ?? ch.type) === adapterId)?.type !== platform) return false;
-    return this.classicFleetAdminGate(userId, this.contactAdminAdapterIds({ id: adapterId, type: platform })) === "ok";
+    return channels.some(ch => ch.type === platform && (ch.access?.allowed_users ?? []).map(String).includes(String(userId)));
+  }
+
+  /**
+   * The go-ahead behind an agent's Hub room post. A chat one is judged by its person (platformReceiptAdmin), whichever
+   * bot serves the agent (M-5987). A web one still needs the agent's bot to be the one its browser signed in through.
+   */
+  private roomReceiptOptions(): import("./hub/member/room-post-receipt.js").RoomReceiptOptions {
+    return {
+      lookup: (agent, id) => {
+        const item = this.queryDurableDeliveryStatus(agent, { messageId: id }).items[0];
+        if (item?.message_id !== id || !item.authority) return null;
+        const row = this.deliveryOutbox?.getHumanReceipt(id.slice(5));
+        return row ? { row, authority: item.authority } : null;
+      },
+      admin: (agent, actor, platform) => platform !== "web" ? this.platformReceiptAdmin(platform, actor.user_id)
+        : actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId ? this.isWebOnlyFleet()
+        : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
+    };
+  }
+
+  /** The chat app of a connection: from fleet.yaml, so a bot that is stopped now still has one; else the running one's. */
+  private connectionApp(id: string): string | undefined {
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    return channels.find(ch => (ch.id ?? ch.type) === id)?.type ?? this.adapters.get(id)?.type;
   }
 
   /**
@@ -14832,7 +14845,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.isFleetAdmin(userId, adapterId)) return adapterId;
     const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
     const type = channels.find(ch => (ch.id ?? ch.type) === adapterId)?.type;
-    if (!type || !this.platformReceiptAdmin(type, adapterId, userId)) return null;
+    if (!type || !this.platformReceiptAdmin(type, userId)) return null;
     return this.contactAdminAdapterIds({ id: adapterId, type: type as ChannelAdapter["type"] }).filter(id => this.isFleetAdmin(userId, id))
       .sort((a, b) => Number(this.adapters.has(b)) - Number(this.adapters.has(a)))[0] ?? null;
   }
@@ -29609,7 +29622,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, platform?: string): HumanAuthority {
     const revoked = (): HumanAuthority => ({ kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" });
     if (stored.kind === "platform") {
-      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(platform, stored.actor.adapter_id, stored.actor.user_id))) return revoked();
+      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(platform, stored.actor.user_id))) return revoked();
     } else if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
         && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok") return revoked();
     return authorityNow(stored, { ...state, guestCurrent: a => {
