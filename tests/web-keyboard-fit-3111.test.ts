@@ -640,7 +640,11 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     Object.defineProperty(pg.document, "visibilityState", { configurable: true, get: () => (on ? "visible" : "hidden") });
     fire(pg.document as any, "visibilitychange"); await settle();
   };
-  const fireWin = async (pg: any, type: string) => { pg.window.dispatchEvent(new (pg.window.Event ?? Event)(type)); await settle(); };
+  const fireWin = async (pg: any, type: string, persisted?: boolean) => {
+    const e = new (pg.window.Event ?? Event)(type);
+    if (persisted !== undefined) Object.defineProperty(e, "persisted", { value: persisted });
+    pg.window.dispatchEvent(e); await settle();
+  };
   const diag = () => JSON.parse((globalThis as any).localStorage.getItem("agend_kb_diag") || "[]");
 
   it("home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen", async () => {
@@ -663,12 +667,26 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
     const up = [t.kb(), t.vars()[0]];
     box.blur(); t.vv.height = 844;                           // gone while hidden: no focusout, no resize reached the page
-    await fireWin(t.pg, "pageshow");
+    await fireWin(t.pg, "pageshow", true);                   // the page restored
     await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
     const notes = diag();
     expect([up, t.kb()]).toEqual([[true, "490px"], false]);
     expect(notes.at(-1)).toMatchObject({ why: "back-with-gap:pageshow", field: false, viewH: 844 });
     expect(JSON.stringify(notes)).not.toContain("private");
+  });
+
+  // S-1622: a first load's own pageshow (not persisted) can come late, with someone composing already.
+  it("a first load's late pageshow mid-composition: the page isn't scrolled until the composition ends", async () => {
+    const t = await phone({ standalone: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    await fireWin(t.pg, "pageshow", false);
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.kb(), t.vars()[0]]).toEqual([0, true, "490px"]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before > 0, t.vv.offsetTop]).toEqual([true, 0]);
   });
 
   // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
