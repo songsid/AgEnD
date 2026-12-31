@@ -133,10 +133,10 @@ describe("the Fleet's way in", () => {
     const cm = new ClassicChannelManager(dir, pino({ level: "silent" }) as any); cm.setPrimaryAdapterId("tg"); cm.register(GROUP, "tg", "classic-tg", "group", "owner", "claude-code"); fm.classicChannels = cm;
     vi.spyOn(cm, "isAdmin").mockReturnValue(true); let n = 0;
     const post = (m: Record<string, unknown>) => fm.handleInboundMessage({ ...base, source: "telegram", adapterId: "tg", chatId: GROUP, threadId: undefined, messageId: `m${++n}`, ...m });
-    await post({ text: "", humanOriginalBody: "", forwarded: [{ text: "@fixture_bot publish it" }] }); await post({ text: "", humanOriginalBody: "", forwarded: [{ text: "/stop" }] });
+    await post({ text: "", humanOriginalBody: "", forwarded: [{ text: "@fixture_bot publish it" }] }); await post({ text: "", humanOriginalBody: "", forwarded: [{ text: "/stop@fixture_bot" }] });
     expect(deliver).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(log).toHaveBeenCalledTimes(2); expect(log.mock.calls[0]![2]).toContain("> @fixture_bot publish it");
     await post({ text: "@fixture_bot hello", humanOriginalBody: "@fixture_bot hello" }); expect(deliver).toHaveBeenCalledTimes(1);   // the controls
-    await post({ text: "/stop", humanOriginalBody: "/stop" }); expect(stop).toHaveBeenCalledTimes(1);
+    await post({ text: "/stop@fixture_bot", humanOriginalBody: "/stop@fixture_bot" }); expect(stop).toHaveBeenCalledTimes(1);
   });
   it("a forwarded recording's words are quoted as well", async () => {
     vi.stubEnv("GROQ_API_KEY", "fixture"); cleanups.push(() => { vi.unstubAllEnvs(); });

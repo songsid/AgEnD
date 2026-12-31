@@ -137,7 +137,7 @@ describe("Discord forwarded message images", () => {
       reference: { type: MessageReferenceType.Forward, messageId: "our-text" },
       fetchReference: vi.fn(async () => { throw Error("inaccessible original channel"); }),
       messageSnapshots: new FakeCollection<any>().set("s", { content: "<@self-bot> original words", embeds: [], attachments: new FakeCollection<any>() }) }));
-    expect(got.text).toContain("<@self-bot>");
+    expect(got.forwarded[0].text).toContain("<@self-bot>");
     expect((await classic(got, true)).forwardToClassicInstance).not.toHaveBeenCalled();
   });
 
@@ -209,7 +209,8 @@ describe("Discord forwarded message images", () => {
     expect(got.attachments).toEqual([
       expect.objectContaining({ kind: "photo", fileId: "1500000000000000007" }),
     ]);
-    expect(got.text).toContain("original text");
+    expect(got.text).toBe("look at this");
+    expect(got.forwarded).toEqual([{ text: "original text", sentAt: expect.any(Date) }]);   // M-5992: discord.js' own time for it
     expect((adapter as any).attachmentUrls.get("1500000000000000007"))
       .toBe("https://cdn.example/photo.png");
   });
