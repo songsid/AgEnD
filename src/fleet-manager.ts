@@ -639,6 +639,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
+import { cliSwitchNote, deliverHandover, type CliSwitchNote } from "./cli-switch-handover.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
 import { onlyReportingLinesChanged, reportingLines } from "./reporting-lines.js";
@@ -15795,11 +15796,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // M-2909 (Prism on #3691): an account saved from Settings hands the conversation over like a classicBot.yaml edit
     // (#1753) — read against what it was launched on, before the stop takes that away.
     // #3715: with no daemon (a compensation after its own failed start) there is nothing to stop or hand over.
+    let cliNote: CliSwitchNote | null = null;
     if (hasDaemon) {
       const launchedSnapshot = this.daemons.get(instanceName)?.getConfigSnapshot?.();
       const launchedBackend = launchedSnapshot?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-      const profileSwitch = this.classicProfileChange(instanceName,
-        launchedBackend !== this.classicChannels.getBackendByInstance(instanceName, this.fleetConfig?.defaults?.backend));
+      const nextBackend = this.classicChannels.getBackendByInstance(instanceName, this.fleetConfig?.defaults?.backend);
+      const profileSwitch = this.classicProfileChange(instanceName, launchedBackend !== nextBackend);
+      cliNote = cliSwitchNote(this, instanceName, launchedBackend, nextBackend);   // S-1588
       const launchedIn = launchedSnapshot?.working_directory;
       const stopping = this.stopInstance(instanceName, transition);
       // stop() invalidates synchronously in our transition. Keep only that exact acquisition.
@@ -15823,6 +15826,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       transition, execution,
     );
     check();
+    if (cliNote) void deliverHandover(this, instanceName, cliNote.content);
   }
 
   /** Reload classicBot.yaml once. Kept callable so the periodic production
@@ -39360,10 +39364,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const profile = this.instanceProfileChange(runtimeConfig, adoption.config);
           this.logger.info({ name, ...(profile.changed ? { profileFrom: profile.from, profileTo: profile.to } : {}) }, "Instance config changed — restarting");
           observe?.(name, "restart", "running");
+          const cliOf = (c: InstanceConfig) => c.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+          const note = cliSwitchNote(this, name, cliOf(runtimeConfig), cliOf(adoption.config));   // S-1588
           await this.stopInstance(name).catch(() => {});
           if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
           else if (profile.startsFresh) this.writeFreshStartMarker(name);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
+          if (note) void deliverHandover(this, name, note.content);
           observe?.(name, "restart", "done");
         } else if (change === "hot") {
           observe?.(name, "hot", "running");

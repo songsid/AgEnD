@@ -35,7 +35,7 @@ const block = (backend: string, profile?: string, extra: string[] = []) => [
 ].join("\n");
 
 /** A running "desk" launched on `from`, then a Settings save of `to` and its apply. */
-async function settingsSave(from: string, to: string) {
+async function settingsSave(from: string, to: string, record?: string) {
   const dir = mkdtempSync(join(tmpdir(), "agend-4665-"));
   dirs.push(dir);
   const configPath = join(dir, "fleet.yaml");
@@ -45,7 +45,9 @@ async function settingsSave(from: string, to: string) {
   fm.loadConfig(configPath);
   (fm as unknown as { startupComplete: boolean }).startupComplete = true;
   const launched = structuredClone(fm.fleetConfig!.instances.desk!);
-  fm.lifecycle.daemons.set("desk", { getConfigSnapshot: () => launched, applyConfigUpdate: vi.fn() } as never);
+  fm.lifecycle.daemons.set("desk", { getConfigSnapshot: () => launched, applyConfigUpdate: vi.fn(), ...(record ? { collectHandoverContext: () => record } : {}) } as never);
+  const sent: Array<{ type: string; content: string }> = [];
+  fm.instanceIpcClients.set("desk", { send: (m: never) => { sent.push(m); return true; } } as never);
   mkdirSync(fm.getInstanceDir("desk"), { recursive: true });   // a running instance has one
   const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
   const start = vi.spyOn(fm as unknown as { startInstanceUnattended(...a: unknown[]): Promise<boolean> }, "startInstanceUnattended").mockResolvedValue(true);
@@ -62,7 +64,7 @@ async function settingsSave(from: string, to: string) {
   await vi.waitFor(() => expect(fm.applyJobs.get(job.id)!.status).toBe("done"));
   const fresh = existsSync(join(fm.getInstanceDir("desk"), "crash-state.json"));
   const restartLog = info.mock.calls.find(c => c[1] === "Instance config changed — restarting")?.[0];
-  return { stop, start, carry, fresh, restartLog };
+  return { stop, start, carry, fresh, restartLog, sent };
 }
 
 describe("M-4665: a Settings account switch on a regular agent", () => {
@@ -93,6 +95,18 @@ describe("M-4665: a Settings account switch on a regular agent", () => {
     const { stop, start, carry, fresh } = await settingsSave(block("claude-code", "profa"), block("codex", "profb"));
     expect([stop.mock.calls.length, start.mock.calls.length, carry.mock.calls.length, fresh]).toEqual([1, 1, 0, false]);
   });
+
+  it("S-1588: another CLI gets the record of the latest messages once it is up; the same CLI gets none", async () => {
+    const { start, sent } = await settingsSave(block("claude-code"), block("codex"), "RECORD-OF-WORK");
+    expect(start).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
+    expect(sent[0]!.type).toBe("fleet_inbound");
+    expect(sent[0]!.content).toContain("You now run on Codex instead of Claude Code.");
+    expect(sent[0]!.content).toContain("RECORD-OF-WORK");
+    const same = await settingsSave(block("codex", "profa"), block("codex", "profb"), "RECORD-OF-WORK");
+    await new Promise(resolve => setTimeout(resolve, 3_300));
+    expect(same.sent).toEqual([]);
+  }, 20_000);
 
   it("kiro: the other subscription holds other conversations, so it starts fresh (switchConversation's own answer)", async () => {
     const { carry, fresh } = await settingsSave(block("kiro-cli", "profa"), block("kiro-cli", "profb"));
