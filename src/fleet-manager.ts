@@ -181,7 +181,7 @@ import { loginNoticeMode, normalizeNoticeDelivery, setNoticeMode } from "./notic
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
-import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
+import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, receiptApp, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
@@ -681,7 +681,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebChatApp, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -11320,7 +11320,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const human = (item: DeliveryStatusItem): DeliveryStatusItem => {
       if(selector.messageId){const projection=this.requestDeliveryView(item.delivery_id);if(projection)item={...item,request_provenance:projection.view};}
       if (!item.authority || !state) return item;
-      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance, item.origin?.platform);
+      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance, receiptApp(item.origin));
       return { ...item, authority, ...(authority.downgraded && item.authority.kind !== "platform" && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
     };
     // #1641: a sender that sees only `queued` cannot tell "next in line" from "the target is stuck": say which.
@@ -14814,7 +14814,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * The go-ahead behind an agent's Hub room post. A chat one is judged by its person (platformReceiptAdmin), whichever
-   * bot serves the agent (M-5987). A web one still needs the agent's bot to be the one its browser signed in through.
+   * bot serves the agent (M-5987). A web one needs the agent's bot to be of the chat app its browser signed in through (M-5982).
    */
   private roomReceiptOptions(): import("./hub/member/room-post-receipt.js").RoomReceiptOptions {
     return {
@@ -14826,8 +14826,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       admin: (agent, actor, platform) => platform !== "web" ? this.platformReceiptAdmin(platform, actor.user_id)
         : actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId ? this.isWebOnlyFleet()
-        : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
+        : this.sameChatApp(actor.adapter_id, this.getInstanceAdapterId(agent)) && this.isFleetAdmin(actor.user_id, actor.adapter_id),
     };
+  }
+
+  /** M-5982: the chat app of a connection as fleet.yaml has it now; undefined for one it does not have, even one still running. */
+  private configuredApp(id: string): WebChatApp | undefined {
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    const type = channels.find(ch => (ch.id ?? ch.type) === id)?.type;
+    return type === "discord" || type === "telegram" ? type : undefined;
+  }
+
+  /** M-5982: a browser signed in through one connection counts for the agents of the other: the same one, or two of one chat app. */
+  private sameChatApp(signedIn: string, agentsOwn: string | undefined): boolean {
+    if (!agentsOwn || signedIn === agentsOwn) return !!agentsOwn;
+    const app = this.configuredApp(signedIn);
+    return !!app && this.configuredApp(agentsOwn) === app;
   }
 
   /** The chat app of a connection: from fleet.yaml, so a bot that is stopped now still has one; else the running one's. */
@@ -29430,6 +29444,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       session: input.session, gateway: input.gateway, peer: input.peer,
       tokenEpoch: this.webToken ? tokenEpoch(this.webToken) : null,
       ...(input.instance !== undefined ? { target: { adapterId: this.getInstanceAdapterId(input.instance) } } : {}),
+      appOf: adapterId => this.configuredApp(adapterId),
       isAdmin: (userId, adapterId) => this.adminGate(userId, adapterId) === "ok",
       authorization: input.authorization !== undefined ? input.authorization : input.session ? this.sessionAuthorizationStore()?.get(input.session.handle) ?? null : null,
       policy: { ...webAuthorityPolicy(this.fleetConfig?.web),
@@ -29486,7 +29501,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (check.refusal) return { ok: false, refusal: check.refusal };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer);
+    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, this.configuredApp(session.owner.adapterId));
     // M-3710: Needs you is projected per session — this one now sees the contact requests it may decide, not just their count.
     try { this.emitSseEvent("needs", { items: this.needsYouItems() }); } catch (err) { this.logger.warn({ err: (err as Error)?.message }, "Needs you refresh after a web authorization failed"); }
     return { ok: true, ...authorized };
@@ -29517,7 +29532,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (check.refusal) return { ok: false, refusal: check.refusal };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer) };
+    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, this.configuredApp(session.owner.adapterId)) };
   }
 
   /**
@@ -29616,15 +29631,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * #1939 §10 / #3008: a stored receipt's authority as it reads now — the web authority state, and for this computer's
-   * admin from outside the switch and the last revocation of remote authority (Prism P2 2). `platform` is the stored
-   * origin's: a chat receipt's administrator is judged by it (platformReceiptAdmin), and without it reads as none.
+   * admin from outside the switch and the last revocation of remote authority (Prism P2 2). `app` is the chat app the
+   * stored record names (receiptApp): a chat receipt's administrator is judged by it (platformReceiptAdmin), and without it
+   * reads as none. A web one reads as none once its sign-in connection is gone, or is of another app (M-5982); one from
+   * before the record named the app is judged by that connection's list alone.
    */
-  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, platform?: string): HumanAuthority {
+  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, app?: string): HumanAuthority {
     const revoked = (): HumanAuthority => ({ kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" });
     if (stored.kind === "platform") {
-      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(platform, stored.actor.user_id))) return revoked();
+      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(app, stored.actor.user_id))) return revoked();
     } else if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
-        && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok") return revoked();
+        && (this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok"
+          || ((app === "discord" || app === "telegram") && this.configuredApp(stored.actor.adapter_id) !== app))) return revoked();
     return authorityNow(stored, { ...state, guestCurrent: a => {
       const session = a.session && this.webSessions?.findByHandle(a.session.handle);
       if (!session || !a.session || !instance) return false;
@@ -30277,7 +30295,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!this.webAuthority({ session: keep.session, gateway: keep.gateway, peer: keep.peer, authorization: again }).refusal) {
         const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
         store.prune(a => a.handle === prev.handle && live.has(a.handle));      // every other authorization ends with the old epoch
-        store.authorize(prev.handle, prev.owner, prev.authorizedAt, epoch, prev.until, prev.peer);
+        store.authorize(prev.handle, prev.owner, prev.authorizedAt, epoch, prev.until, prev.peer, prev.app);
         kept = true;
         this.logger.info({ handle: prev.handle, at: now }, "Web authority revoked: the owner's own session kept");
       }
@@ -30998,7 +31016,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           || subTopicKeyOf(subTopicOf(live)) !== childKey) return false;
       const world = this.subTopicCardWorld(instanceName);
       return !!actor && !!world && world.id === ownerId && (!owner || world === owner)
-        && actor.adapterId === world.id && actor.platform === world.adapter.type
+        && this.sameChatApp(actor.adapterId, world.id) && actor.platform === world.adapter.type
         && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
     };
     const place = ownPlace ?? (reference || privateDashboard || acp || sub

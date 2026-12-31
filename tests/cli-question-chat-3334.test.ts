@@ -104,7 +104,7 @@ describe("sub-topic CLI prompts", () => {
     const prompt = h.currentPrompt();
     expect((h.fm as any).needsYouPrompts()).toMatchObject([{ instance: "worker", nonce: prompt.nonce }]);
     expect(h.fm.projectWebPrompts(h.viewer())).toMatchObject([{ text: expect.stringContaining("perm-probe.txt") }]);
-    for (const viewer of [h.viewer("visitor"), h.viewer("owner-admin", "other"), { actor: null }]) {
+    for (const viewer of [h.viewer("visitor"), h.viewer("owner-admin", "gone"), { actor: null }]) {
       expect(h.fm.projectWebPrompts(viewer)).toEqual([]);
       expect((await h.fm.clickWebPrompt("worker", prompt.nonce, "opt-1", undefined, true, undefined, "", () => viewer)).status).toBe(409);
     }
@@ -114,6 +114,24 @@ describe("sub-topic CLI prompts", () => {
     expect(h.keys).toEqual([]);
     h.channel.access.allowed_users = ["owner-admin"];
     expect((await h.fm.clickWebPrompt("worker", prompt.nonce, "opt-1", undefined, true, undefined, "", h.viewer)).status).toBe(200);
+    expect(h.keys).toEqual(["Enter"]);
+  });
+
+  it("takes an answer signed in through another bot of the same app, by the parent bot's own list, and never the other app's (M-5982)", async () => {
+    const h = childFleet();
+    h.cfg.channels[0].access = { ...h.channel.access, allowed_users: ["other-admin"] };
+    h.cfg.channels.push({ ...h.channel, id: "tg", type: "telegram" });
+    await h.fm.postRemoteCard("worker", permission());
+    const { nonce } = h.currentPrompt();
+    const telegram = { actor: { userId: "owner-admin", adapterId: "tg", platform: "telegram", label: "x" } };
+    for (const viewer of [h.viewer("other-admin", "other"), telegram, { actor: { ...telegram.actor, platform: "discord" } }]) {
+      expect(h.fm.projectWebPrompts(viewer as any)).toEqual([]);
+      expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", () => viewer as any)).status).toBe(409);
+    }
+    expect(h.keys).toEqual([]);
+    const sibling = () => h.viewer("owner-admin", "other");
+    expect(h.fm.projectWebPrompts(sibling())).toMatchObject([{ nonce }]);
+    expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", sibling)).status).toBe(200);
     expect(h.keys).toEqual(["Enter"]);
   });
 
