@@ -230,7 +230,18 @@ describe("Details (Q1 = B)", () => {
     // #1629: then a person's Lock and Reset of the agent's web theme.
     const THEME = ["Colour…", "Lock theme", "Reset theme…"];   // #1958: its colour, before the theme's Lock and Reset
     expect(await menuItems(pg)).toEqual(["Restart agent", "Stop agent", "Pause", ...THEME]);
+    // S-1552: Stop asks first, in the same words as Settings; "no" sends nothing.
+    const asked: string[] = []; let answer = false;
+    (globalThis as any).confirm = (msg: string) => { asked.push(msg); return answer; };
     await choose(pg, "Stop agent");
+    expect(calls.filter(c => c.startsWith("POST"))).toEqual([]);
+    expect(asked).toEqual(["Stop web-dev? This interrupts any work in progress."]);
+    // It names the agent as this page's title does.
+    const { applyStatus } = await import("/assets/app-store.js");
+    applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, display_name: "Web Builder" } : i) }); await settle(4);
+    answer = true;
+    await choose(pg, "Stop agent");
+    expect(asked.at(-1)).toBe("Stop Web Builder? This interrupts any work in progress.");
     await choose(pg, "Pause");
     expect(calls.filter(c => c.startsWith("POST"))).toEqual(["POST /ui/stop/web-dev", "POST /api/settings/instances/web-dev/pause"]);
     await go("/ui/fleet/agent/api-server");

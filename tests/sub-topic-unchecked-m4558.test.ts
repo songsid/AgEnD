@@ -33,7 +33,7 @@ describe("M-4558 an unchecked worktree on the Needs you card", () => {
     const src = (await import("node:fs")).readFileSync(new URL("../src/ui/panel-needs.js", import.meta.url), "utf8");
     expect(src).toContain('${item.subTopicPending.unchecked ? html`<p class="n-detail" data-sub-topic-unchecked="">${t("subTopicNeeds.unchecked", item.subTopicPending.path)}</p>` : null}');
     // Discard keeps its button whatever the flag (a cleaned-up worktree passes).
-    expect(src).toMatch(/<button type="button" class="btn btn-sm btn-danger" disabled=\$\{!!pendingAck\} onClick=\$\{\(\) => resolvePending\("discard"\)\}>/);
+    expect(src).toMatch(/<button type="button" class="btn btn-sm btn-danger" disabled=\$\{!!pendingAck\} onClick=\$\{discardPending\}>/);
     await settle();
   });
 });

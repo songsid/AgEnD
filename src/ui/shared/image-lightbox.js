@@ -15,6 +15,7 @@ import { html, useEffect, useLayoutEffect, useRef, useState } from "/assets/app-
 import { register, t } from "/assets/app-i18n.js";
 import { createStore, useStore } from "/assets/app-store.js";
 import { Icon } from "/assets/ui-icons.js";
+import { onBackdropPress } from "/assets/backdrop-press.js";
 import { reloadPage } from "/assets/page-reload.js";
 import { isStaleModuleError } from "/assets/stale-tab.js";
 import { createZoom, STEP } from "./image-zoom.js";
@@ -185,7 +186,7 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
     // the same close as every other, so the store and the cleanup follow (#1558 review).
     const onNativeClose = () => onClose();
     // The dark area (the dialog itself, or the stage around the image) closes it; the image and the controls do not.
-    const onClick = (e) => { if (e.target === d || (e.target && e.target.classList && e.target.classList.contains("lb-stage"))) onClose(); };
+    const offBackdrop = onBackdropPress(d, onClose, (target) => target === d || !!target?.classList?.contains("lb-stage"));
     const onKey = (e) => {
       if (editing) return;                                     // the editor's keys (tools, colours, undo) are its own
       const z = zoom.current;
@@ -199,9 +200,8 @@ function ImageLightbox({ items, thumbs = [], index, opener, annotate = null, onC
     };
     d.addEventListener("cancel", onCancel);
     d.addEventListener("close", onNativeClose);
-    d.addEventListener("click", onClick);
     d.addEventListener("keydown", onKey);
-    return () => { d.removeEventListener("cancel", onCancel); d.removeEventListener("close", onNativeClose); d.removeEventListener("click", onClick); d.removeEventListener("keydown", onKey); };
+    return () => { d.removeEventListener("cancel", onCancel); d.removeEventListener("close", onNativeClose); offBackdrop(); d.removeEventListener("keydown", onKey); };
   }, [onClose, many, items.length, editing]);
   const label = item.name ? t("chat.lbLabel", item.name) : t("chat.lbLabelNoName");
   const pct = level ? Math.round(level.scale * 100) : null;

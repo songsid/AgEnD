@@ -13,6 +13,7 @@ import { chatPath, fleetPath } from "/assets/app-route.js";
 import { namesOf, namesStore } from "/assets/instance-nav.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Skeleton } from "/assets/ui-states.js";
+import { onBackdropPress } from "/assets/backdrop-press.js";
 import { goToSetting, searchSettings, settingLabel } from "./settings-registry.js";
 import "./settings-strings.js";
 import "./settings-shared-strings.js";   // the "where" of a result is settings.sec_<section>; sec_agent-defaults is one of these words
@@ -192,10 +193,9 @@ export function SearchDialog({ preset = {}, onClose }) {
     const d = ref.current;
     if (!d) return undefined;
     const onCancel = (e) => { e.preventDefault(); onClose(); };
-    const onClick = (e) => { if (e.target === d) onClose(); };
+    const offBackdrop = onBackdropPress(d, onClose);
     d.addEventListener("cancel", onCancel);
-    d.addEventListener("click", onClick);
-    return () => { d.removeEventListener("cancel", onCancel); d.removeEventListener("click", onClick); };
+    return () => { d.removeEventListener("cancel", onCancel); offBackdrop(); };
   }, [onClose]);
 
   // The query, DEBOUNCE_MS after the last change; an answer to an older one is dropped.

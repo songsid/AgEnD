@@ -342,6 +342,8 @@ describe("M-3111: with the keyboard up the shell is the visible view", () => {
   it("the stylesheet keeps the page's own height (100vh, then 100dvh) and no transform on the shell", () => {
     const css = readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8");
     expect(css).toContain(".shell { display: flex; height: 100vh; height: 100dvh; overflow: hidden; position: relative; }");
+    // S-1549: a frame that is only hidden is still scrolled by scrollIntoView, and the top bar with it (smoke-top-bar-stays-s1549 shows it in a browser).
+    expect(css).toContain(".main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip; position: relative; }");
     expect(css).not.toMatch(/\.shell[^{]*\{[^}]*transform/);
   });
 });

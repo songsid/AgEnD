@@ -6,6 +6,7 @@
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Skeleton } from "/assets/ui-states.js";
+import { onBackdropPress } from "/assets/backdrop-press.js";
 import { hroom } from "./hub-room-strings.js";
 
 export const SEARCH_DEBOUNCE_MS = 250;
@@ -61,9 +62,9 @@ export function RoomSearch({ client, rooms = [], openRoom, openHit, onClose }) {
   }, []);
   useEffect(() => {
     const d = ref.current; if (!d) return undefined;
-    const onCancel = (e) => { e.preventDefault(); onClose(); }, onClick = (e) => { if (e.target === d) onClose(); };
-    d.addEventListener("cancel", onCancel); d.addEventListener("click", onClick);
-    return () => { d.removeEventListener("cancel", onCancel); d.removeEventListener("click", onClick); };
+    const onCancel = (e) => { e.preventDefault(); onClose(); }, offBackdrop = onBackdropPress(d, onClose);
+    d.addEventListener("cancel", onCancel);
+    return () => { d.removeEventListener("cancel", onCancel); offBackdrop(); };
   }, [onClose]);
   const query = q.trim();
   // A room or chat by its name, or an agent chat by its owner's (what the list's filter matched before).
