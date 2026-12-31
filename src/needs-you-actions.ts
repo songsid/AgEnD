@@ -13,7 +13,8 @@
 import type { ContactPerson } from "./contact-auth-types.js";
 import { hubHoldRef, type ChatVerb, type NeedsYouItem } from "./needs-you.js";
 
-export type NeedsCardKind = "close" | "policy" | "work";
+/** "discard": the question after Discard on a "work" card (S-1552). */
+export type NeedsCardKind = "close" | "policy" | "work" | "discard";
 /** What a card was posted for, on its nonce entry. */
 export interface NeedsActionCard { kind: NeedsCardKind; itemId: string; shown: string; literal?: true }
 
@@ -116,12 +117,16 @@ export class NeedsYouActions {
     const { host } = this;
     for (const [slot, open] of this.open) if (open.nonce === nonce) this.open.delete(slot);
     if (card.kind === "close" && action === "cancel") return host.t("needs.hub_close_kept");
+    if (card.kind === "discard" && action === "cancel") return host.t("needs.sub_topic_discard_kept");
     const item = host.current(card.itemId, adapterId), person = actor();
     if (!person) return host.t("needs.action_failed");
     if (!item || decisionOf(item) !== card.shown) return host.t("needs.action_gone");
     try {
       if (card.kind === "close") return await this.close(item, person);
       if (card.kind === "policy") return await this.policy(item, action, actor);
+      // S-1552: Discard on the first card only asks; the second card's button does it.
+      if (card.kind === "work" && action === "discard") return await this.askDiscard(item, adapterId, person.userId);
+      if (card.kind === "discard" && action !== "discard") return host.t("needs.action_gone");
       return await this.work(item, action, () => {
         const latest = actor();
         return !!latest && latest.userId === person.userId && host.current(card.itemId, adapterId) !== undefined;
@@ -148,6 +153,19 @@ export class NeedsYouActions {
     if (!level || !item.hubPolicy?.choiceId) return this.host.t("needs.action_gone");
     const { code, text } = await this.host.savePolicy(item.instance, item.hubPolicy.choiceId, level, actor);
     return text ?? this.host.t(code === "not-found" || code === "conflict" ? "needs.action_gone" : "needs.action_failed");
+  }
+
+  /** The question before a Discard: a direct message to the same person, in place of the card they pressed. */
+  private async askDiscard(item: NeedsYouItem, adapterId: string, userId: string): Promise<string> {
+    const { host } = this, card = this.cardFor("discard", item), slot = slotOf(item.id, userId);
+    if (!card || this.posting.has(slot)) return host.t("needs.action_gone");
+    this.posting.add(slot);
+    try {
+      const nonce = await host.post({ ...card, to: userId }, { adapterId, chatId: userId, userId });
+      if (!nonce) return host.t("needs.action_dm_failed");
+      this.open.set(slot, { nonce, shown: card.card.shown, itemId: item.id, adapterId });
+      return host.t("needs.sub_topic_discard_next");
+    } finally { this.posting.delete(slot); }
   }
 
   private async work(item: NeedsYouItem, action: string, stillAdmitted: () => boolean): Promise<string> {
@@ -184,6 +202,12 @@ export class NeedsYouActions {
     }
     const work = item.subTopicPending;
     if (!work) return null;
+    if (kind === "discard") {
+      if (!this.cardFor("work", item)?.choices.some(c => c.action === "discard")) return null;
+      return { ...base(true), message: [t("needs.sub_topic_discard_ask", plain(work.title).slice(0, 120)),
+        work.unchecked ? t("needs.sub_topic_unchecked", plain(work.path)) : t("needs.sub_topic_discard_gone", plain(work.path))].join("\n"),
+      choices: [{ action: "discard", label: t("needs.sub_topic_discard_yes") }, { action: "cancel", label: t("needs.action_cancel") }] };
+    }
     const head = (note: string, path = plain(work.path)) => [
       t("needs.sub_topic_title", plain(work.title).slice(0, 120), path),
       work.branch ? t("needs.sub_topic_branch", plain(work.branch)) : t("needs.sub_topic_no_branch"), note,

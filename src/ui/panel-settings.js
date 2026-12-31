@@ -96,16 +96,17 @@ import { GeneralLocation } from "./general-location.js";
 import { SettingsConnector } from "./settings-connector.js";
 import { ca } from "./contact-auth-strings.js";
 import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
+import { confirmStopAgent } from "./stop-agent.js";   // S-1552
 
 // M-4386: the editor's refusal of a value it cannot read as fleet.yaml's loader does (its own words: an open tab may hold older string files).
 register("settingsYamlEditor", {
   en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
   "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
 });
-// Keep the confirmation and new section label with their caller for tabs that cached older settings strings.
+// Keep the new section label with its caller for tabs that cached older settings strings.
 register("settings", {
-  en: { confirmStopAgent: "Stop {0}? This interrupts any work in progress.", sec_updates: "Updates" },
-  "zh-TW": { confirmStopAgent: "要停止 {0} 嗎？進行中的工作會中斷。", sec_updates: "更新" },
+  en: { sec_updates: "Updates" },
+  "zh-TW": { sec_updates: "更新" },
 });
 register("accountSave", {
   en: { suffix: " · Account: {0}" },
@@ -898,9 +899,9 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       else if (res.body && res.body.held) toast(res.body.message);
       await reloadLive();
     },
-    async startStop(name, running) {
+    async startStop(name, running, inst) {
       if (running) {
-        const confirmed = await ask(tn("confirmStopAgent", name), { confirmLabel: tn("stop"), danger: true });
+        const confirmed = await confirmStopAgent(shortName(name, inst));   // as its row names it
         if (!confirmed || !alive()) return;
       }
       const res = await api(running ? `/stop/${encodeURIComponent(name)}` : `/api/instance/${encodeURIComponent(name)}/start`, { method: "POST" }).catch(() => ({ ok: false, body: {} }));
@@ -982,7 +983,7 @@ function Agents({ ctx, search, clearSearch, openDialog }) {
             ${st === "paused" ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "wake", () => ctx.pauseWake(name, "wake"))}>${label("wake", tn("wake"))}</button>` : null}
             ${["stopped", "crashed"].includes(st) ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "startStop", () => ctx.startStop(name, false))}>${label("startStop", tn("start"))}</button>` : null}
             <${Menu} cls="s-agent-menu" fit=${true} label=${t("app.more")} items=${[
-              st === "running" ? { key: "stop", label: label("startStop", tn("stopAgentMenu")), hint: tn("stopAgentHint"), title: tn("stopAgentHint"), icon: "stop", itemClass: "s-agent-stop", disabled: working, onSelect: () => run(name, "startStop", () => ctx.startStop(name, true)) } : null,
+              st === "running" ? { key: "stop", label: label("startStop", tn("stopAgentMenu")), hint: tn("stopAgentHint"), title: tn("stopAgentHint"), icon: "stop", itemClass: "s-agent-stop", disabled: working, onSelect: () => run(name, "startStop", () => ctx.startStop(name, true, inst)) } : null,
               { key: "delete", label: tn("deleteAgentMenu"), icon: "trash", danger: true, divider: st === "running", disabled: working, onSelect: () => ctx.deleteAgent(name) },
             ]} />
           </span>

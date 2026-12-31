@@ -5,6 +5,7 @@ import { focusComposerStrip } from "/assets/composer-focus.js";
 import { liftOf } from "/assets/keyboard-move.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
+import { confirmStopAgent } from "./stop-agent.js";   // S-1552
 import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
@@ -212,7 +213,7 @@ export function chatAgentMenuItems({ name, inst, wide, pinCount = 0, onPins, onD
     // M-5847: a ClassicBot room is not in fleet.yaml, so the server has no Start, Stop or Delete for it; Restart also starts or wakes it.
     running || room || !supportsInstanceFeature(inst,"lifecycle") ? null : { key: "start", label: t("chat.start"), icon: "play", onSelect: () => action("start") },
     (running || room) && supportsInstanceFeature(inst,"lifecycle") ? { key: "restart", label: t("chat.restart"), icon: "restart", onSelect: () => action("restart") } : null,
-    running && !room && supportsInstanceFeature(inst,"lifecycle") ? { key: "stop", label: t("chat.stopInstance"), icon: "stop", onSelect: () => action("stop") } : null,
+    running && !room && supportsInstanceFeature(inst,"lifecycle") ? { key: "stop", label: t("chat.stopInstance"), icon: "stop", onSelect: async () => { if (await confirmStopAgent(shownName(inst, name))) await action("stop"); } } : null,
     // #1958: its identity colour and where it shows (the public link too, as profile edits).
     // #3153 P1: the folder it works in, read-only — an admin only (M-3278: over the public link too), and not an
     // agent on another machine (the server also refuses General and coordinators: their folder is the fleet's own).

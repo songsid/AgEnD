@@ -309,7 +309,7 @@ agent 的回覆裡有 ` ```html ` 區塊，或附上 `.html`／`.htm` 檔案時�
 - 已驗證版本的 Antigravity、Grok 和 OpenCode 會把後續訊息直接交給 CLI 自己的佇列（「已交給 CLI」→「CLI 已收到」），不必留在 AgEnD 等待。而在 Grok 和 OpenCode 上，已交給 CLI 的訊息在按「停止」後仍會繼續執行。
 - 在本機儀表板上，支援插話的 Agent 可以按 **Ctrl+Enter**（Mac 為 **⌘+Enter**）或輸入 `/steer <文字>` 插話（訪客與公開連結不提供）。使用 ACP 的 Agent（Grok 與 Antigravity）在訊息還留在 AgEnD 排隊時，也會提供 **馬上發送**（限該訊息作者或 Fleet 管理員）把訊息插進這一輪。
 - Stop 的效果跟 Telegram 的取消鍵、`/cancel` 一樣：中斷 agent 目前的回覆（送 Esc），並丟掉還在 AgEnD 排隊的訊息，它們的 ticks 會變成 ⊘。
-- 停止回覆**不會**停掉 instance 程序；要停掉程序，請用標題列 **⋯** 選單裡的 **停止 Agent**。ClassicBot 房間的 Agent 在那裡沒有 **停止 Agent** 和 **刪除 Agent**：請由 ClassicBot 管理員在房間輸入 `/stop`，就會移除它。
+- 停止回覆**不會**停掉 instance 程序；要停掉程序，請用標題列 **⋯** 選單裡的 **停止 Agent**，確認後才會停止。ClassicBot 房間的 Agent 在那裡沒有 **停止 Agent** 和 **刪除 Agent**：請由 ClassicBot 管理員在房間輸入 `/stop`，就會移除它。
 - 這一列會顯示 agent 已經工作多久（從這個頁面看到它開始工作起算）。按下 Stop 後會顯示「正在中止 *name*…」，直到 agent 停下來。
 - agent 停在終端機上等待（權限詢問、登入、對話框）時，這一列會顯示「*name* 正在等你回應」，側欄上的 instance 也會出現 **等你回應** 標記。這是從終端畫面判讀的，請當作參考。可以用下方的提示按鈕回應，或到 AgEnD 電腦上處理。
 

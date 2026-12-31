@@ -176,6 +176,10 @@ describe.each(["discord", "telegram"] as const)("Needs you in chat, on %s", plat
       const text = r.card()![1].text;
       for (const part of ["Try the parser", "/work/try-the-parser", "sub/try-the-parser", "src/a.ts", "src/b.ts"]) expect(text).toContain(part);
       await r.press(r.card(), label);
+      if (action === "discard") {   // S-1552: the first press only asks
+        expect(s.resolve).not.toHaveBeenCalled();
+        await r.press(r.card(), t("needs.sub_topic_discard_yes"));
+      }
       expect(s.resolve).toHaveBeenCalledExactlyOnceWith("agent-sub1", action, "decision-1", expect.any(Function));
       expect((s.resolve.mock.calls[0]![3] as () => boolean)()).toBe(true);
       for (const secret of ["/work", "sub/try-the-parser", "src/a.ts"]) expect(r.said.join("\n")).not.toContain(secret);
@@ -222,8 +226,9 @@ describe("the checks stay", () => {
   it("an administrator removed after the press: the grant the controller asks again is gone", async () => {
     const r = rig(), s = withSubTopic(r);
     s.resolve.mockImplementation(async (_c, _a, _i, still) => { r.fm.fleetConfig.channels[0].access.allowed_users = []; return still!() ? { ok: true } : { error: "changed" }; });
-    await r.start(); await r.press(r.list(), "Keep or discard"); const id = r.card()![0];
-    await r.press(r.card(), "Discard");
+    await r.start(); await r.press(r.list(), "Keep or discard");
+    await r.press(r.card(), "Discard"); const id = r.card()![0];
+    await r.press(r.card(), "Discard changes");
     expect(r.messages.get(id)!.text).toContain(t("needs.sub_topic_failed"));
   });
 
@@ -252,6 +257,58 @@ describe("the checks stay", () => {
     expect(s.resolve).not.toHaveBeenCalled();
     await r.press(now, "Keep"); await r.press(now, "Keep");
     expect(s.resolve).toHaveBeenCalledTimes(1);
+  });
+
+  describe("S-1552: Discard asks once before it deletes", () => {
+    const opened = async (r: ReturnType<typeof rig>) => {
+      await r.start(); await r.press(r.list(), "Keep or discard"); const first = r.card()!;
+      await r.press(first, "Discard");
+      return { first, ask: r.card()! };
+    };
+    it.each(["discord", "telegram"] as const)("%s: a second direct message names the sub-topic and its folder; Cancel deletes nothing and the item still waits", async (platform) => {
+      const r = rig(platform), s = withSubTopic(r), { first, ask } = await opened(r);
+      expect(ask[0]).not.toBe(first[0]);
+      expect(r.messages.get(first[0])).toMatchObject({ choices: [] });
+      expect(r.messages.get(first[0])!.text).toContain(t("needs.sub_topic_discard_next"));
+      expect(ask[1]).toMatchObject({ type: "direct", dm: "admin" });
+      for (const part of ["Try the parser", "/work/try-the-parser", "can't be undone"]) expect(ask[1].text).toContain(part);
+      expect(ask[1].choices.map(c => c.label)).toEqual(["Discard changes", "Cancel"]);
+      await r.press(ask, "Cancel");
+      expect(s.resolve).not.toHaveBeenCalled();
+      expect(r.messages.get(ask[0])).toMatchObject({ choices: [] });
+      expect(r.messages.get(ask[0])!.text).toContain(t("needs.sub_topic_discard_kept"));
+      expect(r.list()![1].choices.some(c => c.label.startsWith("Keep or discard"))).toBe(true);
+      expect(r.said.join("\n")).not.toContain("/work");
+    });
+    it("only an administrator the platform vouches for confirms, once", async () => {
+      const r = rig(), s = withSubTopic(r), { ask } = await opened(r);
+      await r.press(ask, "Discard changes", "member");
+      await r.press(ask, "Discard changes", "admin", { humanOrigin: undefined });
+      expect(s.resolve).not.toHaveBeenCalled();
+      await r.press(ask, "Discard changes"); await r.press(ask, "Discard changes");
+      expect(s.resolve).toHaveBeenCalledExactlyOnceWith("agent-sub1", "discard", "decision-1", expect.any(Function));
+    });
+    it("files changed while it asked: the confirmation is for the old ones and deletes nothing", async () => {
+      const r = rig(), s = withSubTopic(r), { ask } = await opened(r);
+      s.state.list = [{ ...s.pending, id: "decision-2" }];
+      await r.press(ask, "Discard changes");
+      expect(s.resolve.mock.calls.every(c => c[2] === "decision-1")).toBe(true);
+    });
+    it("opening the item again retires the question", async () => {
+      const r = rig(), s = withSubTopic(r), { ask } = await opened(r);
+      await r.press(r.list(), "Keep or discard");
+      expect(r.messages.get(ask[0])!.choices).toEqual([]);
+      await r.press(ask, "Discard changes");
+      expect(s.resolve).not.toHaveBeenCalled();
+    });
+    it("a question that can't be sent deletes nothing and points to the dashboard", async () => {
+      const r = rig(), s = withSubTopic(r);
+      await r.start(); await r.press(r.list(), "Keep or discard"); const first = r.card()!;
+      r.adapter.sendDirect.mockRejectedValueOnce(new Error("closed"));
+      await r.press(first, "Discard");
+      expect(s.resolve).not.toHaveBeenCalled();
+      expect(r.messages.get(first[0])!.text).toContain(t("needs.action_dm_failed"));
+    });
   });
 
   it("no raw error, hook output or path of a failed commit is posted; the person learns that nothing was deleted", async () => {
