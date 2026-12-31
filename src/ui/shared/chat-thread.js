@@ -1289,6 +1289,7 @@ export function createThread(list, scroller, opts) {
     reportJump();
   }
   function focusOn() { return !!opts.focus?.on?.(); }
+  const noOverflow = () => scroller.scrollHeight <= scroller.clientHeight + 1;
   /**
    * M-4432: focus on, every held row drawn, and nothing left to scroll — the older page is asked for here (no scroll can
    * ask), until the thread overflows or there is no more. On a later tick: a page that just came is drawn from inside the
@@ -1300,7 +1301,7 @@ export function createThread(list, scroller, opts) {
     olderAsk = setTimeout(() => {
       olderAsk = null;
       if (disposed || parked || !focusOn() || startIndex() > 0) return;
-      if (scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop();
+      if (noOverflow()) opts.onTop({ fill: true });   // not the reader's own scroll: M-6005
     }, 0);
   }
   /** Put the messages from startIndex() on in the list (nodes reused when unchanged). Returns how many are new. */
@@ -1452,7 +1453,8 @@ export function createThread(list, scroller, opts) {
     reportJump();
     // M-3272: older messages only at the very top, once everything held is drawn (no prefetch); the newest end, unloaded
     // while scrolled back, again at the very bottom.
-    if (top <= 1 && startIndex() <= 0) opts.onTop?.();
+    // Nothing to scroll: the browser put a thread that Focus made shorter at its top, the reader didn't (M-6005).
+    if (top <= 1 && startIndex() <= 0) opts.onTop?.({ fill: noOverflow() });
     if (atBottom() && opts.detached?.() === true) opts.onBottom?.();
     return bottom && opts.detached?.() !== true ? null : scroller.scrollTop;
   }

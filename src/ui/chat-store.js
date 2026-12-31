@@ -1055,18 +1055,24 @@ export function createChatStore(deps) {
     if (!held.size) quoteHolds.delete(name);
   }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
-  /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
-  async function loadOlder(name) {
+  /**
+   * The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. `fill`: nobody
+   * scrolled — Focus hides most of the thread and it asks for more to show. The reader is at the newest end then, so a page
+   * that would unload it is not read (M-6005).
+   */
+  async function loadOlder(name, { fill = false } = {}) {
     const p = pagingOf(name), rows = s.msgs[name] || [], gen = genOf(name);
+    if (fill && rows.length + PAGE_SIZE > SCREEN_MAX) return false;
     if (p.busy || p.olderMore === false || !rows.length || s.kept[name]) return false;   // M-5444: the kept rows are about to be replaced
     p.busy = true;
     try {
       const r = await api("GET", `/ui/history/older?instance=${encodeURIComponent(name)}&before=${keyOfRow(rows[0])}&limit=${PAGE_SIZE}`);
       if (stale(name, gen, p)) return false;                            // what it was for was replaced meanwhile
       if (!r || !Array.isArray(r.messages)) { p.olderMore = false; return false; }
+      let next = R().mergeMessages(r.messages, s.msgs[name] || [], Infinity);
+      if (fill && next.length > SCREEN_MAX) return false;               // messages came meanwhile: left as if never asked for
       p.olderMore = r.more === true;
       if (!r.messages.length) return false;
-      let next = R().mergeMessages(r.messages, s.msgs[name] || [], Infinity);
       if (next.length > SCREEN_MAX) { next = next.slice(0, SCREEN_MAX); p.detached = true; }     // the newest end unloaded
       s.msgs[name] = next;
       changed(name, "page");

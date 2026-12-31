@@ -563,7 +563,7 @@ const agentSince = (name) => { const t = store.state.workingSince[name]; return 
 const rowsOf = (name) => {
   const rows = store.threadRows(name);
   const { main, tail } = typeof chatActivityGroups.splitQueued === "function" ? chatActivityGroups.splitQueued(rows) : { main: rows, tail: [] };
-  return (activityShown() ? composeActivity(name, main, Date.now(), { busy: agentBusy(name), since: agentSince(name) }) : main).concat(tail);
+  return (activityShown() ? composeActivity(name, main, Date.now(), { busy: agentBusy(name), since: agentSince(name), detached: store.pagingState(name).detached }) : main).concat(tail);
 };
 const publicLinkPage = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";
 const adminViewer = () => !guestPage() && (typeof document === "undefined" || document.body?.dataset?.chatActivity !== "0");
@@ -1379,7 +1379,7 @@ function threadEntry(name, doc) {
     startReply: guestReadOnly() ? undefined : (x) => { store.startReply(name, x); focusForReply(composerField(name)); },
     findQuoted: (key, own) => store.findQuoted(name, key, own), quoteSettled: (own, shown) => store.quoteSettled(name, own, shown),
     // M-3272: scroll-back — older at the very top, the unloaded newest end again at the bottom (chat-store.js loadOlder).
-    onTop: () => { if (!guestPage()) void store.loadOlder(name); },   // #4103 review N1: a guest is refused; never asked
+    onTop: (how) => { if (!guestPage()) void store.loadOlder(name, how); },   // #4103 review N1: a guest is refused; never asked
     onBottom: () => { void store.loadNewer(name); },
     detached: () => store.pagingState(name).detached,
     notice: (text, ok = false) => toast(text, ok),

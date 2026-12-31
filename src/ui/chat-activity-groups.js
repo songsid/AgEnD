@@ -62,6 +62,12 @@ export const isReplyStep = (s) => s.kind === "tool" && typeof s.tool === "string
 const isLostReply = (s) => s.status === "failed" || s.status === "interrupted";
 
 const rowTs = (x) => { const t = Date.parse(x.ts); return Number.isFinite(t) ? t : 0; };
+/**
+ * M-6005: when these steps began and ended, by those that have a time. One can have none (0): a result too long to read whole
+ * whose call lies before the steps held (the transcript writes the time at the end of the line), or an agent that gives none.
+ */
+const beganAt = (steps) => steps.find((s) => s.ts)?.ts || 0;
+const endedAt = (steps) => { for (let i = steps.length - 1; i >= 0; i--) if (steps[i].ts) return steps[i].ts; return 0; };
 const head = (text) => String(text == null ? "" : text).slice(0, REPLY_TEXT);
 
 /** Runs of steps with the same `turn` (the transcript's own id for it), in file order. */
@@ -148,13 +154,13 @@ export function groupSteps(rows, steps, opts = {}) {
     // Which agent rows can belong to this turn's replies by time: between its user row and the next user row; with no
     // user row to go by, between the turn's first step and the next turn's first (rows keep their own clock).
     const next = userRow ? users.find((r) => r.i > userRow.i) : null;
-    const t0 = ((turn.steps[0] && turn.steps[0].ts) || 0) - TIME_SLACK_MS;
-    const t1 = (turns[ti + 1] && turns[ti + 1].steps[0] && turns[ti + 1].steps[0].ts) || Infinity;
+    const t0 = beganAt(turn.steps) - TIME_SLACK_MS;
+    const t1 = (turns[ti + 1] && beganAt(turns[ti + 1].steps)) || Infinity;
     const inTurn = userRow
       ? (c) => c.i > userRow.i && (!next || c.i < next.i)
       : (c) => { const t = rowTs(c.x); return t >= t0 && t < t1; };
     // When the work for a reply began: the turn's start for its first reply, else the previous reply's call.
-    let seg = [], n = 0, replied = 0, from = (first && first.ts) || (turn.steps[0] && turn.steps[0].ts) || 0;
+    let seg = [], n = 0, replied = 0, from = (first && first.ts) || beganAt(turn.steps);
     const segs = [];
     const flush = (replyStep) => { segs.push({ n: n++, items: seg, reply: replyStep, from }); from = replyStep.ts || from; seg = []; };
     for (const s of turn.steps) {
@@ -171,13 +177,13 @@ export function groupSteps(rows, steps, opts = {}) {
       const last = cand[cand.length - 1];
       if (last) {
         taken.add(last.i);
-        groups.push({ key: `act:${tkey}:0`, turn: turn.turn, n: 0, level: "turn", rowKey: rowKeyOf(last.x), items: tail, trailing: [], ts: tail[0].ts || 0, from, to: tail[tail.length - 1].ts || 0, ended: true, turnEnded: true, ...(partial ? { partial: true } : {}) });
+        groups.push({ key: `act:${tkey}:0`, turn: turn.turn, n: 0, level: "turn", rowKey: rowKeyOf(last.x), items: tail, trailing: [], ts: beganAt(tail), from, to: endedAt(tail), ended: true, turnEnded: true, ...(partial ? { partial: true } : {}) });
         return;
       }
     }
     segs.forEach((sg) => {
       const where = place(sg.reply, inTurn);
-      const ts = (sg.items[0] && sg.items[0].ts) || sg.reply.ts || 0;
+      const ts = beganAt(sg.items) || sg.reply.ts || 0;
       const base = { key: `act:${tkey}:${sg.n}`, turn: turn.turn, n: sg.n, items: sg.items, trailing: [], ts, from: sg.from, to: sg.reply.ts || 0, ended: true, turnEnded: ended, ...(partial && sg.n === 0 ? { partial: true } : {}) };
       if (where) { groups.push({ ...base, ...where }); return; }
       // M-4321: held steps (`stale`) of an agent the page doesn't know is busy wait for no row: the reply may have long been sent.
@@ -207,15 +213,15 @@ export function groupSteps(rows, steps, opts = {}) {
         // Only words after a reply whose row is already there: the close-out of that reply's group, not a new live block
         // below the reply (which would then jump back up when the turn ends).
         const g = lastPlacedOf(turn.turn);
-        g.trailing = tail; g.to = tail[tail.length - 1].ts || g.to;
+        g.trailing = tail; g.to = endedAt(tail) || g.to;
       }
-      else live = { key: `act:${tkey}:${n}`, turn: turn.turn, n, level: "live", rowKey: null, items: tail, trailing: [], ts: tail[0].ts || 0, from, to: 0, ended: false, turnEnded: false, ...(partial && !segs.length ? { partial: true } : {}) };
+      else live = { key: `act:${tkey}:${n}`, turn: turn.turn, n, level: "live", rowKey: null, items: tail, trailing: [], ts: beganAt(tail), from, to: 0, ended: false, turnEnded: false, ...(partial && !segs.length ? { partial: true } : {}) };
       return;
     }
     // Ended (or an earlier turn that never saw its end): they ride on the last reply's group, shown as never sent.
     const lastPlaced = lastPlacedOf(turn.turn);
-    if (lastPlaced) { lastPlaced.trailing = tail; lastPlaced.to = tail[tail.length - 1].ts || lastPlaced.to; return; }
-    groups.push({ key: `act:${tkey}:${n}`, turn: turn.turn, n, level: "none", rowKey: null, items: tail, trailing: [], ts: tail[0].ts || 0, from, to: tail[tail.length - 1].ts || 0, ended: true, turnEnded: ended, ...(partial && !segs.length ? { partial: true } : {}) });
+    if (lastPlaced) { lastPlaced.trailing = tail; lastPlaced.to = endedAt(tail) || lastPlaced.to; return; }
+    groups.push({ key: `act:${tkey}:${n}`, turn: turn.turn, n, level: "none", rowKey: null, items: tail, trailing: [], ts: beganAt(tail), from, to: endedAt(tail), ended: true, turnEnded: ended, ...(partial && !segs.length ? { partial: true } : {}) });
   });
   if (live && livePrompt) live.promptKey = livePrompt;
   if (live && opts.busy) { live.busy = true; if (opts.phase) live.phase = opts.phase; }   // the page knows the agent is working: this live group is shown even when it holds nothing to show yet; grok's phase (reasoning, a tool…) is what the live line says
@@ -224,22 +230,25 @@ export function groupSteps(rows, steps, opts = {}) {
 
 /**
  * The ledger rows with each group as a synthetic `{ role: "activity" }` row before the reply it belongs to; a group
- * with no row (`none`, by its time) between the rows; the live group before the reply row it is waiting for (see the
+ * with no row (`none`, by its time) between the rows (M-6005: one with no time of its own just before the next group that has
+ * one, else at the end; it never holds back the others); the live group before the reply row it is waiting for (see the
  * top: `liveRowIndex`), else last. The rows themselves are never changed.
  */
 export function composeRows(rows, { groups, live }) {
   const before = new Map();
-  const loose = [];
+  const loose = [], when = new Map();
+  let next = (live && (live.ts || live.from)) || Infinity;   // `groups` is in thread order, the live one after them
+  for (let i = groups.length - 1; i >= 0; i--) when.set(groups[i], next = groups[i].ts || groups[i].to || next);
   for (const g of groups) {
     if (g.rowKey) { const l = before.get(g.rowKey) || []; l.push(g); before.set(g.rowKey, l); } else loose.push(g);
   }
   const act = (g) => ({ role: "activity", boot: "act", id: g.key, group: g, ts: g.ts ? new Date(g.ts).toISOString() : "" });
   const out = [];
-  const looseLeft = loose.slice().sort((a, b) => a.ts - b.ts);
+  const looseLeft = loose.slice().sort((a, b) => (when.get(a) === when.get(b) ? 0 : when.get(a) - when.get(b)));
   const liveAt = live ? liveRowIndex(rows, live, before) : -1;
   rows.forEach((x, i) => {
     const t = rowTs(x);
-    while (looseLeft.length && t && looseLeft[0].ts && looseLeft[0].ts < t) out.push(act(looseLeft.shift()));
+    while (looseLeft.length && t && when.get(looseLeft[0]) < t) out.push(act(looseLeft.shift()));
     for (const g of before.get(rowKeyOf(x)) || []) out.push(act(g));
     if (i === liveAt) out.push(act(live));
     out.push(x);
