@@ -1,4 +1,6 @@
-import { isCrashLoopMark } from "./crash-state.js";
+import { selectedGeneralHostSession } from "./general-binding.js";
+import { isSharedCredentialProfile } from "./backend/credential-profile.js";
+import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, placeOf, readConversationRecord, readStatusLine, settle, writeConversationRecord, type Place } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -4517,7 +4519,10 @@ export class Daemon extends EventEmitter {
             // Crash loop detected, but the session is not proven broken.
             // Try resume first; if it dies before reaching ready, the next
             // boot will see resumeFailed and go fresh (PR #2809).
-            if (isCrashLoopMark(state)) {
+            const isCrashLoop = (state.reason === undefined || state.reason === "crash_loop")
+              && Number.isInteger(state.crashesInWindow) && state.crashesInWindow >= 3
+              && Number.isFinite(state.lastCrashAt) && state.lastCrashAt > 0;
+            if (isCrashLoop) {
               this.bootCrashLoopResume = true;
               this.logger.warn("Previous crash loop detected — attempting resume (will fall back to fresh if session is broken)");
             } else {
@@ -18329,6 +18334,7 @@ export class Daemon extends EventEmitter {
     // the CLI its own (full) filter instead of the fleet's.
     admit();
     // M-5434: and lowers its own CPU priority, so that the agent's work never makes AgEnD itself wait for a core.
+    launchConfig = await this.withClaudeConversation(launchConfig); admit();
     const cmd = coredumpFilterLaunchPrefix() + agentPriorityLaunchPrefix(this.config.cpu_priority) + `${envPrefix} ` + this.backend!.buildCommand(launchConfig);
     this.launchSelection = { model: launchConfig.model };
     // Every launched command re-arms the passive-transient check, including a
@@ -18878,6 +18884,42 @@ export class Daemon extends EventEmitter {
     this.publishWorkingState("process");
   }
 
+  /** M-5961: where this agent's Claude keeps its conversation: the account it is launched on, and its folder. Null: not a Claude CLI of this computer. */
+  private claudePlace(): Place | null {
+    if (this.nativePaneLifecycle || this.backendKey() !== "claude-code" || !this.backend?.modelObservationLaunch || !this.config.working_directory) return null;
+    const options = this.config.backend_options?.["claude-code"];
+    return placeOf(isSharedCredentialProfile(options?.credential_profile) ? null : resolveCredentialProfile(options) ?? null, this.config.working_directory);
+  }
+
+  /**
+   * M-5961: every launch follows the agent's own conversation record and writes itself into it first; if it can't, nothing is
+   * launched. The CLI before this one has stopped: what it left is settled now, before anything is forgotten.
+   */
+  private async withClaudeConversation(config: CliBackendConfig): Promise<CliBackendConfig> {
+    const place = this.claudePlace(), launch = this.backend?.modelObservationLaunch?.().id;
+    if (!place || !launch) return config;
+    const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
+    let record = readConversationRecord(this.instanceDir) ?? await findConversation(accounts, this.instanceDir, place);
+    record = closeLaunch(accounts, record, status);
+    const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
+    if (general) record = goesOn(record, { ...place, id: general });
+    else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);
+    const noted = noteLaunch(accounts, record, launch, place);
+    writeConversationRecord(this.instanceDir, noted.record);
+    this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
+    return { ...config, claudeConversation: { id: noted.launch.id, resume: !noted.launch.began } };
+  }
+
+  /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
+  private checkpointClaudeConversation(): void {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (!launch || !record) return;
+    try {
+      const now = settle({ dataDir: getAgendHome() }, record, launch, readStatusLine(this.instanceDir));
+      if (now !== record && JSON.stringify(now) !== JSON.stringify(record)) writeConversationRecord(this.instanceDir, now);
+    } catch (err) { this.logger.warn({ err: (err as Error).message }, "The conversation record could not be kept up to date; the next start settles it"); }
+  }
+
   private saveSessionId(): void {
     if (this.nativePaneLifecycle) {
       try { this.nativePaneLifecycle.checkpointSession(); this.ownedWorkingSession = this.backend?.getSessionId() ?? null;
@@ -18885,6 +18927,7 @@ export class Daemon extends EventEmitter {
       catch (err) { this.logger.warn({ err }, "Native conversation checkpoint is unconfirmed"); }
       return;
     }
+    this.checkpointClaudeConversation();
     // When a resume failure has forced a fresh start, don't persist the stale id
     // back from statusline.json — that would re-arm --continue and re-loop.
     if (this.skipResume) return;

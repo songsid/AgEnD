@@ -492,7 +492,7 @@ describe("M-3629 another history in the new profile: the newer one by its last t
     ] as const) {
       const w = setup(ours, theirs);
       const r = await carry(w, { now: () => NOW });
-      expect(r).toEqual({ carried: false, reason: why, targetIsCurrent: true });
+      expect(r).toEqual({ carried: false, reason: why });
       expect(readFileSync(join(w.toProj, `${SID}.jsonl`), "utf8")).toBe(theirs);
       expect(readdirSync(w.toProj).filter((n) => n.includes("agend-backup"))).toEqual([]);
     }

@@ -10,9 +10,10 @@
  * The record, `session-id` and the status line are files the agent can write: every account and id from them is checked, and
  * a path is only ever computed here.
  */
-import { accessSync, closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { lastTurnAt } from "./backend/claude-carry.js";
 import { claudeConfigDirFor, claudeConversationHasTurn, claudeProjectKey } from "./backend/claude-code.js";
 import { credentialProfileHome, isCredentialProfileName, isSharedCredentialProfile } from "./backend/credential-profile.js";
 
@@ -135,6 +136,11 @@ export function settle(a: Accounts, record: ConversationRecord, launch: string, 
   return { ...record, ...missing };
 }
 
+/** At the end of a launch: settled once, then closed. Settled again later, it would undo what a start has decided since. */
+export function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, lost = false): ConversationRecord {
+  return record.launch ? { ...settle(a, record, record.launch.launch, status, lost), launch: null } : record;
+}
+
 // ── What a start does ──
 
 export type StartPlan = { kind: "resume" } | { kind: "copy"; from: Conversation; to: Conversation } | { kind: "new"; why: "unreadable" | "gone" | null };
@@ -163,6 +169,45 @@ export const cleared = (record: ConversationRecord, due?: Notice): ConversationR
 export function said(record: ConversationRecord, to: Place): ConversationRecord {
   const { due, ...rest } = record;
   return (due === "copy-failed" || due === "unreadable") && record.own ? { ...rest, told: { id: record.own.id, account: to.account, what: due } } : rest;
+}
+
+/** A fresh start waits to be used up by the daemon: asked for, or because the session is broken. A crash loop's own mark still resumes. */
+export function freshStartAsked(instanceDir: string): boolean {
+  try {
+    const s = JSON.parse(readFileSync(join(instanceDir, "crash-state.json"), "utf8"));
+    const loop = (s?.reason === undefined || s.reason === "crash_loop") && Number.isInteger(s?.crashesInWindow) && s.crashesInWindow >= 3 && Number.isFinite(s?.lastCrashAt) && s.lastCrashAt > 0;
+    return s?.resumeFailed === true || s?.resumeDisabled === true && !loop;
+  } catch { return false; }
+}
+
+// ── An agent without a record ──
+
+/**
+ * Once per agent, and again only after an AgEnD without this record ran in between. The conversation it last had (by
+ * `session-id`, and by the last status line) is looked for under every account, in its folder. An earlier switch leaves an
+ * older copy in the account it left, so of several the one with the latest turn is it. Where that can't be told: a new one.
+ */
+export async function findConversation(a: Accounts, instanceDir: string, to: Place): Promise<ConversationRecord> {
+  let named: string | null = null;
+  try { const path = join(instanceDir, "session-id"), st = lstatSync(path); if (st.isFile() && st.size < 256) named = readFileSync(path, "utf8").trim(); } catch { /* none */ }
+  // The last status line's launch is known from here on: read again later, it is no news.
+  const status = readStatusLine(instanceDir), none: ConversationRecord = { ...emptyRecord(), known: status ? [status.launch] : [] };
+  if (!isConversationId(named)) return none;   // AgEnD set it aside, or it never had one
+  const ids = [...new Set([named, status?.id].filter(isConversationId).map((id) => id.toLowerCase()))];
+  let accounts: Array<string | null> = [];
+  try { accounts = readdirSync(join(a.dataDir, "credential-profiles", "claude-code"), { withFileTypes: true }).filter((e) => e.isDirectory() && isAccount(e.name)).map((e) => e.name); } catch { /* the shared login only */ }
+  const found = new Map<string, { own: Conversation; at: number | null; size: number }>();
+  for (const id of ids) for (const account of [to.account, ...[null, ...accounts].filter((x) => x !== to.account)]) {
+    const own: Conversation = { account, folder: to.folder, id };
+    if (lookAt(a, own) !== "turn") continue;
+    try { const path = conversationPath(a, own), real = realpathSync(path); if (!found.has(real)) found.set(real, { own, at: await lastTurnAt(path), size: statSync(path).size }); } catch { /* gone meanwhile */ }
+  }
+  const copies = [...found.values()];
+  if (!copies.length) return none;
+  if (copies.length > 1 && copies.some((c) => c.at === null)) return cleared(none, "unreadable");
+  // The same last turn: copies of one state. The one in place is as good, else the longer has the later bookkeeping lines.
+  const best = copies.sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || Number(y.own.account === to.account) - Number(x.own.account === to.account) || y.size - x.size)[0]!;
+  return { ...none, own: best.own, next: "resume" };
 }
 
 // ── What a launch does ──

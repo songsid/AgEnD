@@ -1,5 +1,4 @@
-import { clearFreshStartMark } from "./crash-state.js";
-import { awaitsNewConversation, claudeTranscriptIn, LEFT_BEHIND_MARK, planClaudeStart, readClaudeLastAccount, seenUnder, writeClaudeLastAccount, type ClaudeLastAccount } from "./claude-last-account.js";
+import { beginsNew, cleared, closeLaunch, findConversation, freshStartAsked, goesOn, placeOf, planStart, ranWithoutRecord, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Notice } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -786,7 +785,7 @@ import {
 } from "./backend/antigravity-home.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
-import { carryClaudeConversation, selectClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
+import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
 import { classicProfile, mergeBackendOptions, profileKey, profileName, profileOf, readClassicBindings, readClassicBindingsStrict, type ClassicProfile } from "./classic-bindings.js";
@@ -1555,6 +1554,9 @@ function subTopicDeliverable(config: FleetConfig | null | undefined, instanceNam
 
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
+/** M-5961: the chat's words for what became of a conversation. None names an account: the chat can have other readers. */
+const CONVERSATION_NOTICE: Record<Notice, string> = { "copy-failed": "conversation.left_behind", unreadable: "conversation.unreadable", gone: "conversation.gone", "may-be-missing": "conversation.may_be_missing", back: "conversation.back" };
+
 export class FleetManager extends PromptMechanism implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
   private static signalTarget: FleetManager | null = null;
@@ -16002,10 +16004,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) {
         throw new SupersededStartError(name);
       }
-      // M-5961: an account changed while nothing was running: its conversation goes along now, before this start looks for one.
-      const account = backend === "claude-code" && !windows ? await this.carryConversationToStart(name, config) : null;
-      if (account) {
-        execution?.assert();
+      // M-5961: the one place that decides which Claude conversation this agent goes on with, and the only one that copies it.
+      if (backend === "claude-code" && !windows && config.cli_adapter !== "acp") {
+        await this.prepareClaudeConversation(name, config); execution?.assert();
         if (this.lifecycle.epochOf(name) !== epoch || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) throw new SupersededStartError(name);
       }
       if(this.prepareRequestContextOwnerRegistration){
@@ -16073,7 +16074,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // it before lifecycle.start() can turn a crash-loop daemon's dead pane into
       // a falsely running instance when lifecycle.start() returns early.
       this.instanceProcessStatus.delete(name);
-      if (account && this.daemons.has(name)) this.noteStartedAccount(name, account);
+      if (this.daemons.has(name)) this.sayConversationNotice(name);
       // Recovery intent belongs to Daemon.start. lifecycle.start can return
       // before reaching it, so an await here is not proof the marker was read.
       // Auto-connect IPC — daemon.start() ensures socket is ready before resolving
@@ -17078,6 +17079,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!wasPaused) this.restartsHoldingSlot.add(name);
     try {
       await this.doRestartWithSlot(name, opts, transition, config, wasPaused, retry);
+      // M-5961: the answer of an account switch, also one that joined this restart, is what this start really did.
+      for (const carry of new Set([this.restartGaps.get(name)?.carry, opts?.carry])) if (carry?.backend === "claude-code" && !carry.result) carry.result = this.claudeCarryResult(name, carry.to);
       // An explicit restart of a paused instance is an operator wake (§1.6):
       // its success lifts the coordinator's park/backoff (the level stays).
       // Automatic restarts never do.
@@ -17130,10 +17133,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         carry.result = { carried: false, reason: `the restart launches ${launch.backend !== carry.backend ? launch.backend : login(launch.profile)}, not ${login(carry.to)}` };
         this.logger.info({ name, launches: launch, carry: { backend: carry.backend, from: carry.from, to: carry.to } }, "Conversation not carried: the restart launches another login");
         // The old login resumes its own conversation; any other starts fresh, as an uncarried switch does.
-        if (launch.backend !== carry.backend || launch.profile !== carry.from) this.writeFreshStartMarker(name);
+        if (carry.backend !== "claude-code" && (launch.backend !== carry.backend || launch.profile !== carry.from)) this.writeFreshStartMarker(name);
         return;
       }
-      carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
+      if (carry.backend !== "claude-code") carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
     if (opts?.safeguard) {
       if (!await opts.safeguard.beforeStop()) throw new Error("Safeguard hold changed");
@@ -17190,9 +17193,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * it — reuses the crash-state → resumeDisabled path from crash-loop recovery.
    * One-shot: the daemon deletes it on startup.
    */
-  private writeFreshStartMarker(name: string, reason = "pty_error_restart"): void {
+  private writeFreshStartMarker(name: string): void {
     try {
-      writeFileSync(join(this.getInstanceDir(name), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason }));
+      writeFileSync(join(this.getInstanceDir(name), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
     } catch (err) {
       this.logger.warn({ err, name }, "freshStart: failed to write crash-state marker");
     }
@@ -17274,123 +17277,109 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * the conversation along (claude-code), copy it into the new profile and make it the one `--continue` picks; when that
    * cannot be done, or the backend cannot, start fresh as before. Null when nothing was tried.
    */
-  private async switchConversation(name: string, sw: { backend: string; from: string | null; to: string | null; workingDirectory?: string;
-    /** M-5961: where the new account's own version of this conversation is proven at least as new, go on with that one. */
-    keepTarget?: boolean }): Promise<CarryResult | null> {
+  private async switchConversation(name: string, sw: { backend: string; from: string | null; to: string | null; workingDirectory?: string }): Promise<CarryResult | null> {
     if (sw.backend === "antigravity") {
       await this.prepareAntigravityProfileSwitch(name, sw.from, sw.to, sw.workingDirectory);
       return null;
     }
+    if (sw.backend === "claude-code") return null;   // M-5961: the start that follows does it (prepareClaudeConversation)
     if (!credentialSwitchCarriesConversation(sw.backend)) {
       if (credentialSwitchStartsFresh(sw.backend)) this.writeFreshStartMarker(name);
       return null;
     }
-    // M-3749: the agent's own MCP servers (user scope, and local scope for its folder) go along too, merged — whatever
-    // becomes of the conversation. A failure is logged; the next launch's check tells the agent what it lacks.
-    if (sw.backend === "claude-code") {
-      const profileDir = (profile: string | null) => profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null;
+    return null;
+  }
+
+  /** M-3749: what else goes along when a Claude agent changes its account, whatever becomes of the conversation. */
+  private carryClaudeSettings(name: string, from: string | null, to: string | null, workingDirectory: string): void {
+      const profileDir = (profile: string | null) => profile ? credentialProfileHome(this.dataDir, "claude-code", profile) : null;
       try {
-        // What it has in the profile it leaves now (added this session too), so the next launch can say what is missing.
-        recordClaudeMcpBeforeSwitch({ instanceDir: this.getInstanceDir(name), configDir: claudeConfigDirFor(profileDir(sw.from)),
-          jsonPath: claudeJsonFor(profileDir(sw.from)), workingDirectory: sw.workingDirectory ?? "" });
-        const mcp = carryClaudeMcpServers({ fromProfileDir: profileDir(sw.from), toProfileDir: profileDir(sw.to), workingDirectory: sw.workingDirectory ?? "" });
-        const where = { name, from: sw.from ?? "default", to: sw.to ?? "default" };
+        recordClaudeMcpBeforeSwitch({ instanceDir: this.getInstanceDir(name), configDir: claudeConfigDirFor(profileDir(from)),
+          jsonPath: claudeJsonFor(profileDir(from)), workingDirectory: workingDirectory });
+        const mcp = carryClaudeMcpServers({ fromProfileDir: profileDir(from), toProfileDir: profileDir(to), workingDirectory: workingDirectory });
+        const where = { name, from: from ?? "default", to: to ?? "default" };
         if (!mcp.carried) this.logger.warn({ ...where, reason: mcp.reason }, "MCP servers not carried to the new credential profile");
         else if (mcp.user.length || mcp.local.length || mcp.keptTarget.length) this.logger.info({ ...where, user: mcp.user, local: mcp.local, keptTarget: mcp.keptTarget }, "MCP servers carried to the new credential profile");
       } catch (err) {
         this.logger.warn({ name, err: (err as Error).message }, "MCP servers not carried to the new credential profile");
       }
+  }
+
+  /** How the last start of a Claude agent went on, for the answer of the switch that asked for it. */
+  private readonly claudeStarts = new Map<string, { copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null; reason?: string }>();
+
+  /**
+   * M-5961: before any start of a Claude agent, and while none of its CLIs runs: settle what the last launch left, then go on
+   * with the agent's own conversation (in place, or copied from the account it is under), or begin a new one. The record is
+   * written before the start goes on. If it can't be, the start fails: nothing may run that the record doesn't know.
+   */
+  private async prepareClaudeConversation(name: string, config: InstanceConfig): Promise<void> {
+    const workingDirectory = config.working_directory, instanceDir = this.getInstanceDir(name);
+    this.claudeStarts.delete(name);
+    if (!workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return;   // refused by the launch itself
+    const place = placeOf(instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), workingDirectory), accounts = { dataDir: this.dataDir };
+    const status = readStatusLine(instanceDir);
+    let record = readConversationRecord(instanceDir);
+    if (!record || ranWithoutRecord(record, status)) record = await findConversation(accounts, instanceDir, place);
+    const before = record.launch ?? record.own;
+    record = closeLaunch(accounts, record, status);
+    if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
+    const plan = freshStartAsked(instanceDir) ? null : planStart(accounts, record, place);
+    let copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null = null, reason: string | undefined;
+    if (!plan) record = cleared(record, record.due);   // the daemon uses the mark up
+    else if (plan.kind === "resume") record = goesOn(record, record.own!);
+    else if (plan.kind === "new") { record = beginsNew(record, place, plan.why); reason = plan.why === "gone" ? "the conversation could no longer be found" : plan.why === "unreadable" ? "the conversation could not be opened" : undefined; }
+    else {
+      const result = await this.copyClaudeConversation(name, plan.from, plan.to, workingDirectory);
+      if (result.carried) { copied = result; record = goesOn(record, plan.to); } else { reason = result.reason; record = beginsNew(record, place, "copy-failed"); }
     }
-    let sessionId: string | null = null;
-    try { sessionId = readFileSync(join(this.getInstanceDir(name), "session-id"), "utf-8"); } catch { /* none: nothing to carry */ }
-    const dir = (profile: string | null) => claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, sw.backend, profile) : null);
-    let result: CarryResult, leftBehind: ClaudeLastAccount["leftBehind"] | null;
+    writeConversationRecord(instanceDir, record);
+    this.claudeStarts.set(name, { copied, ...(reason ? { reason } : {}) });
+    if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
+  }
+
+  private async copyClaudeConversation(name: string, from: Conversation, to: Conversation, workingDirectory: string): Promise<CarryResult> {
+    const dir = (account: string | null) => claudeConfigDirFor(account ? credentialProfileHome(this.dataDir, "claude-code", account) : null);
+    const fromConfigDir = dir(from.account), toConfigDir = dir(to.account), source = from.account;
+    const request: import("./backend/claude-carry.js").CarryRequest = { sessionId: from.id, workingDirectory, fromConfigDir, toConfigDir, sourceIsOwn: true };
+    if (source) request.recordSource = (path, project, session, before) => this.copyStore().remember(name, source, project, session, path, before);
+    let result: CarryResult;
     this.copiesInFlight++;
     try {
-      const workingDirectory = sw.workingDirectory ?? "";
-      const fromConfigDir = dir(sw.from), toConfigDir = dir(sw.to);
-      const sourceProfile = sw.from;
-      const request: import("./backend/claude-carry.js").CarryRequest = { sessionId, workingDirectory, fromConfigDir, toConfigDir };
-      if (sw.backend === "claude-code" && sourceProfile && sw.to !== sourceProfile) {
-        request.recordSource = (path, project, session, before) =>
-          this.copyStore().remember(name, sourceProfile, project, session, path, before);
-      }
-      result = sw.backend === "claude-code" && sw.from !== sw.to && workingDirectory
-        ? await this.cacheServiceFor().withClaudeProfileSwitch({
-          name, backend: sw.backend, workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"),
-          claudeConfigDir: fromConfigDir, profile: sw.from ?? "default",
-        }, sessionId, onTranscriptPlaced => carryClaudeConversation({ ...request, onTranscriptPlaced }))
-        : await carryClaudeConversation(request);
+      result = await this.cacheServiceFor().withClaudeProfileSwitch({
+        name, backend: "claude-code", workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"), claudeConfigDir: fromConfigDir, profile: source ?? "default",
+      }, from.id, onTranscriptPlaced => carryClaudeConversation({ ...request, onTranscriptPlaced }));
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
     } finally { this.copiesInFlight--; }
     // M-4238: Claude 2.1.339 asks, on the relaunch, whether to copy a carried conversation to the new account. Recorded
     // here, the switch AgEnD made lets that relaunch answer "Copy to <account> and continue" for exactly this account; with
     // no record (not carried, the account unknown) the question is held for a person.
-    this.recordClaudeAccountSwitch(name, sw, result.carried);
-    if (result.carried) {
-      leftBehind = null;
-      const fields = { name, from: sw.from ?? "default", to: sw.to ?? "default", bytes: result.bytes, ms: result.ms, replacedOlderCopy: result.replacedOlderCopy, ...(result.backedUp ? { backedUp: result.backedUp } : {}) };
+    this.recordClaudeAccountSwitch(name, { backend: "claude-code", from: source, to: to.account }, result.carried);
+    const where = { name, from: source ?? "default", to: to.account ?? "default" };
+    if (!result.carried) this.logger.info({ ...where, reason: result.reason }, "Conversation not carried to the new credential profile");
+    else {
+      const fields = { ...where, bytes: result.bytes, ms: result.ms, replacedOlderCopy: result.replacedOlderCopy, ...(result.backedUp ? { backedUp: result.backedUp } : {}) };
       if (result.bytes > CARRY_LARGE_BYTES) this.logger.warn(fields, "Conversation carried to the new credential profile (a large transcript)");
       else this.logger.info(fields, "Conversation carried to the new credential profile");
-    } else {
-      const sid = sessionId?.trim() ?? "", goesOn = sw.keepTarget === true && result.targetIsCurrent === true && await selectClaudeConversation(dir(sw.to), sw.workingDirectory ?? "", sid);
-      this.logger.info({ name, from: sw.from ?? "default", to: sw.to ?? "default", reason: result.reason }, goesOn
-        ? "Conversation not copied; the new credential profile's own version goes on" : "Conversation not carried to the new credential profile; starting fresh");
-      if (goesOn) leftBehind = null;
-      else {
-        if (sw.backend === "claude-code" && claudeTranscriptIn(this.dataDir, sw.from, sw.workingDirectory ?? "", sid)) leftBehind = { sessionId: sid, profiles: [sw.from], at: new Date().toISOString() };
-        this.writeFreshStartMarker(name, leftBehind ? LEFT_BEHIND_MARK : undefined);
-      }
     }
-    // M-5961: this switch has been dealt with; the start that follows does not try again, but tells the chat what stayed behind.
-    if (sw.backend === "claude-code" && sw.workingDirectory) this.rememberClaudeAccount(name, sw.to, sw.workingDirectory, leftBehind);
     return result;
   }
 
-  /** `leftBehind`: undefined keeps what is on record, null drops it (the conversation is here now). */
-  private rememberClaudeAccount(name: string, profile: string | null, workingDirectory: string, leftBehind?: ClaudeLastAccount["leftBehind"] | null): void {
-    const dir = this.getInstanceDir(name), on = leftBehind === undefined ? readClaudeLastAccount(dir)?.leftBehind : leftBehind;
-    const kept = on && !on.seen ? { ...on, seen: seenUnder(dir, claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, "claude-code", profile) : null), workingDirectory, on.sessionId) } : on;
-    try { writeClaudeLastAccount(dir, { profile, workingDirectory, ...(kept ? { leftBehind: kept } : {}) }); }
-    catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not record which account the conversation is under"); }
+  /** What the restart that switched the account really did: what was launched counts, not what was copied. */
+  private claudeCarryResult(name: string, to: string | null): CarryResult {
+    const launch = readConversationRecord(this.getInstanceDir(name))?.launch, start = this.claudeStarts.get(name);
+    if (!launch || launch.account !== to) return { carried: false, reason: "the agent did not start on this account" };
+    if (launch.began) return { carried: false, reason: start?.reason ?? "the agent had no conversation to go on with" };
+    return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
   }
 
-  /**
-   * M-5961: before any start of a Claude agent. Where its last conversation is under another account than the one it starts
-   * on, take it along (switchConversation, as a switch on a running agent does). Null: not an agent this applies to.
-   */
-  private async carryConversationToStart(name: string, config: InstanceConfig): Promise<{ profile: string | null; workingDirectory: string } | null> {
-    const workingDirectory = config.working_directory;
-    if (config.cli_adapter === "acp" || !workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return null;
-    const profile = instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), instanceDir = this.getInstanceDir(name), start = { profile, workingDirectory };
-    const plan = await planClaudeStart({ dataDir: this.dataDir, instanceDir, to: profile, workingDirectory });
-    if (plan.kind === "as-is") return start;
-    // A mark of an earlier attempt (never one a person asked for) would keep this start from resuming.
-    clearFreshStartMark(instanceDir, LEFT_BEHIND_MARK);
-    // Both go on with exactly this conversation: the id on disk names it, also after a CLI that nobody spoke to left its own.
-    if (plan.kind !== "anew") try { writeFileSync(join(instanceDir, "session-id"), plan.sessionId); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not name the conversation to resume"); }
-    if (plan.kind === "carry") await this.switchConversation(name, { backend: "claude-code", from: plan.from, to: profile, workingDirectory, keepTarget: true });
-    else if (plan.kind === "here" && await selectClaudeConversation(claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, "claude-code", profile) : null), workingDirectory, plan.sessionId)) this.rememberClaudeAccount(name, profile, workingDirectory, null);
-    else {
-      const left = plan.kind === "anew" ? plan.left : { sessionId: plan.sessionId, profiles: [profile], at: new Date().toISOString() };
-      if (plan.kind !== "anew" || !plan.asked) this.writeFreshStartMarker(name, LEFT_BEHIND_MARK);
-      this.logger.info({ name, account: profile ?? "default", conversationUnder: left.profiles.map((p) => p ?? "default") }, "The account changed and the conversation was not taken along; starting a new one");
-      this.rememberClaudeAccount(name, profile, workingDirectory, left);
-    }
-    return start;
-  }
-
-  /** After a start: which account the conversation is under now, and, once, that an earlier one stayed behind (from the record: a start that ended early has not said it). */
-  private noteStartedAccount(name: string, account: { profile: string | null; workingDirectory: string }): void {
-    const instanceDir = this.getInstanceDir(name), left = readClaudeLastAccount(instanceDir)?.leftBehind,
-      begun = !!left && !awaitsNewConversation(instanceDir, claudeConfigDirFor(account.profile ? credentialProfileHome(this.dataDir, "claude-code", account.profile) : null), account.workingDirectory);
-    if (left && !left.said) {
-      // The chat may have other readers: which accounts it was is in the log only.
-      this.logger.warn({ name, account: account.profile ?? "default", earlierAccounts: left.profiles.map((p) => p ?? "default"), earlierSession: left.sessionId }, "The earlier conversation stayed under the previous account");
-      this.notifyInstanceTopic(name, t("conversation.left_behind"));
-    }
-    this.rememberClaudeAccount(name, account.profile, account.workingDirectory, left ? { ...left, said: true, ...(begun ? { over: true as const } : {}) } : undefined);
+  /** After a start: what its chat has to hear about the conversation, once. The record keeps it until then. */
+  private sayConversationNotice(name: string): void {
+    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir), launch = record?.launch;
+    if (!record?.due || !launch) return;
+    this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[record.due]));
+    try { writeConversationRecord(instanceDir, said(record, launch)); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
   }
 
   private recordClaudeAccountSwitch(name: string, sw: { backend: string; from: string | null; to: string | null }, carried: boolean): void {

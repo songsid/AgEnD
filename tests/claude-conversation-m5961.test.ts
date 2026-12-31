@@ -61,6 +61,9 @@ describe("what the last launch left", () => {
     expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "gone" }); expect(S(own(A, 1, ran(A, 1, false, { switched: true })), null, true)).toMatchObject({ own: null, due: "gone" });
     expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "gone" });
   });
+  it("a launch is settled once: closed, it can't undo what a start decides after it", () => {
+    put(A, 1); put(B, 1); const closed = m.closeLaunch(a, own(A, 1, ran(A, 1, false)), status(1)); expect(closed).toMatchObject({ own: { ...A, id: id(1) }, launch: null }); const moved = m.goesOn(closed, { ...B, id: id(1) }); expect(m.closeLaunch(a, moved, status(1))).toBe(moved);
+  });
   it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
 });
 

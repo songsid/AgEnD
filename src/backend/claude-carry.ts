@@ -20,13 +20,13 @@ import { claudeProjectKey } from "./claude-code.js";
 
 export type CarryResult =
   | { carried: true; sessionId: string; bytes: number; ms: number; replacedOlderCopy: boolean;
+      /** M-5961: it goes on where it already was: nothing was copied. */
+      inPlace?: true;
       /** M-3629: the target's own copy (a different history, older by its last turn), kept beside it under this name. */
       backedUp?: string;
       /** …and its session folder, when it had one. */
       backedUpFolder?: string }
-  | { carried: false; reason: string;
-      /** M-5961: nothing was copied because the target's own version of this conversation is proven at least as new. */
-      targetIsCurrent?: true };
+  | { carried: false; reason: string };
 
 export interface CarryRequest {
   /** The instance's session id (`<instanceDir>/session-id`), as read. */
@@ -40,6 +40,8 @@ export interface CarryRequest {
   onTranscriptPlaced?: (copy: { path: string; ino: number; size: number }) => void;
   /** Optional cleanup receipt for the stopped source, only after a successful carry. */
   recordSource?: (path: string, project: string, session: string, before: import("node:fs").BigIntStats) => Promise<void>;
+  /** M-5961: the source is the agent's conversation by definition: whatever the target holds under this id is moved aside, never preferred. */
+  sourceIsOwn?: boolean;
   /** Free bytes on the target's filesystem; injectable for tests. */
   freeBytes?: (dir: string) => Promise<number>;
 }
@@ -132,16 +134,6 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
   return newest;
 }
 
-async function dateNewest(dir: string, name: string, now: number): Promise<void> {
-  const mtime = Math.max(now, (await newestOtherTranscript(dir, name)) + 1_000);
-  await utimes(join(dir, name), mtime / 1000, mtime / 1000);
-}
-/** M-5961: a conversation already in place under this account is the one the next start goes on with, whatever else its folder holds. */
-export async function selectClaudeConversation(configDir: string, workingDirectory: string, sessionId: string, now = Date.now()): Promise<boolean> {
-  if (!SESSION_ID.test(sessionId)) return false;
-  try { await dateNewest(join(configDir, "projects", claudeProjectKey(workingDirectory)), `${sessionId}.jsonl`, now); return true; } catch { return false; }
-}
-
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
   const sid = (req.sessionId ?? "").trim();
@@ -170,10 +162,10 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
       // M-3629: another history of this conversation (each profile went on with it). The source goes over it only when
       // its last turn is later; the target's copy is then kept beside it, never lost. Newer, the same, or unknown: refused.
       const [sourceAt, targetAt] = await Promise.all([lastTurnAt(source).catch(() => null), lastTurnAt(target).catch(() => null)]);
-      if (sourceAt === null || targetAt === null || !(sourceAt > targetAt)) {
-        return sourceAt === null || targetAt === null
-          ? { carried: false, reason: "the new profile already holds a different version of this conversation, and which is newer can't be told" }
-          : { carried: false, reason: "the new profile already holds a version of this conversation at least as new", targetIsCurrent: true };
+      if (!req.sourceIsOwn && (sourceAt === null || targetAt === null || !(sourceAt > targetAt))) {
+        return { carried: false, reason: sourceAt === null || targetAt === null
+          ? "the new profile already holds a different version of this conversation, and which is newer can't be told"
+          : "the new profile already holds a version of this conversation at least as new" };
       }
       if (!before || !await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
       backup = carryBackupName(name, (req.now ?? Date.now)());
@@ -240,7 +232,9 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   }
 
   // Newest in its folder, so `--continue` picks it — even past another transcript dated ahead of this clock.
-  try { await dateNewest(toDir, name, (req.now ?? Date.now)()); } catch (err) {
+  const now = (req.now ?? Date.now)();
+  const mtime = Math.max(now, (await newestOtherTranscript(toDir, name)) + 1_000);
+  try { await utimes(target, mtime / 1000, mtime / 1000); } catch (err) {
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
