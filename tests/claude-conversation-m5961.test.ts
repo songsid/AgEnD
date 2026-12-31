@@ -76,6 +76,14 @@ describe("what the last launch left", () => {
     expect(m.planStart(a, m.closeLaunch(a, then, status(2)), A)).toEqual({ kind: "new", why: "unreadable" }); chmodSync(at(A, 2), 0o600);
     for (const s of [status(2), null]) expect(m.planStart(a, m.closeLaunch(a, then, s), A)).toEqual({ kind: "new", why: null }); put(A, 2); expect(m.planStart(a, m.closeLaunch(a, then, null), A)).toEqual({ kind: "resume" });
   });
+  it("only AgEnD's own opening in the new conversation, while the earlier one waits: that one stays the agent's, also when a message was lost", () => {
+    const opening = (text: string) => JSON.stringify({ type: "user", timestamp: "2026-12-31T00:00:00.000Z", message: { role: "user", content: text } }) + "\n" + JSON.stringify({ type: "assistant", timestamp: "2026-12-31T00:00:01.000Z", message: { role: "assistant", content: [{ type: "text", text: "Ready." }] } }) + "\n";
+    put(A, 1); const r = own(A, 1, { next: "new", ...ran(B, 2, true) });
+    const pasted = (text: string) => `\n\n<pasted_content id="45bc">\n${text}\n</pasted_content>`;   // as Claude keeps every paste
+    for (const text of ["[system:handover]\nx", "[system:session-snapshot]\nx"].flatMap((x) => [x, pasted(x)])) { put(B, 2, title(2) + opening(text)); expect(S(r, status(2))).toEqual(r); expect(S(r, status(2), true)).toEqual({ ...r, due: "may-be-missing" }); put(B, 2, opening(text) + turn(2)); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" }); }
+    // In front of a person's message, AgEnD's words are part of it. And with nothing waiting, the opening is all the agent has.
+    for (const text of ["[system:whats-new] x\n[user:someone] hello", pasted("[user:someone] hello"), pasted("[user:someone] [system:handover]"), "look:\n[system:handover]"]) { put(B, 2, opening(text)); expect(S(r, status(2)), text).toMatchObject({ own: { ...B, id: id(2) } }); } put(B, 2, opening("[system:handover]\nx")); expect(S({ ...r, own: null }, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" });
+  });
   it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared and the chat hears it", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
     expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "may-be-missing" });

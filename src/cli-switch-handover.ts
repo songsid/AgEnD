@@ -205,15 +205,17 @@ export interface HandoverSources {
   chatFile(): string | null;
   /**
    * M-5961: what this start has decided about a Claude conversation, which it takes along itself: "along" from another account,
-   * "left" behind against its will. Null: neither, a `/clear` for one.
+   * or left behind against its will, under the account named. Null: neither, a `/clear` for one.
    */
-  conversation?(): "along" | "left" | null;
+  conversation?(): "along" | { readonly left: string | null } | null;
 }
 
 /** At a start: the note this agent is owed, with the fresh start it needs; null when it carries on where it was. */
 export async function dueHandover(name: string, instanceDir: string, now: Launch, sources: HandoverSources): Promise<SwitchHandover | null> {
   const claude = now.backend === "claude-code" ? sources.conversation?.() ?? null : null;
-  const left = leftBehind(instanceDir, now, claude === "left" || freshStartAsked(instanceDir));
+  const behind = claude !== null && claude !== "along";
+  // Left behind once more, at a later start on the same account: that start begins a new conversation too, which knows nothing yet.
+  const left = leftBehind(instanceDir, now, behind || freshStartAsked(instanceDir)) ?? (behind && claude.left !== (now.profile ?? null) ? { from: { ...now, profile: claude.left }, moved: false } : null);
   if (!left || claude === "along" && !left.moved) return null;   // it came along after all: a note still due would be wrong now
   const { from } = left;
   if (left.moved) {

@@ -1,5 +1,5 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
-import { beginsNew, cleared, closeLaunch, findConversation, freshStartAsked, goesOn, placeOf, planStart, ranWithoutRecord, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Notice } from "./claude-conversation.js";
+import { beginsNew, cleared, closeLaunch, findConversation, freshStartAsked, goesOn, placeOf, planStart, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -9402,6 +9402,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }> {
     const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
+    // M-5961: a save changed the account while this start waited: what was decided for the one before doesn't hold for this one.
+    const decided = this.claudeStarts.get(name);
+    if (decided && backend === "claude-code" && !now.windows && !samePlace(decided.place, placeOf(now.profile ?? null, now.cwd))) await this.prepareClaudeConversation(name, config);
     // General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says.
     const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
     // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
@@ -9426,7 +9429,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
       },
       // M-5961: what this start has just decided for a Claude agent (prepareClaudeConversation).
-      conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? "left" : null; },
+      conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? { left: start.left } : null; },
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
     });
     if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
@@ -17378,7 +17381,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** How the last start of a Claude agent went on, for the answer of the switch that asked for it. */
-  private readonly claudeStarts = new Map<string, { copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null; reason?: string }>();
+  private readonly claudeStarts = new Map<string, { place: Place; left: string | null; copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null; reason?: string }>();
 
   /**
    * M-5961: before any start of a Claude agent, and while none of its CLIs runs: settle what the last launch left, then go on
@@ -17398,6 +17401,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
     const plan = freshStartAsked(instanceDir) ? null : planStart(accounts, record, place);
     let copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null = null, reason: string | undefined;
+    const left = record.own?.account ?? null;
     if (!plan) record = cleared(record, record.due);   // the daemon uses the mark up
     else if (plan.kind === "resume") record = goesOn(record, record.own!);
     else if (plan.kind === "new") { record = beginsNew(record, place, plan.why); reason = plan.why === "gone" ? "the conversation could no longer be found" : plan.why === "unreadable" ? "the conversation could not be opened" : undefined; }
@@ -17407,7 +17411,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
     if (kept || record.own || record.due || record.line) writeConversationRecord(instanceDir, record);
-    this.claudeStarts.set(name, { copied, ...(reason ? { reason } : {}) });
+    this.claudeStarts.set(name, { place, left, copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
   }
 
