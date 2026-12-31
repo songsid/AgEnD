@@ -4,8 +4,8 @@
  *
  * A source is its numbering. The recorder says how far it has come and which row that was; when the Hub's database has
  * another row there, or none so far yet, it is not the database the recorder knew (a backup was put back). Then a new
- * generation starts from the first row that is there, and says so. Some events may be recorded twice that way, none is
- * left out.
+ * generation starts from the first row that is there, and says so. The record skips those it has exactly like that (store.ts);
+ * some events may still be recorded twice that way, none is left out.
  */
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";

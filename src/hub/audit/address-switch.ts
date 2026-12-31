@@ -1,6 +1,6 @@
 /**
- * M-5866: whoever turns full IP addresses off finds them off after AgEnD went back to an earlier version, too. The switch is
- * in a database that the update's snapshot puts back; this file beside it is not in the snapshot, and stays as it is.
+ * M-5866: whoever turns full IP addresses off finds them off, also when an older copy of the switch's database is put back, from
+ * a copy of the disk for example. This file beside it says what the last choice was. An update's snapshot has neither (S-1539).
  *
  * It has to say "on" for the switch to be on after a start: without it, or when nobody can read it, the switch is off. So
  * turning it off never depends on being able to write a new one: when that fails, the file is deleted or emptied instead.

@@ -221,6 +221,23 @@ describe("the hand-over", () => {
       expect(again.next("pending")).toMatchObject({ fresh: true, to: 4 + more });
     }
   });
+  it("doesn't store an event again that it has from before a backup was put back, every time; what is new or different it does (S-1539)", () => {
+    const people = codes(), to = (h: { db: Database.Database }, who = people) => new HubAuditHandover(h.db, who, auditCodeOf(KEY)), r = record(); let clock = 1_000;
+    const add = (h: ReturnType<typeof hubOn>, times: number) => { for (let i = 0; i < times; i++) { h.chain({ at: ++clock }); h.pending({ at: ++clock }); } };
+    const old = hub(); add(old, 4); const copy = old.db.serialize(); add(old, 6);
+    const first = to(old); first.attach([]); drain(first, r.store);
+    const put = (more: number, who = people, mark?: null) => { const h = hubOn(new Database(copy)); undo.push(() => h.db.close()); add(h, more); const again = to(h, who); again.attach(r.store.cursors().map(cursor => mark === null ? { ...cursor, mark } : cursor)); drain(again, r.store); };
+    const seen = (source: string) => r.events(source).map(e => e.sequence), rows = () => r.look.prepare("SELECT SUM(rows) FROM audit_room").pluck().get();
+    const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    put(3); for (const source of ["chain", "pending"]) expect(seen(source), source).toEqual([...ten, 5, 6, 7]);
+    // Once more: 5 to 7 are other events again, and 1 to 4 are only in the first of the three.
+    put(9); for (const source of ["chain", "pending"]) expect(seen(source), source).toEqual([...ten, 5, 6, 7, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(new Set(r.events("chain").map(e => e.at)).size).toBe(22); expect(rows(), "what counts against the room").toBe(44);
+    put(0); expect(seen("chain")).toHaveLength(22); expect(r.gaps()).toEqual(Array(6).fill({ reason: "restored", first: 1, last: 1, missing: 0 }));
+    // It goes on from there as always.
+    expect(r.store.cursors()).toMatchObject([{ source: "chain", sequence: 4 }, { source: "pending", sequence: 4 }]);
+    put(0, codes(), null); expect(seen("chain"), "the same rows, about other people: nobody can say that they are the same").toHaveLength(26);
+  });
   it("goes on where an older copy of the record ends, and says what is no longer there", () => {
     const h = hub(), r = record(), handover = handoverOf(h);
     handover.attach([]); h.pending(); h.pending(); drain(handover, r.store);

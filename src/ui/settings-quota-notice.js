@@ -5,7 +5,7 @@ import { cliLabel } from "./cli-picker.js";
 
 const COPY = {
   en: { title: "Notifications", heading: "Quota notices", hint: "One reminder per account, shared by its enabled agents. Exhaustion, pause and auto-continue messages are always kept.",
-    classic: "ClassicBot", periodExample: "weekly", scope: "Rule for", fleet: "Fleet default", backend: "Backend", agent: "Agent", enabled: "Reminders", inherit: "Inherit", on: "On", off: "Off", custom: "Custom",
+    classic: "ClassicBot", periodExample: "weekly", scope: "Rule for", fleet: "Fleet default", backend: "Backend", agent: "Agent", enabled: "Reminders", inherit: "Same as default", on: "On", off: "Off", custom: "Custom",
     thresholds: "Remaining percentages", thresholdHint: "Comma-separated, 1–99 (up to 8).",
     periods: "Periods", periodHint: "Choose which usage windows send reminders.",
     target: "Send to", general: "General", error: "Check percentages and periods. Changes cannot be saved yet.",
@@ -15,7 +15,7 @@ const COPY = {
     periodChoices: { session: "Session", hourly: "Hourly", daily: "Daily", weekly: "Weekly", monthly: "Monthly" },
     defaults: "Built-in: on · 10% remaining · weekly · General", saved: "Quota notices" },
   "zh-TW": { title: "通知", heading: "用量提醒", hint: "同一帳號共用一份提醒，由啟用提醒的 Agent 合併規則。額度耗盡、暫停與自動繼續的狀態訊息一律保留。",
-    classic: "ClassicBot", periodExample: "weekly", scope: "設定對象", fleet: "Fleet 預設", backend: "後端", agent: "Agent", enabled: "提醒", inherit: "繼承", on: "開啟", off: "關閉", custom: "自訂",
+    classic: "ClassicBot", periodExample: "weekly", scope: "設定對象", fleet: "Fleet 預設", backend: "後端", agent: "Agent", enabled: "提醒", inherit: "與預設相同", on: "開啟", off: "關閉", custom: "自訂",
     thresholds: "剩餘百分比", thresholdHint: "以逗號分隔，1–99，最多 8 個。",
     periods: "週期", periodHint: "選擇要提醒的用量週期。",
     target: "傳送至", general: "General", error: "請檢查百分比與週期，目前無法儲存。",

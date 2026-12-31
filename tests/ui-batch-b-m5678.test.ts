@@ -5,7 +5,7 @@
  * 3. p3 Needs you renders PersonalRead ("Mark as read" / "Got it") inside each card instead of floating outside.
  * 4. p9 Windows agent page labels read-only file access, clarifies composer tasks, and places the 5-minute limit beside Send.
  * 5. p10 Setup wizard step 1 & step 4 name the selected agent and separate kept settings from the changed chat connection.
- * 6. p18 Settings / Notifications quota notices split thresholds & periods into Inherit / Off / Custom with localized period checkboxes while preserving stored config values.
+ * 6. p18 Settings / Notifications quota notices split thresholds & periods into Same as default / Off / Custom with localized period checkboxes while preserving stored config values.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -139,8 +139,8 @@ describe("M-5678 p10: setup wizard step 1 names the selected agent and splits ke
   });
 });
 
-describe("M-5678 p18: quota notice Inherit / Off / Custom mode controls & localized period checkboxes", () => {
-  it("hides custom controls for Inherit/Off, shows localized checkboxes for Custom, keeps stored format, and flags empty custom", async () => {
+describe("M-5678 p18: quota notice Same as default / Off / Custom mode controls & localized period checkboxes", () => {
+  it("hides custom controls for Same as default/Off, shows localized checkboxes for Custom, keeps stored format, and flags empty custom", async () => {
     pg = page({ url: "http://127.0.0.1:19280/settings/notifications" });
     (await import("/assets/app-i18n.js")).setLang("zh-TW", { persist: false });
     const { QuotaNoticeSettings } = await import("/ui/js/settings-quota-notice.js");
@@ -156,6 +156,8 @@ describe("M-5678 p18: quota notice Inherit / Off / Custom mode controls & locali
     await pg.mount(h(QuotaNoticeSettings, { ctx }));
     await settle(4);
 
+    // S-1553: "Same as default", not "Inherit"
+    expect(pg.root.querySelector("#qn-thresholds-mode option")!.textContent).toBe("與預設相同"); expect(pg.root.textContent).not.toContain("繼承");
     // Defaults start in Custom mode with [10] and ["weekly"]
     expect((pg.root.querySelector("#qn-thresholds-mode") as any).value).toBe("custom");
     expect((pg.root.querySelector("#qn-thresholds") as any).value).toBe("10");
