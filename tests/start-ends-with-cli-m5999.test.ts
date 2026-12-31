@@ -39,7 +39,7 @@ describe.skipIf(!SYSTEM_TMUX)("a real window whose program exits at once", () =>
       const m = new TmuxManager("s", "");
       await m.createWindow("echo LAST WORDS; exit 7", "/tmp", `w${i}`);
       expect(await ended(m), `try ${i}`).toBe("dead");
-      expect(await m.getPaneStatus()).toEqual({ alive: false, exitCode: 7 });
+      await vi.waitFor(async () => expect(await m.getPaneStatus()).toEqual({ alive: false, exitCode: 7 }), { timeout: 2_000 });   // the code follows the closed output
       expect(await m.capturePaneWithHistory(50)).toContain("LAST WORDS");
     }
   });
@@ -119,6 +119,23 @@ describe("a start whose CLI is over", () => {
     const { v, ms } = await timed(d["dismissDialogsUntilReady"](30_000));
     expect(v).toBe(false);
     expect(ms).toBeLessThan(3_000);
+  });
+
+  it("the log waits a moment for an exit code that tmux does not know yet", async () => {
+    const d = starting(() => "dead"), warn = vi.fn();
+    d.logger = { warn, debug: vi.fn(), info: vi.fn(), error: vi.fn() };
+    d.tmux.getPaneStatus = vi.fn().mockResolvedValueOnce({ alive: false }).mockResolvedValue({ alive: false, exitCode: 7 });
+    d.tmux.capturePaneWithHistory = vi.fn(async () => "LAST WORDS");
+    await d["logFailedStart"]("fresh", 1);
+    expect(warn.mock.calls[0]![0]).toMatchObject({ ended: true, exitCode: 7, lastOutput: "LAST WORDS" });
+  });
+
+  it("a window that is gone is logged as ended, with nothing more to show", async () => {
+    const d = starting(() => "gone"), warn = vi.fn();
+    d.logger = { warn, debug: vi.fn(), info: vi.fn(), error: vi.fn() };
+    d.tmux.capturePaneWithHistory = vi.fn(async () => { throw new Error("no window"); });
+    await d["logFailedStart"]("resume", 2);
+    expect(warn.mock.calls[0]![0]).toMatchObject({ ended: true, exitCode: null, lastOutput: null });
   });
 
   it.each([["alive", false], ["unknown", false], ["dead", true], ["gone", true]] as const)("cliEnded with %s: %s", async (state, over) => {

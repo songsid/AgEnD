@@ -17329,7 +17329,10 @@ export class Daemon extends EventEmitter {
    */
   private async logFailedStart(kind: "resume" | "fresh", attempt: number): Promise<void> {
     try {
-      const status = await this.tmux?.getPaneStatus?.(), output = await this.capturePaneOutput();
+      let status = await this.tmux?.getPaneStatus?.();
+      // tmux calls a pane dead once its output closed, and learns the exit code a moment later.
+      if (status && !status.alive && status.exitCode === undefined) { await new Promise(r => setTimeout(r, 200)); status = await this.tmux?.getPaneStatus?.() ?? status; }
+      const output = await this.capturePaneOutput();
       const lastOutput = paneTail(output)?.replace(/[^\s()<>"']+@[^\s()<>"']+/g, "<mail>");
       this.logger.warn({ kind, attempt, ended: status ? !status.alive : await this.cliEnded() || null, exitCode: status?.exitCode ?? null, lastOutput: lastOutput ? maskSecrets(lastOutput) : null }, "The CLI did not come up — its exit code and last output");
     } catch (err) { this.logger.debug({ err: (err as Error).message }, "The failed start could not be looked at"); }
