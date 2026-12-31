@@ -2694,7 +2694,7 @@ export class InstanceLifecycle {
     // before the handlers below exist and before this daemon is registered;
     // hold it and deliver it once both are true.
     (daemon as IncidentEventSource).holdStartupIncidents?.();
-    if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined);
+    if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined, check);
     else {
       const post = ({ card }: { card: import("./backend/types.js").RemoteCard }) => {
         if (!card.identity.startsWith("claude-reference:") || !referenceCurrent()) return;
@@ -2706,15 +2706,16 @@ export class InstanceLifecycle {
       this.folderStarts.set(name, daemon);
       daemon.on("remote_card", post);
       daemon.on("remote_card_gone", retire);
-      try { await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, check); }
+      try { await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, check, check); }
       finally {
         daemon.off("remote_card", post);
         daemon.off("remote_card_gone", retire);
         if (this.folderStarts.get(name) === daemon) this.folderStarts.delete(name);
       }
     }
-    // Publication fence (Phase 2a): the spawn cannot be cancelled, so a stop or
-    // restart requested meanwhile has been waiting behind this transition. A
+    // Publication fence (Phase 2a): a stop or restart requested meanwhile has
+    // been waiting behind this transition. The waits of a start end for it
+    // (M-6003); whatever came through them is still checked here. A
     // superseded start must not register, signal ready, or keep its window.
     if (this.epochOf(name) !== epoch || execution && !execution.current()) {
       await daemon.abortStartup().catch(err =>
@@ -2997,13 +2998,15 @@ export class InstanceLifecycle {
    * surface.
    */
   static async startOrDispose(
-    daemon: { start(admission?: () => void): Promise<void>; abortStartup(): Promise<void> },
+    daemon: { start(admission?: () => void, stillWanted?: () => void): Promise<void>; abortStartup(): Promise<void> },
     name: string,
     logger: Logger,
     admission?: () => void,
+    /** M-6003: throws once the start was superseded, so that its waits end then and a stop need not wait for them. */
+    stillWanted?: () => void,
   ): Promise<void> {
     try {
-      if (admission) await daemon.start(admission); else await daemon.start();
+      if (admission || stillWanted) await daemon.start(admission, stillWanted); else await daemon.start();
     } catch (err) {
       await daemon.abortStartup().catch(abortErr =>
         logger.warn({ err: abortErr, name }, "Failed to dispose a daemon whose start() rejected"));

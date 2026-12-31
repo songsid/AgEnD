@@ -7,6 +7,7 @@ import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon.js";
 import type { Logger } from "../src/logger.js";
+import { SupersededStartError } from "../src/instance-lifecycle.js";
 import type { WindowState } from "../src/pane-port.js";
 import { resetTmuxResolution } from "../src/tmux-binary.js";
 import { TmuxManager } from "../src/tmux-manager.js";
@@ -165,6 +166,36 @@ describe("a start whose CLI is over", () => {
     const { v, e } = await timed(d["trySpawnInsideGate"](false, 60_000));
     expect(v === false, "never reported as a CLI that failed to start").toBe(false);
     if (e) expect(String(e)).toMatch(/Launch cancelled/);
+  });
+
+  describe("M-6003: a start that is no longer wanted", () => {
+    /** Wanted for a second; then a stop has superseded it. */
+    const superseded = (d: AnyDaemon) => { const t = performance.now(); d["startStillWanted"] = () => { if (performance.now() - t > 1_000) throw new SupersededStartError("m5999"); }; return d; };
+
+    it("a CLI that prints nothing: the wait ends with the stop, not after the whole output time", async () => {
+      const { v, e, ms } = await timed(superseded(starting(() => "alive"))["trySpawnInsideGate"](false, 60_000));
+      expect(v).toBeUndefined();
+      expect(e).toBeInstanceOf(SupersededStartError);
+      expect(ms).toBeLessThan(3_000);
+    });
+
+    it("while the screen settles, and in the scan for questions, too", async () => {
+      expect((await timed(superseded(starting(() => "alive", true))["trySpawnInsideGate"](false, 60_000))).e).toBeInstanceOf(SupersededStartError);
+      const d = superseded(starting(() => "alive")); d.tmux.capturePane = vi.fn(async () => "Loading...");
+      const { e, ms } = await timed(d["finishStartupScan"](30_000));
+      expect(e).toBeInstanceOf(SupersededStartError);
+      expect(ms).toBeLessThan(3_000);
+    });
+
+    it("it is asked for a start only: a later respawn or wake of the same agent has nothing to ask", async () => {
+      const d = starting(() => "alive"), wanted = vi.fn();
+      d["startAdmitted"] = vi.fn(async () => { expect(d["startStillWanted"]).toBe(wanted); });
+      await d["start"](undefined, wanted);
+      expect(d["startStillWanted"]).toBeUndefined();
+      d["startAdmitted"] = vi.fn(async () => { throw new Error("failed"); });
+      await expect(d["start"](undefined, wanted)).rejects.toThrow("failed");
+      expect(d["startStillWanted"]).toBeUndefined();
+    });
   });
 
   it("the log waits a moment for an exit code that tmux does not know yet", async () => {
