@@ -81,6 +81,7 @@ async function send(cli: Cli, c: Case = {}) {
   vi.spyOn(daemon, "hasPositiveDeliveryInput").mockResolvedValue(true);
   vi.spyOn(daemon, "markTurnStarted").mockImplementation(() => {});
   daemon.tmux = tmux;
+  const confirmed = vi.fn(); daemon.on("message_confirmed", confirmed);   // the ✅ in the chat
   const fm: any = Object.assign(Object.create(FleetManager.prototype), {
     worlds: new Map(), managerBootId: "manager", deliveryOutbox: outbox, logger: log, shuttingDown: false,
     deliveryEpochs: new Map(), lastDeliveryAt: new Map(), ipcWaitTails: new Map(),
@@ -93,7 +94,7 @@ async function send(cli: Cli, c: Case = {}) {
   await fm.deliverHumanToInstance("worker", payload, person, BODY);
   await vi.advanceTimersByTimeAsync(60_000);
   const meta = fm.instanceIpcClients.get("worker").send.mock.calls.at(-1)[0].meta;
-  return { row: outbox.getHumanReceipt(meta.human_receipt_id)!, tmux, s };
+  return { row: outbox.getHumanReceipt(meta.human_receipt_id)!, tmux, s, confirmed };
 }
 const once = (r: Awaited<ReturnType<typeof send>>) => { expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1); expect(r.s.enters).toBe(1); };
 
@@ -102,18 +103,19 @@ describe("M-5995: a tall message from a person, just as the agent's turn ends", 
     const r = await send(cli);
     expect(r.s.wire.split("\n").length).toBeGreaterThan(78);
     expect(r.row).toMatchObject({ state: "delivered", proof_tag: "unique-id-pane", proof_mode: "native_queue_handoff" });
+    expect(r.confirmed).toHaveBeenCalledTimes(1);
     once(r);
   });
   it.each(CLIS)("%s: the marker nowhere, only the end of the text: still uncertain, and nothing is sent again", async cli => {
     const r = await send(cli, { history: (s, c) => `${s.wire.split("\n").slice(-20).join("\n")}\n${SCREENS[c].idle}` });
     expect(r.s.looks).toBeGreaterThan(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
   it.each(CLIS)("%s: a screen whose box can't be read is never overruled by the scrollback", async cli => {
     const r = await send(cli, { history: s => `${s.wire}\nan unknown screen` });
     expect(r.s.looks).toBeGreaterThan(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
   it.each(CLIS)("%s: the end of the text still in the box, its first line only in an older frame: not delivered, no other Enter", async cli => {
@@ -122,19 +124,19 @@ describe("M-5995: a tall message from a person, just as the agent's turn ends", 
     const r = await send(cli, { after: held, history: s => `${s.wire}\n${held(s)}` });
     expect(held(r.s)).not.toBe(SCREENS[cli].idle);
     expect(r.s.looks).toBeGreaterThan(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
   it.each(CLIS)("%s: a message delivered again: a copy of its marker in the scrollback may be the first one and proves nothing", async cli => {
     const r = await send(cli, { again: true });
     expect(r.s.wire).not.toBe(""); expect(r.s.looks).toBe(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
   it.each(CLIS)("%s: the window was replaced during the look: the new window proves nothing", async cli => {
     const r = await send(cli, { onHistory: (daemon, s) => { if (s.wire) daemon.spawnGeneration++; } });
     expect(r.s.looks).toBeGreaterThan(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
 });
