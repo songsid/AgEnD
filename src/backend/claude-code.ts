@@ -815,6 +815,8 @@ function claudeSaid(e: Record<string, unknown>): string | null | undefined {
 }
 /** A `/clear`, `/model` and the like, as Claude writes them down: "user" entries that say nothing. */
 const CLAUDE_COMMAND_ENTRY = /^\s*<(?:command-name|command-message|local-command-)/;
+/** Of those, the ones that only set or show something. Any other command can stand for a prompt (a skill, `/init`): that is work. */
+const CLAUDE_OWN_COMMAND = /^\s*<(?:local-command-|command-name>\/(?:clear|color|config|context|cost|effort|fast|help|login|logout|mcp|model|permissions|rename|status|theme|usage)<)/;
 /**
  * M-5961: whether this conversation holds nothing but AgEnD's own opening and what Claude did with it. Everything a person, another
  * agent or a schedule can have put into it says no: a prompt in any form, and a message taken into the running answer. So does a
@@ -830,11 +832,11 @@ export function claudeOnlyOpened(transcript: string): boolean {
     if (absorbed !== null) return (e.attachment as { commandMode?: unknown } | undefined)?.commandMode === "task-notification" || /^\s*<task-notification>/.test(absorbed) || isAgendOpening(absorbed);
     if (e.type === "assistant") return opened;
     if (e.type !== "user") return true;   // bookkeeping
-    const content = (e.message as { content?: unknown } | undefined)?.content, parts = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content as Array<{ type?: unknown; text?: unknown }> : [];
-    return parts.every(p => {
+    const content = (e.message as { content?: unknown } | undefined)?.content, parts = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content as Array<{ type?: unknown; text?: unknown }> : null;
+    return !!parts && parts.every(p => {
       if (p?.type === "tool_result") return opened;
       if (p?.type !== "text" || typeof p.text !== "string") return false;   // an image, a document, or a form not known here
-      if (parts.length === 1 && CLAUDE_COMMAND_ENTRY.test(p.text)) return true;
+      if (parts.length === 1 && CLAUDE_OWN_COMMAND.test(p.text)) return true;
       return isAgendOpening(p.text) && (opened = true);
     });
   };

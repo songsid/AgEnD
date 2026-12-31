@@ -1842,6 +1842,8 @@ export class InstanceLifecycle {
       if (announce && this.ctx.instanceNoticeRoute?.(name) !== "fallback") this.ctx.notifyInstanceTopic(name, t("needs.reason.claude_safeguard", model));
     });
     daemon.on("claude_conversation_started", () => this.ctx.sayConversationNotice?.(name));
+    // M-5961: the person has read that the /clear was sent. It wasn't: what can't be noted is not typed.
+    daemon.on("clear_not_noted", () => this.ctx.notifyInstanceTopic(name, t("clear.failed", name, t("clear.not_noted"))));
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
     // M-4600 (#5372): a claude.ai connector sign-in held for the person began or ended — Needs you lists it while it lasts.

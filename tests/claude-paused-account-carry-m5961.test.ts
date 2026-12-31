@@ -52,11 +52,11 @@ async function rig(profile: string | null = "before") {
     execFileSync("/bin/sh", ["-c", command], { env: { HOME: dir, AGEND_HOME: dir, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, WAKE_CAPTURE: capture }, timeout: 5000 });
     daemon.skipResume = false; clearPausedMarker(daemon.instanceDir);
   };
-  const fail = { start: 0 };
+  const fail = { start: 0 }, refuses: boolean[] = [];   // refuses: for each launch to come, whether Claude ends at once
   vi.spyOn(Daemon.prototype, "start").mockImplementation(async function (this: Daemon) { await launch(this); });
   vi.spyOn(Daemon.prototype, "stop").mockResolvedValue(undefined);
   // A wake with the daemon still there is real, up to the CLI: it launches inside the same process, not through FleetManager's start.
-  vi.spyOn(Daemon.prototype as any, "trySpawn").mockImplementation(async function (this: any) { await launch(this); return true; });
+  vi.spyOn(Daemon.prototype as any, "trySpawnInsideGate").mockImplementation(async function (this: any) { await launch(this); return !refuses.shift(); });
   vi.spyOn(Daemon.prototype as any, "resetTranscriptBeforeAdmission").mockResolvedValue(true); vi.spyOn(Daemon.prototype as any, "resumeRuntimeMonitors").mockImplementation(() => {});
   vi.spyOn(Daemon.prototype, "pause").mockImplementation(async function (this: any) { this.pauseWakeState = "paused"; this.autoPauseController.markPaused(1234); writePausedMarker(this.instanceDir, 1234, "operator"); });
   /** A new AgEnD process on what is on the disk. */
@@ -88,7 +88,7 @@ async function rig(profile: string | null = "before") {
   let clock = Date.parse("2026-12-31T00:00:00.000Z");
   const line = (id: string) => writeFileSync(join(instance, "statusline.json"), JSON.stringify({ _agendLaunchId: last().launch, session_id: id }));
   const wake = async (fm: any) => { await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message"); };
-  return { dir, work, instance, boot, put, read, file, launches, start, save, last, says, line, wake, fail };
+  return { refuses, dir, work, instance, boot, put, read, file, launches, start, save, last, says, line, wake, fail };
 }
 const failCopy = () => vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" });
 const heard = (fm: any) => fm.notice.mock.calls.map((c: any[]) => String(c[1]));
@@ -223,11 +223,14 @@ describe("other ways a conversation changes", () => {
   });
   /** A message on its way as the CLI died, as AgEnD's own marker has it (turn-resume.ts). */
   const inFlight = (r: Awaited<ReturnType<typeof rig>>) => writeFileSync(join(r.instance, "in-flight-turn.json"), JSON.stringify({ version: 1, chatId: "c", backend: "claude-code", cwd: r.work, armedAt: Date.parse("2027-01-01T00:00:00.000Z"), before: null }));
+  /** A chat whose answers are given by hand, in the order the notices were sent. */
+  const byHand = (fm: any) => { const acks: Array<(ok: boolean) => void> = []; fm.notice.mockImplementation((_n: string, _t: string, _o: unknown, ack: (ok: boolean) => void) => { acks.push(ack); return true; }); return acks; };
+  const dueNow = (r: Awaited<ReturnType<typeof rig>>) => readConversationRecord(r.instance)!.due.map((d) => d.what);
   /** The real spawn of a running daemon, as a respawn after a crash uses it; only the pane is not there. */
   const respawn = async (fm: any): Promise<boolean> => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "setAsideForeignSession"]) vi.spyOn(d, n).mockImplementation(() => {}); return d.spawnClaudeWindow(); };
   it("a message that never reached the conversation: the chat hears it, once, when the CLI comes back inside the same process and on a start", async () => {
     const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("written"); inFlight(r); expect(peekInFlightTurnMarker(r.instance)).not.toBeNull(); expect(await respawn(fm)).toBe(true); expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(heard(fm)).toEqual([expect.stringContaining("may be missing")]);
-    rmSync(join(r.instance, "in-flight-turn.json")); await respawn(fm); expect(heard(fm)).toHaveLength(1); inFlight(r); const next = r.boot("before"); await r.start(next); expect(heard(next)).toEqual([expect.stringContaining("may be missing")]); expect(r.last()).toMatchObject({ resume: true, id: SID });
+    rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); await respawn(fm); expect(heard(fm)).toHaveLength(1); inFlight(r); const next = r.boot("before"); await r.start(next); expect(heard(next)).toEqual([expect.stringContaining("may be missing")]); expect(r.last()).toMatchObject({ resume: true, id: SID });
   });
   it("the real spawn judges a launch by what was launched: a new conversation is no resume, its snapshot stays, and the chat is told from there", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"); await r.start(fm); const daemon = fm.daemons.get("worker");
@@ -239,17 +242,50 @@ describe("other ways a conversation changes", () => {
     const ipc = { send: vi.fn(), connected: true }; fm.instanceIpcClients.set("worker", ipc); vi.spyOn(fm, "restartSingleInstance").mockImplementation(async (_n: any, o: any) => { o.carry.result = fm.claudeCarryResult("worker", o.carry.to); }); vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running"); let answer: any;
     applyInstanceConfigPatch(fm, "worker", { backend_options: { "claude-code": { credential_profile: "after" } } } as never, (v: unknown) => { answer = v; }); await vi.waitFor(() => expect(answer).toBeDefined()); expect(answer).toMatchObject({ restarted: true, conversation_carried_over: false }); expect(JSON.stringify(answer)).toContain("the restart launched"); expect(ipc.send).not.toHaveBeenCalled();
   });
+  it("a /clear that could not be noted was not typed, and the chat hears it", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); fm.daemons.get("worker").emit("clear_not_noted"); expect(heard(fm)).toEqual([expect.stringMatching(/Failed to clear worker: .*nothing was sent and the conversation goes on/)]);
+  });
+  it("a wake says what is due, and what it finds itself, as every launch does; so does a repair of the CLI in place", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); inFlight(r); fm.notice.mockImplementationOnce(() => false); await respawn(fm); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(heard(fm)).toHaveLength(1); expect(dueNow(r)).toEqual(["may-be-missing"]);
+    await r.wake(fm); expect(heard(fm)).toHaveLength(2); expect(dueNow(r)).toEqual([]); await fm.lifecycle.pause("worker"); inFlight(r); await fm.explicitWake("worker", 30_000, false, "message"); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(heard(fm)).toHaveLength(3); expect(dueNow(r)).toEqual([]);
+    // The repair, the direct resume and every other launch go through trySpawn; one that doesn't get ready says nothing.
+    inFlight(r); r.refuses.push(true); const d = fm.daemons.get("worker"); expect(await d.trySpawn(true)).toBe(false); expect(heard(fm)).toHaveLength(3); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(await d.trySpawn(true)).toBe(true); expect(heard(fm)).toEqual(Array(4).fill(expect.stringContaining("may be missing")));
+  });
+  it("the copy is there, and Claude says it doesn't know the conversation: a new one begins, and the chat hears that the earlier one couldn't be found; a fresh start a person asked for says nothing", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("mine"); const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); const d = fm.daemons.get("worker");
+    for (const n of ["noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable", "killProcessTree"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: async () => {}, capturePaneWithHistory: async () => `No conversation found with session ID: ${SID}` }; d.backend.retriesResumeOnStartupFailure = () => false;
+    r.refuses.push(true); expect(await respawn(fm)).toBe(false); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); expect(dueNow(r)).toEqual([]);
+    r.says("in the new one"); d.skipResume = true; await respawn(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toHaveLength(1);
+  });
   it("the chat didn't take the notice: refused, failing or not taken by the platform, it stays due and is said after the next launch, once", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"), acks: Array<(ok: boolean) => void> = [], due = () => readConversationRecord(r.instance)!.due;
-    fm.notice.mockImplementationOnce(() => false); await r.start(fm); expect(heard(fm)).toEqual([expect.stringContaining(LEFT)]); expect(due()).toBe("copy-failed"); expect(readConversationRecord(r.instance)!.told).toBeUndefined();
-    fm.notice.mockImplementationOnce(() => { throw Error("no channel"); }); fm.daemons.get("worker").emit("claude_conversation_started"); expect(due()).toBe("copy-failed");
-    fm.notice.mockImplementation((_n: string, _t: string, _o: unknown, ack: (ok: boolean) => void) => { acks.push(ack); return true; }); await respawn(fm); expect(acks).toHaveLength(1); expect(due()).toBe("copy-failed");
+    fm.notice.mockImplementationOnce(() => false); await r.start(fm); expect(heard(fm)).toEqual([expect.stringContaining(LEFT)]); expect(due()).toMatchObject([{ what: "copy-failed" }]); expect(readConversationRecord(r.instance)!.told).toBeUndefined();
+    fm.notice.mockImplementationOnce(() => { throw Error("no channel"); }); fm.daemons.get("worker").emit("claude_conversation_started"); expect(due()).toMatchObject([{ what: "copy-failed" }]);
+    fm.notice.mockImplementation((_n: string, _t: string, _o: unknown, ack: (ok: boolean) => void) => { acks.push(ack); return true; }); await respawn(fm); expect(acks).toHaveLength(1); expect(due()).toMatchObject([{ what: "copy-failed" }]);
     await respawn(fm); expect(acks).toHaveLength(1);   // still on its way: not sent twice
-    acks[0]!(false); expect(due()).toBe("copy-failed"); await respawn(fm); expect(acks).toHaveLength(2); acks[1]!(true); acks[1]!(true); expect(due()).toBeUndefined(); expect(readConversationRecord(r.instance)!.told).toMatchObject({ id: SID, account: "after", what: "copy-failed" }); await respawn(fm); expect(acks).toHaveLength(2);
+    acks[0]!(false); expect(due()).toMatchObject([{ what: "copy-failed" }]); await respawn(fm); expect(acks).toHaveLength(2); acks[1]!(true); acks[1]!(true); expect(due()).toEqual([]); expect(readConversationRecord(r.instance)!.told).toMatchObject({ id: SID, account: "after", what: "copy-failed" }); await respawn(fm); expect(acks).toHaveLength(2);
+  });
+  it("Prism's sequence (S-1630): a copy that fails, a message lost in the empty launch after it, then another copy that fails: the chat hears of both, each until it has taken it, and at the end that the conversation is back", async () => {
+    const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); const first = r.boot("after"); await r.start(first); expect(heard(first)).toEqual([expect.stringContaining(LEFT)]); expect(readConversationRecord(r.instance)!.due).toEqual([]);
+    inFlight(r); failCopy(); const fm = r.boot("third"), answers: Record<string, (ok: boolean) => void> = {}; fm.notice.mockImplementation((_n: string, text: string, _o: unknown, ack: (ok: boolean) => void) => { answers[text.includes(LEFT) ? "left" : "missing"] = ack; return true; });
+    await r.start(fm); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(heard(fm)).toEqual([expect.stringContaining("may be missing"), expect.stringContaining(LEFT)]); rmSync(join(r.instance, "in-flight-turn.json"), { force: true });
+    answers.missing!(false); answers.left!(true); expect(readConversationRecord(r.instance)!.due).toMatchObject([{ what: "may-be-missing" }]); expect(readConversationRecord(r.instance)!.own).toMatchObject({ account: "before", id: SID });
+    const last = r.boot("third"); await r.start(last); expect(r.last()).toMatchObject({ account: "third", resume: true, id: SID }); expect(r.read("third")).toBe(mine); expect(heard(last)).toEqual([expect.stringContaining("may be missing"), expect.stringContaining(BACK)]); expect(readConversationRecord(r.instance)!.due).toEqual([]);
+  });
+  it.each([["a message lost", "may be missing", "may-be-missing"], ["a /clear nothing showed", "the last /clear", "clear-unseen"]] as const)("%s twice, and the chat's answer to the first warning comes late: it doesn't use up the second (S-1652)", async (_what, words, notice) => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); const acks = byHand(fm), again = async () => { if (notice === "may-be-missing") inFlight(r); else { rmSync(join(r.instance, "statusline.json"), { force: true }); fm.daemons.get("worker").noteClaudeCleared(); } await respawn(fm); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); };
+    await again(); expect(heard(fm)).toEqual([expect.stringContaining(words)]); await again(); expect(heard(fm)).toEqual([expect.stringContaining(words), expect.stringContaining(words)]);
+    acks[0]!(true); expect(dueNow(r)).toEqual([notice]); await respawn(fm); expect(acks).toHaveLength(2); acks[1]!(true); expect(dueNow(r)).toEqual([]); await respawn(fm); expect(acks).toHaveLength(2);
+  });
+  it("the chat answers while a start is copying: the answer counts on what that start decides, so it hears that the conversation is back, and nothing twice (S-1652)", async () => {
+    const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); inFlight(r); failCopy(); const fm = r.boot("after"), acks = byHand(fm); await r.start(fm); rmSync(join(r.instance, "in-flight-turn.json"), { force: true }); expect(dueNow(r)).toEqual(["may-be-missing", "copy-failed"]); expect(acks).toHaveLength(2);
+    await fm.lifecycle.stop("worker"); let go!: () => void; const gate = new Promise<void>((resolve) => { go = resolve; }), real = carryModule.carryClaudeConversation, copying = vi.fn(); vi.spyOn(carryModule, "carryClaudeConversation").mockImplementationOnce(async (q) => { copying(); await gate; vi.mocked(carryModule.carryClaudeConversation).mockRestore(); return carryModule.carryClaudeConversation(q); });
+    const started = r.start(fm); await vi.waitFor(() => expect(copying).toHaveBeenCalled()); acks[0]!(true); acks[1]!(true); expect(dueNow(r)).toEqual(["may-be-missing", "copy-failed"]); go(); await started; void real;
+    expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine); expect(heard(fm)).toEqual([expect.stringContaining("may be missing"), expect.stringContaining(LEFT), expect.stringContaining(BACK)]); acks[2]!(true); expect(dueNow(r)).toEqual([]); await respawn(fm); expect(acks).toHaveLength(3);
   });
   it("what has become due while a notice was on its way is not used up by it", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"); let ack!: (ok: boolean) => void; fm.notice.mockImplementationOnce((_n: string, _t: string, _o: unknown, a: typeof ack) => { ack = a; return true; }); await r.start(fm); expect(heard(fm)).toHaveLength(1);
-    writeConversationRecord(r.instance, { ...readConversationRecord(r.instance)!, due: "may-be-missing", about: undefined }); ack(true); expect(heard(fm)).toEqual([expect.stringContaining(LEFT), expect.stringContaining("may be missing")]); expect(readConversationRecord(r.instance)!.due).toBeUndefined();
+    const now = readConversationRecord(r.instance)!; writeConversationRecord(r.instance, { ...now, due: [...now.due, { id: OTHER, what: "may-be-missing" }] }); fm.daemons.get("worker").emit("claude_conversation_started"); expect(readConversationRecord(r.instance)!.due).toMatchObject([{ what: "copy-failed" }]); ack(true); expect(heard(fm)).toEqual([expect.stringContaining(LEFT), expect.stringContaining("may be missing")]); expect(readConversationRecord(r.instance)!.due).toEqual([]);
   });
   it("a launch that is given an id (a CLI repair, a safeguard recovery) follows the record all the same", async () => { const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); r.put("before", FIRST, OTHER); fm.daemons.get("worker").cliRepairSessionId = OTHER; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id: SID }); });
   /** A start on Codex, up to its CLI. A CLI that fails leaves the folder as the real daemon does: the mark read, Claude's session set aside. */
@@ -260,8 +296,8 @@ describe("other ways a conversation changes", () => {
     if (fails) await expect(started).rejects.toThrow("Codex did not start"); else await started;
   };
   it("moved to another CLI and back: a new conversation, never the one from before", async () => {
-    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); await onCodex(r, false);
-    expect(readConversationRecord(r.instance)).toMatchObject({ own: null, next: "new", launch: null }); await r.start(r.boot("before")); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID);
+    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); writeConversationRecord(r.instance, { ...readConversationRecord(r.instance)!, due: [{ id: OTHER, what: "may-be-missing" }] }); await onCodex(r, false);
+    expect(readConversationRecord(r.instance)).toMatchObject({ own: null, next: "new", launch: null, due: [] }); const home = r.boot("before"); await r.start(home); expect(heard(home)).toEqual([]); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID);
   });
   it("S-1613: the other CLI never started: back on Claude it goes on, in place or under another account, and is told in one line", async () => {
     for (const to of ["before", "after"]) {

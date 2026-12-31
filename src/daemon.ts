@@ -1,6 +1,6 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
-import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, openedBefore, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place } from "./claude-conversation.js";
+import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -5630,7 +5630,7 @@ export class Daemon extends EventEmitter {
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
             this.setSessionAside("cli_reported_no_conversation");
-            this.skipResume = true;
+            this.skipResume = true; this.claudeKnowsNoConversation = true;
           }
 
           // Append to crash history
@@ -7078,6 +7078,7 @@ export class Daemon extends EventEmitter {
         return;
       }
       const verdict: DeliveryVerdict = { reached: false };
+      let clearNoted = false;
       let codexBefore: CodexSwitchBefore | null = null;
       let cliBefore: CliSwitchBefore | null = null;
       try {
@@ -7123,8 +7124,10 @@ export class Daemon extends EventEmitter {
           preserveExactBytes: true,
           // #1690: our own /model holds every other delivery from its write on — before the lock is released, so a steer
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
-          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset === "clear") this.noteClaudeCleared(); if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
-          ...(notifyWritten ? { beforePaneWrite: takeCheckpoint, ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
+          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
+          // M-5961: noted before it is typed. The proof that it arrived can take longer than the CLI lives, and a start meanwhile has to know.
+          ...(contextReset === "clear" || notifyWritten ? { beforePaneWrite: () => { if (contextReset === "clear") try { clearNoted = this.noteClaudeCleared() || clearNoted; } catch (err) { this.emit("clear_not_noted"); throw err; } if (notifyWritten) takeCheckpoint(); } } : {}),
+          ...(notifyWritten ? { ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)
         if (delivered) this.finishDurableSubmission(durableAttempt ?? null, verdict);
@@ -7154,6 +7157,8 @@ export class Daemon extends EventEmitter {
         if (ownSwitch) { if (this.ownSwitch === ownSwitch) this.ownSwitch = null; reportSwitch({ outcome: "not_confirmed" }); }
         tellWritten(false);
         return;
+      } finally {
+        if (clearNoted && !verdict.paneWriteStarted) this.noteClaudeCleared(false);   // nothing was typed after all
       }
       if (confirmClear) await this.confirmBackendClearDialog();
       if (ownSwitch) {
@@ -17369,7 +17374,7 @@ export class Daemon extends EventEmitter {
         this.emit("context_lost", this.name, "resume_repeatedly_failed", failures);
       }
       this.setSessionAside(proven ? "cli_reported_no_conversation" : "resume_failed_repeatedly");
-      this.skipResume = true;
+      this.skipResume = true; this.claudeKnowsNoConversation = proven;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.
@@ -17446,7 +17451,6 @@ export class Daemon extends EventEmitter {
     // Use the actual launch mode (a retained General can override skipResume).
     if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
-    if (this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, also after a wake or a respawn in this process
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
     // idle never orphans the conversation (M-4535).
@@ -17953,6 +17957,7 @@ export class Daemon extends EventEmitter {
     // ready CLI (start, recovery, wake) switches it to this instance's own agent here, while the spawn still holds
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
+    if (ready && this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, after every launch: a start, a wake, a respawn, a CLI repair
     if (ready && this.config.conversion_reference) await this.confirmReferenceStart();
     if (ready && this.config.workspace_read_only) {
       if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {
@@ -18996,22 +19001,34 @@ export class Daemon extends EventEmitter {
     const place = this.claudePlace(), launch = this.backend?.modelObservationLaunch?.().id;
     if (!place || !launch) return config;
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
-    let record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
-    const opened = openedBefore(accounts, record, place);
-    record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
+    const record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
-    if (general) record = goesOn(record, { ...place, id: general });
-    else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);
-    const noted = noteLaunch(accounts, record, launch, place, undefined, record.next === "new" ? opened : null);
-    writeConversationRecord(this.instanceDir, noted.record);
+    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !(config.skipResume || config.conversionReference || this.config.conversion_reference) ? false : this.claudeKnowsNoConversation ? "unknown to Claude" : "asked", general });
+    this.claudeKnowsNoConversation = false;
+    writeConversationRecord(this.instanceDir, noted.record); this.notedClaudeLaunch = launch;
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
-  /** M-5961: AgEnD's own /clear reached the CLI. */
-  private noteClaudeCleared(): void {
-    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
-    if (launch && record) try { writeConversationRecord(this.instanceDir, switchedByAgend(record, launch)); } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); }
+  /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
+  private claudeKnowsNoConversation = false;
+  /** M-5961: the launch that this daemon has written into the conversation record. */
+  private notedClaudeLaunch: string | null = null;
+  /**
+   * M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. Throws when it can't be
+   * written down: then nothing is typed, because a start that doesn't know of it could bring back what was cleared.
+   */
+  private noteClaudeCleared(typed = true): boolean {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null, next = launch && record ? switchedByAgend(record, launch, typed) : record;
+    // This daemon wrote its launch into the record. If it isn't there now, the record can't be read, which is not the same as "nothing to note".
+    if (typed && launch && launch === this.notedClaudeLaunch && record?.launch?.launch !== launch) throw new Error("The /clear could not be noted: the conversation record can't be read");
+    if (!next || next === record) return false;
+    try { writeConversationRecord(this.instanceDir, next); return true; }
+    catch (err) {
+      this.logger.warn({ err: (err as Error).message }, typed ? "A /clear is not typed: it could not be noted in the conversation record" : "Could not take back the note of a /clear that was not typed");
+      if (typed) throw new Error(`The /clear could not be noted: ${(err as Error).message}`);
+      return false;
+    }
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
