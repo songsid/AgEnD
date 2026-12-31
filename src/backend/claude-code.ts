@@ -1,4 +1,4 @@
-import { awaitsNewConversation } from "../claude-last-account.js";
+import { conversationSince } from "../claude-last-account.js";
 import type { ComposerFaint } from "../ansi-faint.js";
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
@@ -3229,7 +3229,9 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     this.launchConversation = "fresh";
     const retainedGeneral = selectedGeneralHostSession(this.instanceDir, config.instanceName, "claude-code", config.workingDirectory);
     if (retainedGeneral && this.additionalFolder) throw Error("conversionFolder");
-    const repairSession = !this.additionalFolder && !config.skipResume && config.resumeSessionId
+    // M-5961: its conversation stayed under another account. "none": no new one has begun, and what is here is not it.
+    const since = conversationSince(this.instanceDir, claudeConfigDirFor(profileDir), config.workingDirectory);
+    const repairSession = !this.additionalFolder && !config.skipResume && config.resumeSessionId && (!since || since !== "none" && since.sessionId === config.resumeSessionId)
       && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(config.resumeSessionId) ? config.resumeSessionId : null;
     if (repairSession && retainedGeneral && repairSession !== retainedGeneral) {
       throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
@@ -3249,20 +3251,18 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       this.launchConversation = "own";
       cmd += ` --resume ${shellQuote(repairSession)}`; args.push("--resume", repairSession);
       sessionName = named(join(projects, `${repairSession}.jsonl`));
-    } else if (!this.additionalFolder && !config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)
-      // M-5961: its conversation stayed under another account and no new one has begun: what is here is not it.
-      && !awaitsNewConversation(this.instanceDir, claudeConfigDirFor(profileDir), config.workingDirectory)) {
+    } else if (since !== "none" && !this.additionalFolder && !config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
       // `--continue` picks the newest conversation when claude starts, not when its title was read here: another one
       // made newest in between would get the name over a title a person gave it (Prism #5277). A name is therefore
       // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
       // now. No unambiguous newest, a newest that is no conversation, or a title that is kept: the plain `--continue`,
       // without a name.
       this.launchConversation = "folder";
-      const newest = newestClaudeSession(projects);
+      const newest = since ? since.sessionId : newestClaudeSession(projects);
       const transcript = newest ? join(projects, `${newest}.jsonl`) : null;
       // Only a real conversation is resumed by id; an empty or metadata-only newest file keeps the plain --continue.
       sessionName = transcript && claudeSessionResumable(transcript) ? named(transcript) : null;
-      if (sessionName && newest) { cmd += ` --resume ${shellQuote(newest)}`; args.push("--resume", newest); }
+      if (newest && (sessionName || since)) { cmd += ` --resume ${shellQuote(newest)}`; args.push("--resume", newest); }
       else { cmd += " --continue"; args.push("--continue"); }
     } else {
       sessionName = named(null);

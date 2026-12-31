@@ -253,6 +253,26 @@ describe("when it can't be taken along", () => {
   });
   it("gone from where it was, with an old copy here: not taken for the latest, and said", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.put("after", LATER); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); began(r); expect(fm.notice).toHaveBeenCalledTimes(1); expect(r.read("after")).toBe(LATER);
+    // On to a third account before anybody wrote: what was not good enough there is not taken along from there either. Nor back.
+    const third = r.boot("third"); await r.start(third); began(r); expect(r.read("third")).toBeNull(); expect(third.notice).not.toHaveBeenCalled(); await r.start(r.boot("after")); began(r);
+  });
+  it("several copies and which is latest can't be told, then one of them goes: the other is still not taken for it", async () => {
+    const r = await rig("third"); r.put("before", "{broken\n"); await r.start(r.boot("after")); began(r); rmSync(r.file("before")); const fm = r.boot(null); await r.start(fm); began(r); expect(r.read(null)).toBeNull(); expect(fm.notice).not.toHaveBeenCalled();
+  });
+  it("an older copy dated ahead of the clock: file dates don't make it the new conversation, on a wake or a start", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.put("before", FIRST + LATER); r.put("after", FIRST); utimesSync(r.file("after"), 4e9, 4e9);
+    vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); const fm = r.boot("after"); await r.start(fm); began(r);
+    await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message"); began(r); utimesSync(r.file("after"), 5e9, 5e9); await r.start(r.boot("after")); began(r); expect(r.read("after")).toBe(FIRST);
+    // Nor once a new one has begun: Claude's own "newest of the folder" would still be the older copy.
+    writeFileSync(join(r.instance, "session-id"), OTHER); r.put("after", JSON.stringify({ type: "cost-state", sessionId: OTHER, totalDuration: 1 }) + "\n", OTHER); await r.start(r.boot("after")); began(r);   // only bookkeeping: none has begun
+    r.put("after", said("the new one", "2026-12-31T09:00:00.000Z"), OTHER);
+    for (let i = 0; i < 2; i++) { const next = r.boot("after"); await r.start(next); await next.lifecycle.pause("worker"); await next.explicitWake("worker", 30_000, false, "message"); for (const l of r.launches().slice(-2)) expect(l.args[l.args.indexOf("--resume") + 1], l.args.join(" ")).toBe(OTHER); }
+  });
+  it("a launch that names the conversation itself (a CLI repair) asks the same: not the older copy before a new one has begun, the new one after", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.put("before", FIRST + LATER); r.put("after", FIRST); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" });
+    const fm = r.boot("after"); await r.start(fm); began(r); const daemon = fm.daemons.get("worker"), repair = async (id: string) => { daemon.cliRepairSessionId = id; await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message"); daemon.cliRepairSessionId = null; };
+    await repair(SID); began(r); writeFileSync(join(r.instance, "session-id"), OTHER); r.put("after", said("the new one", "2026-12-31T09:00:00.000Z"), OTHER);
+    for (const id of [OTHER, SID]) { await repair(id); const a = r.launches().at(-1)!.args; expect(a[a.indexOf("--resume") + 1], a.join(" ")).toBe(OTHER); }
   });
   it("a damaged entry about an earlier conversation is ignored, and the start goes on", async () => {
     const r = await rig(); await r.start(r.boot("before"));

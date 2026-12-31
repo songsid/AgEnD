@@ -1,5 +1,5 @@
 import { clearFreshStartMark } from "./crash-state.js";
-import { awaitsNewConversation, claudeTranscriptIn, LEFT_BEHIND_MARK, planClaudeStart, readClaudeLastAccount, writeClaudeLastAccount, type ClaudeLastAccount } from "./claude-last-account.js";
+import { awaitsNewConversation, claudeTranscriptIn, LEFT_BEHIND_MARK, planClaudeStart, readClaudeLastAccount, seenUnder, writeClaudeLastAccount, type ClaudeLastAccount } from "./claude-last-account.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -17350,7 +17350,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /** `leftBehind`: undefined keeps what is on record, null drops it (the conversation is here now). */
   private rememberClaudeAccount(name: string, profile: string | null, workingDirectory: string, leftBehind?: ClaudeLastAccount["leftBehind"] | null): void {
-    const dir = this.getInstanceDir(name), kept = leftBehind === undefined ? readClaudeLastAccount(dir)?.leftBehind : leftBehind;
+    const dir = this.getInstanceDir(name), on = leftBehind === undefined ? readClaudeLastAccount(dir)?.leftBehind : leftBehind;
+    const kept = on && !on.seen ? { ...on, seen: seenUnder(dir, claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, "claude-code", profile) : null), workingDirectory, on.sessionId) } : on;
     try { writeClaudeLastAccount(dir, { profile, workingDirectory, ...(kept ? { leftBehind: kept } : {}) }); }
     catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not record which account the conversation is under"); }
   }

@@ -10,27 +10,29 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { startsFresh, type CrashState } from "./crash-state.js";
 import { lastTurnAt } from "./backend/claude-carry.js";
-import { claudeConfigDirFor, claudeProjectKey } from "./backend/claude-code.js";
+import { claudeConfigDirFor, claudeProjectKey, claudeSessionResumable } from "./backend/claude-code.js";
 import { credentialProfileHome, isCredentialProfileName, isSharedCredentialProfile } from "./backend/credential-profile.js";
 
 export interface ClaudeLastAccount {
   /** null: the shared login. */
   profile: string | null;
   workingDirectory: string;
-  /** A conversation that was not taken along: where it still is (none: gone). `said`: the agent's chat has been told, or needn't be. `over`: a new one has begun since. */
-  leftBehind?: { sessionId: string; profiles: Array<string | null>; at: string; said?: true; over?: true };
+  /** A conversation that was not taken along: where it still is (none: gone). `said`: the agent's chat has been told, or needn't be. `over`: a new one has begun since.
+   *  `seen`: the size of what was already under the account of that start (null: nothing), by conversation id. */
+  leftBehind?: { sessionId: string; profiles: Array<string | null>; at: string; said?: true; over?: true; seen?: Record<string, number | null> };
 }
 const FILE = "claude-last-account.json", SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const small = (path: string): string | null => { try { const st = lstatSync(path); return st.isFile() && st.size <= 16_384 ? readFileSync(path, "utf8") : null; } catch { return null; } };
 
 const isAccount = (v: unknown): v is string | null => v === null || typeof v === "string" && isCredentialProfileName(v) && !isSharedCredentialProfile(v);
+const isSeen = (v: unknown): v is Record<string, number | null> => !!v && typeof v === "object" && !Array.isArray(v) && Object.entries(v).every(([id, size]) => SESSION_ID.test(id) && (size === null || typeof size === "number"));
 export function readClaudeLastAccount(instanceDir: string): ClaudeLastAccount | null {
   try {
     const v = JSON.parse(small(join(instanceDir, FILE)) ?? "null") as ClaudeLastAccount | null;
     if (!v || !isAccount(v.profile) || typeof v.workingDirectory !== "string" || !v.workingDirectory) return null;
     const l = v.leftBehind as ClaudeLastAccount["leftBehind"] | null, ok = !!l && typeof l.sessionId === "string" && SESSION_ID.test(l.sessionId) && typeof l.at === "string"
       && Array.isArray(l.profiles) && l.profiles.every(isAccount);
-    return { profile: v.profile, workingDirectory: v.workingDirectory, ...(ok ? { leftBehind: { sessionId: l.sessionId, profiles: l.profiles, at: l.at, ...(l.said === true ? { said: true as const } : {}), ...(l.over === true ? { over: true as const } : {}) } } : {}) };
+    return { profile: v.profile, workingDirectory: v.workingDirectory, ...(ok ? { leftBehind: { sessionId: l.sessionId, profiles: l.profiles, at: l.at, ...(l.said === true ? { said: true as const } : {}), ...(l.over === true ? { over: true as const } : {}), ...(isSeen(l.seen) ? { seen: l.seen } : {}) } } : {}) };
   } catch { return null; }
 }
 export function writeClaudeLastAccount(instanceDir: string, value: ClaudeLastAccount): void {
@@ -51,23 +53,39 @@ export function claudeTranscriptIn(dataDir: string, profile: string | null, work
 /**
  * Whether the next launch under `configDir` must begin a new conversation, because the last one stayed behind and none has
  * begun since: whatever that account's folder holds is an older copy, or another old conversation. Asked where the launch
- * is built, so it holds for a start, a wake and a respawn after a crash alike. A conversation has begun once it has been
- * written to: another one, or the same one opened again by a person.
+ * is built, so it holds for a start, a wake, a respawn and a repair alike. A conversation has begun once it holds a
+ * person's turn and was not there before, or has grown since: another one, or the same one opened again by a person. A file
+ * with only a title is none, and file dates say nothing: a copy is dated ahead on purpose (carryClaudeConversation).
  */
 export function awaitsNewConversation(instanceDir: string, configDir: string, workingDirectory: string): boolean {
-  const last = readClaudeLastAccount(instanceDir), left = last?.leftBehind;
-  return !!left && !left.over && last.workingDirectory === workingDirectory && !conversationBegun(instanceDir, configDir, workingDirectory, left);
+  return conversationSince(instanceDir, configDir, workingDirectory) === "none";
 }
-/** Its id: from the last checkpoint, or from Claude's own status line when AgEnD ended before it could keep one. */
-function conversationBegun(instanceDir: string, configDir: string, workingDirectory: string, left: { sessionId: string; at: string }): string | null {
+/** The same for a launch that may resume: "none" yet, the one that has begun since (exactly it, not the folder's newest by date), or null: nothing stayed behind. */
+export function conversationSince(instanceDir: string, configDir: string, workingDirectory: string): "none" | { sessionId: string } | null {
+  const last = readClaudeLastAccount(instanceDir), left = last?.leftBehind;
+  if (!left || last.workingDirectory !== workingDirectory) return null;
+  const sessionId = conversationBegun(instanceDir, configDir, workingDirectory, left);
+  return sessionId ? { sessionId } : left.over ? null : "none";
+}
+/** The agent's present conversation by name: from the last checkpoint, and from Claude's own status line when AgEnD ended before it could keep one. */
+function namedConversations(instanceDir: string): string[] {
   let shown: unknown = null;
   try { shown = (JSON.parse(small(join(instanceDir, "statusline.json")) ?? "null") as { session_id?: unknown } | null)?.session_id; } catch { /* none */ }
-  for (const id of [claudeSessionOf(instanceDir), shown]) {
-    if (typeof id !== "string" || !SESSION_ID.test(id)) continue;
-    try {
-      const st = lstatSync(join(configDir, "projects", claudeProjectKey(workingDirectory), `${id}.jsonl`));
-      if (st.isFile() && st.mtimeMs > Date.parse(left.at)) return id;
-    } catch { /* not a conversation */ }
+  return [claudeSessionOf(instanceDir), shown].filter((id): id is string => typeof id === "string" && SESSION_ID.test(id));
+}
+function sizeUnder(configDir: string, workingDirectory: string, id: string): number | null {
+  try { const st = lstatSync(join(configDir, "projects", claudeProjectKey(workingDirectory), `${id}.jsonl`)); return st.isFile() ? st.size : null; } catch { return null; }
+}
+/** What is under this account as a conversation stays behind: none of it is the new one. */
+export function seenUnder(instanceDir: string, configDir: string, workingDirectory: string, sessionId: string): Record<string, number | null> {
+  return Object.fromEntries([sessionId, ...namedConversations(instanceDir)].map((id) => [id, sizeUnder(configDir, workingDirectory, id)]));
+}
+function conversationBegun(instanceDir: string, configDir: string, workingDirectory: string, left: LeftBehind): string | null {
+  for (const id of namedConversations(instanceDir)) {
+    const size = sizeUnder(configDir, workingDirectory, id);
+    if (size === null || id === left.sessionId && !left.seen) continue;
+    if (left.seen && Object.hasOwn(left.seen, id) && left.seen[id] === size) continue;
+    if (claudeSessionResumable(join(configDir, "projects", claudeProjectKey(workingDirectory), `${id}.jsonl`))) return id;
   }
   return null;
 }
@@ -103,10 +121,11 @@ export async function planClaudeStart(o: { dataDir: string; instanceDir: string;
   if (last.workingDirectory !== o.workingDirectory) return asIs;   // another folder is another conversation
   if (last.profile === o.to) return left ? { kind: "anew", asked, left } : asIs;
   // The account has changed. It is where it stayed if it was left behind, else where the agent last ran.
-  const where = left ? left.profiles : [last.profile], there = where.filter(has);
-  if (asked) return anew(there, { said: true });
-  if (!there.length) return has(o.to) ? anew([o.to]) : anew([], { said: true });   // gone from there: whether a copy here is the latest can't be told
-  if (where.length > 1) return anew(there, left?.said ? { said: true } : {});
+  const where = left ? left.profiles : [last.profile], there = where.filter(has), said = left?.said ? { said: true as const } : {};
+  // Only a place that is known to hold the latest is ever on record as a source: several stay several, even if one of them goes.
+  if (asked) return anew(where.length > 1 ? where : there, { said: true });
+  if (where.length > 1) return anew(where, said);
+  if (!there.length) return anew([], has(o.to) ? said : { said: true });   // gone from there; a copy here is an older one, or can't be told from it
   return there[0] === o.to ? { kind: "here", sessionId } : { kind: "carry", from: there[0]!, sessionId };
 
   /**
