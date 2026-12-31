@@ -96,6 +96,24 @@ describe("whose choice it is", () => {
     // …and a page's own renewal, late, after another account's choice.
     const b = browser(); b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); const later = NOW + 40 * DAY, late = chatCopyOffRenewal(b.header(), here, ann, later); expect(late).toHaveLength(1); b.take(chatCopyOffCookies(b.header(), here, ben, true, later)); b.take(late); expect([ann, ben].map((o) => chatCopyOff(b.header(), false, o))).toEqual([true, true]);
   });
+  describe("two Fleets on one host name (M-5455)", () => {
+    const one = { ...here, host: "nas:19280" }, two = { ...here, host: "nas:19281" }, off = (b: ReturnType<typeof browser>, at: { host: string }, who: typeof ann | undefined = ann) => chatCopyOff(b.header(), false, who, at.host);
+    it("each keeps its own choice, whoever makes it and in whichever order", () => {
+      const b = browser(); b.take(chatCopyOffCookies(b.header(), one, ann, true)); expect([off(b, one), off(b, two), off(b, one, ben)]).toEqual([true, false, false]); b.take(chatCopyOffCookies(b.header(), two, ann, true)); b.take(chatCopyOffCookies(b.header(), one, ann, false));
+      expect([off(b, one), off(b, two)]).toEqual([false, true]); expect(chatCopyOffRenewal(b.header(), one, ann)).toEqual([]); expect(chatCopyOff(b.header(), false, ann, "NAS:19281")).toBe(true);
+    });
+    it("a choice from before still says off at both; each page then gives its address one of its own, and only once", () => {
+      const b = browser(); b.take(chatCopyOffCookies(undefined, here, ann, true, NOW)); expect([off(b, one), off(b, two), off(b, one, ben)]).toEqual([true, true, false]);
+      const page = chatCopyOffRenewal(b.header(), one, ann, NOW); expect(page).toHaveLength(1); b.take(page); expect(b.jar.size).toBe(2); expect(chatCopyOffRenewal(b.header(), one, ann, NOW)).toEqual([]); b.take(chatCopyOffRenewal(b.header(), two, ann, NOW)); expect(b.jar.size).toBe(3);
+      b.take(chatCopyOffCookies(b.header(), one, ann, false)); expect([off(b, one), off(b, two), b.jar.size]).toEqual([false, true, 1]);   // on here: the old one goes too, the other Fleet's own stays
+    });
+    it("turned on before any page renewed it: on, and not off again at the next page", () => {
+      const b = browser(); b.take(chatCopyOffCookies(undefined, here, ann, true, NOW)); b.take(chatCopyOffCookies(b.header(), one, ann, false)); expect([off(b, one), b.jar.size, chatCopyOffRenewal(b.header(), one, ann, NOW)]).toEqual([false, 0, []]);
+    });
+    it("an old one that only https can delete refuses 'on' without https, as before", () => {
+      const b = browser(); b.take(chatCopyOffCookies(undefined, { publicLink: false, secure: true }, ann, true, NOW)); expect(chatCopyOffCookies(b.header(true), one, ann, false)).toBeNull(); b.take(chatCopyOffCookies(b.header(true), { ...one, secure: true }, ann, false)); expect(b.jar.size).toBe(0);
+    });
+  });
   it("a page sets it anew only when it is OFF_RENEW_DAYS old, so a late page hardly ever brings back what the person just turned on", () => {
     const b = browser(); expect(chatCopyOffRenewal(b.header(), here, ann, NOW)).toEqual([]); b.take(chatCopyOffCookies(b.header(), here, ann, true, NOW)); for (const days of [0, 1, OFF_RENEW_DAYS - 1]) expect(chatCopyOffRenewal(b.header(), here, ann, NOW + days * DAY), String(days)).toEqual([]);
     const again = chatCopyOffRenewal(b.header(), here, ann, NOW + OFF_RENEW_DAYS * DAY); expect(again[0]).toMatch(/=20030; .*Max-Age=34560000/); b.take(again); expect(chatCopyOffRenewal(b.header(), here, ann, NOW + OFF_RENEW_DAYS * DAY)).toEqual([]);
@@ -180,6 +198,13 @@ describe("the page and the route", () => {
       const on = await f.call("POST", "/ui/chat-copy", who.headers, { on: true }); expect(JSON.parse(on.text)).toMatchObject({ offered: true, on: true, key: had }); expect(on.cache).toContain("no-store"); after(who, on.set); expect((await f.page(who)).state).toBe("on");
     }
     const who = f.as(); expect((await f.call("POST", "/ui/chat-copy", who.headers, { on: "yes" })).status).toBe(400); expect((await f.call("POST", "/ui/chat-copy", { ...who.headers, "x-agend-csrf": "" }, { on: false })).status).toBeGreaterThanOrEqual(400);
+  });
+  it("M-5455: one browser, two Fleets on one host name: off in one leaves the other on; an old cookie is off in both and is kept by each page for its own address", async () => {
+    const a = await fixture(), b = await fixture(), x = a.as(), y = b.as(), sent = (who: { headers: Record<string, string> }, extra: string) => ({ headers: { ...who.headers, cookie: `${who.headers.cookie}; ${extra}` } });
+    const own = (await a.call("POST", "/ui/chat-copy", x.headers, { on: false })).set[0]!.split(";")[0]!; expect([(await a.page(sent(x, own))).state, (await b.page(sent(y, own))).state]).toEqual(["off", "on"]);
+    const old = chatCopyOffCookies(undefined, { publicLink: false, secure: false }, undefined, true)![0]!.split(";")[0]!, [p, q] = [await a.page(sent(x, old)), await b.page(sent(y, old))]; expect([p.state, p.key, q.state, q.key]).toEqual(["off", undefined, "off", undefined]);
+    expect([p.set.length, q.set.length]).toEqual([1, 1]); const names = [old, own, q.set[0]!].map(c => c.split("=")[0]); expect(p.set[0]!.split("=")[0]).toBe(names[1]); expect(new Set(names).size).toBe(3);
+    const on = await a.call("POST", "/ui/chat-copy", sent(x, `${old}; ${own}`).headers, { on: true }); expect(on.set.map(c => [c.split("=")[0], /Max-Age=0/.test(c)]).sort()).toEqual([[names[0], true], [names[1], true]].sort());
   });
   it("never takes another cookie of the same answer away: a browser that is just given its session cookie under the current name gets both", async () => {
     const f = await fixture(), who = f.as(), renamed = { ...who.headers, "x-test-renamed": "1" }, both = (set: string[]) => set.map((c) => c.split("=")[0]!.replace(/_[0-9a-f]{16}$/, "")).sort();
