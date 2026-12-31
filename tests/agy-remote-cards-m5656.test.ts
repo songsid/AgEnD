@@ -128,10 +128,12 @@ describe("M-5656: agyTrustCard (trustHoldDialog)", () => {
 });
 
 describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
-  const strict = readFixture("agy-1.6.5-strict-command.pane.txt");
-  it("binds the strict 1.6.5 two-choice card to the command and a measured full-width border", () => {
+  it.each(["1.6.5", "1.6.7"])("binds the strict %s two-choice card to the command and a measured full-width border", version => {
+    const strict = readFixture(`agy-${version}-strict-command.pane.txt`);
     const card = agyPermissionCard(strict, 120)!;
     expect(card).toMatchObject({ cursor: 0, humanOnly: true, webOnly: true, noSkip: true });
+    const mixed = strict.replace(/tab [Aa]mend/, version === "1.6.7" ? "tab Amend" : "tab amend");
+    expect(agyPermissionCard(mixed, 120)?.identity).toBe(card.identity);
     expect(card.question).toContain("touch /work/approval-marker");
     expect(card.options.map(o => o.title)).toEqual(["Yes, run command", "No, cancel"]);
     expect(agyPermissionCard(strict.replace("47%", "48%"), 120)?.identity).toBe(card.identity);
@@ -144,12 +146,14 @@ describe("M-5656: agyPermissionCard (permissionHoldDialog)", () => {
       strict.replace("   touch", "wrapped\n   touch"),
       strict.replace("No, cancel", "No, deny"),
       strict.replace("Context 47% used", "Context unknown"),
-      strict.replace("tab Amend", "tab Change"),
+      strict.replace(/tab [Aa]mend/, "tab Change"),
+      strict.replace("ctrl+g", "ctrl+x"),
       strict + "> draft",
     ]) expect(agyPermissionCard(fake, 120)).toBeNull();
   });
 
   it("holds a wrapped 1.6.5 command and rejects its longest rule as a permission border", () => {
+    const strict = readFixture("agy-1.6.5-strict-command.pane.txt");
     const pane = readFixture("agy-1.6.5-strict-long-command.pane.txt");
     const width = 120; // Measured by tmux independently of the command text.
     const body = pane.split("Requesting permission for:\n")[1]!.split("\nRun this command?")[0]!;
@@ -525,6 +529,7 @@ describe("M-5656: Daemon emits remote_card and never auto-answers Antigravity hu
   it.each([
     ["trust hold", readFixture("agy-1.3.1-trust-dialog.pane.txt")],
     ["strict permission hold (real 1.6.5)", readFixture("agy-1.6.5-strict-command.pane.txt")],
+    ["strict permission hold (real 1.6.7)", readFixture("agy-1.6.7-strict-command.pane.txt")],
     ["permission hold (real 1.6.4)", readFixture("agy-1.6.4-m5656/permission-command.pane.txt")],
     ["retry hold", readFixture("agy-1.5.20-retry-m3933/synthetic-retry-prompt-below-error.txt")],
   ])("%s: emits remote_card with humanOnly and sends zero keys", async (_label, pane) => {
