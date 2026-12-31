@@ -14805,14 +14805,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * M-5956: the connection that makes this person an administrator — the one asked through when its list has them, else
-   * a sibling of the same chat app that does (platformReceiptAdmin's rule), null when none. `/web` signs in through it.
+   * a sibling of the same chat app that does (platformReceiptAdmin's rule; a running one first), null when none. `/web`
+   * signs in through it.
    */
   personAdminConnection(userId: string, adapterId: string): string | null {
     if (this.isFleetAdmin(userId, adapterId)) return adapterId;
     const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
     const type = channels.find(ch => (ch.id ?? ch.type) === adapterId)?.type;
     if (!type || !this.platformReceiptAdmin(type, adapterId, userId)) return null;
-    return this.contactAdminAdapterIds({ id: adapterId, type: type as ChannelAdapter["type"] }).find(id => this.isFleetAdmin(userId, id)) ?? null;
+    return this.contactAdminAdapterIds({ id: adapterId, type: type as ChannelAdapter["type"] }).filter(id => this.isFleetAdmin(userId, id))
+      .sort((a, b) => Number(this.adapters.has(b)) - Number(this.adapters.has(a)))[0] ?? null;
   }
 
   /**
@@ -17718,9 +17720,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async signInThroughSibling(msg: InboundMessage, adapter: ChannelAdapter): Promise<boolean> {
     const through = msg.adapterId ? this.personAdminConnection(msg.userId, msg.adapterId) : null;
     if (!through || through === msg.adapterId) return false;
+    await this.signInByDm(msg, adapter);
+    return true;
+  }
+  /** A typed `/web` answered by DM only: where it was typed gets one short line, never the page's address or a code. */
+  private async signInByDm(msg: InboundMessage, adapter: ChannelAdapter): Promise<void> {
     await this.sendLocalDashboard({ userId: msg.userId, username: msg.username,
       respond: async text => (await adapter.sendText(msg.chatId, text, { threadId: msg.threadId })).messageId }, msg.adapterId!, false);
-    return true;
   }
   /** #1742: `/start web` from a fleet admin: the /web menu right here in the DM, for the General this bot serves. */
   private async startWebInDm(msg: InboundMessage, adapter: ChannelAdapter | undefined): Promise<void> {
@@ -17860,9 +17866,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       { threadId: open.owner.threadId, allowedMentions: { parse: [] } });
     if (!admitted()) throw new Error("guest public sign-in changed");
   }
-  /** Telegram's typed command enters through the same strict owner and nonce path as Discord. */
+  /** Telegram's typed command enters through the same strict owner and nonce path as Discord. Discord's menu needs its slash command: typed, it goes by DM. */
   async dashboardMenu(msg: InboundMessage): Promise<void> {
     const id = msg.adapterId, asked = id ? this.adapters.get(id) : undefined;
+    if (asked && msg.source !== "telegram") { await this.signInByDm(msg, asked); return; }
     if (asked && await this.signInThroughSibling(msg, asked)) return;
     const owner = id ? this.dashboardOwner(msg.userId, id, msg.chatId, msg.threadId, msg.username) : null;
     if (!owner) {
@@ -17891,6 +17898,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const text = this.topicCommands.getDashboardText();
     const adapter = this.adapters.get(adapterId);
     const token = this.webToken;
+    // Asked where others read along, the address stays out of the answer too (here: that bot is not running, or no token yet).
+    if (!privateReply && !(adapter && token)) { await data.respond(t(adapter ? "dashboard.starting" : "dashboard.private_failed")); return; }
     if (!adapter || !token) { await data.respond(text); return; }
     this.initializeWebSessions();
     // #1827: the code goes privately to this account (a DM, or else this slash command's ephemeral answer): whoever

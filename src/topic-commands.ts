@@ -820,8 +820,7 @@ export class TopicCommands {
       return;
     }
 
-    if (msg.source === "telegram") await this.ctx.dashboardMenu?.(msg);
-    else await adapter.sendText(chatId, this.getDashboardText(), { threadId });
+    await this.ctx.dashboardMenu?.(msg);
   }
 
   /** Handle /ctx or /compact in any instance topic — returns true if handled */

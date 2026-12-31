@@ -36,7 +36,8 @@ function fleet(platform: "discord" | "telegram", o: { dm?: boolean; guests?: boo
     s.worlds.set(adapter.id, { id: adapter.id, adapter, groupId: config!.group_id, channelConfig: config, accessManager: { isAllowed: () => true }, stop: async () => {} });
   }
   s.adapter = main;
-  s.classicChannels = { isClassicChannel: () => false, hasChannel: () => false, isUserAllowed: () => true, isAdmin: () => false };
+  s.classicChannels = { isClassicChannel: () => false, hasChannel: () => false, isUserAllowed: () => true, isAdmin: () => false,
+    isGroupAllowed: () => true, isGuildAllowed: () => true, getInstanceByChannel: () => undefined, getChannelIdByInstance: () => undefined, deriveInstanceName: () => "", getAll: () => [] };
   writeFileSync(join(dir, "web.token"), TOKEN, { mode: 0o600 }); s.initializeWebSessions();
   const answers: string[] = [];
   const slash = async (userId: string, channelId = "T1", options?: Record<string, string>) => {
@@ -155,6 +156,116 @@ it("Telegram /web revoke in a worker's topic, or with the bot's name, is no way 
     await h.s.topicCommands.handleInstanceCommand(h.typed("7", text, "G2", "T1"), "worker");
     expect(everyone, text).not.toHaveBeenCalled();
   }
+});
+
+describe("through the fleet's real Telegram door", () => {
+  const inbound = async (h: ReturnType<typeof fleet>, text: string, chatId: string, threadId?: string, adapterId = "persona") => {
+    h.s.worlds.get("persona").botUsername = "persona_bot"; h.s.worlds.get("main").botUsername = "main_bot";
+    await h.s.handleInboundMessage({ ...h.typed("7", text, chatId, threadId), adapterId });
+  };
+  /** ClassicBot's own start, watched and never run. */
+  const classicStart = (h: ReturnType<typeof fleet>) => {
+    vi.spyOn(h.s, "validateClassicStart").mockReturnValue(null);
+    return vi.spyOn(h.s, "beginClassicBackendSelection").mockResolvedValue(undefined);
+  };
+  it("/web in the asked bot's General", async () => {
+    const h = fleet("telegram");
+    await inbound(h, "/web", "G2", "T0");
+    expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ kind: "ok", tier: "admin", recipient: { adapterId: "main", userId: "7" } });
+  });
+  it("/web@bot in a ClassicBot group signs in; revoke there ends nobody else's session", async () => {
+    const h = fleet("telegram"), everyone = vi.spyOn(h.s, "revokeWebSessions");
+    await inbound(h, "/web@persona_bot", "-100");
+    expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ kind: "ok", recipient: { adapterId: "main", userId: "7" } });
+    expect(h.texts(h.persona.sendText)).toEqual([t("dashboard.private_sent_dm")]);
+    for (const guests of [false, true]) {
+      h.s.fleetConfig.web.guests.enabled = guests;
+      await inbound(h, "/web@persona_bot revoke", "-100");
+    }
+    expect(everyone).not.toHaveBeenCalled();
+    expect(h.texts(h.persona.sendText).at(-1)).toBe(t("web.guest_revoked", 0));
+  });
+  it("/start web in the bot's DM; a bare /start is one only once, right after a failed /web", async () => {
+    const h = fleet("telegram"), classic = classicStart(h);
+    await inbound(h, "/start web", "7");
+    expect(h.main.sendDirect).toHaveBeenCalled();
+    h.main.sendDirect.mockClear();
+    h.s.openTgWebStartWindow("persona", "7");
+    await inbound(h, "/start", "7");
+    expect(h.redeem(h.texts(h.main.sendDirect))).toMatchObject({ kind: "ok", recipient: { adapterId: "main", userId: "7" } });
+    expect(classic).not.toHaveBeenCalled();
+    h.main.sendDirect.mockClear();
+    await inbound(h, "/start", "7");
+    expect(h.main.sendDirect).not.toHaveBeenCalled();
+    expect(classic).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("which bot sends the code", () => {
+  const spare = (h: ReturnType<typeof fleet>, first: boolean) => {
+    const config = { id: "spare", type: "telegram", group_id: "G3", access: { mode: "locked", allowed_users: ["7"] } };
+    if (first) h.s.fleetConfig.channels.unshift(config); else h.s.fleetConfig.channels.push(config);
+    const adapter = { ...h.main, id: "spare", sendDirect: vi.fn(async (user: string, _text: string) => ({ chatId: user, messageId: "s" })) };
+    h.s.adapters.set("spare", adapter);
+    h.s.worlds.set("spare", { id: "spare", adapter, groupId: "G3", channelConfig: config, accessManager: { isAllowed: () => true }, stop: async () => {} });
+    return adapter;
+  };
+  const ask = (h: ReturnType<typeof fleet>) => h.s.topicCommands.handleGeneralCommand(h.typed("7", "/web"), "general");
+  it.each([true, false])("two list the person: exactly one of them does, and the one that runs (spare first: %s)", async first => {
+    const h = fleet("telegram"), other = spare(h, first);
+    await ask(h);
+    const senders = [h.main, other].filter(b => b.sendDirect.mock.calls.length > 0);
+    expect(senders).toHaveLength(1);
+    const id = senders[0]!.id, left = id === "main" ? other : h.main;
+    expect(h.redeem(h.texts(senders[0]!.sendDirect))).toMatchObject({ recipient: { adapterId: id, userId: "7" } });
+    h.s.adapters.delete(id);
+    await ask(h);
+    expect(h.redeem(h.texts(left.sendDirect))).toMatchObject({ kind: "ok", recipient: { adapterId: left.id, userId: "7" } });
+  });
+  it("the only bot that lists the person is not running: the group learns the message failed, nothing more", async () => {
+    const h = fleet("telegram");
+    h.s.adapters.delete("main");
+    await ask(h);
+    expect(h.texts(h.persona.sendText)).toEqual([t("dashboard.private_failed")]);
+  });
+});
+
+describe("Discord /web typed as a message", () => {
+  const ask = async (h: ReturnType<typeof fleet>, list: "main" | "persona") => {
+    if (list === "persona") h.s.fleetConfig.channels[1].access = { mode: "locked", allowed_users: ["7"] };
+    await h.s.topicCommands.handleGeneralCommand({ ...h.typed("7", "/web"), source: "discord" }, "general");
+  };
+  it.each(["main", "persona"] as const)("listed on %s: the address and the code go by DM, one short line in the channel", async list => {
+    const h = fleet("discord");
+    await ask(h, list);
+    expect(h.redeem(h.texts(h[list].sendDirect))).toMatchObject({ kind: "ok", tier: "admin", recipient: { adapterId: list, userId: "7" } });
+    expect(h.texts(h.persona.sendText)).toEqual([t("dashboard.private_sent_dm")]);
+  });
+  it.each(["DMs closed", "that bot not running", "no web token yet"])("%s: still no address and no code in the channel", async why => {
+    const h = fleet("discord", { dm: why !== "DMs closed" });
+    if (why === "that bot not running") h.s.adapters.delete("main");
+    if (why === "no web token yet") rmSync(join(h.s.dataDir, "web.token"));
+    await ask(h, "main");
+    expect(h.texts(h.persona.sendText)).toEqual([t(why === "no web token yet" ? "dashboard.starting" : "dashboard.private_failed")]);
+  });
+});
+
+it("the real /steer path marks an administrator through any bot of the app, and no one else", () => {
+  const h = fleet("discord"), sent: any[] = [];
+  h.s.instanceIpcClients.set("worker", { connected: true, send: (p: unknown) => { sent.push(p); return true; } });
+  vi.spyOn(h.s, "humanReceiptPayload").mockImplementation((_n: unknown, p: unknown) => p);
+  const steer = (userId: string, adapterId: string) => {
+    h.s.sendHumanControl("worker", { type: "steer", content: "hi", meta: { user_id: userId, actor_admin: "1" } }, nativeHumanOrigin("discord", adapterId, userId, "u", false, "1"), "hi");
+    return sent.at(-1)?.meta.actor_admin;
+  };
+  expect([steer("7", "persona"), steer("7", "main"), steer("8", "persona")]).toEqual(["1", "1", undefined]);
+  // A restricted ClassicBot room: a guest's steer waits like a message, an administrator's interjects.
+  const c = h.s.topicCommands;
+  vi.spyOn(c, "runsAcp").mockReturnValue(true);
+  vi.spyOn(h.s, "classicContactRestricted").mockReturnValue(true);
+  const control = vi.spyOn(h.s, "sendHumanControl").mockReturnValue(true);
+  for (const userId of ["7", "8"]) c.sendSteer("worker", "hi", { chatId: "T1", messageId: "m", username: "u", userId, adapterId: "persona", source: "discord", humanOrigin: nativeHumanOrigin("discord", "persona", userId, "u", false, "1") });
+  expect(control.mock.calls.map(x => (x[1] as { type: string }).type)).toEqual(["steer", "fleet_inbound"]);
 });
 
 it("an administrator's steer counts through any bot of the app, as their chat receipt does", () => {
