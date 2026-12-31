@@ -390,7 +390,7 @@ function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, bas
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
   const adminUnrestricted=admin&&!linkRestricted(req,url,ctx);
-  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address'&&(item as {reason?:string}).reason!=='hub_external_spike');
+  base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host'&&(item as {reason?:string}).reason!=='hub_address'&&(item as {reason?:string}).reason!=='hub_external_spike'&&(item as {reason?:string}).reason!=='hub_room_history');
   if(!adminUnrestricted)base=base.filter(item=>!item||typeof item!=='object'||(item as {reason?:string}).reason!=='claude_safeguard_undo');
   // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
   if (admin && ctx.ownerQuestionNeeds) {
@@ -5402,7 +5402,7 @@ export function handleWebRequest(
       }
       const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
       if (verdict.kind !== "allow") { json(res, 401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
-      if ((id.startsWith("hub-address:") || id.startsWith("hub-external-spike:")) && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
+      if ((id.startsWith("hub-address:") || id.startsWith("hub-external-spike:") || id === "hub-room-history") && !(verdict.via === "session" && verdict.session?.tier === "admin")) { json(res, 403, { error: "forbidden", code: "forbidden" }); return; }
       const principal = verdict.via === "session" && verdict.session ? `web:${verdict.session.handle}` : "cli";
       const r = acknowledge(id, principal);
       json(res, r.status, r.status === 200 ? { acknowledged: true, message: r.message } : { error: r.message });

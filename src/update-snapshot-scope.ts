@@ -211,6 +211,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("forged-envelope-reports.json", "post-commit", "envelope reports"),
   home("hub-address-notices.json", "post-commit", "Hub addresses opened from outside: \"Got it\" in Needs you (M-5838)"),
   home("hub-external-spike-notices.json", "post-commit", "Hub external-address spike alerts: 1-hour \"Got it\" dismissal in Needs you (M-5856)"),
+  home("hub-room-history-notice.json", "post-commit", "Hub room history is on by default: told once in Needs you, \"Got it\" (S-1554)"),
   home("hub-assistant", "post-commit", "Hub room assistant"),
   home("hub-classic-private.json", "post-commit", "Hub ClassicBot sharing"),
   home("hub-contact-windows.json", "post-commit", "Hub contact windows"),

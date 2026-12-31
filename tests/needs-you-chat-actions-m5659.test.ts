@@ -294,6 +294,15 @@ describe("the checks stay", () => {
       await r.press(ask, "Discard changes");
       expect(s.resolve.mock.calls.every(c => c[2] === "decision-1")).toBe(true);
     });
+    it.each(["discord", "telegram"] as const)("S-1575, %s: a folder AgEnD couldn't check is deleted only if clean, and the question says so", async (platform) => {
+      const r = rig(platform), s = withSubTopic(r, { preview: undefined }), { ask } = await opened(r);
+      expect(ask[1].text).toContain(t("needs.sub_topic_recheck_ask", "Try the parser"));
+      expect(ask[1].text).toContain(t("needs.sub_topic_recheck_note", "/work/try-the-parser"));
+      expect(ask[1].text).not.toContain("will be deleted");
+      expect(ask[1].choices.map(c => c.label)).toEqual(["Delete if clean", "Cancel"]);
+      await r.press(ask, "Delete if clean");
+      expect(s.resolve).toHaveBeenCalledExactlyOnceWith("agent-sub1", "discard", "decision-1", expect.any(Function));
+    });
     it("opening the item again retires the question", async () => {
       const r = rig(), s = withSubTopic(r), { ask } = await opened(r);
       await r.press(r.list(), "Keep or discard");

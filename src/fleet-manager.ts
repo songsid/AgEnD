@@ -203,6 +203,7 @@ import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
 import { externalSpikeText, HubAddressAttention, HubExternalSpikeAttention } from "./hub-address-attention.js";
+import { HubRoomHistoryNotice } from "./hub-room-history-notice.js";
 import { MuseDoorStream } from "./muse-door-stream.js";
 import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
@@ -641,6 +642,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
+import { deliverHandover, switchNote, type SwitchNote } from "./cli-switch-handover.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
 import { onlyReportingLinesChanged, reportingLines } from "./reporting-lines.js";
@@ -3926,6 +3928,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5838: what Needs you says about the addresses of the Hub this computer runs. */
   private hubAddressBook: HubAddressAttention | null = null;
   private hubAddressAttention(): HubAddressAttention { return this.hubAddressBook ??= new HubAddressAttention(this.dataDir); }
+  /** S-1554: whether to say once that agents can read Hub room history. */
+  private hubRoomHistoryBook: HubRoomHistoryNotice | null = null;
+  private hubRoomHistoryNotice(): HubRoomHistoryNotice { return this.hubRoomHistoryBook ??= new HubRoomHistoryNotice(this.dataDir); }
   /** M-5856: Needs-you dismissal state for external-address spikes on this Hub host. */
   private hubExternalSpikeBook: HubExternalSpikeAttention | null = null;
   private hubExternalSpikeAttention(): HubExternalSpikeAttention { return this.hubExternalSpikeBook ??= new HubExternalSpikeAttention(this.dataDir); }
@@ -5035,6 +5040,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     queueMicrotask(() => { this.hubEffectsScheduled = false; void this.applyHubSwitches(); });
   }
 
+  /**
+   * S-1554: at the first start that knows the notice, before anything can connect this Fleet to a Hub. `connected`: whether it
+   * has a saved connection. A failure only means no notice yet.
+   */
+  private settleHubRoomHistoryNotice(connected: () => boolean): void {
+    try {
+      if (this.hubRoomHistoryNotice().settled) return;
+      this.hubRoomHistoryNotice().settle(this.rawFleetConfig, connected(), requestContextInstalledMode(this.requestContextPolicy) === "active");
+      this.needsYou?.poke();
+    } catch (err) { this.logger.warn({ err: String((err as Error)?.message ?? err) }, "Hub room history notice: could not settle whether to show it"); }
+  }
+
   /** Reads the raw configuration at run time (the newest wins); off and never started: returns before any import. */
   private async applyHubSwitches(): Promise<void> {
     if (this.shuttingDown || !this.hubEffectsReady) return;
@@ -5042,11 +5059,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // retries after the commit opens it (leaveTrial), so a rollback loses nothing the Hub was told was accepted.
     if (this.updateTrial) return;
     const raw = this.rawFleetConfig as { hub?: { enabled?: unknown }; hub_member?: { enabled?: unknown } };
+    if (raw?.hub_member?.enabled !== true) this.settleHubRoomHistoryNotice(() => false);
     const on = raw?.hub?.enabled === true || raw?.hub_member?.enabled === true;
     if (!on && !this.hubRuntime && !this.hubRuntimeInit) return;
     try {
       const runtime = this.hubRuntime ?? (await this.hubRuntimeCreated());
       if (this.shuttingDown || !this.hubEffectsReady) return; // Stop owns it now (fenced in stopAll, closed in doStopAll)
+      // After the runtime, not before it: a Stop meanwhile waits for the runtime and closes it.
+      if (!this.hubRoomHistoryNotice().settled) {
+        const { currentBinding } = await import("./hub/member/pairing-api.js");
+        if (this.shuttingDown || !this.hubEffectsReady) return;
+        this.settleHubRoomHistoryNotice(() => currentBinding(this.dataDir) !== null);
+      }
       await this.observeHubMemberPairing(raw?.hub_member?.enabled === true);
       // Finish an interrupted sealed-settings operation before mounting. Refusal overwrites nothing, fences the runtime,
       // and never falls through to normal state creation/migration.
@@ -13353,7 +13377,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = adoptedBackend ?? this.classicChannels.getBackendByInstance(name, this.fleetConfig?.defaults?.backend);
     return {
       changed: true,
-      // A backend change keeps its own (existing) restart semantics.
+      // A backend change starts fresh too, whatever the logins (S-1588): decided where it restarts.
       startsFresh: !backendChanged && credentialSwitchStartsFresh(backend),
       from: profileKey(launched),
       to: profileKey(next),
@@ -13364,8 +13388,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * M-4665: classicProfileChange for a regular agent a Settings save restarts (reconcileInstances): the login it was
-   * launched on (its runtime config) against the one its new config names, on the same backend. A backend change keeps
-   * its own restart semantics; a switch between two valid logins is carried (claude-code), one that loses the
+   * launched on (its runtime config) against the one its new config names, on the same backend. A backend change always
+   * starts fresh (S-1588, decided where it restarts); a switch between two valid logins is carried (claude-code), one that loses the
    * conversation (kiro) starts fresh — as update_instance_config does.
    */
   private instanceProfileChange(launched: InstanceConfig, next: InstanceConfig): {
@@ -15800,11 +15824,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // M-2909 (Prism on #3691): an account saved from Settings hands the conversation over like a classicBot.yaml edit
     // (#1753) — read against what it was launched on, before the stop takes that away.
     // #3715: with no daemon (a compensation after its own failed start) there is nothing to stop or hand over.
+    let note: SwitchNote | null = null, carry: { backend: string; to: string | null } | null | undefined;
     if (hasDaemon) {
       const launchedSnapshot = this.daemons.get(instanceName)?.getConfigSnapshot?.();
       const launchedBackend = launchedSnapshot?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-      const profileSwitch = this.classicProfileChange(instanceName,
-        launchedBackend !== this.classicChannels.getBackendByInstance(instanceName, this.fleetConfig?.defaults?.backend));
+      const nextBackend = this.classicChannels.getBackendByInstance(instanceName, this.fleetConfig?.defaults?.backend);
+      const profileSwitch = this.classicProfileChange(instanceName, launchedBackend !== nextBackend);
+      note = switchNote(this, instanceName, launchedBackend, nextBackend, profileSwitch);   // S-1588
       const launchedIn = launchedSnapshot?.working_directory;
       const stopping = this.stopInstance(instanceName, transition);
       // stop() invalidates synchronously in our transition. Keep only that exact acquisition.
@@ -15813,8 +15839,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (receipt && this.lifecycle.epochOf(instanceName) === receipt.epoch && !this.daemons.has(instanceName)) receipt.daemon = undefined;
       check();
       // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
-      if (profileSwitch.carry) { await this.switchConversation(instanceName, { ...profileSwitch.carry, workingDirectory: launchedIn }); check(); }
-      else if (profileSwitch.startsFresh) this.writeFreshStartMarker(instanceName);
+      if (profileSwitch.carry) { await this.switchConversation(instanceName, { ...profileSwitch.carry, workingDirectory: launchedIn }); carry = profileSwitch.carry; check(); }
+      else if (profileSwitch.startsFresh || launchedBackend !== nextBackend) this.writeFreshStartMarker(instanceName);
     }
     const stoppedEpoch = this.lifecycle.epochOf(instanceName);
     await new Promise(resolve => setTimeout(resolve, 250)); check();
@@ -15828,6 +15854,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       transition, execution,
     );
     check();
+    this.giveHandover(instanceName, note, carry);
   }
 
   /** Reload classicBot.yaml once. Kept callable so the periodic production
@@ -15872,8 +15899,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const autoPauseChanged = oldAutoPause.get(ch.instanceName) !== newAutoPause;
         // #1220: a running CLI keeps the login it was launched with, so a new
         // credential_profile only takes effect through a restart.
-        const { changed: profileChanged, startsFresh: profileSwitchStartsFresh, from: profileFrom, to: profileTo, carry: profileCarry } =
-          this.classicProfileChange(ch.instanceName, backendChanged, adoption.deferred ? newBackend : undefined);
+        const profileSwitch = this.classicProfileChange(ch.instanceName, backendChanged, adoption.deferred ? newBackend : undefined);
+        const { changed: profileChanged, startsFresh: profileSwitchStartsFresh, from: profileFrom, to: profileTo, carry: profileCarry } = profileSwitch;
         if (this.daemons.has(ch.instanceName) && (backendChanged || modelChanged || autoPauseChanged || profileChanged)) {
           this.logger.info(
             { instanceName: ch.instanceName, backendFrom: oldBackends.get(ch.instanceName), backendTo: newBackend, modelFrom: oldModels.get(ch.instanceName), modelTo: newModel,
@@ -15881,16 +15908,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             "Backend/model/profile changed — restarting",
           );
           const launchedIn = this.daemons.get(ch.instanceName)?.getConfigSnapshot?.()?.working_directory;
+          const note = switchNote(this, ch.instanceName, oldBackends.get(ch.instanceName) ?? newBackend, newBackend, profileSwitch);   // S-1588
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profileCarry) await this.switchConversation(ch.instanceName, { ...profileCarry, workingDirectory: launchedIn });
-          else if (profileSwitchStartsFresh) this.writeFreshStartMarker(ch.instanceName);
+          if (!profileCarry && (profileSwitchStartsFresh || backendChanged)) this.writeFreshStartMarker(ch.instanceName);
           // Small delay to let tmux window clean up
           await new Promise(r => setTimeout(r, 2000));
           // The manager already holds the new backend/model/auto-pause; the
           // unattended helper reads them from it and schedules the delayed
           // retry on failure like every other unattended start.
           await this.startClassicInstanceUnattended(ch, "classic instance after backend/model change");
+          this.giveHandover(ch.instanceName, note, profileCarry);
         } else if (this.daemons.has(ch.instanceName)
           && (oldToolProgress.get(ch.instanceName) !== newToolProgress
             || oldReplyGuard.get(ch.instanceName) !== newReplyGuard)) {
@@ -17386,6 +17415,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}`, elsewhere: true };
     if (launch.began) return { carried: false, reason: start?.reason ?? "the agent had no conversation to go on with" };
     return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
+  }
+
+  /**
+   * S-1588: the note a switch took before the stop, for a conversation that didn't come along. For Claude only the finished
+   * start knows that (M-5961): none when it went on with it, isn't up, or runs on another account than this switch asked for.
+   */
+  private giveHandover(name: string, note: SwitchNote | null, carry: { backend: string; to: string | null } | null | undefined): void {
+    if (!note) return;
+    if (carry?.backend === "claude-code") {
+      const launch = readConversationRecord(this.getInstanceDir(name))?.launch, result = this.claudeCarryResult(name, carry.to);
+      if (!launch || result.carried || result.elsewhere) return;
+    }
+    void deliverHandover(this, name, note.content);
   }
 
   /** After a start: what its chat has to hear about the conversation, once. The record keeps it until then. */
@@ -28578,6 +28620,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubAddressGotIt: origin => this.hubAddressAttention().gotIt(origin),
       hubExternalSpikes: () => this.hubExternalSpikeAttention().items(this.hubExternalUsage(), t),
       hubExternalSpikeGotIt: (origin, kind) => this.hubExternalSpikeAttention().gotIt(origin, kind),
+      hubRoomHistory: () => { const item = this.hubRoomHistoryNotice().item(this.rawFleetConfig); return item && { ...item, detail: t("needs.hub_room_history") }; },
+      hubRoomHistoryGotIt: () => this.hubRoomHistoryNotice().gotIt(),
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),
@@ -39428,10 +39472,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const profile = this.instanceProfileChange(runtimeConfig, adoption.config);
           this.logger.info({ name, ...(profile.changed ? { profileFrom: profile.from, profileTo: profile.to } : {}) }, "Instance config changed — restarting");
           observe?.(name, "restart", "running");
+          const cliOf = (c: InstanceConfig) => c.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
+          const note = switchNote(this, name, cliOf(runtimeConfig), cliOf(adoption.config), profile);   // S-1588
           await this.stopInstance(name).catch(() => {});
           if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
-          else if (profile.startsFresh) this.writeFreshStartMarker(name);
+          // S-1588: another CLI starts fresh, as confirmed: Codex, Kiro and Antigravity would resume an old conversation of this folder.
+          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
+          this.giveHandover(name, note, profile.carry);
           observe?.(name, "restart", "done");
         } else if (change === "hot") {
           observe?.(name, "hot", "running");
@@ -39471,11 +39519,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             "Classic cold config changed — restarting");
           observe?.(ch.instanceName, "restart", "running");
           const launchedIn = this.daemons.get(ch.instanceName)?.getConfigSnapshot?.()?.working_directory;
+          const note = switchNote(this, ch.instanceName, old.backend, backend, profile);   // S-1588
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profile.carry) await this.switchConversation(ch.instanceName, { ...profile.carry, workingDirectory: launchedIn });
-          else if (profile.startsFresh) this.writeFreshStartMarker(ch.instanceName);
+          if (!profile.carry && (profile.startsFresh || old.backend !== backend)) this.writeFreshStartMarker(ch.instanceName);
           await this.startClassicInstanceUnattended(ch, "classic instance after fleet reload");
+          this.giveHandover(ch.instanceName, note, profile.carry);
           observe?.(ch.instanceName, "restart", "done");
           continue;
         }

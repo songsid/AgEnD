@@ -74,6 +74,7 @@ export const configDetail = (item) => {
   if (item.connectorSignin && Array.isArray(item.connectorSignin.connectors)) return t("app.needs_connector_signin_detail", item.connectorSignin.connectors.join(t("app.needs_mcp_missing_sep")), t("app.needs_connector_signin_step"));
   if (item.hubAddress) return t(item.hubAddress.kind === "public" ? "app.needs_hub_address_public" : "app.needs_hub_address_verify", String(item.hubAddress.origin).replace(/^https:\/\//, ""));   // M-5838
   if (item.hubShareBlocked) return t(`app.needs_hub_share_blocked_${item.hubShareBlocked === "windows" ? "windows" : "acp"}`);   // M-5468
+  if (item.hubRoomHistory) return t("hubRoomHistoryNeed.text");   // S-1554
   if (item.reason === "deliveries_held") return t("app.needs_deliveries_held_step");   // M-5386
   if (item.reason === "unsent_text") return t("app.needs_unsent_text_step");   // M-5539
   const issue = item.configIssue;
@@ -84,13 +85,16 @@ register("subTopicNeeds", {
   en: { title: "Sub-topic {0} has uncommitted changes in {1}", body: "It is due to be deleted. Its branch {0} stays either way.",
     files: "Files to commit ({0})", privateFiles: "Some files weren't committed automatically because they may be private. Review them in the worktree and commit them there yourself.",
     keep: "Keep", commit: "Commit to the branch", discard: "Discard", kept: "Kept. The folder stays at {0}.",
-    unchecked: "AgEnD can't check what this worktree holds (for example, a nested repository), so Discard keeps it. Clean it up in {0} yourself, then choose Discard again." },
+    unchecked: "AgEnD can't check what this worktree holds (for example, a nested repository). Discard checks it again: if changes are left, the folder stays. If it's clean, it's deleted. To have it deleted, clean it up in {0} yourself first." },
   "zh-TW": { title: "子主題 {0} 在 {1} 有尚未提交的變更", body: "它即將被刪除。不論選哪一項，分支 {0} 都會保留。",
     files: "將提交的檔案（{0}）", privateFiles: "有些檔案可能含機密，沒有自動提交。請在工作資料夾裡檢查後自行提交。",
     keep: "保留", commit: "提交到分支", discard: "捨棄", kept: "已保留，資料夾仍在 {0}。",
-    unchecked: "AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫），所以「捨棄」會保留它。請自行到 {0} 清理，再選一次「捨棄」。" },
+    unchecked: "AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫）。選「捨棄」會再檢查一次。如果還有變更，資料夾會保留。如果沒有，資料夾就會刪除。想刪除的話，請先自行到 {0} 清理。" },
 });
 register("app", { en: { needs_reason_compatibility: "Automatic compatibility updates", needs_reason_hub_external_spike: "Hub external address" }, "zh-TW": { needs_reason_compatibility: "自動相容性更新", needs_reason_hub_external_spike: "Hub 外部位址" } });
+register("hubRoomHistoryNeed", { en: { text: "Agents on this Fleet can now read earlier text messages in the Hub rooms they belong to. When they answer a question in a room, they read only that room. This is now on by default. To turn it off, go to Settings → Hub → Let agents read Hub room history." }, "zh-TW": { text: "這個 Fleet 的 Agent 現在可以讀取自己所在 Hub 房間較早的文字訊息。回答房間裡的提問時，只會讀那個房間。這項功能現在預設開啟。如果要關閉，請到「設定 → Hub → 允許 Agent 讀取 Hub 房間歷史」。" } });
+register("app", { en: { needs_reason_hub_room_history: "Hub room history" },
+  "zh-TW": { needs_reason_hub_room_history: "Hub 房間歷史" } });
 export const reasonText = (item) => item.hubUnanswered
   ? t("app.needs_reason_hub_unanswered", item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, dateTimeText(new Date(item.since), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))
   : item.subTopicPending ? t("subTopicNeeds.title", item.subTopicPending.title, item.subTopicPending.path)

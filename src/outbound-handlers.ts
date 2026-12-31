@@ -15,6 +15,7 @@ import type { ChannelAdapter } from "./channel/types.js";
 import type { InstanceClient } from "./channel/ipc-bridge.js";
 import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
+import { deliverHandover, switchNote } from "./cli-switch-handover.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
 import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED, WINDOWS_TOOL_SET_REFUSED } from "./native-instance-registry.js";
@@ -2021,16 +2022,15 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   // account at all, so the same switch leaves the conversation exactly where it
   // was — taking a handover there would be describing a loss that did not
   // happen, and starting fresh would be causing one.
-  const switchLosesConversation = profileSwitched && credentialSwitchStartsFresh(backendAfter);
+  // S-1588: another CLI never has the conversation, whatever the accounts are called (switchNote).
+  const switchLosesConversation = !backendSwitched && profileSwitched && credentialSwitchStartsFresh(backendAfter);
   // #1753: Claude Code's conversation can go along — copied into the new profile and resumed there, between the old
   // CLI's stop and the new one's start (the restart does it, and says how it went). The handover is still taken now,
   // while the daemon that holds it is alive: it is what the new session gets if the copy cannot be made.
   const carry = profileSwitched && !backendSwitched && credentialSwitchCarriesConversation(backendAfter)
     ? { backend: backendAfter, from: profileBefore, to: profileAfter, result: null as CarryResult | null }
     : null;
-  const handover = switchLosesConversation
-    ? (ctx.lifecycle.daemons.get(name)?.collectHandoverContext() ?? "")
-    : "";
+  const handover = switchNote(ctx, name, backendBefore, backendAfter, { startsFresh: switchLosesConversation, carry: { from: profileBefore, to: profileAfter } });
 
   // Saving without restarting would report a subscription switch that has not
   // happened — the running CLI keeps the credentials it was launched with.
@@ -2049,14 +2049,16 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   ).then(
     async () => {
       const carried = carry?.result?.carried === true;
-      const handoverChars = carried || carry?.result?.carried === false && carry.result.elsewhere ? 0 : await deliverProfileHandover(ctx, name, profileBefore, profileAfter, handover);
+      // M-5961: on another account than the one asked for (a restart it joined), nothing was switched to this one, and nothing is lost.
+      const elsewhere = carry?.result?.carried === false && carry.result.elsewhere === true;
+      const handoverChars = handover && !carried && !elsewhere && await deliverHandover(ctx, name, handover.content) ? handover.chars : 0;
       respond({
         success: true,
         name,
         applied: patch,
         restarted: true,
-        ...(backendSwitched ? { backend_switched: true, conversation_carried_over: false } : {}),
-        ...(profileSwitched
+        ...(backendSwitched ? { backend_switched: true, ...(profileSwitched ? { credential_profile_switched: true } : {}), conversation_carried_over: false, handover_chars: handoverChars } : {}),
+        ...(profileSwitched && !backendSwitched
           ? {
               credential_profile_switched: true,
               // Stated, not promised: whether codex will pick a thread back up
@@ -2103,51 +2105,6 @@ function mergeBackendOptions(
   }
   return merged;
 }
-
-/** Long enough for the relaunched CLI to be listening; matches replace_instance. */
-export const PROFILE_HANDOVER_SETTLE_MS = 3_000;
-
-/**
- * Hand the outgoing conversation's intent to the session that replaces it.
- *
- * Kiro keeps conversations in the same database as the login, so a different
- * subscription is a different set of conversations and there is nothing to
- * continue — the agent wakes up with no memory of what it was doing. This is
- * the same `[system:handover]` path `replace_instance` uses, and it says the
- * subscription changed rather than pretending the conversation survived.
- *
- * Returns how many characters were delivered; 0 when there was nothing to say
- * or nobody to say it to. Never throws: a missed handover costs context, and
- * failing the switch over it would be worse.
- */
-async function deliverProfileHandover(
-  ctx: OutboundContext,
-  name: string,
-  from: string | null,
-  to: string | null,
-  context: string,
-): Promise<number> {
-  if (!context) return 0;
-  try {
-    // The CLI is launched but not yet at its prompt; the same settle the
-    // replace path uses before its first delivery.
-    await new Promise(r => setTimeout(r, PROFILE_HANDOVER_SETTLE_MS));
-    const ipc = ctx.instanceIpcClients.get(name);
-    if (!ipc) return 0;
-    const describe = (profile: string | null) => profile ?? "the default login";
-    ipc.send({
-      type: "fleet_inbound",
-      content: `[system:handover]\nYour subscription changed from ${describe(from)} to ${describe(to)}. `
-        + `That is a different credential store, so this is a brand new session — the previous conversation did not carry over and cannot be resumed.\n\n`
-        + `${context}\n\nPick the work up from this context. Do NOT reply to this message — wait for the next user message.`,
-      meta: { from_instance: "system", source: "handover", user: "system", ts: new Date().toISOString(), chat_id: "", thread_id: "" },
-    });
-    return context.length;
-  } catch {
-    return 0;
-  }
-}
-
 
 const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
   const v = validateArgs(UpdateFleetDefaultsArgs, rawArgs, "update_fleet_defaults");

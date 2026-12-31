@@ -19,6 +19,7 @@ import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { freshStartAsked, readConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { peekInFlightTurnMarker } from "../src/turn-resume.js";
+import * as handover from "../src/cli-switch-handover.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
@@ -93,6 +94,11 @@ const heard = (fm: any) => fm.notice.mock.calls.map((c: any[]) => String(c[1]));
 const LEFT = "couldn't be taken along", BACK = "The earlier conversation is back";
 
 describe("the account is changed", () => {
+  it("while running, a Settings save: the start does the copy, and only an agent that really lost its conversation is given the handover note", async () => {
+    vi.spyOn(Daemon.prototype, "collectHandoverContext").mockReturnValue("RECORD"); const given = vi.spyOn(handover, "deliverHandover").mockResolvedValue(true);
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); await r.save(fm, "after"); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(given).not.toHaveBeenCalled(); expect(heard(fm)).toEqual([]);
+    failCopy(); await r.save(fm, "third"); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given).toHaveBeenCalledTimes(1); expect(given.mock.calls[0]).toEqual([fm, "worker", expect.stringContaining("the previous conversation did not carry over")]);
+  }, 20_000);
   it("while paused, after an AgEnD restart: a Settings save starts nothing, and the next wake goes on with it", async () => {
     const r = await rig(); await r.start(r.boot("before")); const n = r.launches().length; writePausedMarker(r.instance, 1234, "operator"); const fm = r.boot("before"); await r.save(fm, "after"); expect(r.launches()).toHaveLength(n); expect(r.read("after")).toBeNull();
     await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(FIRST); expect(r.read("before")).toBe(FIRST); expect(heard(fm)).toEqual([]);

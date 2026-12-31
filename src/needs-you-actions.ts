@@ -204,9 +204,11 @@ export class NeedsYouActions {
     if (!work) return null;
     if (kind === "discard") {
       if (!this.cardFor("work", item)?.choices.some(c => c.action === "discard")) return null;
-      return { ...base(true), message: [t("needs.sub_topic_discard_ask", plain(work.title).slice(0, 120)),
-        work.unchecked ? t("needs.sub_topic_unchecked", plain(work.path)) : t("needs.sub_topic_discard_gone", plain(work.path))].join("\n"),
-      choices: [{ action: "discard", label: t("needs.sub_topic_discard_yes") }, { action: "cancel", label: t("needs.action_cancel") }] };
+      // S-1575: a folder AgEnD couldn't check is checked again first, and only a clean one goes.
+      const ask = work.unchecked ? "recheck" : "discard";
+      return { ...base(true), message: [t(`needs.sub_topic_${ask}_ask`, plain(work.title).slice(0, 120)),
+        t(work.unchecked ? "needs.sub_topic_recheck_note" : "needs.sub_topic_discard_gone", plain(work.path))].join("\n"),
+      choices: [{ action: "discard", label: t(`needs.sub_topic_${ask}_yes`) }, { action: "cancel", label: t("needs.action_cancel") }] };
     }
     const head = (note: string, path = plain(work.path)) => [
       t("needs.sub_topic_title", plain(work.title).slice(0, 120), path),

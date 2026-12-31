@@ -19014,7 +19014,8 @@ export class Daemon extends EventEmitter {
 
   private recordRecentUserMessage(content: string, meta: Record<string, string>): void {
     // Only record real user messages, not cross-instance messages
-    if (!meta.user || meta.user.startsWith("instance:")) return;
+    // Nor AgEnD's own handover note: a second switch would quote it as something the person said (S-1588).
+    if (!meta.user || meta.user.startsWith("instance:") || meta.source === "handover") return;
     this.recentUserMessages.push({
       text: content.slice(0, 200),
       ts: meta.ts ?? new Date().toISOString(),
