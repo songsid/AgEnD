@@ -8,19 +8,20 @@ import * as nav from "/assets/instance-nav.js";
 import { chatTimeFull } from "/assets/chat-time.js";
 import { msgKey } from "/assets/chat-thread.js";
 import { Dialog } from "/assets/ui-dialog.js";
+import { Icon } from "/assets/ui-icons.js";
 import { toast } from "/assets/ui-toast.js";
 
 // With its consumer, so a tab with an older dictionary has them. The card in the chat (chat-thread.js) reads them too.
 register("chatForward", {
   en: {
-    menu: "Forward", title: "Forward message", find: "Find an agent", note: "Add a note (optional)", send: "Send", cancel: "Cancel",
+    menu: "Forward", title: "Forward message", find: "Find an agent", to: "To: {0}", note: "Add a note (optional)", send: "Send", cancel: "Cancel",
     done: "Forwarded to {0}", card: "Forwarded", open: "Open the original", none: "No agent matches",
     left: "Not sent along: {0}", textOnly: "This agent can only take text. The files weren't sent.",
     goneMessage: "That message is no longer here.", guests: "Guests of this agent can read it too.",
     noCommands: "A note can't start with /.", failed: "Couldn't forward it: {0}",
   },
   "zh-TW": {
-    menu: "轉傳", title: "轉傳訊息", find: "尋找 Agent", note: "加上說明（選填）", send: "傳送", cancel: "取消",
+    menu: "轉傳", title: "轉傳訊息", find: "尋找 Agent", to: "傳給：{0}", note: "加上說明（選填）", send: "傳送", cancel: "取消",
     done: "已轉傳給 {0}", card: "轉傳", open: "查看原訊息", none: "找不到符合的 Agent",
     left: "沒有一起傳送：{0}", textOnly: "這個 Agent 只能收文字，檔案沒有傳送。",
     goneMessage: "這則訊息已經不在了。", guests: "這個 Agent 的訪客也看得到。",
@@ -104,9 +105,10 @@ function ForwardDialog({ from, row }) {
           return html`<label key=${it.name} class=${`fwd-row${to === it.name ? " on" : ""}`} data-depth=${Math.min(depth, 3)}>
             <input type="radio" class="sr-only" name="fwd-to" value=${it.name} checked=${to === it.name} disabled=${busy} aria-label=${`${names.primary}${names.secondary ? `, ${names.secondary}` : ""}, ${dotLabel(state)}`}
               onChange=${() => { setTo(it.name); setError(""); }} />
-            <${InstanceAvatar} it=${it} state=${state} /><span class="fwd-name" title=${names.secondary || names.primary}>${names.primary}</span></label>`; })}</div>`)}
+            <${InstanceAvatar} it=${it} state=${state} /><span class="fwd-name" title=${names.secondary || names.primary}>${names.primary}</span>${to === it.name ? html`<${Icon} name="check" size=${16} cls="fwd-check" />` : null}</label>`; })}</div>`)}
       ${shown.length ? null : html`<p class="note fwd-none" role="status">${f("none")}</p>`}
     </div>
+    ${picked ? html`<p class="fwd-to" role="status">${f("to", label(picked))}</p>` : null}
     <label class="field fwd-note"><span>${f("note")}</span>
       <textarea rows="2" maxLength=${NOTE_MAX} value=${note} disabled=${busy} aria-invalid=${command ? "true" : undefined} onInput=${(e) => { setNote(e.target.value); setError(""); }}
         onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea></label>

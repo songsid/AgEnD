@@ -43,7 +43,7 @@ describe("the chooser", () => {
     const d = await open(); await d.type(".fwd-find", "DOCS"); expect(d.names()).toEqual(["Docs helper"]); await d.type(".fwd-find", "c"); expect(d.names()).toEqual(["Docs helper"]); await d.type(".fwd-find", "nobody"); expect(d.q(".fwd-none").textContent).toBe("No agent matches");
   });
   it("sends the message's place and the note, never its words; then says so and closes", async () => {
-    const d = await open(); expect(d.q(".fwd-send").disabled).toBe(true); await d.pick("c"); expect(d.q(".fwd-send").disabled).toBe(false); await d.type(".fwd-note textarea", "look"); await d.press();
+    const d = await open(); expect(d.q(".fwd-send").disabled).toBe(true); expect(d.q(".fwd-to")).toBeNull(); await d.pick("c"); expect(d.q(".fwd-send").disabled).toBe(false); expect(d.q(".fwd-to").textContent).toBe("To: Docs helper"); expect(d.pg.root.querySelectorAll(".fwd-check")).toHaveLength(1); await d.type(".fwd-find", "nobody"); expect(d.q(".fwd-to").textContent).toBe("To: Docs helper"); await d.type(".fwd-find", ""); await d.type(".fwd-note textarea", "look"); await d.press();
     expect(d.sent).toEqual([{ instance: "c", message: "look", forward: { instance: "a", boot: "ab12", id: 1 }, clientId: expect.stringMatching(/^[0-9a-f]{32}$/) }]); expect(d.q(".fwd-dlg")).toBeNull(); expect(d.toasts()).toEqual(["Forwarded to Docs helper"]);
   });
   it("a failure keeps the dialog and the note; the same message again has the same id, another agent or note a new one", async () => {
