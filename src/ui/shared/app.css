@@ -1590,9 +1590,10 @@ img.amb-p { object-fit: contain; }
 .msg-quote .quote-sender { font-weight: var(--fw-semibold); white-space: nowrap; }
 .msg-quote .quote-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* M-5992: a forwarded message under the person's own words, and the dialog that chooses the agent it goes to. */
-.fwd-card { display: grid; gap: var(--s-1); min-width: 0; margin-top: var(--s-1); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--text); text-align: start; }
+.fwd-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-1); min-width: 0; margin-top: var(--s-1); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--text); text-align: start; }
 .fwd-head { font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
 .msg.user .fwd-card .atts { justify-content: flex-start; margin-top: 0; }
+.fwd-card > :is(.text-card, .att-media) { margin-top: 0; }
 .fwd-left { font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
 .fwd-open { justify-self: start; font-size: var(--fs-sm); color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .fwd-dlg .dlg-body { display: flex; flex-direction: column; gap: var(--s-3); min-height: 0; }
