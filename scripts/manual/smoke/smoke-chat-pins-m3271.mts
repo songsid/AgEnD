@@ -66,12 +66,12 @@ try {
         await page.keyboard.press("Escape"); await page.waitForTimeout(200); await shot("2-header");
         results.push({ name: tag, ok: true, failed }); await p.ctx.close(); continue;
       }
-      need(JSON.stringify(items) === (c.lang === "en" ? '["Reply","Pin","Branch into a sub-topic","Copy text","Copy link"]' : '["回覆","釘選","從這裡開子主題","複製文字","複製連結"]'), `1. the menu: ${JSON.stringify(items)}`);
+      need(JSON.stringify(items) === (c.lang === "en" ? '["Reply","Forward","Pin","Branch into a sub-topic","Copy text","Copy link"]' : '["回覆","轉傳","釘選","從這裡開子主題","複製文字","複製連結"]'), `1. the menu: ${JSON.stringify(items)}`);
       await menu.locator('[data-item="pin"]').click();
       await page.waitForFunction(() => document.querySelector(".chat-pins-btn .chat-pins-count")?.textContent === "1", undefined, { timeout: 5000 }).catch(() => {});
       need(await count() === "1", `2. Pin → the header's 📌 counts 1 (${await count()})`);
       const again = await menuOn(PLAN);
-      need((await again.locator("button").allTextContents())[1] === (c.lang === "en" ? "Unpin" : "取消釘選"), "2. pinned: the menu says Unpin");
+      need((await again.locator("button").allTextContents())[2] === (c.lang === "en" ? "Unpin" : "取消釘選"), "2. pinned: the menu says Unpin");
       await page.keyboard.press("Escape");
       await (await menuOn(ASK)).locator('[data-item="pin"]').click();
       await page.waitForFunction(() => document.querySelector(".chat-pins-btn .chat-pins-count")?.textContent === "2", undefined, { timeout: 5000 }).catch(() => {});
