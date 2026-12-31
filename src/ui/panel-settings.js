@@ -61,6 +61,7 @@ import { CreateInstanceDialog } from "./panel-fleet.js";
 import { RuntimesPanel } from "./panel-runtimes.js";
 import { NativeInstanceSettings } from "./native-instance-settings.js";
 import { ModeBadge, askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
+import { askRoomCli, roomCli } from "./room-cli-confirm.js";
 import { FirstRunCard, takeWizardRequest } from "./first-run.js";
 import { SetupFinishCard } from "./setup-finish-card.js";
 import { takeAgentRequest } from "./settings-request.js";
@@ -363,7 +364,8 @@ export function SettingsPanel({ route, navKey }) {
       const prev = m.get(key);
       // Two edits of the same object before Apply: one change, the later values on top of the earlier ones.
       if (prev && prev.request && change.request && prev.request.method === "PATCH" && change.request.method === "PATCH") {
-        change = { ...change, request: { ...change.request, body: { ...prev.request.body, ...change.request.body } } };
+        // `cli` is what the room is saved with: the first edit knows it.
+        change = { ...change, ...(prev.cli ? { cli: prev.cli } : {}), request: { ...change.request, body: { ...prev.request.body, ...change.request.body } } };
       }
       m.set(key, { ...change, stageKey: key });
       return m;
@@ -418,6 +420,9 @@ export function SettingsPanel({ route, navKey }) {
           if (!mount.current()) return;
           if (!yes) { toast(tn("accessChangeCancelled"), false); return; }
         }
+        const switched = await askRoomCli(c);
+        if (!mount.current()) return;
+        if (!switched) { toast(tn("accessChangeCancelled"), false); return; }
       }
     } finally { applying.current = false; }
     if (!mount.current() || operationActive()) return;
@@ -891,6 +896,7 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       });
       const hotOnly = Object.keys(patch).every((k) => impactOf(schema, `classic.${k}`) === "now");
       stage(`classic:${c.key}`, { label: tn("updateAgent", c.name || c.instanceName), impact: hotOnly ? "now" : "instance",
+        cli: { name: c.name || c.instanceName, from: roomCli(c, classic?.defaults, fleet.defaults) },
         request: { method: "PATCH", url: `/api/settings/classic/channels/${encodeURIComponent(c.key)}`, body: patch } });
     },
     async pauseWake(name, action) {

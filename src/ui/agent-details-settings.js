@@ -27,6 +27,7 @@ import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
 import { batchImpact, impactOf, shortName } from "./settings-model.js";
 import { askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
+import { askRoomCli, roomCli } from "./room-cli-confirm.js";
 import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 import { stagedChangeCount } from "./settings-change-count.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
@@ -77,6 +78,7 @@ export function changeFor(ctx, kind, name, inst, room, patch) {
   if (kind === "classic") {
     const hotOnly = Object.keys(patch).every((k) => impactOf(schema, `classic.${k}`) === "now");
     return { label: tn("updateAgent", room.name || room.instanceName), impact: hotOnly ? "now" : "instance",
+      cli: { name: room.name || room.instanceName, from: roomCli(room, ctx.classic?.defaults, ctx.fleet?.defaults) },
       request: { method: "PATCH", url: `/api/settings/classic/channels/${encodeURIComponent(room.key)}`, body: patch } };
   }
   const native = inst.runtime === "windows";
@@ -247,6 +249,9 @@ export function useAgentSettings({ name, lease, enabled, navKey }) {
           if (!lease.current()) return;
           if (!yes) { toast(tn("accessChangeCancelled"), false); return; }
         }
+        const switched = await askRoomCli(c);
+        if (!lease.current()) return;
+        if (!switched) { toast(tn("accessChangeCancelled"), false); return; }
       }
     } finally { applying.current = false; }
     if (!lease.current() || operationActive()) return;

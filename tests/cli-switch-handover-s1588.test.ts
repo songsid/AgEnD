@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliverHandover, switchNote } from "../src/cli-switch-handover.js";
+import { Daemon } from "../src/daemon.js";
 import { applyInstanceConfigPatch, type OutboundContext } from "../src/outbound-handlers.js";
 
 const dirs: string[] = [];
@@ -96,5 +97,16 @@ describe("S-1588: the note itself", () => {
     h.lifecycle.daemons.set("w", { collectHandoverContext: () => "" });
     await vi.advanceTimersByTimeAsync(4_000);
     expect([await late, send.mock.calls.length]).toEqual([false, 0]);
+  });
+});
+
+describe("S-1588: a second switch", () => {
+  it("does not quote AgEnD's own handover note as something the person said", () => {
+    const daemon = Object.assign(Object.create(Daemon.prototype), { recentUserMessages: [], recentEvents: [], recentToolActivity: [], readContextPercentage: () => null });
+    daemon.recordRecentUserMessage("[system:handover]\nYou now run on Codex instead of Claude Code.", { from_instance: "system", source: "handover", user: "system", ts: "" });
+    daemon.recordRecentUserMessage("please remember this", { user: "boss", ts: "" });
+    const record = daemon.collectHandoverContext();
+    expect(record).toContain("- please remember this");
+    expect(record).not.toContain("system:handover");
   });
 });
