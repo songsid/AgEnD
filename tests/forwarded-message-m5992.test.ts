@@ -19,6 +19,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { verifyRoomReceipt } from "../src/hub/member/room-post-receipt.js";
 import { formatHumanInboundMessage, nativeHumanOrigin, webHumanOrigin, type HumanOrigin } from "../src/human-delivery-receipts.js";
 import { t } from "../src/locale.js";
+import { agentDeliveryStatus, compactDeliveryStatus } from "../src/tool-receipt-output.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const done of cleanups.splice(0).reverse()) await done(); vi.restoreAllMocks(); });
@@ -171,6 +172,12 @@ describe("the receipt", () => {
     const h = rig(), item = h.read(h.receive("with_comment", "check this"));
     expect(item.authority).toMatchObject({ kind: "platform", tier: "admin" }); expect(item.content).toBe("check this"); expect(item.origin.forward).toBe("with_comment");
     expect(h.read(h.receive(undefined, "hello")).origin).not.toHaveProperty("forward");
+  });
+  it("an agent that asks sees both facts, in the short answer too: no authority, and that it held a forward", () => {
+    const h = rig(), view = (id: string) => compactDeliveryStatus(agentDeliveryStatus({ items: [h.read(id)], next_cursor: null }, () => undefined)).items[0] as any;
+    const bare = view(h.receive("bare", FORWARD_ONLY_TEXT)), typed = view(h.receive("with_comment", "check this"));
+    expect([bare.authority.kind, bare.authority.actor, bare.origin.forward, bare.origin.user_id]).toEqual(["none", null, "bare", "7"]);
+    expect([typed.authority.tier, typed.origin.forward]).toEqual(["admin", "with_comment"]);
   });
   it("a check that never reads the words refuses the one with nothing typed", () => {
     const h = rig(), proof = (id: string) => { const row = { ...h.outbox.getHumanReceipt(id.slice(5))! }; Object.assign(row, { state: "delivered", delivered_at: new Date().toISOString(), wire_body: "w", wire_sha256: "50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326", owner_key: "o", proof_mode: "idle_submit", proof_tag: "unique-id-pane" });
