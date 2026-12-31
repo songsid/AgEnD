@@ -36,6 +36,8 @@ interface Case {
   after?: (s: State, cli: Cli) => string;
   /** The scrollback; by default the whole message above the CLI's screen. */
   history?: (s: State, cli: Cli) => string;
+  /** AgEnD delivers this message again: the same marker may already stand in the scrollback. */
+  again?: boolean;
   /** Runs at each scrollback read. */
   onHistory?: (daemon: any, s: State) => void;
 }
@@ -83,7 +85,9 @@ async function send(cli: Cli, c: Case = {}) {
     worlds: new Map(), managerBootId: "manager", deliveryOutbox: outbox, logger: log, shuttingDown: false,
     deliveryEpochs: new Map(), lastDeliveryAt: new Map(), ipcWaitTails: new Map(),
     lifecycle: { daemons: new Map([["worker", daemon]]), epochOf: () => 0, isPaused: () => false },
-    instanceIpcClients: new Map([["worker", { connected: true, send: vi.fn((p: any) => { daemon.pushChannelMessage(p.content, p.meta, undefined, p.delivery_epoch); return true; }) }]]),
+    instanceIpcClients: new Map([["worker", { connected: true, send: vi.fn((p: any) => {
+      if (c.again) vi.spyOn(daemon, "redeliveryStillOurs").mockReturnValue(true);
+      daemon.pushChannelMessage(p.content, c.again ? { ...p.meta, handoff_redelivery: "kept-1", handoff_redeliveries: "1" } : p.meta, undefined, p.delivery_epoch); return true; }) }]]),
   });
   const payload = { type: "fleet_inbound", content: BODY, meta: { message_id: "900", chat_id: "room", user: "person", user_id: "42", source: "telegram", adapter_id: "bot-one" } };
   await fm.deliverHumanToInstance("worker", payload, person, BODY);
@@ -109,6 +113,21 @@ describe("M-5995: a tall message from a person, just as the agent's turn ends", 
   it.each(CLIS)("%s: a screen whose box can't be read is never overruled by the scrollback", async cli => {
     const r = await send(cli, { history: s => `${s.wire}\nan unknown screen` });
     expect(r.s.looks).toBeGreaterThan(0);
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    once(r);
+  });
+  it.each(CLIS)("%s: the end of the text still in the box, its first line only in an older frame: not delivered, no other Enter", async cli => {
+    // The CLI's empty box, holding the last lines of our text instead.
+    const held = (s: State) => SCREENS[cli].idle.replace(/^([❯›])[^\n]*$/m, (_row, mark) => `${mark} line 77\n  line 78`);
+    const r = await send(cli, { after: held, history: s => `${s.wire}\n${held(s)}` });
+    expect(held(r.s)).not.toBe(SCREENS[cli].idle);
+    expect(r.s.looks).toBeGreaterThan(0);
+    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
+    once(r);
+  });
+  it.each(CLIS)("%s: a message delivered again: a copy of its marker in the scrollback may be the first one and proves nothing", async cli => {
+    const r = await send(cli, { again: true });
+    expect(r.s.wire).not.toBe(""); expect(r.s.looks).toBe(0);
     expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull();
     once(r);
   });
