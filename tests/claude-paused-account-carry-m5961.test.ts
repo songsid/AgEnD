@@ -24,6 +24,7 @@ import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
 
+vi.setConfig({ testTimeout: 40_000 });   // every launch starts a real program, up to twenty in one test
 const rigs: Array<{ dir: string; fm: any }> = [];
 afterEach(async () => {
   try { for (const { dir, fm } of rigs.splice(0)) { fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown(); await scratch.removeFleetDir(dir, fm); } }
