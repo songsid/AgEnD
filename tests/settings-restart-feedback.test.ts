@@ -334,7 +334,7 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     await vi.waitFor(() => expect(row("alpha")).toBeDefined());
     await press(await stopItem("alpha"));
     await settle();
-    expect((globalThis as any).confirm).toHaveBeenCalledWith(tn("confirmStopAgent", "alpha"));
+    expect((globalThis as any).confirm).toHaveBeenCalledWith("Stop alpha? This interrupts any work in progress.");
     expect(calls.filter(c => c.method === "POST")).toEqual([]);
     expect((await stopItem("alpha")).disabled).toBe(false);
   });

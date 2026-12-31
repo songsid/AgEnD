@@ -49,7 +49,11 @@ describe('shared real chat actions',()=>{
   const live=build(beta);expect(live.some((x:any)=>x.key==='stop')).toBe(true);expect(live.some((x:any)=>x.key==='start')).toBe(false);
   const stopped=build({...beta,status:'stopped'});expect(stopped.some((x:any)=>x.key==='stop')).toBe(false);expect(stopped.some((x:any)=>x.key==='start')).toBe(true);
   const remote=build({...beta,runtime:'windows',machine_id:'demo-machine'});expect(remote.some((x:any)=>x.key==='workspace')).toBe(false);
-  const fetcher=vi.fn(async()=>({json:async()=>({})}));vi.stubGlobal('fetch',fetcher);await live.find((x:any)=>x.key==='stop').onSelect();expect(fetcher).toHaveBeenCalledWith('/ui/stop/beta',expect.objectContaining({method:'POST'}));
+  const fetcher=vi.fn(async()=>({json:async()=>({})}));vi.stubGlobal('fetch',fetcher);
+  const stop=live.find((x:any)=>x.key==='stop'),confirm=await import('/assets/ui-confirm.js') as any;
+  const answer=async(yes:boolean)=>{const done=stop.onSelect(),q=confirm.confirmStore.get().queue[0];expect(q).toMatchObject({message:'Stop beta? This interrupts any work in progress.',confirmLabel:'Stop',danger:true});confirm.answerConfirm(q.id,yes);await done;};   // S-1552
+  await answer(false);expect(fetcher).not.toHaveBeenCalled();
+  await answer(true);expect(fetcher).toHaveBeenCalledWith('/ui/stop/beta',expect.objectContaining({method:'POST'}));
   p.document.body.dataset.tier='guest';expect(build(beta)).toEqual([]);
  });
 });

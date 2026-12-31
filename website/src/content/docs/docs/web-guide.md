@@ -83,7 +83,7 @@ Branch a conversation into a child chat: choose **Branch into a sub-topic** on a
 
 - **Board**: the four active columns, with **Done** folded into a side rail that you can open, and still drop cards on.
 - **List**: one row per card. Tick cards (or **Select all**) to change their **Status**, **Assignee**, **Priority** or **Project**, or **Cancel cards**, in one go. A short report says what changed for each card.
-- **Command**: what needs you first (**Needs your reply or decision**: **Reply and resume**, **Confirm done**, **Send back**), then **Live agent activity**, one lane per agent, for this project or all projects. **Steer** sends an agent a direct instruction and **Stop** interrupts it. Sub-topics sit under their agent, and **Show archived** brings back archived ones.
+- **Command**: what needs you first (**Needs your reply or decision**: **Reply and resume**, **Confirm done**, **Send back**), then **Live agent activity**, one lane per agent, for this project or all projects. **Steer** sends an agent a direct instruction. **Stop reply** ends its current reply, and the agent keeps running. Sub-topics sit under their agent, and **Show archived** brings back archived ones.
 
 In **Command**, and among the cards waiting for you on Tasks Home, clicking a card opens it in a side drawer with its live steps, files and discussion, without leaving the view; **Open full card** opens its page. In **Board** and **List**, a card opens as its full page.
 
