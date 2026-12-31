@@ -19,7 +19,7 @@ import { ReplyDraft } from "./reply-draft.js";
 import {assertSharingPolicyAnswer,requireRequestContextPolicy,requestContextInstructionMode,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { RequestContextReferenceMap } from "./request-context-fence.js";
 import type { ClaudeRequestObservation } from "./claude-request-observation.js";
-import { managedClaudeBinding } from "./claude-credential-launch.js";
+import { managedClaudeBinding, SOURCE_CHECK_MS } from "./claude-credential-launch.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { hasIdleSessionCheckpoint } from "./cli-registry.js";
@@ -860,6 +860,14 @@ const STOP_ATTRIBUTION_WINDOW_MS = 90_000;
 const DEATH_OUTPUT_LINES = 20;
 
 /** The last `lines` non-empty lines of a captured pane, escape codes already stripped. */
+/**
+ * The whole time a start has, 60% of it for the first output. M-5996: AgEnD's launcher prints nothing while Claude's sign-in check
+ * runs, so with a managed sign-in the first output is waited for longer than that check may take, on a new conversation too.
+ */
+export function startupTotalMs(asked: number | undefined, managedClaude: boolean): number {
+  return Math.max(asked ?? 25_000, managedClaude ? 2 * SOURCE_CHECK_MS : 0);
+}
+
 function paneTail(output: string | undefined, lines = DEATH_OUTPUT_LINES): string | undefined {
   if (!output) return undefined;
   const tail = output.split("\n").filter(line => line.trim()).slice(-lines).join("\n");
@@ -18512,7 +18520,7 @@ export class Daemon extends EventEmitter {
     await (createdPane ? this.controlClient?.registerWindow(windowId, createdPane) : this.controlClient?.registerWindow(windowId));
     this.bindInstanceStateOutputListener(windowId);
     if (this.controlClient) {
-      const total = startupTimeoutMs ?? this.config.startup_timeout_ms ?? 25_000;
+      const total = startupTotalMs(startupTimeoutMs ?? this.config.startup_timeout_ms, !!backendConfig.managedClaudeCredential);
       const outputTimeout = Math.round(total * 0.6);
       const idleTimeout = total - outputTimeout;
       const hasOutput = await this.controlClient.waitForOutput(windowId, outputTimeout);

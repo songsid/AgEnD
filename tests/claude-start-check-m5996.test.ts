@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
 import { managedClaudeBinding, probeManagedClaudeSource, proveManagedClaudeSource, refusalLine, SOURCE_CHECK_MS, type ManagedClaudeSpec } from "../src/claude-credential-launch.js";
-import { Daemon } from "../src/daemon.js";
+import { Daemon, startupTotalMs } from "../src/daemon.js";
 
 /** M-5996: the check before a managed Claude start. The stand-in CLI answers from a list, one entry a call. */
 const actor = { adapterId: "test", userId: "admin" };
@@ -36,6 +36,14 @@ const prove = (limitMs?: number) => proveManagedClaudeSource(spec, { PATH: "/usr
 
 describe("the sign-in check before a start", () => {
   it("waits longer than the old five seconds", () => { expect(SOURCE_CHECK_MS).toBeGreaterThanOrEqual(30_000); });
+
+  it("AgEnD waits for the first output longer than the check may take, for a new conversation too", () => {
+    expect(startupTotalMs(undefined, true) * 0.6).toBeGreaterThan(SOURCE_CHECK_MS);
+    expect(startupTotalMs(25_000, true) * 0.6).toBeGreaterThan(SOURCE_CHECK_MS);
+    expect(startupTotalMs(120_000, true)).toBe(120_000);
+    expect(startupTotalMs(undefined, false)).toBe(25_000);
+    expect(startupTotalMs(40_000, false)).toBe(40_000);
+  });
 
   it("lets the start through on the chosen sign-in, with one check", () => {
     answers({ out: IN });
