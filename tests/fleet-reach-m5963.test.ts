@@ -66,12 +66,12 @@ describe("M-5963: broadcast to every running agent", () => {
 
   it.each(REFUSED)("%s may not: nothing is sent, and the refusal names its team", async who => {
     const r = await broadcast(who, { all: true });
-    expect(r.error).toBe('Only General and agents with tool_set "coordinator" can broadcast to every running agent. Pass team to reach one of your teams (dev), or targets for named agents. Nothing was sent.');
+    expect(r.error).toBe('Only General and agents with tool_set "coordinator" can broadcast to every running agent. Pass team to reach a team (your teams: dev), or targets for named agents. Nothing was sent.');
     expect(r.admitted).toEqual([]);
   });
 
   it("names each of several teams, and offers targets to an agent in none", async () => {
-    expect((await broadcast("both", { all: true })).error).toContain("one of your teams (dev, ops), or targets");
+    expect((await broadcast("both", { all: true })).error).toContain("a team (your teams: dev, ops), or targets");
     expect((await broadcast("loner", { all: true })).error).toBe('Only General and agents with tool_set "coordinator" can broadcast to every running agent. You are in no team: pass targets for named agents. Nothing was sent.');
   });
 

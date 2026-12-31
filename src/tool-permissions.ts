@@ -505,7 +505,7 @@ const ADDRESS_FLEET_ONLY = 'Only General and agents with tool_set "coordinator" 
 /** The refusal for a broadcast to everyone. It names what the caller can use instead. */
 export function broadcastAllRefusal(teams: readonly string[]): string {
   return `${ADDRESS_FLEET_ONLY} broadcast to every running agent. ${teams.length
-    ? `Pass team to reach one of your teams (${teams.join(", ")}), or targets for named agents.`
+    ? `Pass team to reach a team (your teams: ${teams.join(", ")}), or targets for named agents.`
     : "You are in no team: pass targets for named agents."} Nothing was sent.`;
 }
 
