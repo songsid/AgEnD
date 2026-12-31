@@ -200,15 +200,22 @@ describe("giving up is bounded and never silent (through spawnClaudeWindow)", ()
     armForFailedResume(d, { paneText: "No conversation found to resume" });
     const lost = vi.fn();
     d.on("resume_held", lost);
-    const gone = vi.fn();
-    d.on("context_lost", gone);
 
     await expect(d["spawnClaudeWindow"]()).rejects.toThrow();
 
     expect(sessionExists(), "proven gone, so it is set aside on the first failure").toBe(false);
     expect(setAside()).toHaveLength(1);
     expect(lost, "nothing to decide").not.toHaveBeenCalled();
-    expect(gone).toHaveBeenCalledExactlyOnceWith("resume-test", "cli_reported_no_conversation");
+    // Both launches failed here: said by the next start that comes up, once, whichever Daemon that is.
+    expect(existsSync(join(dir, "conversation-gone"))).toBe(true);
+    const next = makeDaemon(), said = vi.fn();
+    next.on("context_lost", said);
+    next["trySpawnInsideGate"] = vi.fn(async () => false);
+    await next["trySpawn"]();
+    expect(said, "nothing runs yet").not.toHaveBeenCalled();
+    next["trySpawnInsideGate"] = vi.fn(async () => true);
+    await next["trySpawn"](); await next["trySpawn"]();
+    expect(said).toHaveBeenCalledExactlyOnceWith("resume-test", "cli_reported_no_conversation", expect.any(Boolean));
   });
 });
 

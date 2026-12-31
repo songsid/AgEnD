@@ -147,7 +147,7 @@ import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitch
 import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
 import { SNAPSHOT_END } from "./session-openings.js";
-import { MAX_UNPROVEN_RESUME_FAILURES, RESUME_FAILURES_FILE } from "./resume-held.js";
+import { MAX_UNPROVEN_RESUME_FAILURES, RESUME_FAILURES_FILE, noteConversationGone, takeConversationGone } from "./resume-held.js";
 import { maskSecrets } from "./log-steps.js";
 import {
   buildResumeContinuation,
@@ -5623,7 +5623,7 @@ export class Daemon extends EventEmitter {
           // and skip resume so the next spawn starts fresh. (skipResume also stops
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
-            if (this.setSessionAside("cli_reported_no_conversation")) this.emit("context_lost", this.name, "cli_reported_no_conversation");
+            if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
             this.skipResume = true; this.claudeKnowsNoConversation = true;
           }
 
@@ -17362,7 +17362,7 @@ export class Daemon extends EventEmitter {
         this.emit("resume_held", this.name, failures);
         throw new ResumeHeldError(t("inst.resume_held_hint"), failures);
       }
-      if (this.setSessionAside("cli_reported_no_conversation")) this.emit("context_lost", this.name, "cli_reported_no_conversation");
+      if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
       this.skipResume = true; this.claudeKnowsNoConversation = true;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
@@ -17948,6 +17948,8 @@ export class Daemon extends EventEmitter {
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
     if (ready && this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, after every launch: a start, a wake, a respawn, a CLI repair
+    // M-5996: and for every CLI, that a new conversation runs because the stored one does not exist. Claude's chat hears it from the record above.
+    if (ready && takeConversationGone(this.instanceDir)) this.emit("context_lost", this.name, "cli_reported_no_conversation", !this.claudePlace());
     if (ready && this.config.conversion_reference) await this.confirmReferenceStart();
     if (ready && this.config.workspace_read_only) {
       if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {

@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { freemem } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
+import { t } from "../src/locale.js";
 import { LOG_EVENT_TYPES } from "../src/log-service.js";
 
 vi.mock("../src/cpu-quota.js", async (importOriginal) => {
@@ -42,7 +43,7 @@ function lifecycle(opts: { classic?: boolean; planned?: boolean; general?: strin
   } as unknown as LifecycleContext);
   const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle() {} });
   lc.attachResumeHeldHandler("worker", daemon as never);
-  return { daemon, notifyResumeHeld, insert, webhookEmit };
+  return { daemon, notifyResumeHeld, notifyInstanceTopic, insert, webhookEmit };
 }
 
 describe("M-5996: a conversation that cannot be resumed reaches the user (#749 item 2)", () => {
@@ -54,12 +55,20 @@ describe("M-5996: a conversation that cannot be resumed reaches the user (#749 i
     expect(webhookEmit).toHaveBeenCalledWith("resume_held", "worker", { attempts: 3 });
   });
 
-  it("a conversation that no longer exists is logged and sent to webhooks, and asks nobody", () => {
-    const { daemon, notifyResumeHeld, insert, webhookEmit } = lifecycle();
-    daemon.emit("context_lost", "worker", "cli_reported_no_conversation");
+  it("a conversation that no longer exists: logged, sent to webhooks and said in the agent's chat, and nobody is asked", () => {
+    const { daemon, notifyResumeHeld, notifyInstanceTopic, insert, webhookEmit } = lifecycle();
+    daemon.emit("context_lost", "worker", "cli_reported_no_conversation", true);
+    expect(notifyInstanceTopic).toHaveBeenCalledExactlyOnceWith("worker", t("conversation.gone"));
     expect(insert).toHaveBeenCalledWith("worker", "context_lost", { reason: "cli_reported_no_conversation" });
     expect(webhookEmit).toHaveBeenCalledWith("context_lost", "worker", { reason: "cli_reported_no_conversation" });
     expect(notifyResumeHeld).not.toHaveBeenCalled();
+  });
+
+  it("Claude's own record says it in the chat, so it is not said twice", () => {
+    const { daemon, notifyInstanceTopic, webhookEmit } = lifecycle();
+    daemon.emit("context_lost", "worker", "cli_reported_no_conversation", false);
+    expect(notifyInstanceTopic).not.toHaveBeenCalled();
+    expect(webhookEmit).toHaveBeenCalledOnce();
   });
 
   it("is attached before Daemon.start — a start is where it happens", () => {

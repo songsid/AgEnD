@@ -1234,10 +1234,11 @@ export class InstanceLifecycle {
       this.ctx.webhookEmit("resume_held", name, { attempts });
       await this.ctx.notifyResumeHeld?.(name, attempts);
     }, this.ctx.logger, `daemon.resume_held[${name}]`));
-    // The CLI itself said that the stored conversation does not exist: nothing to decide, so no notice, only the Log tab and webhooks.
-    daemon.on("context_lost", safeHandler((_name: string, reason: string) => {
+    // The CLI itself said that the stored conversation does not exist: nothing to decide, but never a silent new start.
+    daemon.on("context_lost", safeHandler((_name: string, reason: string, say: boolean) => {
       this.ctx.eventLog?.insert(name, "context_lost", { reason });
       this.ctx.webhookEmit("context_lost", name, { reason });
+      if (say) this.ctx.notifyInstanceTopic(name, t("conversation.gone"));
     }, this.ctx.logger, `daemon.context_lost[${name}]`));
   }
 
