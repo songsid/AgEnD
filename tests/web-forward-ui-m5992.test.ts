@@ -50,7 +50,7 @@ describe("the chooser", () => {
     const { m } = await open({ lang }), zh = lang === "zh-TW", raw = "SERVER ENGLISH", say = (r: any, status = 400) => m.whyNot(r, status), lead = zh ? "無法轉傳：" : "Couldn't forward it: ";
     for (const [r, status, en, tw] of [
       [{ reason: "forward_file" }, 500, "the file could not be stored", "檔案無法儲存"], [{}, 404, "this agent is no longer here", "這個 Agent 已經不在了"], [{ code: "sub_topic_closing" }, 409, "this sub-topic is writing its conclusion", "這個子主題正在收尾"],
-      [{ code: "sub_topic_archived" }, 409, "this sub-topic is archived, reopen it first", "這個子主題已封存，請先重新開啟"], [{ reason: "forward_admin_only" }, 403, "only an administrator can forward", "只有管理員可以轉傳"],
+      [{ code: "sub_topic_archived" }, 409, "this sub-topic is archived; reopen it first", "這個子主題已封存，請先重新開啟"], [{ reason: "forward_admin_only" }, 403, "only an administrator can forward", "只有管理員可以轉傳"],
       [{ reason: "forward_local_admin" }, 403, "this agent only takes messages from an administrator on the local dashboard", "這個 Agent 只接受管理員從本機儀表板傳送的訊息"], [{ reason: "no_connection" }, 0, "it did not reach AgEnD — check the connection", "沒有送到 AgEnD，請檢查網路連線"],
       [{}, 400, "That did not work — try again.", "沒有成功，請再試一次。"], [{ reason: "constructor" }, 400, "That did not work — try again.", "沒有成功，請再試一次。"],
     ] as const) expect(say({ error: raw, ...r }, status), JSON.stringify(r)).toBe(lead + (zh ? tw : en));

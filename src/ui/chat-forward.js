@@ -19,7 +19,7 @@ register("chatForward", {
     left: "Not sent along: {0}", textOnly: "This agent can only take text. The files weren't sent.",
     goneMessage: "That message is no longer here.", guests: "Guests of this agent can read it too.",
     noCommands: "A note can't start with /.", failed: "Couldn't forward it: {0}",
-    whyFile: "the file could not be stored", whyGone: "this agent is no longer here", whyClosing: "this sub-topic is writing its conclusion", whyArchived: "this sub-topic is archived, reopen it first",
+    whyFile: "the file could not be stored", whyGone: "this agent is no longer here", whyClosing: "this sub-topic is writing its conclusion", whyArchived: "this sub-topic is archived; reopen it first",
     whyAdmin: "only an administrator can forward", whyLocal: "this agent only takes messages from an administrator on the local dashboard",
   },
   "zh-TW": {
