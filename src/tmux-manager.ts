@@ -1,5 +1,5 @@
 import { composerShowsText, withoutFaintComposer, type ComposerFaint } from "./ansi-faint.js";
-import type { Pane } from "./pane-port.js";
+import type { Pane, WindowState } from "./pane-port.js";
 import { execFile } from "./child-process.js";
 import { promisify } from "node:util";
 import type { TerminalConfig } from "./types.js";
@@ -320,6 +320,9 @@ export class TmuxManager implements Pane {
     const args = ["new-window", "-a", "-t", this.sessionName, "-c", cwd];
     if (windowName) args.push("-n", windowName);
     args.push("-P", "-F", "#{window_id} #{pane_id}", command);
+    // M-5999: in the same tmux command, before tmux can notice that the program ended. Set afterwards, a CLI that exits at once took its
+    // window with it: no exit code, no last words, and nothing left to say that it is gone. `session:` is the window just made.
+    args.push(";", "set-option", "-w", "-t", `${this.sessionName}:`, "remain-on-exit", "on");
     // Hard bound: a wedged tmux must not hold a login/install teardown open forever.
     launch?.();
     const { stdout } = await exec(tmuxBinary(), TmuxManager.tmuxArgs(args), { timeout: 15_000 });
@@ -516,6 +519,16 @@ export class TmuxManager implements Pane {
       }
     }
     return null;
+  }
+
+  /** See Pane.windowState. */
+  async windowState(): Promise<WindowState> {
+    const status = await this.getPaneStatus();
+    if (status) return status.alive ? "alive" : "dead";
+    if (!this.windowId) return "unknown";
+    // No status can be a slow or cut read. Gone only when tmux itself says so: it lists the session without this window, or knows neither.
+    try { return (await TmuxManager.listWindowsStrict(this.sessionName, this.readPort)).some(w => w.id === this.windowId) ? "unknown" : "gone"; }
+    catch (err) { return windowIsGone(err) ? "gone" : "unknown"; }
   }
 
   /** M-5671: see Pane.setTemporaryRows. A new or respawned window always starts at the configured size. */
