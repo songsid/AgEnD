@@ -218,19 +218,19 @@ export function probeManagedClaudeSource(spec:ManagedClaudeSpec,env:NodeJS.Proce
 }
 /**
  * The whole proof before a start: the same account, the settings unchanged around the check, and the CLI on the chosen source.
- * A refusal that can pass by itself gets one more full proof while time is left; a changed account never does. The second
- * proof is as strict as the first: nothing carries over from the refused one.
+ * A check that gave no good answer gets one more full proof while time is left. A changed account or changed settings refuse at
+ * once: what the start was prepared with is not what is there now.
  */
 export function proveManagedClaudeSource(spec:ManagedClaudeSpec,env:NodeJS.ProcessEnv,limitMs=SOURCE_CHECK_MS):ManagedClaudeRefusal|null {
  const until=performance.now()+limitMs;let why:ManagedClaudeRefusal|null=null;
  // A refusal that names its key (M-3558) keeps its own words; any other becomes the fixed ones.
  const inputs=():string|null=>{try{return managedClaudeAuthInputs(spec);}catch(e){if(e instanceof UnsupportedCliError&&/remote-settings/.test(e.message))throw e;return null;}};
+ const before=inputs();if(before===null)return "settings-refused";   // once, for both tries: a change between them counts too
  for(let turn=0;turn<2;turn++){
   const left=until-performance.now();if(turn&&left<=0)break;
-  const before=inputs();if(before===null){why="settings-refused";continue;}
   why=probeManagedClaudeSource(spec,env,left);
   if(!currentManagedClaude(spec.binding))return "account-changed";
-  if(!why&&inputs()!==before)why="settings-changed";
+  if(inputs()!==before)return "settings-changed";
   if(!why||why==="check-slow")return why;
  }
  return why;

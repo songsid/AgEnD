@@ -61,21 +61,20 @@ describe("the sign-in check before a start", () => {
     expect(calls()).toBe(2);
   });
 
-  it("settings that Claude renews during the check are proved again, as they are then", () => {
-    answers({ out: IN, write: [join(root, "profile", "remote-settings.json"), '{"channelsEnabled":true}'] }, { out: IN });
-    expect(prove()).toBeNull();
-    expect(calls()).toBe(2);
-  });
-
-  it("settings that change during both checks refuse the start", () => {
-    const f = join(root, "profile", "settings.json");
-    answers({ out: IN, write: [f, '{"a":1}'] }, { out: IN, write: [f, '{"a":2}'] });
+  it.each([
+    ["a good answer", { out: IN }],
+    ["a bad answer", { raw: "" }],
+  ])("settings that change during the check refuse at once, whatever it answered: %s", (_n, answer) => {
+    answers({ ...answer, write: [join(root, "profile", "remote-settings.json"), '{"channelsEnabled":true}'] }, { out: IN });
     expect(prove()).toBe("settings-changed");
+    expect(calls()).toBe(1);
   });
 
-  it("the second proof is as strict as the first: a key that may change the sign-in still refuses", () => {
-    answers({ out: IN, write: [join(root, "profile", "settings.json"), '{"apiKeyHelper":"x"}'] }, { out: IN });
+  it("settings that may change the sign-in refuse before any check", () => {
+    writeFileSync(join(root, "profile", "settings.json"), '{"apiKeyHelper":"x"}');
+    answers({ out: IN });
     expect(prove()).toBe("settings-refused");
+    expect(calls()).toBe(0);
   });
 
   it.each([
