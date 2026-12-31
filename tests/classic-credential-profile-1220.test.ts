@@ -272,12 +272,12 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     expect(carry.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0]);
   });
 
-  it("claude-code → codex with a new login: the backend change's restart, nothing carried", async () => {
+  it("claude-code → codex with a new login: nothing carried, and started fresh (S-1588)", async () => {
     const { carry, fresh } = await reload(
       { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } },
       { backend: "codex", backend_options: PERSONAL },
     );
-    expect([carry.mock.calls.length, fresh]).toEqual([0, false]);
+    expect([carry.mock.calls.length, fresh]).toEqual([0, true]);
   });
 
   it("claude-code → an invalid profile: stopped, nothing carried into a login that cannot run", async () => {
@@ -302,14 +302,14 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     expect(fresh).toBe(true);
   });
 
-  it("a backend change that also changes the login keeps the backend change's own restart (no fresh marker)", async () => {
+  it("S-1588: another CLI starts fresh, so it can't resume an old conversation of this folder", async () => {
     const { stop, start, fresh } = await reload(
       { backend: "codex", backend_options: PERSONAL },
       { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } },
     );
     expect(stop).toHaveBeenCalledOnce();
     expect(start).toHaveBeenCalledOnce();
-    expect(fresh).toBe(false);
+    expect(fresh).toBe(true);
   });
 
   it("an unrelated edit does not restart it", async () => {
@@ -370,7 +370,8 @@ describe("SIGHUP / reconcile applies a profile change too (r1 review)", () => {
   }
 
   it("S-1588: changed on a SIGHUP, another CLI gives the new session the record of the latest messages", async () => {
-    const { sent } = await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "codex" } });
+    const { sent, fresh } = await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "codex" } });
+    expect(fresh).toBe(true);
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
     expect(sent[0].content).toContain("You now run on Codex instead of Claude Code.");
     expect(sent[0].content).toContain("ROOM-RECORD");

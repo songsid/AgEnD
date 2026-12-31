@@ -4,7 +4,7 @@
  * it with no carry, so its Claude conversation stayed in the old profile (found in 2.5.0-alpha.1 testing, M-4663 Leg T).
  * Only update_instance_config and a ClassicBot room's profile change took it along. The restart branch now does what
  * they do: the launched login against the new one, the conversation carried between the old CLI's stop and the new
- * one's start (claude-code), a switch that loses it starting fresh (kiro), a backend change keeping its own restart.
+ * one's start (claude-code), a switch that loses it starting fresh (kiro), a backend change always starting fresh (S-1588).
  *
  * Driven through the real Settings apply (startSettingsApply → reconcileInstances), as a Settings save runs it. Nothing
  * starts a CLI: AGEND_HOME is a scratch folder, and stopInstance / the unattended start / switchConversation's copy
@@ -91,13 +91,14 @@ describe("M-4665: a Settings account switch on a regular agent", () => {
     expect(restartLog).toEqual({ name: "desk" });
   });
 
-  it("a backend change that also changes the login keeps the backend change's own restart: nothing carried", async () => {
+  it("a backend change that also changes the login starts fresh: nothing carried (S-1588)", async () => {
     const { stop, start, carry, fresh } = await settingsSave(block("claude-code", "profa"), block("codex", "profb"));
-    expect([stop.mock.calls.length, start.mock.calls.length, carry.mock.calls.length, fresh]).toEqual([1, 1, 0, false]);
+    expect([stop.mock.calls.length, start.mock.calls.length, carry.mock.calls.length, fresh]).toEqual([1, 1, 0, true]);
   });
 
   it("S-1588: another CLI gets the record of the latest messages once it is up; the same CLI gets none", async () => {
-    const { start, sent } = await settingsSave(block("claude-code"), block("codex"), "RECORD-OF-WORK");
+    const { start, sent, fresh } = await settingsSave(block("claude-code"), block("codex"), "RECORD-OF-WORK");
+    expect(fresh).toBe(true);
     expect(start).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
     expect(sent[0]!.type).toBe("fleet_inbound");

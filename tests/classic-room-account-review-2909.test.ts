@@ -70,6 +70,7 @@ describe("P2-3: the Settings restart hands the conversation over like a file edi
   });
   it("S-1588: a room moved to another CLI gets the record of its latest messages, and so does a Kiro account change; a carried conversation needs none", async () => {
     const moved = await settingsRestart({ backend: "claude-code" }, { backend: "codex" }, ["backend"]);
+    expect(moved.fresh).toBe(true);
     await vi.waitFor(() => expect(moved.sent).toHaveLength(1));
     expect(moved.sent[0].content).toContain("You now run on Codex instead of Claude Code.");
     expect(moved.sent[0].content).toContain("ROOM-RECORD");

@@ -13349,7 +13349,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const backend = adoptedBackend ?? this.classicChannels.getBackendByInstance(name, this.fleetConfig?.defaults?.backend);
     return {
       changed: true,
-      // A backend change keeps its own (existing) restart semantics.
+      // A backend change starts fresh too, whatever the logins (S-1588): decided where it restarts.
       startsFresh: !backendChanged && credentialSwitchStartsFresh(backend),
       from: profileKey(launched),
       to: profileKey(next),
@@ -13360,8 +13360,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * M-4665: classicProfileChange for a regular agent a Settings save restarts (reconcileInstances): the login it was
-   * launched on (its runtime config) against the one its new config names, on the same backend. A backend change keeps
-   * its own restart semantics; a switch between two valid logins is carried (claude-code), one that loses the
+   * launched on (its runtime config) against the one its new config names, on the same backend. A backend change always
+   * starts fresh (S-1588, decided where it restarts); a switch between two valid logins is carried (claude-code), one that loses the
    * conversation (kiro) starts fresh — as update_instance_config does.
    */
   private instanceProfileChange(launched: InstanceConfig, next: InstanceConfig): {
@@ -15812,7 +15812,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       check();
       // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
       if (profileSwitch.carry) { if ((await this.switchConversation(instanceName, { ...profileSwitch.carry, workingDirectory: launchedIn }))?.carried) note = null; check(); }
-      else if (profileSwitch.startsFresh) this.writeFreshStartMarker(instanceName);
+      else if (profileSwitch.startsFresh || launchedBackend !== nextBackend) this.writeFreshStartMarker(instanceName);
     }
     const stoppedEpoch = this.lifecycle.epochOf(instanceName);
     await new Promise(resolve => setTimeout(resolve, 250)); check();
@@ -15884,7 +15884,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profileCarry && (await this.switchConversation(ch.instanceName, { ...profileCarry, workingDirectory: launchedIn }))?.carried) note = null;
-          if (!profileCarry && profileSwitchStartsFresh) this.writeFreshStartMarker(ch.instanceName);
+          if (!profileCarry && (profileSwitchStartsFresh || backendChanged)) this.writeFreshStartMarker(ch.instanceName);
           // Small delay to let tmux window clean up
           await new Promise(r => setTimeout(r, 2000));
           // The manager already holds the new backend/model/auto-pause; the
@@ -39370,7 +39370,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           let note = switchNote(this, name, cliOf(runtimeConfig), cliOf(adoption.config), profile);   // S-1588
           await this.stopInstance(name).catch(() => {});
           if (profile.carry && (await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory }))?.carried) note = null;
-          if (!profile.carry && profile.startsFresh) this.writeFreshStartMarker(name);
+          // S-1588: another CLI starts fresh, as confirmed: Codex, Kiro and Antigravity would resume an old conversation of this folder.
+          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
           if (note) void deliverHandover(this, name, note.content);
           observe?.(name, "restart", "done");
@@ -39416,7 +39417,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profile.carry && (await this.switchConversation(ch.instanceName, { ...profile.carry, workingDirectory: launchedIn }))?.carried) note = null;
-          if (!profile.carry && profile.startsFresh) this.writeFreshStartMarker(ch.instanceName);
+          if (!profile.carry && (profile.startsFresh || old.backend !== backend)) this.writeFreshStartMarker(ch.instanceName);
           await this.startClassicInstanceUnattended(ch, "classic instance after fleet reload");
           if (note) void deliverHandover(this, ch.instanceName, note.content);
           observe?.(ch.instanceName, "restart", "done");
