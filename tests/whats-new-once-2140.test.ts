@@ -6,7 +6,7 @@
  * Claude paints the submitted message and its reply, that opening line has scrolled above the 36 captured rows: the
  * paste is "unproven", deliverMessage returns false, and the notice stayed pending (fixed in daemon.ts: a notice whose
  * paste reached the pane is recorded). A short notice keeps its head on the screen and is proven — which is why only
- * the long-lived sessions repeated. Nothing here starts a CLI or a tmux server: screens are built from a recorded
+ * the long-lived sessions repeated. Since S-1613 the end of such a text counts too, so a long one is proven as well. Nothing here starts a CLI or a tmux server: screens are built from a recorded
  * Claude 2.1.293 box (the fixture) and the real box reader.
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -48,11 +48,11 @@ function claudeDaemon() {
   { binaryName: "claude", getReadyPattern: () => /❯/, readInputRow: readClaudeInputBox } as any, undefined as any, logger) as any;
 }
 
-async function proofFor(notice: string): Promise<string> {
+async function proofFor(notice: string, taken = true): Promise<string> {
   const d = claudeDaemon();
   const earlier = ["● An earlier reply.", ""];
   const before = screen(earlier);
-  const after = screen([...earlier, ...asUserMessage(notice), "", "● Noted.", ""]);
+  const after = screen(taken ? [...earlier, ...asUserMessage(notice), "", "● Noted.", ""] : earlier);
   const signature = d.submissionSignature(notice);
   expect(signature.unique, "a system paste carries no unique id").toBe(false);
   const baseline = d.paneEvidence(before, signature);
@@ -64,10 +64,11 @@ describe("#2140: why the notice was never confirmed on long-lived Claude session
   it("the box of every screen here is read and empty (the recorded frame)", () => {
     expect(readClaudeInputBox(screen(["● x"]))).toMatchObject({ text: "", collapsedPastes: 0 });
   });
-  it("a long notice (every entry since an old session began): submitted, read and answered — yet unproven, its head scrolled away", async () => {
+  it("a long notice (every entry since an old session began): submitted, read and answered, its head scrolled away — proven by its end (S-1613)", async () => {
     const notice = whatsNewNotice("2.3.0-beta.5", AGENT_WHATS_NEW);
     expect(asUserMessage(notice).length, "taller than the captured screen").toBeGreaterThan(ROWS);
-    expect(await proofFor(notice)).toBe("unproven");
+    expect(await proofFor(notice)).toBe("submitted");
+    expect(await proofFor(notice, false), "on neither the screen nor in the box: still no proof").toBe("unproven");
   });
   it("a short notice (a session that began recently): its head stays on the screen — proven", async () => {
     const notice = whatsNewNotice("2.3.0-beta.5", AGENT_WHATS_NEW.slice(-1));
