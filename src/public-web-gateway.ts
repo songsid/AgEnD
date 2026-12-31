@@ -43,6 +43,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // M-4320 (#5053): the Muse door rides the fixed link only (named check below).
   if (isPublicMuseDoorRoute(method, path)) return true;
   if (isPublicMuseDoorSettingsRoute(method, path)) return true;
+  if (isFixedLinkRoute(method, path)) return true;
   if (method === "GET" && (path === "/ui/host-health" || path === "/ui/host-history")) return true; // cached only; handler requires a current admin session
   if (reads && isWebIconPath(path)) return true;
   if (method === "GET" && path === "/ui/reply-preview") return true; // handler requires an admin session on every read
@@ -165,8 +166,6 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // M-3278 (decision 7933bf90, part 5): the live stream — the gateway passes it on the fixed (named) link only, and the
   // handler opens it for an admin session only (namedLinkStream); a quick tunnel and every other session poll.
   if (method === "GET" && path === "/ui/events") return true;
-  // #1724: schedules are not created, edited or deleted over the public link (the handlers refuse it too).
-  // #1689: teams are not created, edited or deleted over the public link (the handlers refuse it too).
   // Settings has an explicit method/subroute manifest (not an arbitrary /api prefix).
   return isPublicSettingsRoute(method, path);
 }
@@ -231,6 +230,15 @@ export function isPublicMuseDoorRoute(method: string, path: string): boolean {
 export function isPublicMuseDoorSettingsRoute(method: string, path: string): boolean {
   return (method === "GET" || method === "POST")
     && (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke");
+}
+/**
+ * #6243: Settings items an admin has over the fixed link as on the AgEnD computer, and nobody over the temporary one (404
+ * before dispatch). The handlers decide who: an admin session for the first-use guide, a verified admin for the failed
+ * sign-ins and the clock (FleetManager.verifiedLinkAdmin).
+ */
+export function isFixedLinkRoute(method: string, path: string): boolean {
+  if (method === "GET") return path === "/auth/signin-failures" || path === "/api/settings/host-clock" || path === "/ui/setup-check";
+  return method === "POST" && (path === "/api/settings/host-clock/sync" || /^\/ui\/setup-check(?:\/(?:later|dismiss))?$/.test(path));
 }
 export function isPublicConnectorsRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
@@ -406,6 +414,7 @@ export function createPublicWebGateway(opts: {
       // M-4320 (#5053): the Muse door only on the fixed link.
       if (!named && isPublicMuseDoorRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       if (!named && isPublicMuseDoorSettingsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
+      if (!named && isFixedLinkRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       if (url.pathname === TICKET_PATH) {
         if (!named || host.endsWith(".trycloudflare.com") || !opts.assistant || raw !== TICKET_PATH || req.method !== "POST") return reject(res, 404);

@@ -118,6 +118,8 @@ export interface SettingsChangeProposal {
   opensLink?: true;
   /** M-4291 (Fable): it adds or changes a stdio command, wherever proposed: a confirmation off the AgEnD computer posts a Notice. */
   stdioCommand?: true;
+  /** #6243: over a public link only a verified admin applies it (settings-effect.ts, linkVerifiedChange), wherever it was proposed. */
+  verifiedLink?: true;
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -254,6 +256,8 @@ export class SettingsConfirmationStore {
   opensLink(id: string): boolean { return this.records.get(id)?.proposal?.opensLink === true; }
   /** M-4291: the change adds or changes a stdio command (see SettingsChangeDiff.stdioCommand). */
   runsCommand(id: string): boolean { return this.records.get(id)?.proposal?.stdioCommand === true; }
+  /** #6243: over a public link this change needs a verified admin (see SettingsChangeProposal.verifiedLink). */
+  needsVerifiedLink(id: string): boolean { return this.records.get(id)?.proposal?.verifiedLink === true; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;

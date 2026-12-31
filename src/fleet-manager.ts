@@ -7343,12 +7343,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
       connectorsOverLink: req => this.connectorsOverLink(req),
-      verifiedNamedLinkAdmin: req => {
-        if (gatewayRequestContext(req)?.named !== true) return false;
-        const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
-        return auth.kind === "ok" && this.settingsRole(req).role.ok &&
-          this.webAuthority({ session: auth.session, gateway: true, peer: "named_link" }).authority.kind === "web-verified";
-      },
+      verifiedLinkAdmin: req => this.verifiedLinkAdmin(req),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -7394,10 +7389,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // (settingsCodeSession) — never Apply now, whatever the session is (a link's, the owner signed in from outside, a LAN's).
     if (this.strictFor(first.role.actor) && !first.role.onHost) return null;
     if (account && !this.settingsAccountMayConfirm(store, id, actor)) return null;
+    if (this.settingsLinkUnverified(store, req, id)) return null;
     // Asked again at execution, from the same request's cookie: still this session, still this role, still an admin.
+    const needsVerified = store.needsVerifiedLink(id);
     const current = (): boolean => {
       const now = this.settingsRole(req);
-      return now.role.ok && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
+      return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
         && (!now.role.account || this.settingsAccountMayConfirm(store, id, actor));
     };
     const notice = this.settingsRemoteNoticeKind(store, id, first.role.onHost);
@@ -7446,6 +7443,27 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Switch off: no Apply now exists, so nothing is asked of an admin's own "ask for my code" switch either (the legacy path).
     if (!this.webAuthorityState().enabled) return true;
     return role.onHost || !this.strictFor(role.actor);
+  }
+  /**
+   * #6243: a verified admin over the fixed public link — the one check behind every Settings item that asks for one there:
+   * its route, the held change it makes, applying that change, and the page's mark. It is the settings role (an admin of the
+   * current token epoch, web authority and the fixed-link option on, not "Only the AgEnD computer can authorize") and this
+   * browser's own confirmation, not run out or revoked. Asked afresh at each call. Never over the temporary link, and false
+   * for a request that came over no link. Never throws: a failed check is a refusal.
+   */
+  verifiedLinkAdmin(req: IncomingMessage): boolean {
+    try {
+      const link = gatewayRequestContext(req);
+      if (link?.named !== true || !link.isCurrent()) return false;
+      const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
+      if (auth.kind !== "ok" || !this.settingsRole(req).role.ok) return false;
+      const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: "named_link" });
+      return authority.kind === "web-verified" && authority.session?.handle === auth.session.handle;
+    } catch { return false; }
+  }
+  /** #6243: this held change needs a verified admin over a link, and this request over one is not: it neither applies nor takes a code. */
+  private settingsLinkUnverified(store: SettingsConfirmationStore, req: IncomingMessage, id: string): boolean {
+    return !!gatewayRequestContext(req) && store.needsVerifiedLink(id) && !this.verifiedLinkAdmin(req);
   }
   /** AGEND-122: this request's role over a held change — its cookie session asked afresh each time (settings-role.ts). */
   private settingsRole(req: IncomingMessage, opts: { ignoreSwitch?: boolean } = {}): { role: SettingsRole; handle: string | null } {
@@ -7577,12 +7595,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   private settingsCodeSession(store: SettingsConfirmationStore, req: IncomingMessage, id: string):
     { handle: string; actor: { adapter_id: string; user_id: string }; account: boolean; current(): boolean } | null {
-    const proof = store.codePolicy(id);
+    const proof = store.codePolicy(id), needsVerified = store.needsVerifiedLink(id);
     const check = (asking: boolean): { handle: string; actor: { adapter_id: string; user_id: string }; account: boolean } | null => {
       const { role, handle } = this.settingsCodeRole(req, proof);
       if (!role.ok || !handle || role.onHost) return null;
       if (asking && !this.strictFor(role.actor)) return null;
       if (role.account && !this.settingsAccountMayConfirm(store, id, role.actor)) return null;
+      if (needsVerified && gatewayRequestContext(req) && !this.verifiedLinkAdmin(req)) return null;
       // M-3278 (decision 7933bf90, the leader's (a)): a verified admin over a link confirms a change that opens a link too, as
       // by Apply now; the role decides (its link option, Only this computer, the strict switch), and a Notice is posted.
       return { handle, actor: role.actor, account: role.account };
@@ -7626,6 +7645,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Apply now is open to it (the option is off, or this is the AgEnD computer's own browser): no code is asked.
     if (!this.strictFor(role.actor) || role.onHost) return null;
     if (role.account && !this.settingsAccountMayConfirm(store, id, role.actor)) return null;
+    if (this.settingsLinkUnverified(store, req, id)) return null;
     return this.webRemoteAccess()?.isEnrolled(adminKey(role.actor.adapter_id, role.actor.user_id)) ? "ready" : "not_set_up";
   }
   /**
@@ -30258,9 +30278,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * connection: an admin session that is web-verified now (its account confirmed in Discord / Telegram) — the same §3
    * verdict the rest of web authority uses. A guest, a read-only session, an admin not verified (a device-code or one-time-code
    * sign-in), the header token: null. `revoke()` ends everyone else's and keeps this session verified.
+   * #6243: the same over the fixed public link, judged by that link's own facts; never over the temporary one.
    */
   webAuthorityRevoker(req: IncomingMessage): { handle: string; current(): boolean; revoke(): { epoch: number; durable: boolean; kept: boolean } } | null {
-    if (gatewayRequestContext(req)) return null;
+    const link = gatewayRequestContext(req), gateway = !!link;
+    if (link && !this.verifiedLinkAdmin(req)) return null;
     const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
     if (auth.kind !== "ok" || auth.session.tier !== "admin") return null;
     const handle = auth.session.handle, peer = webPeerOf(req);
@@ -30270,13 +30292,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     const verified = (): boolean => {
       const session = live();
-      if (!session) return false;
+      if (!session || (link && !this.verifiedLinkAdmin(req))) return false;
       if (this.isWebOnlyFleet()) return !!this.liveOwner(req, { hostOnly: false })?.current();
-      const v = this.webAuthority({ session, gateway: false, peer });
+      const v = this.webAuthority({ session, gateway, peer });
       return !v.refusal && v.authority.kind === "web-verified" && v.authority.session?.handle === handle;
     };
     if (!verified()) return null;
-    return { handle, current: verified, revoke: () => { const session = live(); return this.revokeWebAuthority(session ? { session, peer, gateway: false } : undefined); } };
+    return { handle, current: verified, revoke: () => { const session = live(); return this.revokeWebAuthority(session ? { session, peer, gateway } : undefined); } };
   }
 
   /** #1269: an instance's chat command from the web chat (web-commands.ts); `publicLink`: a gateway request by anyone but an admin session (M-3278). */

@@ -179,12 +179,13 @@ export function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): vo
  * M-4267: Settings' "The AgEnD computer's clock" row. GET: auto sync, the offsets from the Hub and (with ?windows=1, on WSL)
  * from Windows, and whether Sync time now may run here. POST …/sync: a confirmed Settings change that runs the one
  * command host-clock.ts chose, then answers the offsets before and after and logs it to the event log. Only an
- * administrator on the AgEnD computer's own dashboard: never over the public link (nor on its allowlist).
+ * administrator on the dashboard; over the public link (#6243) a verified one on the fixed link, asked again before it runs.
  */
 let hostClockSyncing = false;
 function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ctx: SettingsApiContext): void {
   const method = req.method ?? "GET";
-  if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return; }
+  const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.verifiedLinkAdmin?.(req) !== true;
+  if (linkRefused()) { json(res, 403, { error: "verified_admin_required" }); return; }
   const deps = ctx.hostClockDeps?.() ?? realClockDeps();
   if (!hostClockSupported(deps.platform)) { json(res, 404, { error: "unavailable" }); return; }
   const offsets = async (windows: boolean) => {
@@ -197,6 +198,7 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
     void (async () => {
       const plan = await clockPlan(deps);
       const [autoSync, offset] = await Promise.all([readAutoSync(deps), offsets(plan.platform === "wsl" && url.searchParams.get("windows") === "1")]);
+      if (linkRefused()) { json(res, 403, { error: "verified_admin_required" }); return; }   // asked again, the commands have run
       json(res, 200, { platform: plan.platform, autoSync, method: plan.method, canSet: plan.canSet, command: plan.command, syncing: hostClockSyncing, ...offset });
     })().catch(() => json(res, 503, { error: "unavailable" }));
     return;
@@ -217,6 +219,9 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
       if (plan.method !== confirmed) { json(res, 409, { ok: false, error: "changed", command: plan.command }); return; }
       if (!plan.canSet) { json(res, 409, { ok: false, error: "not_permitted", command: plan.command }); return; }
       const wsl = plan.platform === "wsl", before = await offsets(wsl);
+      // Asked again after the readings above, right before the command: a link closed or an authorization ended while they ran stops it.
+      execution.assert();
+      if (!settingsRequestLocalAdminCurrent(req)) { json(res, 403, { error: "admin_confirmation_required" }); return; }
       const result = await syncClock(deps, plan);
       // The Hub's offset after: the one before less the step (the link measures it again once this computer's clock has
       // jumped — src/hub/clock.ts — and may be between links now). Windows is read again.
@@ -418,6 +423,8 @@ export interface SettingsApiContext extends AppShellContext {
   connectors?(): import("./connector-settings.js").ConnectorSettings | null;
   /** M-4291: a public-link request may use AgEnD connectors (the fixed link, an admin with the settings role); asked at each check. */
   connectorsOverLink?(req: IncomingMessage): boolean;
+  /** #6243: this request is a verified admin's over the fixed public link. */
+  verifiedLinkAdmin?(req: IncomingMessage): boolean;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
   verifyProviderSecret?(input: {
@@ -1608,7 +1615,7 @@ export function handleSettingsRequest(
 
   // ── #1939 S2a: Settings → Web → Web authority. What is in force (GET) and "Revoke web authority" (POST — it only
   // takes away, so it is not a confirmed change; the caller is asked again after the body, as the guests' sign-out).
-  // Never over the public link. The switches and the lists are fleet/web's PUT.
+  // Over the public link the list is an admin's, and the revoke a verified one's on the fixed link. The switches and the lists are fleet/web's PUT.
   if (path === "/api/settings/web-authority" && method === "GET") {
     // Fable on #4100 (F3): an admin's on any listener — it lists the authorized sessions and LAN hosts.
     if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
@@ -2373,8 +2380,8 @@ export function handleSettingsRequest(
     return true;
   }
 
-  // ── #1629 r4.1 Q3 (b): the identity card's upload limits (Settings → Appearance) — never over the public link: absent
-  // from its manifest, and refused here too. A lower limit applies directly; a higher one is confirmed (settings-change.ts).
+  // ── #1629 r4.1 Q3 (b): the identity card's upload limits (Settings → Appearance), an admin's over the public link too
+  // (M-3278). A lower limit applies directly; a higher one is confirmed (settings-change.ts).
   if (path === "/api/settings/fleet/appearance" && (method === "GET" || method === "PUT")) {
     // Fable on #4100 (F3): reading it is an admin's on any listener (a change comes through the confirmation gate, which asks
     // who it is, and is applied by its replay).

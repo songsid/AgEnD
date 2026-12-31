@@ -2,7 +2,7 @@
  * M-4267: Settings' "The AgEnD computer's clock" row. host-clock.ts reads auto sync (timedatectl), the Windows clock on WSL
  * and whether this process may set the clock (root, or CAP_SYS_TIME with the hardware clock readable), and runs the one
  * command it chose. The routes: GET for an administrator (header token or session); POST …/sync only as a confirmed
- * Settings change replayed for a local administrator, never over the public link. A sync answers the offsets before and
+ * Settings change replayed for an administrator; over the public link only a verified one's (#6243, verified-fixed-link-6243). A sync answers the offsets before and
  * after, and goes to the event log. The command is never taken from the request.
  */
 import { EventEmitter } from "node:events";
@@ -161,9 +161,9 @@ describe("the clock routes", () => {
       command: "sudo hwclock -s", syncing: false });
     expect(plain.clock.calls.some(c => c[0] === PS)).toBe(false);
   });
-  it("GET: an administrator only, never over the public link", async () => {
+  it("GET: an administrator only; over the public link not one who isn't verified", async () => {
     expect((await fixture(undefined, { tier: "read" }).request("GET", "/api/settings/host-clock")).status).toBe(403);
-    expect((await fixture().request("GET", "/api/settings/host-clock", undefined, { gateway: true })).body).toEqual({ error: "not_over_public_link" });
+    expect((await fixture().request("GET", "/api/settings/host-clock", undefined, { gateway: true })).body).toEqual({ error: "verified_admin_required" });
     expect((await fixture().request("GET", "/api/settings/host-clock", undefined, { headers: { cookie: "", "x-agend-token": token } })).status).toBe(200);
   });
   it("Sync time now: held for confirmation, then runs hwclock -s once and answers the offsets before and after, logged", async () => {
@@ -176,7 +176,7 @@ describe("the clock routes", () => {
     expect(h.events).toEqual([["fleet", "host_clock_synced", { method: "hwclock", ok: true, stepMs: 61_000, hubBeforeMs: 61_400, hubAfterMs: 400,
       windowsBeforeMs: 30_000, windowsAfterMs: -31_000 }]]);
   });
-  it("Sync time now: refused unless confirmed, by an administrator, on this computer's own dashboard", async () => {
+  it("Sync time now: refused unless confirmed, by an administrator; over a link not one who isn't verified", async () => {
     const h = fixture();
     expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, HW, { direct: true })).body).toEqual({ error: "admin_confirmation_required" });
     expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, HW, { gateway: true })).status).toBe(403);
