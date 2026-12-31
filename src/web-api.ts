@@ -6976,8 +6976,9 @@ export function handleWebRequest(
  */
 export function webReplyEchoLine(quoted: WebChatMessage): string {
   if (!quoted.channel) return t("web.echo_reply_web_only");
-  const ref = webChatReplyRef(quoted);
-  const words = ref.text.slice(0, 120) || (ref.media === "photo" ? "[photo]" : ref.media ? "[file]" : "");
+  const ref = webChatReplyRef(quoted), fwd = quoted.forward;
+  // M-5992: of a message with a forward, the note and that something was forwarded: another room never saw the words.
+  const words = (fwd ? forwardEchoText(quoted.text.slice(0, fwd.at), fwd.from).replace(/\s+/g, " ") : ref.text).slice(0, 120) || (ref.media === "photo" ? "[photo]" : ref.media ? "[file]" : "");
   return t("web.echo_reply", quoted.sender.slice(0, 80), words);
 }
 
@@ -7469,7 +7470,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const textOnly = !!source && (native || !!linux) && !!source.row.attachments?.length;
       if (source?.row.attachments?.length && !textOnly && ctx.webFiles) {
         const limits = uploadLimits(ctx.fleetConfig?.web, { publicLink: gatewayRequestContext(req) !== undefined });
-        const copied = await copyForwardFiles(ctx.webFiles, source.row, instance, inboxOf(getAgendHome(), instance), limits);
+        const copied = await copyForwardFiles(ctx.webFiles, source.row, instance, inboxOf(getAgendHome(), instance), limits)
+          .catch((err: Error) => { ctx.logger.error({ err: err.message, instance }, "A forwarded file could not be stored"); return null; });
+        if (!copied) { json(res, 500, { error: "the file could not be stored" }); return; }
         if (res.destroyed) { ctx.webFiles.discardUnsent(copied.entries); return; }
         const taken = copied.entries.length ? ctx.webFiles.takeForMessage(instance, copied.entries.map(e => e.id)) : { ok: true as const, entries: [] };
         if (!taken.ok) { ctx.webFiles.discardUnsent(copied.entries); json(res, 400, { error: taken.error }); return; }

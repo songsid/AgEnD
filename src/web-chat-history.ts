@@ -163,6 +163,8 @@ export interface WebChatMessage {
   buttons?: WebChatButtons;
   /** M-4302 P2: an agent reply's ask for a secret (agent messages only; live only). */
   secretRequest?: WebChatSecretRequest;
+  /** M-5992: the message asked for a secret. All that stays of `secretRequest` on disk: nothing can be answered with it; it only keeps the message out of a forward. */
+  secretAsk?: true;
   /** Inert relative file references, delivered by the agent; read only after an admin clicks. */
   previews?: ReplyPreviewSpec[];
   /**
@@ -487,8 +489,9 @@ export interface StoredWebChatMessage {
   seenSeq?: number;
   /** #2272: what a person's reply quotes (see WebChatMessage). */
   replyTo?: WebChatReplyRef;
-  /** M-5992: see WebChatMessage.forward. */
+  /** M-5992: see WebChatMessage.forward and secretAsk. */
   forward?: WebChatForward;
+  secretAsk?: true;
   /** #2305: the instance's reactions (see WebChatMessage). */
   reactions?: string[];
   /** #2341: a status line's card numbers (see WebChatMessage). */
@@ -638,7 +641,7 @@ export class WebChatHistory {
   private stored(m: WebChatMessage): StoredWebChatMessage {
     const row: StoredWebChatMessage = { boot: m.boot, id: m.id, instance: m.instance, role: m.role, sender: m.sender, text: m.text, ts: m.ts, ...(m.anchor ? { anchor: m.anchor } : {}), ...(m.character ? { character: m.character } : {}), ...(m.click ? { click: { label: m.click.label } } : {}), ...(m.links ? { links: m.links } : {}),
       ...(m.channel ? { channel: true as const } : {}), ...(m.crossInstance ? { crossInstance: true as const } : {}), ...(m.compaction ? { compaction: { ...m.compaction } } : {}), ...(m.before ? { before: m.before } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
-      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.forward ? { forward: m.forward } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.forward ? { forward: m.forward } : {}), ...(m.secretRequest || m.secretAsk ? { secretAsk: true as const } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
     if (retired?.length) row.retiredNativeIds = [...retired];
@@ -1365,11 +1368,14 @@ export class WebChatHistory {
     const k = /^([0-9a-f]{1,32})-(\d{1,15})$/.exec(line.key);
     const role = line.role, text = line.text, sender = line.sender, ts = line.ts;
     if (!k || typeof role !== "string" || !ROLES.has(role) || typeof text !== "string" || typeof sender !== "string" || typeof ts !== "string") return null;
-    const { key: _key, attachments: files, compaction: rawCompaction, before: rawBefore, ...rest } = line;
+    const { key: _key, attachments: files, compaction: rawCompaction, before: rawBefore, forward: rawForward, secretAsk, ...rest } = line;
     const attachments = Array.isArray(files) ? files.slice(0, UPLOAD_LIMITS.maxFiles).flatMap(f => this.archivedFile(f, instance)) : [];
     const compaction = role === "status" ? webCompactionOf(rawCompaction) : null;   // M-4428 PR3: as a kept row's
     const before = compaction && lineBefore(rawBefore, Number(k[2])) ? { before: rawBefore as number } : {};
-    return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), ...before, boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
+    // M-5992: a message with a forward is longer, and where its parts begin is checked against the text as it is read.
+    const long = text.slice(0, WEB_CHAT_FORWARD_TEXT_MAX), forward = role === "user" ? webChatForward(rawForward, long) : undefined;
+    return { ...(rest as object), ...(attachments.length ? { attachments } : {}), ...(compaction ? { compaction } : {}), ...before, ...(forward ? { forward } : {}), ...(role === "agent" && secretAsk === true ? { secretAsk: true as const } : {}),
+      boot: k[1]!, id: Number(k[2]), instance, role: role as WebChatRole, sender, text: forward ? long : text.slice(0, WEB_CHAT_TEXT_MAX), ts, archived: true } as WebChatMessage;
   }
   /**
    * M-3281: an archived message's file as the page reads it — the archive's kept copy served under its id (the file ledger's
@@ -1568,6 +1574,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (replyTo) message.replyTo = replyTo;
   const forward = role === "user" ? webChatForward(r.forward, message.text) : undefined;
   if (forward) message.forward = forward;
+  if (role === "agent" && r.secretAsk === true) message.secretAsk = true;
   if (role === "user" && isWebSteerState(r.steer)) message.steer = r.steer;
   if (role === "user" && typeof r.sentAt === "string" && r.sentAt.length <= 64 && Number.isFinite(Date.parse(r.sentAt))) message.sentAt = r.sentAt;
   const reactions = webReactionsOf(r.reactions);

@@ -13,7 +13,7 @@ vi.mock("../src/logger.js", async original => {
   return { ...await original<typeof import("../src/logger.js")>(), createLogger: () => silent };
 });
 import { request } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,7 +25,8 @@ const { csrfTokenFor, tokenEpoch } = await import("../src/web-session.js");
 const { WebChatHistory, webChatForward } = await import("../src/web-chat-history.js");
 const { guestMessage } = await import("../src/web-guest-access.js");
 const { FORWARD_ONLY_TEXT } = await import("../src/forwarded-message.js");
-const { forwardEchoText, forwardRowText, forwardSource } = await import("../src/web-forward.js");
+const { copyForwardFiles, forwardEchoText, forwardRowText, forwardSource } = await import("../src/web-forward.js");
+const { WebChatArchive } = await import("../src/web-chat-archive.js");
 const { webHumanOrigin } = await import("../src/human-delivery-receipts.js");
 const { DeliveryOutbox } = await import("../src/delivery-outbox.js");
 const { setLocale, t } = await import("../src/locale.js");
@@ -132,6 +133,13 @@ describe("the files", () => {
     const got = delivering(), { a, row } = withFiles(); unlinkSync(a.path); const r = await send(session("admin"), { forward: at(row) });
     expect([r.status, r.body.files_left, r.body.text_only]).toEqual([200, ["shot.png"], undefined]); expect(got[0]!.payload.meta.image_path).toBeUndefined(); expect(fm.webChatHistory.list("b").at(-1).forward.gone).toEqual(["shot.png"]);
   });
+  it("the other agent's inbox can't be written: nothing is sent, the page is told, and no file stays open", async () => {
+    const got = delivering(), { row } = withFiles(), blocked = join(home, "a-file"); writeFileSync(blocked, "x"); const open = vi.spyOn(fm.webFiles, "open");
+    await expect(copyForwardFiles(fm.webFiles, row, "b", join(blocked, "inbox"), { maxFileBytes: 1e6, maxTotalBytes: 1e6 })).rejects.toThrow(); const { fd } = open.mock.results[0]!.value as { fd: number }; expect(() => fstatSync(fd)).toThrow(/EBADF/);
+    const inbox = join(home, "workspaces", "b"); rmSync(inbox, { recursive: true, force: true }); writeFileSync(inbox, "x");
+    try { const r = await send(session("admin"), { message: "n", forward: at(row) }); expect([r.status, r.body.error]).toEqual([500, "the file could not be stored"]); expect(got).toEqual([]); } finally { rmSync(inbox); }
+    expect((await send(session("admin"), { message: "n", forward: at(row) })).status).toBe(200);
+  });
   it("not delivered: the copies go, and a second try makes its own", async () => {
     let ok = false; const before = inboxB().length, got = delivering(() => ok), { row } = withFiles(), admin = session("admin"); expect((await send(admin, { forward: at(row), clientId: "fedcba9876543210" })).status).toBe(503); expect(inboxB()).toHaveLength(before);
     ok = true; expect((await send(admin, { forward: at(row), clientId: "fedcba9876543210" })).status).toBe(200); expect(got).toHaveLength(2); expect(inboxB()).toHaveLength(before + 2);
@@ -170,6 +178,24 @@ describe("what is kept and who sees it", () => {
   it("the longest note with the longest words is kept whole", () => {
     const made = forwardRowText("n".repeat(16_384), { text: "w".repeat(16_000), from: "Docs" }), row = new WebChatHistory().record({ instance: "b", sender: "Ops", role: "user", text: made.text, ts: now(), forward: made, retryOwner: "web:operator" });
     expect(row.text.slice(row.forward!.words)).toBe("w".repeat(16_000));
+  });
+  /** A chat of one message whose earlier ones are in a real archive. */
+  async function archiving() {
+    const h = new WebChatHistory({ perInstance: 1 }), archive = new WebChatArchive({ home: mkdtempSync(join(home, "archive-")), ownerOf: (n: string) => `dir:/w/${n}`, logger: { warn: () => {} } }); h.setArchive(archive);
+    return { h, old: async (m: Record<string, unknown>) => { const row = h.record({ ts: now(), ...m } as any); h.record({ instance: row.instance, sender: "Ops", role: "user", text: "later", ts: now() }); await archive.flush(); expect(h.find(row.instance, row.boot, row.id)).toBeUndefined(); return row; } };
+  }
+  it("from the archive too: the longest note with the longest words, and positions that fit no more are dropped", async () => {
+    const { h, old } = await archiving(), made = forwardRowText("n".repeat(16_000), { text: "w".repeat(16_000), from: "Docs" }), row = await old({ instance: "b", sender: "Ops", role: "user", text: made.text, forward: { at: made.at, words: made.words, from: "Docs" }, retryOwner: "web:operator" });
+    expect(forwardSource(h, at(row) as any, () => "B")).toMatchObject({ words: "w".repeat(16_000), from: "Docs" });
+    const read = (line: Record<string, unknown>) => (h as any).fromArchive({ key: "ab-1", role: "user", sender: "Ops", text: "words", ts: now(), ...line }, "b");
+    expect(read({ forward: { at: 0, words: 99 } }).forward).toBeUndefined(); expect(read({ forward: { at: 0, words: 2 } }).forward).toEqual({ at: 0, words: 2 }); expect(read({ role: "agent", forward: { at: 0, words: 2 } }).forward).toBeUndefined(); expect(read({ text: "x".repeat(20_000), forward: null }).text).toHaveLength(16_000);
+  });
+  it("a request for a secret stays one that can't be forwarded: after a restart, and from the archive", async () => {
+    const { h, old } = await archiving(), ask = { instance: "docs", sender: "docs", role: "agent", text: "a key please", ts: now(), secretRequest: { id: "a".repeat(32), name: "api-key", for: "docs", state: "open" } }, live = new WebChatHistory(), row = live.record(ask as any); expect(row.secretRequest).toBeDefined();
+    const disk = JSON.parse(JSON.stringify((live as any).stored(row))), back = new WebChatHistory(), again = new WebChatHistory(); expect(disk.secretRequest).toBeUndefined(); back.restore("docs", [disk]); again.restore("docs", [(back as any).stored(back.list("docs")[0])]);
+    for (const x of [live, back, again]) { const kept = x.list("docs")[0]!; expect(forwardSource(x, at(kept) as any, () => "Docs")).toBeNull(); } expect([back.list("docs")[0]!.secretAsk, back.list("docs")[0]!.secretRequest]).toEqual([true, undefined]);
+    const gone = await old(ask); expect(h.around("docs", `${gone.boot}-${gone.id}`, 1)!.messages.find(m => m.id === gone.id)).toMatchObject({ secretAsk: true, archived: true }); expect(forwardSource(h, at(gone) as any, () => "Docs")).toBeNull();
+    const plain = await old({ ...ask, secretRequest: undefined }); expect(forwardSource(h, at(plain) as any, () => "Docs")).toMatchObject({ words: "a key please" });
   });
   it("a guest sees the words, not where the message is kept", () => {
     const h = new WebChatHistory(), made = forwardRowText("", { text: "words", from: "Docs" }), row = h.record({ instance: "b", sender: "Ops", role: "user", text: made.text, ts: now(), channel: true, forward: { at: made.at, words: made.words, from: "Docs", ref: { instance: "docs", boot: "ab12", id: 3 } } });

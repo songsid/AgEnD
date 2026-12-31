@@ -38,7 +38,7 @@ export const openForward = (from, row) => forwardStore.set({ open: { from, row }
 const close = () => forwardStore.set({ open: null });
 
 /** A stored message of a person or an agent; never a status line, or one that asks for a secret or a decision. The Fleet decides again. */
-export const mayForward = (x) => !guestPage() && typeof nav.sidebarSnapshot === "function" && !!x && (x.role === "agent" || x.role === "user") && !x.secretRequest && !x.contactTicket && !x.outgoing && !x.kept
+export const mayForward = (x) => !guestPage() && typeof nav.sidebarSnapshot === "function" && !!x && (x.role === "agent" || x.role === "user") && !x.secretRequest && !x.secretAsk && !x.contactTicket && !x.outgoing && !x.kept
   && /^[0-9a-f]{1,32}-\d{1,15}$/.test(msgKey(x));
 
 /** Whom it can go to, in the sidebar's order: not this chat's agent, nor a sub-topic that takes no more messages. */

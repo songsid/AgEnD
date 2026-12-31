@@ -17,7 +17,7 @@ export interface ForwardSource { row: WebChatMessage; words: string; from: strin
 export function forwardSource(history: Pick<WebChatHistory, "find" | "around">, at: { instance: string; boot: string; id: number }, nameOf: (instance: string) => string): ForwardSource | null {
   const row = history.find(at.instance, at.boot, at.id)
     ?? history.around(at.instance, `${at.boot}-${at.id}`, 1)?.messages.find(m => m.boot === at.boot && m.id === at.id);
-  if (!row || (row.role !== "user" && row.role !== "agent") || row.secretRequest || row.contactTicket) return null;
+  if (!row || (row.role !== "user" && row.role !== "agent") || row.secretRequest || row.secretAsk || row.contactTicket) return null;
   // A forward of a forward is the first one: its words, its writer, its time.
   const was = row.forward;
   return { row, words: was ? row.text.slice(was.words) : row.click?.label ?? row.text, ref: was?.ref ?? { instance: at.instance, boot: at.boot, id: at.id },
@@ -53,7 +53,8 @@ export async function copyForwardFiles(files: WebFileLedger, source: WebChatMess
     for (const file of source.attachments ?? []) {
       const opened = "id" in file ? files.open(file.id) : null;
       if (!opened || opened.file.size > limits.maxFileBytes || total + opened.file.size > limits.maxTotalBytes) { if (opened) closeSync(opened.fd); gone.push(file.name); continue; }
-      const part = createPartFile(inboxDir);
+      let part: ReturnType<typeof createPartFile>;
+      try { part = createPartFile(inboxDir); } catch (err) { closeSync(opened.fd); throw err; }   // no stream has it yet
       try { await pipeline(createReadStream("", { fd: opened.fd }), createWriteStream(part.path, { fd: part.fd })); }
       catch (err) { part.discard(); throw err; }
       total += opened.file.size;

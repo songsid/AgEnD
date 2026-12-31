@@ -211,6 +211,13 @@ describe("the web echo of a reply", () => {
     }
     expect(results).toEqual([[null, true], [null, true], [null, true]]);
   });
+  it("M-5992: of a message with a forward, the quoted line has the note and that something was forwarded, never the words", async () => {
+    const text = "see this\n\nForwarded from Docs:\nPRIVATE words", forward = { at: 10, words: text.indexOf("PRIVATE"), from: "Docs" };
+    for (const [row, line] of [[{ text, forward }, "see this Forwarded a message from Docs"], [{ text: text.slice(10), forward: { ...forward, at: 0, words: forward.words - 10 } }, "Forwarded a message from Docs"]] as const) {
+      fm.emitSseEvent("message", { instance: "a", sender: "Ann", role: "user", ts: new Date().toISOString(), channel: true, ...row });
+      const { echo } = await replyTo(fm.webChatHistory.list("a").at(-1), "Yes"); expect(echo.text).toContain(line); expect(echo.text).not.toMatch(/PRIVATE|words/); sent.length = 0; vi.restoreAllMocks();
+    }
+  });
   it("no page sees a post: the stream's frame and /ui/history carry none", async () => {
     // #2465: the post's id is one no other text can hold by chance. "777" was found in another row's random id or
     // millisecond timestamp (/ui/history holds the file's earlier rows; the frame only this one): main went red with no leak.
@@ -246,6 +253,17 @@ describe("where a message is: recorded where it is known", () => {
 });
 
 describe("a ClassicBot room's echo", () => {
+  it("M-5992: a reply to a forward: the room that has it gets a native reply, the second room no forwarded words", async () => {
+    const roomSent: Array<{ chatId: string; text: string; replyTo: unknown }> = [], room = { id: "tg", type: "telegram", react: async () => {}, sendText: async (chatId: string, text: string, opts: any) => { roomSent.push({ chatId, text, replyTo: opts.replyTo ?? null }); return { messageId: "88", chatId }; } };
+    const saved = { classic: fm.classicChannels, worlds: fm.worlds }, channels = [{ instanceName: "a", channelId: "-1001", adapterId: "tg", webEcho: true }, { instanceName: "a", channelId: "-1002", adapterId: "tg", webEcho: true }];
+    fm.classicChannels = { getAll: () => channels }; fm.worlds = new Map([["tg", { adapter: room }]]); vi.spyOn(fm, "isClassicInstance").mockReturnValue(true); vi.spyOn(fm, "deliverHumanToInstance").mockImplementation(async () => true); vi.spyOn(fm, "classicContactRestricted").mockReturnValue(false);
+    try {
+      const text = "Forwarded from Docs:\nPRIVATE words"; fm.emitSseEvent("message", { instance: "a", sender: "Ann", role: "user", text, ts: new Date().toISOString(), channel: true, forward: { at: 0, words: 21, from: "Docs" }, posts: [{ adapterId: "tg", chatId: "-1001", messageId: "5" }] });
+      const row = fm.webChatHistory.list("a").at(-1), r = await raw(port, "POST", "/ui/send", write(session()), JSON.stringify({ instance: "a", message: "yes", replyTo: { boot: row.boot, id: row.id } })); expect(r.status, r.body).toBe(200);
+      await vi.waitFor(() => expect(roomSent).toHaveLength(2)); expect(roomSent.map(s => [s.chatId, s.replyTo])).toEqual([["-1001", "5"], ["-1002", null]]);
+      expect(roomSent[1]!.text).toContain("Forwarded a message from Docs"); expect(roomSent.map(s => s.text).join("\n")).not.toMatch(/PRIVATE|words/);
+    } finally { fm.classicChannels = saved.classic; fm.worlds = saved.worlds; }
+  });
   it("the room that has the quoted message gets a native reply (without the line); another room the quoted line", async () => {
     const roomSent: Array<{ chatId: string; text: string; opts: any }> = [];
     const room = { id: "tg", type: "telegram", react: async () => {}, sendText: async (chatId: string, text: string, opts: any) => { roomSent.push({ chatId, text, opts }); return { messageId: "88", chatId }; } };

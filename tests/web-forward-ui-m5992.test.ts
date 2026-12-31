@@ -69,7 +69,7 @@ describe("the chooser", () => {
   });
   it("offered on a stored message of a person or an agent only", async () => {
     const { m } = await open(); expect([m.mayForward(row()), m.mayForward(row({ role: "user" }))]).toEqual([true, true]);
-    for (const bad of [row({ role: "status" }), row({ secretRequest: {} }), row({ contactTicket: {} }), row({ outgoing: {} }), row({ kept: true }), row({ boot: undefined })]) expect(m.mayForward(bad)).toBe(false);
+    for (const bad of [row({ role: "status" }), row({ secretRequest: {} }), row({ secretAsk: true }), row({ contactTicket: {} }), row({ outgoing: {} }), row({ kept: true }), row({ boot: undefined })]) expect(m.mayForward(bad)).toBe(false);
   });
 });
 
