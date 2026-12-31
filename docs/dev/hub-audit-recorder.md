@@ -229,7 +229,7 @@ Off by default. The Hub host's owner turns it on in the Fleet's own Settings →
 | The recorder stops, is killed or hangs | The next one starts after a pause (1 s, up to 5 min) and says how far it came. Events wait in the Hub's database. |
 | The Hub stops after the commit, before the answer | The position is ahead of the Hub's; the Hub goes on from there. Nothing is stored twice. |
 | The record is busy or the disk is full | The same batch is sent again later. The Hub's own work goes on. |
-| A backup of the Hub's database was put back | The row at the recorded position is missing or another one. A new generation starts at the first row and is marked `restored`. Events from before the backup are then in the record twice, once per generation. |
+| A backup of the Hub's database was put back | The row at the recorded position is missing or another one. A new generation starts at the first row and is marked `restored`. A row that the record has with the same number and the same in every field isn't stored again; one that differs, for example because the version that reads it says more, is in the record twice. |
 | An older copy of the record was put back | It goes on where that copy ends. Waiting rows that were delivered since are a `purged` gap. |
 | The Hub's retention removed rows first | A `purged` gap with the range and the number of rows. `hub_audit_pending` keeps rows the recorder doesn't have yet for 30 days longer. |
 | A row doesn't fit the closed shape | An `unstorable` gap; the rows after it go on. |
