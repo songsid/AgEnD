@@ -82,7 +82,8 @@ describe("M-3526: shorter words, the same schemas", () => {
     // M-4350 PR 2 adds 0.9 KB (propose_sub_topic: an agent offers a person a sub-topic chat): 68,940 bytes measured.
     // 2026-12-17 #5422 adds send_to_assistant (+469 bytes). General measured 68,990 → 69,459, worker 45,476 → 45,945.
     // 2026-12-18 #5444 adds quick_replies (+565 bytes). General 69,459 → 70,024, worker unchanged at 45,945.
-    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(70_225);
+    // M-5963 says who may address the whole fleet in broadcast and post_decision (+80 bytes): 70,285 bytes measured.
+    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(70_350);
   });
   it("the task tool tells an agent how to point at a card (#M-3, not a URL) in one sentence — what it costs: tests/task-card-ref-hint.test.ts", () => {
     const description = TOOLS.find(t => t.name === "task")!.description!;
