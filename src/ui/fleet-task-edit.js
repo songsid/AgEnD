@@ -127,7 +127,7 @@ export function InlineTitle({ value, version, limit, onSave }) {
     return html`<button type="button" class="tc-title" title=${t("taskcard.clickToEdit")} onClick=${() => edit.start()}>${value}</button>`;
   }
   return html`<div class="tc-title-edit">
-    <input class="tc-title-input" value=${edit.draft} maxlength=${limit} ref=${edit.ref} aria-label=${t("tasks.title")}
+    <input data-saves-on-blur class="tc-title-input" value=${edit.draft} maxlength=${limit} ref=${edit.ref} aria-label=${t("tasks.title")}
       onInput=${(e) => edit.setDraft(e.target.value)} onBlur=${edit.blur} onKeyDown=${(e) => editKeys(e, edit, true)} />
     ${edit.phase === "idle" ? null : html`<${EditStatus} edit=${edit} hint="" />`}
   </div>`;
@@ -149,7 +149,7 @@ export function EditableText({ value, limit, placeholder, version, readOnly = fa
   }
   const length = [...edit.draft].length;
   return html`<div class="tc-edit">
-    <textarea rows=${Math.min(12, Math.max(3, edit.draft.split("\n").length + 1))} value=${edit.draft} ref=${edit.ref} placeholder=${placeholder}
+    <textarea data-saves-on-blur rows=${Math.min(12, Math.max(3, edit.draft.split("\n").length + 1))} value=${edit.draft} ref=${edit.ref} placeholder=${placeholder}
       onInput=${(e) => edit.setDraft(e.target.value)} onBlur=${edit.blur} onKeyDown=${(e) => editKeys(e, edit)}></textarea>
     <${EditStatus} edit=${edit} hint=${t("taskcard.editHint")}
       counter=${html`<span class=${`tc-counter${length > limit ? " over" : ""}`}>${length}/${limit}</span>`} />
@@ -172,7 +172,7 @@ export function Checklist({ card, readOnly = false, limit, onToggle, onReplace, 
   if (edit.draft !== null) {
     const n = items(edit.draft).length;
     return html`<div class="tc-edit">
-      <textarea rows=${Math.max(3, n + 1)} value=${edit.draft} ref=${edit.ref} aria-label=${t("taskcard.editList")}
+      <textarea data-saves-on-blur rows=${Math.max(3, n + 1)} value=${edit.draft} ref=${edit.ref} aria-label=${t("taskcard.editList")}
         onInput=${(e) => edit.setDraft(e.target.value)} onBlur=${edit.blur} onKeyDown=${(e) => editKeys(e, edit)}></textarea>
       <${EditStatus} edit=${edit} hint=${t("taskcard.onePerLine")}
         counter=${html`<span class=${`tc-counter${n > limit ? " over" : ""}`}>${t("taskcard.items", n, limit)}</span>`} />

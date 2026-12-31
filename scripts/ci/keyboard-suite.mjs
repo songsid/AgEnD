@@ -298,11 +298,11 @@ export const CASES = [
   { id: "hub-left-with-box-focused", refs: ["S-1616"], what: "Hub home-screen app, 注音: left for another app with its message box focused, it came back with no candidates above the keyboard, in any chat, until it was closed and opened again.",
     tests: { [T3111]: ["the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Hub, a home-screen app: focused again before it came back: let go on the way back", "the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh"] },
     smokes: [],
-    revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el) && el.closest?.(\".composer\")) el.blur?.();", to: "" } },
+    revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el) && !el.hasAttribute?.(\"data-saves-on-blur\")) el.blur?.();", to: "" } },
   { id: "fleet-left-with-box-focused", refs: ["S-1616"], what: "The Fleet's home-screen app: as hub-left-with-box-focused, with the two apps the other way round.",
     tests: { [T3111]: ["the Fleet, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Fleet, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Fleet, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh"] },
     smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
-    revert: { file: SHELL, from: "if (affected() && isTextEntry(el) && el.closest?.(\".composer\")) el.blur?.();", to: "" } },
+    revert: { file: SHELL, from: "if (affected() && isTextEntry(el) && !el.hasAttribute?.(\"data-saves-on-blur\")) el.blur?.();", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

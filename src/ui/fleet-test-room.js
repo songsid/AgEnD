@@ -1071,12 +1071,12 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
     </fieldset>` : null}
     ${sc.features?.assetCatalog === true ? html`<${SceneLibraryPanel} key=${sc.id} sceneId=${sc.id} busy=${busy} onNote=${onLibraryNote} />` : null}
     <label class="field"><span>${tr("saveLimit")}</span>
-      <input type="number" min="0" max=${MAX_SCENE_SAVE_BYTES} step="1" value=${sc.saveBytes ?? 0} disabled=${busy}
+      <input type="number" data-saves-on-blur min="0" max=${MAX_SCENE_SAVE_BYTES} step="1" value=${sc.saveBytes ?? 0} disabled=${busy}
         onChange=${e => { if (e.currentTarget.checkValidity() && e.currentTarget.value !== "") onSaveLimit(Number(e.currentTarget.value)); }} />
     </label>
     <p class="tr-hint">${tr("saveLimitHint")}</p>
     <label class="field"><span>${tr("stateLimit")}</span>
-      <input type="number" min="0" max=${MAX_SCENE_STATE_BYTES} step="1" value=${sc.stateBytes ?? 0} disabled=${busy}
+      <input type="number" data-saves-on-blur min="0" max=${MAX_SCENE_STATE_BYTES} step="1" value=${sc.stateBytes ?? 0} disabled=${busy}
         onChange=${e => {
           const value = Number(e.currentTarget.value);
           if (e.currentTarget.checkValidity() && e.currentTarget.value !== "" && (value === 0 || value >= 2048)) onStateLimit(value);
