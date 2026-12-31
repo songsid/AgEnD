@@ -38,6 +38,8 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
     "src/transcript-sources.ts": 1, "src/usage-report.ts": 2, "src/usage-rollup.ts": 1,
     // AGEND-181: where agy's and grok's own records lie for the Log (one table keyed by CLI id).
     "src/log-transcript-paths.ts": 1,
+    // S-1599: where each CLI keeps the last transcript of a folder, for the handover after a change of CLI.
+    "src/cli-transcripts.ts": 1,
     // Exact structured subagent formats supported by this reader, not CLI account/install capabilities.
     "src/subagent-records.ts": 2, "src/subagent-service.ts": 1,
   } },

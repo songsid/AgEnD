@@ -15,7 +15,6 @@ import type { ChannelAdapter } from "./channel/types.js";
 import type { InstanceClient } from "./channel/ipc-bridge.js";
 import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
-import { deliverHandover, switchNote } from "./cli-switch-handover.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
 import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED, WINDOWS_TOOL_SET_REFUSED } from "./native-instance-registry.js";
@@ -2006,27 +2005,17 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
     });
     return;
   }
-  // A subscription switch is a new conversation, so take the outgoing one's
-  // context while the daemon that holds it is still alive. It comes from the
-  // daemon's in-memory ring buffer, not from the CLI's store — which matters
-  // here, because the store the agent was talking into is the one being left
-  // behind.
-  // Only where the switch actually costs the conversation. Kiro keeps its
-  // conversations inside the same database as the login, so a different
-  // subscription is a different set of them and there is nothing to resume.
-  // Codex keeps its login in one file beside conversation stores that carry no
-  // account at all, so the same switch leaves the conversation exactly where it
-  // was — taking a handover there would be describing a loss that did not
-  // happen, and starting fresh would be causing one.
-  // S-1588: another CLI never has the conversation, whatever the accounts are called (switchNote).
+  // Whether this switch costs the conversation. Kiro keeps its conversations inside the same database as the login, so
+  // another account has another set of them. Codex keeps its login in one file beside conversation stores that carry no
+  // account at all, so the same switch leaves the conversation where it was. Another CLI never has it (S-1588). The start
+  // that follows compares for itself and gives the handover (S-1599, cli-switch-handover.ts).
   const switchLosesConversation = !backendSwitched && profileSwitched && credentialSwitchStartsFresh(backendAfter);
   // #1753: Claude Code's conversation can go along — copied into the new profile and resumed there, between the old
-  // CLI's stop and the new one's start (the restart does it, and says how it went). The handover is still taken now,
-  // while the daemon that holds it is alive: it is what the new session gets if the copy cannot be made.
+  // CLI's stop and the new one's start (the restart does it, and says how it went). When the copy can't be made, the new
+  // session gets a handover.
   const carry = profileSwitched && !backendSwitched && credentialSwitchCarriesConversation(backendAfter)
     ? { backend: backendAfter, from: profileBefore, to: profileAfter, result: null as CarryResult | null }
     : null;
-  const handover = switchNote(ctx, name, backendBefore, backendAfter, { startsFresh: switchLosesConversation, carry: { from: profileBefore, to: profileAfter } });
 
   // Saving without restarting would report a subscription switch that has not
   // happened — the running CLI keeps the credentials it was launched with.
@@ -2045,7 +2034,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   ).then(
     async () => {
       const carried = carry?.result?.carried === true;
-      const handoverChars = handover && !carried && await deliverHandover(ctx, name, handover.content) ? handover.chars : 0;
+      const handoverChars = await ctx.lifecycle.handoverChars?.(name) ?? 0;
       respond({
         success: true,
         name,

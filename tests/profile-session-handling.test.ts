@@ -89,37 +89,25 @@ interface Harness {
   restartSingleInstance: ReturnType<typeof vi.fn>;
   saveFleetConfig: ReturnType<typeof vi.fn>;
   delivered: Array<Record<string, unknown>>;
-  daemons: Map<string, { collectHandoverContext(): string }>;
 }
 
-function harness(instance: Record<string, unknown>, opts: { handover?: string } = {}): Harness {
+function harness(instance: Record<string, unknown>, opts: { given?: number } = {}): Harness {
   const dataDir = tempDir();
   const restartSingleInstance = vi.fn(async () => {});
   const saveFleetConfig = vi.fn();
   const delivered: Array<Record<string, unknown>> = [];
-  const daemons = new Map<string, { collectHandoverContext(): string }>();
-  if (opts.handover !== undefined) {
-    daemons.set("worker", { collectHandoverContext: () => opts.handover! });
-  }
-  const daemonsRef = daemons;
-  // A real restart stops the daemon and builds a new one, so the ring buffer
-  // the handover comes from is gone by the time it resolves. Modelling that
-  // here is what makes the collect-before-restart ordering testable at all:
-  // with a mock that leaves the map alone, moving the collect after the restart
-  // stays green.
-  restartSingleInstance.mockImplementation(async () => { daemons.delete("worker"); });
   const ctx = {
     dataDir,
     fleetConfig: { defaults: {}, instances: { worker: instance } },
     classicChannels: { getAll: () => [] },
     saveFleetConfig,
     restartSingleInstance,
-    lifecycle: { daemons, isPaused: () => false },
+    lifecycle: { daemons: new Map(), isPaused: () => false, handoverChars: () => opts.given ?? 0 },
     instanceIpcClients: new Map([["worker", { send: (m: Record<string, unknown>) => { delivered.push(m); } }]]),
     getInstanceStatus: () => "running",
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   } as unknown as OutboundContext;
-  return { ctx, instance, dataDir, restartSingleInstance, saveFleetConfig, delivered, daemons: daemonsRef };
+  return { ctx, instance, dataDir, restartSingleInstance, saveFleetConfig, delivered };
 }
 
 async function update(h: Harness, config: unknown): Promise<{ result: Record<string, unknown> | null; error?: string }> {
@@ -133,7 +121,6 @@ async function update(h: Harness, config: unknown): Promise<{ result: Record<str
     (r, e) => { result = r as Record<string, unknown>; error = e; settled?.(); },
     {} as never,
   );
-  // The handover settles for 3s before the handler answers.
   await Promise.race([done, new Promise(r => setTimeout(r, 6_000))]);
   return { result, error };
 }
@@ -217,7 +204,7 @@ describe("a switched agent starts a new session and is told why", () => {
     const h = harness({
       working_directory: "/tmp/w", backend: "kiro-cli",
       backend_options: { "kiro-cli": { credential_profile: "personal" } },
-    }, { handover: "Recent user messages:\n- ship the release" });
+    });
     makeStore(profileStore(h.dataDir, "personal"), { login: true });
 
     const { result } = await update(h, { backend_options: { "kiro-cli": { kiro_future_option: "on" } } });
@@ -232,7 +219,7 @@ describe("a switched agent starts a new session and is told why", () => {
     // no account, so the same switch that costs kiro its history costs codex
     // nothing. Forcing a fresh start here would be causing the loss the
     // handover exists to describe.
-    const h = harness({ working_directory: "/tmp/w", backend: "codex" }, { handover: "Recent user messages:\n- keep going" });
+    const h = harness({ working_directory: "/tmp/w", backend: "codex" });
     const dir = join(h.dataDir, "credential-profiles", "codex", "personal");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", tokens: { access_token: "t" } }));
@@ -251,40 +238,15 @@ describe("a switched agent starts a new session and is told why", () => {
     expect(String(result?.conversation_note)).toContain("shared across profiles");
   });
 
-  it("hands the work over, saying the conversation did not come with it", async () => {
-    const context = "Recent user messages:\n- finish the migration";
-    const h = harness({ working_directory: "/tmp/w", backend: "kiro-cli" }, { handover: context });
+  it("starts fresh and says the conversation did not come, with the size of the handover the start gave (S-1599)", async () => {
+    const h = harness({ working_directory: "/tmp/w", backend: "kiro-cli" }, { given: 1234 });
     makeStore(profileStore(h.dataDir, "personal"), { login: true });
 
     const { result } = await update(h, { backend_options: { "kiro-cli": { credential_profile: "personal" } } });
 
-    expect(h.delivered).toHaveLength(1);
-    const content = h.delivered[0]!.content as string;
-    expect(content).toContain("[system:handover]");
-    // Both ends named, and the loss stated rather than implied.
-    expect(content).toContain("the default login");
-    expect(content).toContain("personal");
-    expect(content).toContain("did not carry over");
-    // The intent itself, from the daemon's ring buffer.
-    expect(content).toContain("finish the migration");
-    expect(result).toMatchObject({ conversation_carried_over: false, handover_chars: context.length });
-  }, 10_000);
-
-  it("takes the context before the restart, while the daemon holding it exists", async () => {
-    // The ring buffer lives in the daemon the restart is about to tear down.
-    // Collecting after the restart would find nothing and hand the new session
-    // an empty brief — silently, because everything else still succeeds.
-    const context = "Recent user messages:\n- finish the migration";
-    const h = harness({ working_directory: "/tmp/w", backend: "kiro-cli" }, { handover: context });
-    makeStore(profileStore(h.dataDir, "personal"), { login: true });
-
-    await update(h, { backend_options: { "kiro-cli": { credential_profile: "personal" } } });
-
-    // The restart really did remove it, so the assertion above is not vacuous.
-    expect(h.daemons.has("worker")).toBe(false);
-    expect(h.delivered).toHaveLength(1);
-    expect(h.delivered[0]!.content as string).toContain("finish the migration");
-  }, 10_000);
+    expect(h.restartSingleInstance).toHaveBeenCalledWith("worker", { freshStart: true });
+    expect(result).toMatchObject({ conversation_carried_over: false, handover_chars: 1234 });
+  });
 
   it("still completes the switch when there is nothing to hand over", async () => {
     const h = harness({ working_directory: "/tmp/w", backend: "kiro-cli" });

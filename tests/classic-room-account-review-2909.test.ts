@@ -43,9 +43,7 @@ describe("P2-3: the Settings restart hands the conversation over like a file edi
     const classic = new ClassicChannelManager(dir, log()); classic.configureAdapters([{ id: "discord", type: "discord" }]);
     fm.classicChannels = classic; classic.reloadFromDisk();
     const launched = { backend: from.backend as string, backend_options: mergeBackendOptions(undefined, from.backend_options as any), working_directory: join(dir, "workspaces", NAME) };
-    fm.lifecycle.daemons.set(NAME, { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched, collectHandoverContext: () => "ROOM-RECORD" } as any);
-    const sent: any[] = [];
-    fm.instanceIpcClients.set(NAME, { send: (m: any) => { sent.push(m); return true; } } as any);
+    fm.lifecycle.daemons.set(NAME, { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched } as any);
     mkdirSync(fm.getInstanceDir(NAME), { recursive: true });
     vi.spyOn(fm as any, "stopInstance").mockImplementation(async () => { fm.lifecycle.daemons.delete(NAME); return { backgroundWorkEnded: false }; });
     const start = vi.spyOn(fm as any, "startClassicInstance").mockResolvedValue(true);
@@ -57,7 +55,7 @@ describe("P2-3: the Settings restart hands the conversation over like a file edi
     await fm.restartClassicInstanceFromSettings(NAME, fields);
     const fresh = existsSync(join(fm.getInstanceDir(NAME), "crash-state.json"));
     await Promise.resolve();
-    return { start, carry, fresh, sent };
+    return { start, carry, fresh };
   }
   it("claude-code: the conversation is carried between the stop and the start — no fresh marker", async () => {
     const { start, carry, fresh } = await settingsRestart({ backend: "claude-code" }, { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } }, ["backend_options"]);
@@ -68,20 +66,8 @@ describe("P2-3: the Settings restart hands the conversation over like a file edi
     const { carry, fresh } = await settingsRestart({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } }, ["backend_options"]);
     expect([carry.mock.calls.length, fresh]).toEqual([1, true]);
   });
-  it("S-1588: a room moved to another CLI gets the record of its latest messages, and so does a Kiro account change; a carried conversation needs none", async () => {
-    const moved = await settingsRestart({ backend: "claude-code" }, { backend: "codex" }, ["backend"]);
-    expect(moved.fresh).toBe(true);
-    await vi.waitFor(() => expect(moved.sent).toHaveLength(1));
-    expect(moved.sent[0].content).toContain("You now run on Codex instead of Claude Code.");
-    expect(moved.sent[0].content).toContain("ROOM-RECORD");
-    vi.restoreAllMocks();
-    const kiro = await settingsRestart({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } }, ["backend_options"]);
-    await vi.waitFor(() => expect(kiro.sent).toHaveLength(1));
-    expect(kiro.sent[0].content).toContain("Your subscription changed from the default login to second.");
-    vi.restoreAllMocks();
-    const claude = await settingsRestart({ backend: "claude-code" }, { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } }, ["backend_options"]);
-    await Promise.resolve(); await Promise.resolve();
-    expect(claude.sent).toEqual([]);
+  it("S-1588: a room moved to another CLI starts fresh", async () => {
+    expect((await settingsRestart({ backend: "claude-code" }, { backend: "codex" }, ["backend"])).fresh).toBe(true);
   });
   it("controls: an unchanged account (a model edit) neither carries nor starts fresh", async () => {
     const { start, carry, fresh } = await settingsRestart({ backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } },

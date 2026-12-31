@@ -6,8 +6,8 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { cliLabel } from "./cli-picker.js";
 
 register("roomCli", {
-  en: { title: "Switch the CLI?", text: "The agent in {0} changes from {1} to {2}, and its current conversation isn't carried over.", confirm: "Switch" },
-  "zh-TW": { title: "要更換 CLI 嗎？", text: "{0} 的 Agent 會從 {1} 換成 {2}，目前的對話不會帶過去。", confirm: "更換" },
+  en: { title: "Switch the CLI?", text: "The agent in \"{0}\" changes from {1} to {2}, and its current conversation isn't carried over.", confirm: "Switch" },
+  "zh-TW": { title: "要更換 CLI 嗎？", text: "「{0}」的 Agent 會從 {1} 換成 {2}，目前的對話不會帶過去。", confirm: "更換" },
 });
 
 /** The CLI a room is saved with: its own, else what rooms and agents inherit. */
