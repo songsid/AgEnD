@@ -12,7 +12,7 @@ import { buildSettingsImpactSchema } from "../src/instance-config-impact.js";
 
 const schema = buildSettingsImpactSchema();
 let p: AppPage, fleet: any, i18n: any, museTokens: unknown[] = [], museReads = 0;
-let refusal: string | null = null;
+let refusal: string | null = null, refusalStatus = 403, make = "";
 /** When set, the next muse-door read samples the tokens now and answers only once this resolves. */
 let holdNextRead: Promise<void> | null = null;
 const copied: string[] = [];
@@ -20,7 +20,7 @@ const realFetch = (globalThis as any).fetch;
 const fakeFetch = async (path: string, init: { method?: string } = {}) => {
   const method = init.method ?? "GET";
   if (method === "GET" && path === "/api/settings/muse-door" && refusal) {
-    return { ok: false, status: 403, json: async () => ({ error: refusal }) };
+    return { ok: false, status: refusalStatus, json: async () => ({ error: refusal }) };
   }
   if (method === "GET" && path === "/api/settings/muse-door" && holdNextRead) {
     museReads++;
@@ -37,7 +37,7 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
     if (path === "/api/settings/fleet/raw") return fleet;
     if (path === "/api/settings/classic") return { channels: {}, defaults: {} };
     if (path === "/api/settings/connections") return [];
-    if (path === "/api/settings/muse-door") { museReads++; return { tokens: museTokens }; }
+    if (path === "/api/settings/muse-door") { museReads++; return { tokens: museTokens, ...(make ? { make } : {}) }; }
     if (path === "/api/fleet") return { version: "2.2.0", instances: [] };
     return [];
   })();
@@ -51,7 +51,7 @@ beforeAll(async () => {
   i18n = await import("/assets/app-i18n.js");
 });
 afterAll(() => { i18n.setLang("en"); p.restore(); (globalThis as any).fetch = realFetch; });
-beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; refusal = null; holdNextRead = null; i18n.setLang("en"); });
+beforeEach(() => { copied.length = 0; museTokens = []; museReads = 0; refusal = null; refusalStatus = 403; make = ""; holdNextRead = null; i18n.setLang("en"); });
 afterEach(async () => { await p.unmount(); });
 
 async function openMuse(hostname?: string, lang = "en", link: Record<string, unknown> = {}) {
@@ -72,28 +72,43 @@ async function openMuse(hostname?: string, lang = "en", link: Record<string, unk
 }
 
 describe("M-4724: Personal assistant token management", () => {
+  // #6243: the fixed link's server says why this browser can't create one.
+  const overLink = async (lang: string, state: string, mark: "admin" | "verified" | "" = "admin") => {
+    Object.assign(document.body.dataset, { publicLink: "1" }, mark ? { fixedLink: mark } : {}); (await import("/assets/web-authorize.js" as string)).resetWebAuthorization(); make = state;
+    return openMuse("demo.example.org", lang);
+  };
+  afterEach(() => { for (const k of ["publicLink", "fixedLink"]) delete document.body.dataset[k]; });
   it.each([
-    ["en", "Tokens can only be managed on the AgEnD computer's local dashboard.", "Couldn't save", "Create token"],
-    ["zh-TW", "只能在 AgEnD 電腦的本機儀表板管理權杖。", "沒能儲存", "建立權杖"],
-  ])("explains the fixed-link 403 in %s and offers no creation action", async (lang, note, failed, create) => {
-    refusal = "muse_door_local_only";
-    const { text } = await openMuse("demo.example.org", lang);
-    expect(text()).toContain(note);
-    expect(text()).not.toContain(failed);
-    expect(text()).not.toContain(create);
+    ["en", "only a verified administrator can create a token.", "Create token", "Revoke"],
+    ["zh-TW", "只有已驗證的管理員能建立權杖。", "建立權杖", "撤銷"],
+  ])("over the fixed link, unverified (%s): lists and revokes, and says who creates one", async (lang, note, create, revoke) => {
+    museTokens = [{ id: "t", label: "my Muse", person: "Pat", created_at: "2026-12-11T01:00:00.000Z", revoked_at: null, last_used_at: null }];
+    const { $, text } = await overLink(lang, "verified"); const buttons = [...$("museDoor").querySelectorAll("button")].map((b: any) => b.textContent);
+    expect(text()).toContain(note); expect(text()).toContain("my Muse"); expect(buttons).toContain(revoke); expect(buttons).not.toContain(create); expect($("museDoor").querySelector("[data-link-gate]")).not.toBeNull();
+    expect($("museLocalAddress")).toBeNull();                     // the link's own address isn't the AgEnD computer's
+  });
+  it("on a Fleet with no chat account: where to create one", async () => {
+    const { $, text } = await overLink("en", "chat_account", "verified"); expect(text()).toContain("sign in with your own Discord or Telegram account"); expect($("museDoor").querySelector("[data-link-gate]")).toBeNull(); expect(text()).not.toContain("Create token");
+  });
+  it("a verified browser creates one, and reads what ends it", async () => {
+    const { $ } = await overLink("en", "", "verified"); fire([...$("museDoor").querySelectorAll("button")].find((b: any) => b.textContent === "Create token") as any, "click"); await settle(4);
+    expect(p.root.textContent).toContain("Pressing Not me for this browser, or sending /web revoke, also revokes it.");
+  });
+  it("over the temporary link it says what to open instead, not that saving failed", async () => {
+    refusal = "public web request refused"; refusalStatus = 404; const { text } = await overLink("en", "", ""); expect(text()).toContain("This can't be done over a temporary public link."); expect(text()).not.toContain("Couldn't save");
   });
 
   it("keeps creation available locally even with a fixed link configured", async () => {
     const { text } = await openMuse("demo.example.org");
     expect(text()).toContain("Create token");
-    expect(text()).not.toContain("Tokens can only");
+    expect(text()).not.toContain("only a verified administrator");
   });
 
   it("does not mislabel other refusals as local-only", async () => {
     refusal = "other";
     const { text } = await openMuse("demo.example.org");
     expect(text()).toContain("Couldn't save");
-    expect(text()).not.toContain("Tokens can only");
+    expect(text()).not.toContain("only a verified administrator");
   });
 });
 

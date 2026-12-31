@@ -465,6 +465,24 @@ describe("Owner verification and Web authorization: the reference page's words",
       expect(text(other.$("#outSwitchHere"))).toBe("從外面連線的開關，要在 AgEnD 電腦上操作。");
     } finally { i18n.setLang("en"); }
   });
+  // #6243: over the fixed link the verified owner may turn it off, asked first: that closes the very link they are on.
+  it.each([["en", "Turn off connections from outside?", "This closes the public link and signs this browser out. It can only be turned on again on the AgEnD computer.", "Turn off", "Turning it on again needs the AgEnD computer.", "Connections from outside are off."],
+    ["zh-TW", "要關閉「允許從外面連線」嗎？", "這會關閉公開連結，並登出這個瀏覽器。之後只能在 AgEnD 電腦上重新開啟。", "關閉", "要再開啟，請到 AgEnD 電腦上操作。", "已關閉從外面連線。"]])("over the fixed link: only Off, asked first (%s)", async (lang, title, message, go, only, done) => {
+    const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js"), i18n = await import("/assets/app-i18n.js"); i18n.setLang(lang); (globalThis as any).confirm = undefined;
+    Object.assign(document.body.dataset, { publicLink: "1", fixedLink: "verified" });
+    try {
+      const w = await open({ here: false, manage: true, enrolled: true, enrolledAt: Date.UTC(2026, 10, 4), outside: true, offOverLink: true, link: { state: "open", quick: false } });
+      const box = w.$("#outSwitch"); expect(box.disabled).toBe(false); expect(text(w.$("#outOffOnly"))).toContain(only); expect(w.$("#outSwitchHere")).toBeNull();
+      const flip = async (yes: boolean) => { box.checked = false; fire(box, "change"); await settle(6); const q = confirmStore.get().queue[0]; expect(q).toMatchObject({ title, message, confirmLabel: go }); answerConfirm(q.id, yes); await settle(8); };
+      await flip(false); expect(w.posts()).toEqual([]); expect(w.$("#outSwitch").checked).toBe(true);
+      await flip(true); expect(w.posts()).toEqual([["/ui/outside/switch", { on: false }]]); expect(text(w.$("#outOffDone"))).toContain(done); expect(w.$("#outSwitch").disabled).toBe(true);
+    } finally { i18n.setLang("en"); for (const k of ["publicLink", "fixedLink"]) delete document.body.dataset[k]; }
+  });
+  it("over the fixed link, not verified: why, with Authorize this browser, and the switch stays off limits", async () => {
+    Object.assign(document.body.dataset, { publicLink: "1", fixedLink: "admin" });
+    try { const w = await open({ here: false, manage: false, enrolled: true, enrolledAt: 1, outside: true, link: { state: "open", quick: false } }); expect(w.$("#outSwitch").disabled).toBe(true); expect(w.$("#outsideCard [data-link-gate]")).not.toBeNull(); }
+    finally { for (const k of ["publicLink", "fixedLink"]) delete document.body.dataset[k]; }
+  });
   it("the Remove question has its own title and button, in both languages", async () => {
     const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js");
     const i18n = await import("/assets/app-i18n.js");

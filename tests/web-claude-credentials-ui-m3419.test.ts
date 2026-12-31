@@ -98,7 +98,7 @@ it("method switch, close and unmount clear a typed value without sending it",asy
  await p.unmount();await mount("api");input=p.root.querySelector('input[type="password"]') as any;input.value="synthetic-"+"x".repeat(48);await p.unmount();expect(input.value).toBe("");expect(requestLog.every(r=>r.method==="GET")).toBe(true);
 });
 it("local authority refusal is actionable and performs no write",async()=>{
- failure="credential_local_verified_required";await mount("api");expect(text()).toContain("local dashboard");expect(text()).toContain("verify");expect(requestLog.every(r=>r.method==="GET")).toBe(true);
+ failure="credential_local_verified_required";await mount("api");expect(text()).toContain("own dashboard as a verified administrator");expect(requestLog.every(r=>r.method==="GET")).toBe(true);
 });
 it("managed rows suppress a prior identity, subscription meters and keep-alive even with stale metadata",async()=>{
  const A=await import("/ui/js/accounts-view.js"),S=await import("/ui/js/backend-signin.js");
@@ -111,7 +111,7 @@ it("managed rows suppress a prior identity, subscription meters and keep-alive e
 it("a local Subscription selection binds its source before continuing the original sign-in flow",async()=>{
  let continued=0;await p.mount(h(C.ClaudeCredentialsDialog,{profile:"spare",continueSubscription:()=>continued++,onClose:()=>{}}));await settle(10);
  fire(button("Continue to sign in"),"click");await settle(4);expect(continued).toBe(1);expect(requestLog.filter(r=>r.method==="POST")).toEqual([{url:"/ui/claude-credentials",method:"POST",body:{profile:"spare",revision:0,source:"subscription",confirm:true}}]);
- expect(C.credentialError("credential_session-changed")).toContain("verify");
+ expect(C.credentialError("credential_session-changed")).toContain("verified administrator");
 });
 
 it.each([true, false])("offers a replacement for an expired named account with its current revision (helper only %s)", async setupTokenOnly => {

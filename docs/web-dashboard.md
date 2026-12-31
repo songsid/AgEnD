@@ -478,9 +478,9 @@ The chat of a Claude Code, Antigravity or Grok instance can show what the agent 
 
 ## `/settings`
 
-On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+On the AgEnD computer's dashboard, or as a verified administrator over the fixed public link, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
-Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect. The connection helper can also take its token from a credential command (`--token-command`), or, when your secret store can add the token only to outgoing requests, run with `--ticket-command` so it never reads the token. The assistant's `setup_guide` tool explains the setup.
+Under **Settings → Access & security → Personal assistant**, create a token and copy it when shown. Over the fixed public link this takes a verified administrator signed in with their own Discord or Telegram account, and AgEnD tells that account. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect. A token made over the link is also revoked by **Not me** for that browser and by `/web revoke`. The connection helper can also take its token from a credential command (`--token-command`), or, when your secret store can add the token only to outgoing requests, run with `--ticket-command` so it never reads the token. The assistant's `setup_guide` tool explains the setup.
 
 For defaults and permissions by tab, see the [Settings guide](settings-guide.md).
 
@@ -798,6 +798,10 @@ Show the live Office to people outside the fleet for a while: a link they open i
 | Settings: Web, Appearance, Guests, Web authority | ✅ | ✅ an admin (M-3278). A change that opens or widens a link may be confirmed over the link too, by **Apply now** or the authenticator code, as the settings role allows (its link option, Only the AgEnD computer can authorize, the strict switch); the sign-in protections (a private code, the sign-in notice with **Not me**, `/web revoke`) are what guard a stolen link session | ✅ as B |
 | Finish setup, identity card upload limits, the Hub's Group permissions row | ✅ | ❌ | ✅ an admin session (#6243) |
 | The AgEnD computer's clock, recent failed sign-ins, revoking other devices' authorization | ✅ (revoking: a verified admin) | ❌ | ✅ a verified admin (#6243); another admin's page says why and offers **Authorize this browser** |
+| AgEnD connectors | ✅ | ❌ | ✅ a verified admin (#6243) |
+| Personal assistant tokens | ✅ an admin session | ❌ | ✅ an admin session lists and revokes; creating one takes a verified admin with their own chat account, which is told (#6243) |
+| Pasting or removing a saved Claude key or token | ✅ a verified admin, on the AgEnD computer itself | ❌ | ✅ a verified admin with their own chat account, which is told (#6243) |
+| Allow connections from outside (a fleet with no chat connection) | ✅ on the AgEnD computer itself | ❌ | ✅ only off, for the verified owner (#6243) |
 | Settings: secrets and tokens (provider API keys, connection tokens, the fixed address's Cloudflare token) | ✅ | ✅ an admin session (M-3278) | ✅ as B |
 | Settings → Hub: the connection, sharing agents, membership, and a Hub host's run, preview, retention and browser certificate | ✅ | ✅ an admin session (M-3278), except setting up a Hub, its directory and addresses, organization sign-in, Reconnect and account recognition; a pairing code needs a verified admin | ✅ an admin session; for a verified admin also setting up a Hub, its directory and addresses, connecting this Fleet to a Hub, Reconnect and account recognition (#6243) |
 | Sign-ins, AI accounts, installing and updating CLIs, updating AgEnD, Runtime, Windows CLIs, an agent's Files & changes | ✅ an admin session | ✅ an admin session (M-3278), except downloading the Windows Runtime package and copying its install command (a Runtime connects to the AgEnD computer, never through the link); an install follows your confirmation policy away from the AgEnD computer | ✅ as B |

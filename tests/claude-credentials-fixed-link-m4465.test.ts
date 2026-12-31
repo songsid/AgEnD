@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import { isFixedLinkRoute } from "../src/public-web-gateway.js";
 
 let p: AppPage, C: any, i18n: any, requestLog: Array<{ url: string; method: string }> = [], refusal: unknown;
 const row = { scope: { kind: "host" }, backend: "claude-code", profile: "Hh", state: "not_signed_in", signIn: true };
@@ -56,8 +57,8 @@ it("any other 404 still reads as a failure (only the gateway's own refusal is lo
 it("the dialog's refusal text is the gateway's own reject body", () => {
   const gateway = readFileSync(new URL("../src/public-web-gateway.ts", import.meta.url), "utf8");
   expect(gateway).toContain(`res.end(JSON.stringify({ error: ${JSON.stringify(C.LINK_REFUSED)} }))`);
-  // The route stays off the public link: the fix is in how the dialog reads the refusal, not in passing the route.
-  expect(gateway).not.toContain('"/ui/claude-credentials"');
+  // The route is the fixed link's only (#6243): the temporary link still answers with this refusal.
+  expect(isFixedLinkRoute("GET", "/ui/claude-credentials")).toBe(true);
 });
 
 it("on the fixed link only the helper offers replacement, bound to its own revision", async () => {
@@ -103,4 +104,42 @@ it.each(["en", "zh-TW"])("temporary, guest and unverified browsers have specific
       expect(requestLog.every(r => r.method === "GET")).toBe(true);
     } finally { delete document.body.dataset.tier; await p.unmount(); }
   }
+});
+
+// #6243: the fixed link answers the dialog itself, for a verified administrator with their own chat account.
+const onFixedLink = async (answer: { status: number; body: unknown }, run: () => Promise<void>, authorization: unknown = { state: "none", reason: "not_authorized", canRequest: true, fixedLink: "admin" }) => {
+  const fallback = globalThis.fetch; Object.assign(document.body.dataset, { publicLink: "1", fixedLink: "admin", tier: "admin" });
+  (await import("/assets/web-authorize.js" as string)).resetWebAuthorization();
+  (globalThis as any).fetch = async (url: string, options: any = {}) => {
+    if (String(url).startsWith("/ui/authorization")) return { ok: true, status: 200, json: async () => authorization };
+    if (!String(url).startsWith("/ui/claude-credentials")) return fallback(url, options);
+    requestLog.push({ url: String(url), method: options.method || "GET", ...(options.body ? { body: JSON.parse(options.body) } : {}) } as never);
+    return { ok: answer.status < 300, status: answer.status, json: async () => answer.body };
+  };
+  try { await run(); } finally { for (const k of ["publicLink", "fixedLink", "tier"]) delete document.body.dataset[k]; await p.unmount(); }
+};
+it.each([["en", "only a verified administrator can paste, replace or remove a saved credential"], ["zh-TW", "只有已驗證的管理員能貼上、替換或移除憑證"]])("a browser that isn't verified is told why, with Authorize this browser and no box to paste into (%s)", async (lang, words) => {
+  i18n.setLang(lang, { store: false });
+  await onFixedLink({ status: 403, body: { error: "credential_local_verified_required", verificationRequired: true } }, async () => {
+    for (const method of ["api", "oauth"]) { await mount(method); expect(text()).toContain(words); expect(p.root.querySelector("[data-link-gate]")).not.toBeNull(); expect(p.root.querySelector("#claudeCredentialSecret")).toBeNull(); await p.unmount(); }
+    await mount("subscription"); expect(p.root.querySelector("[data-link-gate]")).toBeNull(); expect(button(C.credentialText("continue")).disabled).toBe(false);
+  });
+});
+it("a verified browser with no chat account of its own is told where it can be done, and isn't asked again and again", async () => {
+  await onFixedLink({ status: 403, body: { error: "credential_local_verified_required" } }, async () => {
+    await mount("api"); expect(text()).toContain("signed in with your own Discord or Telegram account"); expect(p.root.querySelector("[data-link-gate]")).toBeNull(); expect(requestLog.filter(r => r.url.startsWith("/ui/claude-credentials"))).toHaveLength(1);
+  }, { state: "verified", until: Date.now() + 60_000, fixedLink: "verified" });
+});
+it("a verified one pastes a key there, and is told that the chat account hears of it; a notice that can't be sent is said", async () => {
+  await onFixedLink({ status: 200, body: { credential: { revision: 3 }, consumers: { users: [] } } }, async () => {
+    await mount("api"); expect(text()).toContain("AgEnD tells your chat account"); const box = p.root.querySelector("#claudeCredentialSecret") as any; expect(box.disabled).toBe(false);
+    box.value = "synthetic-key-0123456789"; fire(box, "input"); await settle(4); fire(button("Save credential"), "click"); await settle(8);
+    expect(requestLog.filter(r => r.method === "PUT")).toMatchObject([{ body: { kind: "api-key", revision: 3 } }]);
+  });
+  expect(C.credentialError("credential_notice_failed")).toContain("nothing was changed");
+});
+it("Subscription sign-in over a link changes no saved credential when there is none", async () => {
+  let continued = 0; await onFixedLink({ status: 200, body: { credential: { revision: 0 }, consumers: { users: [] } } }, async () => {
+    await mount("subscription", () => continued++); fire(button("Continue to sign in"), "click"); await settle(4); expect(continued).toBe(1); expect(requestLog.every(r => r.method === "GET")).toBe(true);
+  });
 });

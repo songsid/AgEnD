@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
-import { isPublicWebRoute } from "../src/public-web-gateway.js";
+import { isFixedLinkRoute, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -54,7 +54,6 @@ const NAMED: Record<string, string> = {
   "/auth/device-loginx": "a new device's own sign-in; over the link it signs in with the authenticator's code (#3061)",
   "/ui/api/contact-authorizations${s ": "template with a query: GET /ui/api/contact-authorizations is routed (#4433)",
   "/ui/chat": "a page address (the shell)",
-  "/ui/claude-credentials": "Claude credentials: this computer only, verified admin (credential_local_verified_required)",
   "/ui/devices/x": "/ui/devices/<lookup|approve|deny|signout>: routed",
   "/ui/file": "a prefix (/ui/file/<id> is routed)",
   "/ui/hub/personal-agent": "the retired Personal agents pointer is served by the Hub listener, not a Fleet route",
@@ -115,8 +114,9 @@ describe("1. every route the dashboard calls is on the public link's list, or na
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
     for (const method of ["GET", "POST"]) expect(isPublicWebRoute(method, "/ui/claude-credentials/setup-token")).toBe(true);
-    // Direct credential writes stay local. The retired owner-notice route is gone.
-    for (const [m, p] of [["GET", "/ui/claude-credentials"], ["PUT", "/ui/claude-credentials"], ["DELETE", "/ui/claude-credentials"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
+    // #6243: a saved credential on the fixed link only (404 on the temporary one). The retired owner-notice route is gone.
+    for (const method of ["GET", "PUT", "POST", "DELETE"]) expect([isPublicWebRoute(method, "/ui/claude-credentials"), isFixedLinkRoute(method, "/ui/claude-credentials")]).toEqual([true, true]);
+    for (const [m, p] of [["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, false]);
     }
     // M-4320: the Fleet's Muse door — one MCP route for a bound owner token. On the public link's route list, named

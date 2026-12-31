@@ -224,8 +224,8 @@ export function isPublicMuseDoorRoute(method: string, path: string): boolean {
 }
 /**
  * M-4320 (#5053): the door's token routes ride the fixed link only (named
- * check below). The handler refuses every gateway request (403, local only),
- * so the Settings tab reads its refused note there instead of a 404.
+ * check below). The handler decides: an admin lists and revokes, a verified one
+ * with their own chat account makes one (#6243).
  */
 export function isPublicMuseDoorSettingsRoute(method: string, path: string): boolean {
   return (method === "GET" || method === "POST")
@@ -234,9 +234,11 @@ export function isPublicMuseDoorSettingsRoute(method: string, path: string): boo
 /**
  * #6243: Settings items an admin has over the fixed link as on the AgEnD computer, and nobody over the temporary one (404
  * before dispatch). The handlers decide who: an admin session for the first-use guide, a verified admin for the failed
- * sign-ins, the clock and whose Hub account agents recognize (FleetManager.verifiedLinkAdmin).
+ * sign-ins, the clock and whose Hub account agents recognize (FleetManager.verifiedLinkAdmin), and for a saved Claude
+ * credential that admin signed in with their own chat account (linkChatAdmin).
  */
 export function isFixedLinkRoute(method: string, path: string): boolean {
+  if (path === "/ui/claude-credentials") return method === "GET" || method === "PUT" || method === "POST" || method === "DELETE";
   if (path === "/api/settings/hub/account-recognition") return method === "GET" || method === "PUT";
   if (method === "GET") return path === "/auth/signin-failures" || path === "/api/settings/host-clock" || path === "/ui/setup-check";
   return method === "POST" && (path === "/api/settings/host-clock/sync" || /^\/ui\/setup-check(?:\/(?:later|dismiss))?$/.test(path));

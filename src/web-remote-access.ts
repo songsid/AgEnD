@@ -761,6 +761,8 @@ export function isOutsideLinkOwner(owner: LoginCodeOwner): boolean {
   return owner.adapterId === OUTSIDE_LINK_OWNER.adapterId && owner.userId === OUTSIDE_LINK_OWNER.userId
     && owner.chatId === OUTSIDE_LINK_OWNER.chatId && owner.binding === undefined && owner.threadId === undefined;
 }
+/** #6243: how long the tunnel stays after the switch is turned off over it, so the answer reaches that browser (ms). */
+export const OUTSIDE_ANSWER_MS = 1_000;
 /** #3008 B: a dropped link is reopened twice at most — after 30 s, then 2 minutes. */
 export const OUTSIDE_LINK_RETRY_MS: readonly number[] = [30_000, 120_000];
 /** Closes the switch itself made (or the fleet stopping, or its own failed start): nothing to reopen or announce. */

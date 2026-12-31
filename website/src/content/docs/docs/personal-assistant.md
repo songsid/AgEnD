@@ -5,13 +5,13 @@ description: Create a token, add the MCP connector in Muse, run the two-way help
 
 Connect your personal assistant (for example Muse) to this Fleet's agents. Then you can ask Muse to talk to an agent, an agent can send you text and files, and Muse can send files back and post directly — all under your name.
 
-You create the token on the AgEnD computer's local dashboard. Muse uses it over this Fleet's fixed link.
+You create the token on the AgEnD computer's local dashboard, or over the fixed link as a verified administrator with your own Discord or Telegram account. Muse uses it over this Fleet's fixed link.
 
 [Setup guide for AI assistants](../assistant-setup/)
 
 ## 1. Create a token
 
-On the local dashboard, open **Settings → Access & security → Personal assistant**. Press **Create token**, give it a **Name**, and press **Create**. **Copy it now. It won't be shown again.**
+Open **Settings → Access & security → Personal assistant**. Press **Create token**, give it a **Name**, and press **Create**. **Copy it now. It won't be shown again.**
 
 The token is bound to the administrator who created it: messages sent with it count as yours. If you lose the secret, revoke the token and create a new one.
 

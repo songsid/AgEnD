@@ -132,7 +132,7 @@ export interface FleetContext {
    * ended, and whether that is durable (false: the session file could not be updated or removed, so a
    * restart may bring them back — the caller must say so, not report success).
    */
-  revokeWebSessions?(): { count: number; durable: boolean };
+  revokeWebSessions?(): { count: number; durable: boolean; tokens?: string };
   /** #1920 step 4: a non-admin's `/web` while guest sign-in is on (decided synchronously), and its handling. */
   isGuestWebAsk?(adapterId: string | undefined, userId: string, arg: string): boolean;
   /** M-5956: the connection a `/web` runs under as an administrator's, or null. Only a plain `/web` follows the person. */

@@ -3,7 +3,7 @@
 // app (a QR code and the key, then its first code), and turns on "Allow connections from outside": the public link
 // opens, and signing in through it asks for the app's code. Turning it off closes the link and signs everyone out there.
 // Every change applies at once (an action, not a staged setting) and is this computer's only: elsewhere the card shows
-// the state, read-only. The server decides who may (GET /ui/outside's `here`) and refuses everything else regardless.
+// the state, read-only — except Off over the fixed link (#6243), asked first: it closes that very link. The server decides who may (GET /ui/outside's `here`) and refuses everything else regardless.
 // The words are the leader's (cid-alpha3-design, strings 1–13 and 17).
 // Refs #3061: "Set up authenticator app" / "Set up again" open the reference page's dialog (the app's own Dialog: the
 // browser traps focus and closes it on Esc; focus goes back to the button that opened it) — the QR code and the key (step 1),
@@ -14,6 +14,7 @@ import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { api } from "./settings-confirm.js";
+import { NeedVerified, linkKind } from "./settings-link-gate.js";
 
 register("outside", {
   en: {
@@ -28,6 +29,10 @@ register("outside", {
     openAt: "Open at {0}.", quick: "A quick link gets a new address each time it opens.",
     hereOnly: "This can only be changed on the AgEnD computer.",
     switchHere: "Connections from outside are turned on and off on the AgEnD computer.",
+    offOnly: "From here you can only turn this off. Turning it on again needs the AgEnD computer.",
+    offTitle: "Turn off connections from outside?",
+    offConfirm: "This closes the public link and signs this browser out. It can only be turned on again on the AgEnD computer.",
+    offGo: "Turn off", offDone: "Connections from outside are off. Turn them on again on the AgEnD computer.",
     lostPhone: "Lost your phone? On the AgEnD computer, choose “Set up again”. There is no email or backup-code recovery.",
     noRecovery: "If you lose the authenticator, set it up again on the AgEnD computer. There is no email or backup-code recovery.",
     appsLabel: "Works with these authenticator apps", appOther: "Other TOTP authenticators",
@@ -57,6 +62,10 @@ register("outside", {
     openAt: "已開啟：{0}。", quick: "快速連結每次開啟網址都不同。",
     hereOnly: "只能在 AgEnD 電腦上變更。",
     switchHere: "從外面連線的開關，要在 AgEnD 電腦上操作。",
+    offOnly: "在這裡只能關閉。要再開啟，請到 AgEnD 電腦上操作。",
+    offTitle: "要關閉「允許從外面連線」嗎？",
+    offConfirm: "這會關閉公開連結，並登出這個瀏覽器。之後只能在 AgEnD 電腦上重新開啟。",
+    offGo: "關閉", offDone: "已關閉從外面連線。要再開啟，請到 AgEnD 電腦上操作。",
     lostPhone: "手機遺失？請在 AgEnD 電腦上選「重新綁定驗證器」。沒有電子郵件或備援碼復原。",
     noRecovery: "遺失驗證器時，請回 AgEnD 電腦重新綁定。沒有電子郵件或備援碼復原。",
     appsLabel: "可使用的驗證器 App", appOther: "其他 TOTP 驗證器",
@@ -154,8 +163,9 @@ export function OutsideCard() {
   // Every read that ends (answered or not) moves `rev`: the next one is scheduled from there, so a failed read (the
   // network, a 5xx, an unreadable answer) never stops the card reading again (#3035 review r2) — and keeps what it
   // showed meanwhile.
-  const [rev, setRev] = useState(0), failed = useRef(false);
+  const [rev, setRev] = useState(0), failed = useRef(false), [off, setOff] = useState(false);   // `off`: turned off over the link, which has closed
   const load = async () => {
+    if (live.current.off) return;                                                  // the link this page came over has closed: nothing more to read
     const seq = ++live.current.seq;
     let r = null;
     try { r = await api("/ui/outside"); } catch { r = null; }
@@ -167,7 +177,7 @@ export function OutsideCard() {
   };
   useEffect(() => { live.current.mounted = true; load(); return () => { live.current.mounted = false; }; }, []);
   useEffect(() => {
-    if (rev === 0) return undefined;                                              // the first read is still out
+    if (rev === 0 || off) return undefined;                                              // the first read is still out
     if (s && !s.webOnly && !failed.current) return undefined;                    // a chat fleet: nothing to follow
     const opening = !!s && s.outside && (!s.link || s.link.state !== "open");
     const delay = !s || opening ? outsidePoll.quickMs : outsidePoll.slowMs;      // none read yet, or opening: soon
@@ -253,7 +263,18 @@ export function OutsideCard() {
   };
   // The box follows the click at once (smoke-web-outside-3008: a controlled box that waits for the server reads as a
   // click that did nothing); the server's state, read again after, is what stays.
-  const flip = (on) => { setS((x) => ({ ...x, outside: on })); act(async () => {
+  // #6243: over the fixed link the verified owner may turn it off, asked first; the answer is the last thing this link brings.
+  const offOverLink = async () => {
+    setS((x) => ({ ...x, outside: false }));                                       // the box follows the click, and goes back on Cancel
+    const yes = await confirmDialog({ title: to("offTitle"), message: to("offConfirm"), confirmLabel: to("offGo"), danger: true });
+    if (!yes) { setS((x) => ({ ...x, outside: true })); return; }
+    act(async () => {
+      const r = await api("/ui/outside/switch", { method: "POST", body: JSON.stringify({ on: false }) });
+      if (!r.ok) { toast(t("app.failed"), false); return; }
+      live.current.off = true; setOff(true); setS((x) => ({ ...x, outside: false, offOverLink: false, link: null }));
+    });
+  };
+  const flip = (on) => { if (!here) { offOverLink(); return; } setS((x) => ({ ...x, outside: on })); act(async () => {
     const r = await api("/ui/outside/switch", { method: "POST", body: JSON.stringify({ on }) });
     if (!r.ok) toast(t("app.failed"), false);
   }); };
@@ -261,9 +282,10 @@ export function OutsideCard() {
   return html`<section class="card s-outside" id="outsideCard" ref=${card}><header class="s-auth-section-head"><div><h3>${to("title")}</h3><p id="outLead">${to(s.webOnly ? "lead" : "leadConfirm")}</p></div><span class=${`s-auth-state${s.enrolled ? " is-usable" : ""}`} id="outState">${to(s.enrolled ? "stateOn" : "stateOff")}</span></header>
     <div class="chips s-out-apps" id="outApps" role="list" aria-label=${to("appsLabel")}><span class="tag" role="listitem">Google Authenticator</span><span class="tag" role="listitem">Microsoft Authenticator</span><span class="tag" role="listitem">${to("appOther")}</span></div>
     ${!manage ? html`<p class="note" id="outHereOnly">${to("hereOnly")}</p>` : null}
-    ${s.webOnly ? html`<label class="check"><input id="outSwitch" class="s-ui-toggle" type="checkbox" role="switch" checked=${s.outside} disabled=${!here || busy || (!s.enrolled && !s.outside)}
+    ${s.webOnly ? html`<label class="check"><input id="outSwitch" class="s-ui-toggle" type="checkbox" role="switch" checked=${s.outside} disabled=${!(here || s.offOverLink === true) || busy || (!s.enrolled && !s.outside)}
       onChange=${(e) => flip(e.target.checked)} /><span>${to("switch")}</span></label>
-    ${manage && !here ? html`<p class="note" id="outSwitchHere">${to("switchHere")}</p>` : null}` : null}
+    ${off ? html`<p class="note" role="status" id="outOffDone">${to("offDone")}</p>` : s.offOverLink === true ? html`<p class="note" id="outOffOnly">${to("offOnly")}</p>`
+      : s.outside && !here && linkKind() === "fixed" ? html`<${NeedVerified} />` : manage && !here ? html`<p class="note" id="outSwitchHere">${to("switchHere")}</p>` : null}` : null}
     ${!s.enrolled && s.webOnly ? html`<p class="note" id="outNeedApp">${to("needApp")}</p>` : null}
     ${s.outside && open && link.url ? html`<p class="note" id="outOpenAt">${to("openAt", link.url)}${link.quick ? ` ${to("quick")}` : ""}</p>` : null}
     ${s.outside && link && !open ? html`<p class="note" id="outStarting">${t("app.loading")}</p>` : null}
