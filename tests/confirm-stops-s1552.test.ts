@@ -52,11 +52,19 @@ it("Keep and Commit act at once: they delete nothing that isn't saved", async ()
   }
 });
 
-it("a folder AgEnD couldn't check: the question says that Discard keeps it, not that it is deleted", async () => {
-  await card("en", { unchecked: true });
-  fire(button("Discard"), "click"); await settle();
-  expect(queue()[0].message).toBe(i18n.t("subTopicNeeds.unchecked", "/w/dev-sub1"));
-  confirmation.answerConfirm(queue()[0].id, false); await settle();
+// S-1575: the server checks such a folder again and deletes only a clean one, so the question promises no more than that.
+it.each([
+  ["en", "Discard", "Delete the folder of sub-topic Plan if no changes are left?", "AgEnD couldn't check what /w/dev-sub1 holds, so it checks again first. If changes are left, the folder stays. If not, it's deleted, and this can't be undone.", "Delete if clean"],
+  ["zh-TW", "捨棄", "子主題 Plan 的資料夾沒有變更時，要刪除嗎？", "AgEnD 先前無法檢查 /w/dev-sub1 的內容，所以會先再檢查一次。如果還有變更，資料夾會保留。如果沒有，資料夾就會刪除，無法復原。", "沒有變更才刪除"],
+])("%s: a folder AgEnD couldn't check: the question says when it is deleted; Cancel sends nothing", async (lang, label, title, message, confirmLabel) => {
+  const { sent } = await card(lang, { unchecked: true });
+  fire(button(label), "click"); await settle();
+  expect(queue()[0]).toMatchObject({ title, message, confirmLabel, danger: true });
+  confirmation.answerConfirm(queue()[0].id, false); await settle(4);
+  expect(sent()).toEqual([]);
+  fire(button(label), "click"); await settle();
+  confirmation.answerConfirm(queue()[0].id, true); await settle(4);
+  expect(sent()).toEqual([["/ui/sub-topics/pending", { child: "dev-sub1", id: "card1", action: "discard" }]]);
 });
 
 it("the three Stop agent places share one question", () => {
