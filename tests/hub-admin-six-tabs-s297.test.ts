@@ -114,8 +114,12 @@ describe("S-297 each card on the tab that owns it", () => {
     const el = a.p.root.querySelector("#hub-admin-ai-apps") as any; let top = 300;
     el.getBoundingClientRect = () => ({ top }); el.scrollIntoView = () => { a.scrolled.push("hub-admin-ai-apps"); top = 0; };
     await until(() => times() === 2); expect(times(), "pushed down: once more").toBe(2);
+    // S-1535: the page was too short to bring it to the top; more came in below it.
+    top = 200; el.scrollIntoView = () => { a.scrolled.push("hub-admin-ai-apps"); top = 200; }; await until(() => times() === 3);
+    Object.defineProperty(el.parentElement, "scrollHeight", { configurable: true, value: 9_000 });
+    await until(() => times() === 4); await new Promise((r) => setTimeout(r, 150)); expect(times(), "the page grew: once more").toBe(4);
     fire(a.p.document as any, "wheel"); top = 500; await new Promise((r) => setTimeout(r, 200));
-    expect(times(), "the person scrolled: left alone").toBe(2);
+    expect(times(), "the person scrolled: left alone").toBe(4);
   });
   it.each(["this-hub", "email"])("This Hub (?view=%s): the Hub, how long a sign-in lasts and email; ?view=email brings Email into view", async (view) => {
     const a = await admin({ view });

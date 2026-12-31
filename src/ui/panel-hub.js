@@ -2247,18 +2247,20 @@ function HubAdmin({ admin }) {
 }
 const assistantLive = (s) => s?.features?.includes("room-assistant-v1") && hubClient().assistantAdminV1 === true;
 /** S-297: an older address's card on its new tab (?view=email → This Hub's Email card): brought into view once drawn.
- *  #5877: and again while the cards above it still load and push it away (5 s at most), until the person does anything. */
+ *  #5877: and again while the cards above it still load and push it away (5 s at most), until the person does anything.
+ *  S-1535: and when the page grows below it: a page still too short had stopped the scroll before the card was at the top. */
 const HANDS_ON = ["wheel", "touchstart", "pointerdown", "keydown"];
 function ScrollToCard({ selector }) {
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
-    let tries = 0, timer = null, at = null;
+    let tries = 0, timer = null, at = null, tall = 0;
     const top = (el) => Math.round(el.getBoundingClientRect?.().top ?? 0);
+    const height = (el) => { let most = 0; for (let e = el; e; e = e.parentElement) most = Math.max(most, e.scrollHeight || 0); return most; };
     const stop = () => { clearTimeout(timer); for (const type of HANDS_ON) document.removeEventListener?.(type, stop, true); };
     const go = () => {
       const el = document.querySelector?.(selector);
       if (el && at === null) tries = 0;
-      if (el && (at === null || top(el) !== at)) { el.scrollIntoView?.({ block: "start" }); at = top(el); }
+      if (el && (at === null || top(el) !== at || height(el) > tall)) { el.scrollIntoView?.({ block: "start" }); at = top(el); tall = height(el); }
       if (++tries < (at === null ? 40 : 100)) timer = setTimeout(go, 50); else stop();
     };
     for (const type of HANDS_ON) document.addEventListener?.(type, stop, true);
