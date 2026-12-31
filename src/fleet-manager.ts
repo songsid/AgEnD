@@ -1,5 +1,5 @@
 import { clearFreshStartMark } from "./crash-state.js";
-import { claudeAccountToCarryFrom, claudeSessionOf, claudeTranscriptIn, leftBehindAtStart, readClaudeLastAccount, writeClaudeLastAccount, type ClaudeLastAccount } from "./claude-last-account.js";
+import { awaitsNewConversation, claudeTranscriptIn, LEFT_BEHIND_MARK, planClaudeStart, readClaudeLastAccount, writeClaudeLastAccount, type ClaudeLastAccount } from "./claude-last-account.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -786,7 +786,7 @@ import {
 } from "./backend/antigravity-home.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
-import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
+import { carryClaudeConversation, selectClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
 import { classicProfile, mergeBackendOptions, profileKey, profileName, profileOf, readClassicBindings, readClassicBindingsStrict, type ClassicProfile } from "./classic-bindings.js";
@@ -1555,9 +1555,6 @@ function subTopicDeliverable(config: FleetConfig | null | undefined, instanceNam
 
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
-/** M-5961: this fresh start is AgEnD's own, because a conversation could not be taken along; a person's request keeps its own reason. */
-const LEFT_BEHIND_MARK = "conversation_left_behind";
-
 export class FleetManager extends PromptMechanism implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
   private static signalTarget: FleetManager | null = null;
@@ -17337,7 +17334,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (result.bytes > CARRY_LARGE_BYTES) this.logger.warn(fields, "Conversation carried to the new credential profile (a large transcript)");
       else this.logger.info(fields, "Conversation carried to the new credential profile");
     } else {
-      const goesOn = sw.keepTarget === true && result.targetIsCurrent === true, sid = sessionId?.trim() ?? "";
+      const sid = sessionId?.trim() ?? "", goesOn = sw.keepTarget === true && result.targetIsCurrent === true && await selectClaudeConversation(dir(sw.to), sw.workingDirectory ?? "", sid);
       this.logger.info({ name, from: sw.from ?? "default", to: sw.to ?? "default", reason: result.reason }, goesOn
         ? "Conversation not copied; the new credential profile's own version goes on" : "Conversation not carried to the new credential profile; starting fresh");
       if (goesOn) leftBehind = null;
@@ -17365,32 +17362,34 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async carryConversationToStart(name: string, config: InstanceConfig): Promise<{ profile: string | null; workingDirectory: string } | null> {
     const workingDirectory = config.working_directory;
     if (config.cli_adapter === "acp" || !workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return null;
-    const profile = instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code");
-    const instanceDir = this.getInstanceDir(name), stayed = leftBehindAtStart(instanceDir, profile, workingDirectory);
-    if (stayed === "fresh") { this.writeFreshStartMarker(name, LEFT_BEHIND_MARK); return { profile, workingDirectory }; }
-    if (stayed === "home") {   // back on the account it stayed under, before a new one began: it goes on there
-      clearFreshStartMark(instanceDir, LEFT_BEHIND_MARK);
-      try { writeClaudeLastAccount(instanceDir, { profile, workingDirectory }); } catch { /* recorded after the start */ }
-      return { profile, workingDirectory };
+    const profile = instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), instanceDir = this.getInstanceDir(name), start = { profile, workingDirectory };
+    const plan = await planClaudeStart({ dataDir: this.dataDir, instanceDir, to: profile, workingDirectory });
+    if (plan.kind === "as-is") return start;
+    // A mark of an earlier attempt (never one a person asked for) would keep this start from resuming.
+    clearFreshStartMark(instanceDir, LEFT_BEHIND_MARK);
+    // Both go on with exactly this conversation: the id on disk names it, also after a CLI that nobody spoke to left its own.
+    if (plan.kind !== "anew") try { writeFileSync(join(instanceDir, "session-id"), plan.sessionId); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not name the conversation to resume"); }
+    if (plan.kind === "carry") await this.switchConversation(name, { backend: "claude-code", from: plan.from, to: profile, workingDirectory, keepTarget: true });
+    else if (plan.kind === "here" && await selectClaudeConversation(claudeConfigDirFor(profile ? credentialProfileHome(this.dataDir, "claude-code", profile) : null), workingDirectory, plan.sessionId)) this.rememberClaudeAccount(name, profile, workingDirectory, null);
+    else {
+      const left = plan.kind === "anew" ? plan.left : { sessionId: plan.sessionId, profiles: [profile], at: new Date().toISOString() };
+      if (plan.kind !== "anew" || !plan.asked) this.writeFreshStartMarker(name, LEFT_BEHIND_MARK);
+      this.logger.info({ name, account: profile ?? "default", conversationUnder: left.profiles.map((p) => p ?? "default") }, "The account changed and the conversation was not taken along; starting a new one");
+      this.rememberClaudeAccount(name, profile, workingDirectory, left);
     }
-    const old = await claudeAccountToCarryFrom({ dataDir: this.dataDir, instanceDir, to: profile, workingDirectory });
-    if (old?.ambiguous) {
-      this.logger.info({ name, to: profile ?? "default", accounts: old.ambiguous.map((p) => p ?? "default") }, "The conversation is under several accounts and which copy is the latest can't be told; starting fresh");
-      this.writeFreshStartMarker(name, LEFT_BEHIND_MARK);
-      this.rememberClaudeAccount(name, profile, workingDirectory, { sessionId: old.sessionId, profiles: old.ambiguous, at: new Date().toISOString() });
-    } else if (old) await this.switchConversation(name, { backend: "claude-code", from: old.from, to: profile, workingDirectory, keepTarget: true });
-    return { profile, workingDirectory };
+    return start;
   }
 
   /** After a start: which account the conversation is under now, and, once, that an earlier one stayed behind (from the record: a start that ended early has not said it). */
   private noteStartedAccount(name: string, account: { profile: string | null; workingDirectory: string }): void {
-    const instanceDir = this.getInstanceDir(name), left = readClaudeLastAccount(instanceDir)?.leftBehind, session = claudeSessionOf(instanceDir);
+    const instanceDir = this.getInstanceDir(name), left = readClaudeLastAccount(instanceDir)?.leftBehind,
+      begun = !!left && !awaitsNewConversation(instanceDir, claudeConfigDirFor(account.profile ? credentialProfileHome(this.dataDir, "claude-code", account.profile) : null), account.workingDirectory);
     if (left && !left.said) {
       // The chat may have other readers: which accounts it was is in the log only.
       this.logger.warn({ name, account: account.profile ?? "default", earlierAccounts: left.profiles.map((p) => p ?? "default"), earlierSession: left.sessionId }, "The earlier conversation stayed under the previous account");
       this.notifyInstanceTopic(name, t("conversation.left_behind"));
     }
-    this.rememberClaudeAccount(name, account.profile, account.workingDirectory, left ? { ...left, said: true, ...(session && session !== left.sessionId ? { over: true as const } : {}) } : undefined);
+    this.rememberClaudeAccount(name, account.profile, account.workingDirectory, left ? { ...left, said: true, ...(begun ? { over: true as const } : {}) } : undefined);
   }
 
   private recordClaudeAccountSwitch(name: string, sw: { backend: string; from: string | null; to: string | null }, carried: boolean): void {

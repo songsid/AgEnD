@@ -132,6 +132,16 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
   return newest;
 }
 
+async function dateNewest(dir: string, name: string, now: number): Promise<void> {
+  const mtime = Math.max(now, (await newestOtherTranscript(dir, name)) + 1_000);
+  await utimes(join(dir, name), mtime / 1000, mtime / 1000);
+}
+/** M-5961: a conversation already in place under this account is the one the next start goes on with, whatever else its folder holds. */
+export async function selectClaudeConversation(configDir: string, workingDirectory: string, sessionId: string, now = Date.now()): Promise<boolean> {
+  if (!SESSION_ID.test(sessionId)) return false;
+  try { await dateNewest(join(configDir, "projects", claudeProjectKey(workingDirectory)), `${sessionId}.jsonl`, now); return true; } catch { return false; }
+}
+
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
   const sid = (req.sessionId ?? "").trim();
@@ -230,9 +240,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   }
 
   // Newest in its folder, so `--continue` picks it — even past another transcript dated ahead of this clock.
-  const now = (req.now ?? Date.now)();
-  const mtime = Math.max(now, (await newestOtherTranscript(toDir, name)) + 1_000);
-  try { await utimes(target, mtime / 1000, mtime / 1000); } catch (err) {
+  try { await dateNewest(toDir, name, (req.now ?? Date.now)()); } catch (err) {
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 

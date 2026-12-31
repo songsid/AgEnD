@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
@@ -18,7 +18,7 @@ import { IpcServer } from "../src/channel/ipc-bridge.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
-import { claudeAccountToCarryFrom, readClaudeLastAccount, writeClaudeLastAccount } from "../src/claude-last-account.js";
+import { planClaudeStart, readClaudeLastAccount, writeClaudeLastAccount } from "../src/claude-last-account.js";
 import { startsFresh } from "../src/crash-state.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
@@ -52,6 +52,9 @@ async function rig(profile: string | null = "before") {
   };
   vi.spyOn(Daemon.prototype, "start").mockImplementation(async function (this: Daemon) { launch(this); });
   vi.spyOn(Daemon.prototype, "stop").mockResolvedValue(undefined);
+  // A wake with the daemon still there is real, up to the CLI: it launches inside the same process, not through FleetManager's start.
+  vi.spyOn(Daemon.prototype as any, "trySpawn").mockImplementation(async function (this: any) { this.skipResume = false; launch(this); return true; });
+  vi.spyOn(Daemon.prototype as any, "resetTranscriptBeforeAdmission").mockResolvedValue(true); vi.spyOn(Daemon.prototype as any, "resumeRuntimeMonitors").mockImplementation(() => {});
   vi.spyOn(Daemon.prototype, "pause").mockImplementation(async function (this: any) { this.pauseWakeState = "paused"; this.autoPauseController.markPaused(1234); writePausedMarker(this.instanceDir, 1234, "operator"); });
   /** A new AgEnD process on what is on the disk. */
   const boot = (p: string | null) => {
@@ -77,7 +80,9 @@ async function rig(profile: string | null = "before") {
 /** The last start resumed the conversation, on this account. */
 const resumed = (r: Awaited<ReturnType<typeof rig>>, profile: string | null) => {
   const l = r.launches().at(-1)!; expect(l.home ?? null).toBe(profile ? credentialProfileHome(r.dir, "claude-code", profile) : null);
-  expect(l.args.includes("--continue") || l.args[l.args.indexOf("--resume") + 1] === SID, l.args.join(" ")).toBe(true);
+  // `--continue` takes the newest of the folder: it must be exactly this conversation.
+  const folder = dirname(r.file(profile)), newest = () => readdirSync(folder).filter((f) => f.endsWith(".jsonl")).sort((a, b) => statSync(join(folder, b)).mtimeMs - statSync(join(folder, a)).mtimeMs)[0];
+  expect(l.args.includes("--continue") ? newest() : `${l.args[l.args.indexOf("--resume") + 1]}.jsonl`, l.args.join(" ")).toBe(`${SID}.jsonl`);
 };
 const began = (r: Awaited<ReturnType<typeof rig>>) => { const a = r.launches().at(-1)!.args; expect(a.includes("--continue") || a.includes("--resume"), a.join(" ")).toBe(false); };
 
@@ -114,6 +119,12 @@ describe("an agent last started before AgEnD kept this record", () => {
   });
   it("under two others and which is later can't be told: not guessed, both kept, and the chat says so", async () => { const r = await rig("third"); r.put("before", "{broken\n"); const fm = r.boot("after"); await r.start(fm); began(r); expect(r.read("after")).toBeNull(); expect(r.read("third")).toBe(FIRST); expect(r.read("before")).toBe("{broken\n");
     expect(fm.notice).toHaveBeenCalledTimes(1); expect(readClaudeLastAccount(r.instance)?.leftBehind?.profiles.slice().sort()).toEqual(["before", "third"]); });
+  it("its present account has it, with older copies elsewhere: an ordinary start, nothing is touched, even where the turns can't be read", async () => {
+    for (const mine of [FIRST + LATER, "{broken\\n"]) { const r = await rig("third"); utimesSync(r.file("third"), 1e9, 1e9); r.put("after", mine); const fm = r.boot("after"), at = statSync(r.file("after")).mtimeMs; await r.start(fm); expect(r.read("after")).toBe(mine); expect(statSync(r.file("after")).mtimeMs).toBe(at); expect(existsSync(join(r.instance, "crash-state.json"))).toBe(false); expect(fm.notice).not.toHaveBeenCalled(); }
+  });
+  it("back on an account that still has the older copy: the later one is fetched, not the older one resumed", async () => {
+    const r = await rig("after"); r.put("before", FIRST + LATER); await r.start(r.boot("after")); resumed(r, "after"); expect(r.read("after")).toBe(FIRST + LATER);
+  });
   it("already under the new one: left as it is", async () => { const r = await rig("third"); r.put("after", LATER); await r.start(r.boot("after")); resumed(r, "after"); expect(r.read("after")).toBe(LATER); });
 });
 
@@ -129,13 +140,13 @@ describe("what it leaves alone", () => {
     const q = await rig(); await q.start(q.boot("before")); writeFileSync(join(q.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await q.start(q.boot("after")); began(q); expect(q.read("after")).toBeNull();
   });
   it("another folder, no conversation, or a link in its place", async () => {
-    const r = await rig(), ask = (more = {}) => claudeAccountToCarryFrom({ dataDir: r.dir, instanceDir: r.instance, to: "after", workingDirectory: r.work, ...more });
-    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: r.work }); expect(await ask()).toEqual({ from: "before", sessionId: SID });
-    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: join(r.dir, "elsewhere") }); expect(await ask()).toBeNull();
-    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: r.work }); writeFileSync(join(r.instance, "session-id"), "../../etc/passwd"); expect(await ask()).toBeNull();
-    writeFileSync(join(r.instance, "session-id"), OTHER); expect(await ask()).toBeNull(); writeFileSync(join(r.instance, "session-id"), SID);
-    writeFileSync(join(r.instance, "claude-last-account.json"), "{broken"); expect(await ask()).toEqual({ from: "before", sessionId: SID });   // as without a record
-    rmSync(r.file("before")); mkdirSync(r.file("before")); expect(await ask()).toBeNull();
+    const r = await rig(), ask = () => planClaudeStart({ dataDir: r.dir, instanceDir: r.instance, to: "after", workingDirectory: r.work }), carry = { kind: "carry", from: "before", sessionId: SID }, asIs = { kind: "as-is" };
+    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: r.work }); expect(await ask()).toEqual(carry);
+    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: join(r.dir, "elsewhere") }); expect(await ask()).toEqual(asIs);
+    writeClaudeLastAccount(r.instance, { profile: "before", workingDirectory: r.work }); writeFileSync(join(r.instance, "session-id"), "../../etc/passwd"); expect(await ask()).toEqual(asIs);
+    writeFileSync(join(r.instance, "session-id"), OTHER); expect(await ask()).toMatchObject({ kind: "anew", left: { profiles: [], said: true } }); writeFileSync(join(r.instance, "session-id"), SID);   // gone from there
+    writeFileSync(join(r.instance, "claude-last-account.json"), "{broken"); expect(await ask()).toEqual(carry);   // as without a record
+    rmSync(r.file("before")); mkdirSync(r.file("before")); expect(await ask()).toEqual(asIs);
   });
 });
 
@@ -173,7 +184,39 @@ describe("when it can't be taken along", () => {
     const fm = r.boot("before"); await r.start(fm); began(r); expect(fm.notice).toHaveBeenCalledTimes(1); expect(copy).toHaveBeenCalledTimes(1); expect(r.read("before")).toBe(FIRST);
     const again = r.boot("before"); await r.start(again); began(r); expect(again.notice).not.toHaveBeenCalled();   // no new conversation has an id yet: still not the older one
     writeFileSync(join(r.instance, "session-id"), OTHER); r.put("before", said("the new one", "2026-12-31T09:00:00.000Z"), OTHER); await r.start(r.boot("before")); expect(readClaudeLastAccount(r.instance)?.leftBehind?.over).toBe(true);
-    writeFileSync(join(r.instance, "session-id"), SID); await r.start(r.boot("before")); resumed(r, "before");   // chosen by a person later: theirs to choose
+    writeFileSync(join(r.instance, "session-id"), SID);   // opened again by a person later: theirs to choose
+    expect(await planClaudeStart({ dataDir: r.dir, instanceDir: r.instance, to: "before", workingDirectory: r.work })).toEqual({ kind: "as-is" });
+  });
+  it("paused and woken inside the same process before anybody wrote to the new conversation: still not the older copy", async () => {
+    for (const id of [SID, OTHER, null]) {   // the id on disk: still the old one, one the new CLI announced without a conversation, or none
+      const r = await rig(); await r.start(r.boot("before")); r.put("after", FIRST); r.put("before", FIRST + LATER);
+      vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); const fm = r.boot("after"); await r.start(fm); began(r); expect(fm.notice).toHaveBeenCalledTimes(1);
+      if (id) writeFileSync(join(r.instance, "session-id"), id); else rmSync(join(r.instance, "session-id"));
+      const daemon = fm.daemons.get("worker"), n = r.launches().length; await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message");
+      expect(fm.daemons.get("worker")).toBe(daemon); expect(r.launches()).toHaveLength(n + 1); began(r); expect(fm.notice).toHaveBeenCalledTimes(1);
+      // Written to now: from here on it is the agent's conversation, on a wake and on a start.
+      writeFileSync(join(r.instance, "session-id"), OTHER); r.put("after", said("the new one", "2026-12-31T09:00:00.000Z"), OTHER); await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message");
+      const a = r.launches().at(-1)!.args; expect(a.includes("--continue") || a[a.indexOf("--resume") + 1] === OTHER, a.join(" ")).toBe(true);
+    }
+  });
+  it("AgEnD ended in the middle of the new conversation's first turn, before it kept the id: the new conversation goes on, here and on a third account", async () => {
+    for (const to of ["after", "third"]) {
+      const r = await rig(); await r.start(r.boot("before")); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); await r.start(r.boot("after")); began(r);
+      const NEW = said("the new one", "2026-12-31T09:00:00.000Z"); r.put("after", NEW, OTHER); utimesSync(r.file("after", OTHER), Date.now() / 1000 + 5, Date.now() / 1000 + 5); writeFileSync(join(r.instance, "statusline.json"), JSON.stringify({ session_id: OTHER }));
+      const fm = r.boot(to); await r.start(fm); const a = r.launches().at(-1)!.args; expect(a.includes("--continue") || a[a.indexOf("--resume") + 1] === OTHER, a.join(" ")).toBe(true); expect(r.read(to, OTHER)).toBe(NEW); expect(fm.notice).not.toHaveBeenCalled();
+    }
+  });
+  it("an agent without a record, switched and asked to start fresh: a wake before the first message takes up no old conversation", async () => {
+    const r = await rig("third"); r.put("after", said("an old one", "2026-12-01T00:00:00.000Z"), OTHER); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
+    const fm = r.boot("after"); await r.start(fm); began(r); await fm.lifecycle.pause("worker"); await fm.explicitWake("worker", 30_000, false, "message"); began(r); expect(fm.notice).not.toHaveBeenCalled();
+  });
+  it("a person opens the old conversation again in the CLI after that: it is theirs, and later starts go on with it", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.put("after", FIRST); r.put("before", FIRST + LATER); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); await r.start(r.boot("after")); began(r);
+    r.put("after", FIRST + said("written after it was opened again", "2026-12-31T10:00:00.000Z")); utimesSync(r.file("after"), Date.now() / 1000 + 60, Date.now() / 1000 + 60); await r.start(r.boot("after")); resumed(r, "after");
+  });
+  it("a new CLI left an id but nobody wrote to it, then back home: the conversation that stayed there goes on", async () => {
+    const r = await rig(); await r.start(r.boot("before")); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); await r.start(r.boot("after")); began(r);
+    writeFileSync(join(r.instance, "session-id"), OTHER); await r.start(r.boot("before")); resumed(r, "before"); expect(readFileSync(join(r.instance, "session-id"), "utf8")).toBe(SID);
   });
   it("switched back to the account it stayed under: it goes on there, whether or not that start had begun", async () => {
     for (const early of [true, false]) {
@@ -183,9 +226,33 @@ describe("when it can't be taken along", () => {
     }
   });
   it("on to a third account after a failed copy: taken from where it stayed, not the older copy in between", async () => {
+   for (const usedUp of [true, false]) {   // the start in between failed after the mark was used up, or before
     const r = await rig(); await r.start(r.boot("before")); await r.start(r.boot("after")); r.put("after", FIRST + LATER);
-    vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); failsAfterMark(); await expect(r.start(r.boot("before"))).rejects.toThrow("CLI did not start");
+    vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" });
+    if (usedUp) failsAfterMark(); else vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("CLI did not start"); });
+    await expect(r.start(r.boot("before"))).rejects.toThrow("CLI did not start"); expect(existsSync(join(r.instance, "crash-state.json"))).toBe(!usedUp);
     const fm = r.boot("third"); await r.start(fm); resumed(r, "third"); expect(r.read("third")).toBe(FIRST + LATER); expect(fm.notice).not.toHaveBeenCalled(); expect(readClaudeLastAccount(r.instance)?.leftBehind).toBeUndefined();   // it is here now: nothing to say
+   }
+  });
+  it("a fresh start a person asks for after that is kept, on any account", async () => {
+    for (const to of ["after", "before", "third"]) {
+      const r = await rig(); await r.start(r.boot("before")); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" });
+      vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("signed out"); }); await expect(r.start(r.boot("after"))).rejects.toThrow();
+      writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" })); await r.start(r.boot(to)); began(r);
+    }
+  });
+  it("another conversation of the same folder is newer: the start still goes on with exactly its own", async () => {
+    const newer = async (r: Awaited<ReturnType<typeof rig>>, p: string) => { r.put(p, said("somebody else's", "2026-12-30T23:00:00.000Z"), OTHER); utimesSync(r.file(p, OTHER), 4e9, 4e9); };
+    const a = await rig(); await a.start(a.boot("before")); a.put("after", LATER); await newer(a, "after"); await a.start(a.boot("after")); resumed(a, "after"); expect(a.read("after")).toBe(LATER);   // its own version there is the newer one
+    const b = await rig(); await b.start(b.boot("before")); vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); await b.start(b.boot("after")); began(b);
+    await newer(b, "before"); await b.start(b.boot("before")); resumed(b, "before");   // home again before a new one began
+  });
+  it("a fresh start asked for together with a switch: no other old conversation is taken up on the start after it", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.put("after", said("an old one", "2026-12-01T00:00:00.000Z"), OTHER); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
+    await r.start(r.boot("after")); began(r); const fm = r.boot("after"); await r.start(fm); began(r); expect(fm.notice).not.toHaveBeenCalled(); await r.start(r.boot("before")); resumed(r, "before");
+  });
+  it("gone from where it was, with an old copy here: not taken for the latest, and said", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.put("after", LATER); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); began(r); expect(fm.notice).toHaveBeenCalledTimes(1); expect(r.read("after")).toBe(LATER);
   });
   it("a damaged entry about an earlier conversation is ignored, and the start goes on", async () => {
     const r = await rig(); await r.start(r.boot("before"));

@@ -1,3 +1,4 @@
+import { awaitsNewConversation } from "../claude-last-account.js";
 import type { ComposerFaint } from "../ansi-faint.js";
 import { displayWidth } from "../ls-rows.js";
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
@@ -3248,7 +3249,9 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
       this.launchConversation = "own";
       cmd += ` --resume ${shellQuote(repairSession)}`; args.push("--resume", repairSession);
       sessionName = named(join(projects, `${repairSession}.jsonl`));
-    } else if (!this.additionalFolder && !config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)) {
+    } else if (!this.additionalFolder && !config.skipResume && existsSync(sessionIdFile) && this.hasProjectSession(config.workingDirectory, profileDir)
+      // M-5961: its conversation stayed under another account and no new one has begun: what is here is not it.
+      && !awaitsNewConversation(this.instanceDir, claudeConfigDirFor(profileDir), config.workingDirectory)) {
       // `--continue` picks the newest conversation when claude starts, not when its title was read here: another one
       // made newest in between would get the name over a title a person gave it (Prism #5277). A name is therefore
       // only given bound to the conversation that was read — `--resume <that id>`, the one `--continue` would pick
