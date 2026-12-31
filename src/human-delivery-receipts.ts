@@ -5,6 +5,7 @@ import type Database from "better-sqlite3";
 import type { DeliveryStatusItem, DeliveryStatusSelector, DeliveryStatusPage } from "./delivery-outbox.js";
 import { t } from "./locale.js";
 import { renderCrossInstanceHandoffMetadata, type AgentMode } from "./cross-instance-envelope.js";
+import type { ForwardKind } from "./forwarded-message.js";
 import { isHumanAuthority, platformAuthority, receiptAuthority, type HumanAuthority } from "./authority/web-authority.js";
 
 /** Recognition only, stamped from a current signed-in session; never a go-ahead. */
@@ -39,6 +40,11 @@ export interface HumanOrigin {
    * Server-owned like the rest, never read from a message; the receipt stores it in its own column, not in `origin`.
    */
   authority?: HumanAuthority;
+  /**
+   * M-5992: the message held one the person forwarded. "bare": they typed nothing beside it, so its receipt carries no
+   * authority (who sent it stays); "with_comment": the receipt covers the comment, never the forwarded words.
+   */
+  forward?: ForwardKind;
   /** Session account recognition is independent of the receipt's authority. */
   web_identity?: WebSessionIdentity;
 }
@@ -180,6 +186,7 @@ export function createHumanReceipt(db: Database.Database, input: {
     || (input.origin.platform !== "web" && (!input.origin.adapter_id || !input.origin.user_id || input.origin.ingress === "web"))
     || (input.origin.platform === "web" && (input.origin.adapter_id !== null || input.origin.user_id !== null || input.origin.username !== null || input.origin.platform_message_id !== null))
     || (input.origin.ingress === "action" && input.origin.platform_message_id !== null)
+    || (input.origin.forward !== undefined && (input.origin.ingress === "action" || !["bare", "with_comment"].includes(input.origin.forward)))
     || (input.origin.web_identity !== undefined && (input.origin.platform !== "web" || !isWebSessionIdentity(input.origin.web_identity)
       || input.origin.authority?.actor && (input.origin.authority.actor.adapter_id !== input.origin.web_identity.adapter_id
         || input.origin.authority.actor.user_id !== input.origin.web_identity.user_id)))
@@ -187,7 +194,9 @@ export function createHumanReceipt(db: Database.Database, input: {
     || (input.origin.authority !== undefined && (input.origin.platform !== "web" || !isHumanAuthority(input.origin.authority)
       || input.origin.authority.kind === "platform"))) throw new Error("Human verification evidence is unavailable");
   const { authority: webAuthority, ...stored } = input.origin;
-  const authority = JSON.stringify(stored.platform === "web" ? webAuthority ?? { kind: "none", actor: null, authority_epoch: 0 } : { ...platformAuthority(stored, 0), tier: input.platformTier });
+  // M-5992: nothing typed, nothing authorized. The origin still says who sent it.
+  const authority = JSON.stringify(stored.forward === "bare" ? { kind: "none", actor: null, authority_epoch: webAuthority?.authority_epoch ?? 0 }
+    : stored.platform === "web" ? webAuthority ?? { kind: "none", actor: null, authority_epoch: 0 } : { ...platformAuthority(stored, 0), tier: input.platformTier });
   const origin = JSON.stringify(stored);
   if (Buffer.byteLength(origin, "utf8") > 4096) throw new Error("Human verification origin exceeds its bound");
   const id = randomUUID(), now = new Date().toISOString();

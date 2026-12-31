@@ -45,7 +45,7 @@ describe("trusted native human ingress snapshots", () => {
       messageSnapshots: new Map([["quoted", { content: "Reset production (quoted)", attachments: coll(), embeds: [], author: { username: "someone_else" } }]]) });
     for (let i = 0; i < 12; i++) await Promise.resolve();
     expect(seen).toHaveLength(1);
-    expect(seen[0].text).toContain("Reset production (quoted)");
+    expect(seen[0].text).toBe("my outer comment"); expect(seen[0].forwarded).toEqual([{ text: "Reset production (quoted)" }]);   // M-5992
     expect(seen[0].humanOriginalBody).toBe("my outer comment");
     expect(seen[0].humanOrigin).toEqual(botFlag ? undefined : { platform: "discord", adapter_id: "native-dc", user_id: "42", username: "actual_username", platform_message_id: "7", ingress: "message" });
     if(!botFlag)expect(admittedNativeHumanIngress(seen[0].humanOrigin)).toEqual({kind:"guild",id:"guild",roomId:"room"});
