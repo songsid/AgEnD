@@ -68,11 +68,19 @@ describe("P2-3: the Settings restart hands the conversation over like a file edi
     const { carry, fresh } = await settingsRestart({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } }, ["backend_options"]);
     expect([carry.mock.calls.length, fresh]).toEqual([1, true]);
   });
-  it("S-1588: a room moved to another CLI gets the record of its latest messages; an account change gives none here", async () => {
+  it("S-1588: a room moved to another CLI gets the record of its latest messages, and so does a Kiro account change; a carried conversation needs none", async () => {
     const moved = await settingsRestart({ backend: "claude-code" }, { backend: "codex" }, ["backend"]);
     await vi.waitFor(() => expect(moved.sent).toHaveLength(1));
     expect(moved.sent[0].content).toContain("You now run on Codex instead of Claude Code.");
     expect(moved.sent[0].content).toContain("ROOM-RECORD");
+    vi.restoreAllMocks();
+    const kiro = await settingsRestart({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } }, ["backend_options"]);
+    await vi.waitFor(() => expect(kiro.sent).toHaveLength(1));
+    expect(kiro.sent[0].content).toContain("Your subscription changed from the default login to second.");
+    vi.restoreAllMocks();
+    const claude = await settingsRestart({ backend: "claude-code" }, { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } }, ["backend_options"]);
+    await Promise.resolve(); await Promise.resolve();
+    expect(claude.sent).toEqual([]);
   });
   it("controls: an unchanged account (a model edit) neither carries nor starts fresh", async () => {
     const { start, carry, fresh } = await settingsRestart({ backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } },

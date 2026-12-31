@@ -215,8 +215,11 @@ function runningDaemon(fm: FleetManager, channel: Record<string, unknown>, defau
     backend_options: mergeBackendOptions(defaults.backend_options, channel.backend_options as any),
     working_directory: join(dir, "workspaces", "classic-codex-bot"),
   };
-  fm.lifecycle.daemons.set("classic-codex-bot", { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched } as any);
+  fm.lifecycle.daemons.set("classic-codex-bot", { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched, collectHandoverContext: () => "ROOM-RECORD" } as any);
+  const sent: any[] = [];
+  fm.instanceIpcClients.set("classic-codex-bot", { send: (m: any) => { sent.push(m); return true; } } as any);
   mkdirSync(fm.getInstanceDir("classic-codex-bot"), { recursive: true });   // a running instance has one
+  return sent;
 }
 
 describe("a profile edited in classicBot.yaml takes effect through a restart (the 30s poll)", () => {
@@ -225,7 +228,7 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     const fm = new FleetManager(dir);
     fm.fleetConfig = { defaults, instances: {} } as any;
     fm.classicChannels = manager();
-    runningDaemon(fm, from, defaults);
+    const sent = runningDaemon(fm, from, defaults);
     if (launchedModel) fm.lifecycle.daemons.get("classic-codex-bot")!.launchedModel = () => launchedModel;
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
     const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockResolvedValue(true);
@@ -238,8 +241,18 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     utimesSync(path, future, future);
     await (fm as any).reloadClassicConfigFromDisk();
     const fresh = existsSync(join(fm.getInstanceDir("classic-codex-bot"), "crash-state.json"));
-    return { stop, start, fresh, carry };
+    return { stop, start, fresh, carry, sent };
   }
+
+  it("S-1588: another CLI, or a Kiro account change, gives the new session the record of the latest messages", async () => {
+    const cli = await reload({ backend: "claude-code" }, { backend: "codex" });
+    await vi.waitFor(() => expect(cli.sent).toHaveLength(1));
+    expect(cli.sent[0].content).toContain("You now run on Codex instead of Claude Code.");
+    vi.restoreAllMocks();
+    const kiro = await reload({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } });
+    await vi.waitFor(() => expect(kiro.sent).toHaveLength(1));
+    expect(kiro.sent[0].content).toContain("Your subscription changed from the default login to second.");
+  });
 
   it("restarts a room whose launch differs even when the saved model was already updated in memory", async () => {
     const room = { backend: "codex", model: "new-model" };
@@ -338,7 +351,7 @@ describe("SIGHUP / reconcile applies a profile change too (r1 review)", () => {
     const fm = new FleetManager(dir);
     fm.loadConfig(configPath);
     fm.classicChannels = manager();
-    runningDaemon(fm, opts.classicFrom, fm.fleetConfig!.defaults as any);
+    const sent = runningDaemon(fm, opts.classicFrom, fm.fleetConfig!.defaults as any);
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
     const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockResolvedValue(true);
     const carry = vi.spyOn(fm as any, "switchConversation");
@@ -353,8 +366,15 @@ describe("SIGHUP / reconcile applies a profile change too (r1 review)", () => {
     // The SIGHUP consumed the classicBot.yaml change; the poller must not find another one.
     await (fm as any).reloadClassicConfigFromDisk();
     const fresh = existsSync(join(fm.getInstanceDir("classic-codex-bot"), "crash-state.json"));
-    return { stop, start, fresh, carry };
+    return { stop, start, fresh, carry, sent };
   }
+
+  it("S-1588: changed on a SIGHUP, another CLI gives the new session the record of the latest messages", async () => {
+    const { sent } = await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "codex" } });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
+    expect(sent[0].content).toContain("You now run on Codex instead of Claude Code.");
+    expect(sent[0].content).toContain("ROOM-RECORD");
+  }, 15_000);
 
   it("claude-code (#1753): a classicBot.yaml profile-only edit carries the conversation between the stop and the start", async () => {
     const { stop, start, fresh, carry } = await sighup({

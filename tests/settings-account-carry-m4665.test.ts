@@ -104,8 +104,17 @@ describe("M-4665: a Settings account switch on a regular agent", () => {
     expect(sent[0]!.content).toContain("You now run on Codex instead of Claude Code.");
     expect(sent[0]!.content).toContain("RECORD-OF-WORK");
     const same = await settingsSave(block("codex", "profa"), block("codex", "profb"), "RECORD-OF-WORK");
+    const carried = await settingsSave(block("claude-code", "profa"), block("claude-code", "profb"), "RECORD-OF-WORK");
     await new Promise(resolve => setTimeout(resolve, 3_300));
-    expect(same.sent).toEqual([]);
+    expect([same.sent, carried.sent]).toEqual([[], []]);
+  }, 20_000);
+
+  it("S-1588: a Kiro account change loses the conversation, so it gives the record too", async () => {
+    const { fresh, sent } = await settingsSave(block("kiro-cli", "profa"), block("kiro-cli", "profb"), "RECORD-OF-WORK");
+    expect(fresh).toBe(true);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
+    expect(sent[0]!.content).toContain("Your subscription changed from profa to profb.");
+    expect(sent[0]!.content).toContain("RECORD-OF-WORK");
   }, 20_000);
 
   it("kiro: the other subscription holds other conversations, so it starts fresh (switchConversation's own answer)", async () => {
