@@ -20,14 +20,14 @@ describe("M-4558 an unchecked worktree on the Needs you card", () => {
     expect(JSON.stringify(item({ preview: "a".repeat(64) }))).not.toContain("a".repeat(64));   // the digest never reaches the page
   });
 
-  it("the card says why Discard keeps it and where to clean up, in EN and zh-TW; Discard is still offered", async () => {
+  it("the card says what Discard does with it and where to clean up, in EN and zh-TW; Discard is still offered", async () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/needs", storage: { agend_lang: "en" } }); mounted.push(pg);
     const i18n = await import("/assets/app-i18n.js") as any;
     await import("/assets/app-needs.js");
     i18n.setLang("en", { store: false });
-    expect(i18n.t("subTopicNeeds.unchecked", "/w/dev-sub1")).toBe("AgEnD can't check what this worktree holds (for example, a nested repository), so Discard keeps it. Clean it up in /w/dev-sub1 yourself, then choose Discard again.");
+    expect(i18n.t("subTopicNeeds.unchecked", "/w/dev-sub1")).toBe("AgEnD can't check what this worktree holds (for example, a nested repository). Discard checks it again: if changes are left, the folder stays. If it's clean, it's deleted. To have it deleted, clean it up in /w/dev-sub1 yourself first.");
     i18n.setLang("zh-TW", { store: false });
-    expect(i18n.t("subTopicNeeds.unchecked", "/w/dev-sub1")).toBe("AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫），所以「捨棄」會保留它。請自行到 /w/dev-sub1 清理，再選一次「捨棄」。");
+    expect(i18n.t("subTopicNeeds.unchecked", "/w/dev-sub1")).toBe("AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫）。選「捨棄」會再檢查一次。如果還有變更，資料夾會保留。如果沒有，資料夾就會刪除。想刪除的話，請先自行到 /w/dev-sub1 清理。");
     expect(i18n.t("subTopicNeeds.unchecked", "x")).not.toContain("；");
     i18n.setLang("en", { store: false });
     const src = (await import("node:fs")).readFileSync(new URL("../src/ui/panel-needs.js", import.meta.url), "utf8");
