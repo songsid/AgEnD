@@ -61,8 +61,16 @@ describe("what the last launch left", () => {
     expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "gone" }); expect(S(own(A, 1, ran(A, 1, false, { switched: true })), null, true)).toMatchObject({ own: null, due: "gone" });
     expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "gone" });
   });
-  it("a launch is settled once: closed, it can't undo what a start decides after it", () => {
-    put(A, 1); put(B, 1); const closed = m.closeLaunch(a, own(A, 1, ran(A, 1, false)), status(1)); expect(closed).toMatchObject({ own: { ...A, id: id(1) }, launch: null }); const moved = m.goesOn(closed, { ...B, id: id(1) }); expect(m.closeLaunch(a, moved, status(1))).toBe(moved);
+  it("a launch is settled once: closed, it can't undo what a start decides after it", async () => {
+    put(A, 1); put(B, 1); const closed = await m.closeLaunch(a, own(A, 1, ran(A, 1, false)), status(1)); expect(closed).toMatchObject({ own: { ...A, id: id(1) }, launch: null }); const moved = m.goesOn(closed, { ...B, id: id(1) }); expect(await m.closeLaunch(a, moved, status(1))).toBe(moved);
+  });
+  it("a message is lost when nothing of it is in the conversation the launch was in", async () => {
+    const T = Date.parse("2026-12-31T10:00:00.000Z"), said = (n: number, ms: number) => JSON.stringify({ type: "user", sessionId: id(n), timestamp: new Date(ms).toISOString(), message: { role: "user", content: "invented" } }) + "\n";
+    const sent = (before: object | null) => ({ version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: T, before: before && { sessionId: id(1), storeMtimeMs: 0, tailTimestampMs: T - 1000, tailKind: "user", ...before } }) as never, due = async (r: m.ConversationRecord, x: never) => (await m.closeLaunch(a, r, status(1), x)).due;
+    put(A, 1, said(1, T - 1000)); const r = own(A, 1, ran(A, 1, false)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBeUndefined(); expect(await m.closeLaunch(a, r, status(1))).not.toHaveProperty("due");
+    put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); put(A, 1, said(1, T - 60_000)); expect(await due(r, sent(null))).toBe("may-be-missing"); expect(await due(r, sent({ sessionId: id(9) }))).toBe("may-be-missing");
+    const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "gone", launch: null });
+    expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("gone"); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
   it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
 });

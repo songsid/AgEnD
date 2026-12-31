@@ -162,6 +162,10 @@ function parseInFlightTurnMarker(raw: unknown): InFlightTurnMarker | null {
  * after. A corrupt file is still unlinked (crash-state.json semantics) so it
  * cannot suppress or repeat forever.
  */
+/** The same, left where it is: what a launch was working on as it ended (M-5961). */
+export function peekInFlightTurnMarker(instanceDir: string): InFlightTurnMarker | null {
+  try { return parseInFlightTurnMarker(JSON.parse(readFileSync(join(instanceDir, IN_FLIGHT_TURN_FILE), "utf-8"))); } catch { return null; }
+}
 export function consumeInFlightTurnMarker(instanceDir: string): InFlightTurnMarker | null {
   const path = join(instanceDir, IN_FLIGHT_TURN_FILE);
   try {

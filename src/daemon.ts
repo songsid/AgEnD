@@ -1,6 +1,6 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
-import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, placeOf, readConversationRecord, readStatusLine, settle, writeConversationRecord, type Place } from "./claude-conversation.js";
+import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -150,6 +150,7 @@ import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
   consumeInFlightTurnMarker,
+  peekInFlightTurnMarker,
   decideTurnResume,
   normalizeResumeBackend,
   readResumeFingerprint,
@@ -7102,7 +7103,7 @@ export class Daemon extends EventEmitter {
           preserveExactBytes: true,
           // #1690: our own /model holds every other delivery from its write on — before the lock is released, so a steer
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
-          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
+          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset === "clear") this.noteClaudeCleared(); if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
           ...(notifyWritten ? { beforePaneWrite: takeCheckpoint, ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)
@@ -18900,7 +18901,7 @@ export class Daemon extends EventEmitter {
     if (!place || !launch) return config;
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
     let record = readConversationRecord(this.instanceDir) ?? await findConversation(accounts, this.instanceDir, place);
-    record = closeLaunch(accounts, record, status);
+    record = await closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
     if (general) record = goesOn(record, { ...place, id: general });
     else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);
@@ -18908,6 +18909,12 @@ export class Daemon extends EventEmitter {
     writeConversationRecord(this.instanceDir, noted.record);
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: !noted.launch.began } };
+  }
+
+  /** M-5961: AgEnD's own /clear reached the CLI. */
+  private noteClaudeCleared(): void {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (launch && record) try { writeConversationRecord(this.instanceDir, switchedByAgend(record, launch)); } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); }
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */

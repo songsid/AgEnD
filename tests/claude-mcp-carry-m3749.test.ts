@@ -102,7 +102,7 @@ describe("M-3749: a switch carries the agent's own MCP servers into the new prof
     const instanceDir = join(root, "instance"); mkdirSync(instanceDir);
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const fm: any = Object.assign(Object.create(FleetManager.prototype), { dataDir, logger, getInstanceDir: () => instanceDir });
-    await fm.switchConversation("agent", { backend: "claude-code", from: "old", to: "new", workingDirectory: cwd });
+    fm.carryClaudeSettings("agent", "old", "new", cwd);   // the start's own step for a changed account (M-5961)
     expect(read(to).mcpServers).toEqual({ outline });
     expect(read(to).projects[cwd].mcpServers).toEqual({ m365 });
     const logged = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
@@ -172,7 +172,7 @@ describe("M-3749: a launch reports MCP servers that did not come along", () => {
     writeFileSync(join(b, ".claude.json.agend.lock"), JSON.stringify({ pid: process.pid, token: "held" }));
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const fm: any = Object.assign(Object.create(FleetManager.prototype), { dataDir, logger, getInstanceDir: () => instanceDir });
-    await fm.switchConversation("agent", { backend: "claude-code", from: "old", to: "new", workingDirectory: cwd });
+    fm.carryClaudeSettings("agent", "old", "new", cwd);   // the start's own step for a changed account (M-5961)
     expect(read(b)).toEqual({});
     expect(JSON.stringify(logger.warn.mock.calls)).toContain("MCP servers not carried to the new credential profile");
     expect(checkClaudeMcpAtLaunch({ instanceDir, configDir: b, jsonPath: join(b, ".claude.json"), workingDirectory: cwd })?.names).toEqual(["outline"]);

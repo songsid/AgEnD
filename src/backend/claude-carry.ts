@@ -134,6 +134,15 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
   return newest;
 }
 
+/** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, transcript and folder alike. */
+const KEEP_BACKUPS = 3;
+async function pruneBackups(dir: string, sid: string): Promise<void> {
+  try {
+    const names = await readdir(dir);
+    for (const base of [`${sid}.jsonl`, sid]) for (const old of names.filter((n) => n.startsWith(`${base}.agend-backup-`)).sort().slice(0, -KEEP_BACKUPS)) await rm(join(dir, old), { recursive: true, force: true });
+  } catch { /* one too many is no harm */ }
+}
+
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
   const sid = (req.sessionId ?? "").trim();
@@ -238,6 +247,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
+  if (backup && req.sourceIsOwn) await pruneBackups(toDir, sid);
   if (evidence && req.recordSource) {
     try { await req.recordSource(source, key, sid, evidence); }
     catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }

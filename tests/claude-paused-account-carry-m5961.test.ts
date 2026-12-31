@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
@@ -17,6 +17,7 @@ import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { freshStartAsked, readConversationRecord } from "../src/claude-conversation.js";
+import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
@@ -136,7 +137,14 @@ describe("the reviewers' sequences: a copy that fails, an older copy in the way"
   it("what the start has to say is not lost when it ends early", async () => {
     const r = await rig(); await r.start(r.boot("before")); failCopy(); r.fail.start = 1; const one = r.boot("after"); await expect(r.start(one)).rejects.toThrow(); expect(heard(one)).toEqual([]); failCopy(); const two = r.boot("after"); await r.start(two); expect(heard(two)).toEqual([expect.stringContaining(LEFT)]);
   });
-  it("a version of its own under the new account is moved aside whole, never preferred", async () => { const r = await rig(); await r.start(r.boot("before")); const now = r.says("mine"); r.put("after", LATER + LATER); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(r.read("after")).toBe(now); });
+  it("a version of its own under the new account is moved aside whole, never preferred, and the newest three of those are kept", async () => {
+    const r = await rig(), kept = () => readdirSync(dirname(r.file("after"))).filter((n) => n.includes("agend-backup")).sort(), folder = (p: string) => r.file(p).slice(0, -".jsonl".length); await r.start(r.boot("before")); const own = r.says("mine");
+    for (let i = 1; i <= 5; i++) {
+      r.put("after", LATER + String(i) + "\n"); mkdirSync(folder("after"), { recursive: true }); writeFileSync(join(folder("after"), "x"), String(i)); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(own); expect(existsSync(folder("after"))).toBe(false);
+      if (i < 5) { rmSync(r.file("before")); await r.start(r.boot("before")); expect(r.read("before")).toBe(own); await new Promise((d) => setTimeout(d, 5)); }
+    }
+    const files = kept().filter((n) => n.includes(".jsonl.")), folders = kept().filter((n) => !n.includes(".jsonl.")); expect(files.map((n) => readFileSync(join(dirname(r.file("after")), n), "utf8"))).toEqual([3, 4, 5].map((i) => LATER + i + "\n")); expect(folders.map((n) => readFileSync(join(dirname(r.file("after")), n, "x"), "utf8"))).toEqual(["3", "4", "5"]);
+  });
 });
 
 describe("other ways a conversation changes", () => {
@@ -157,12 +165,19 @@ describe("other ways a conversation changes", () => {
     const r = await rig(); await r.start(r.boot("before")); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); await r.start(r.boot("before")); expect(r.last().resume).toBe(false);
     const q = await rig(); await q.start(q.boot("before")); chmodSync(q.file("before"), 0); const qm = q.boot("before"); await q.start(qm); expect(q.last().resume).toBe(false); expect(heard(qm)).toEqual([expect.stringContaining("couldn't be opened")]); chmodSync(q.file("before"), 0o600); const back = q.boot("before"); await q.start(back); expect(q.last()).toMatchObject({ resume: true, id: SID }); expect(heard(back)).toEqual([expect.stringContaining(BACK)]);
   });
+  it("a new agent's first start, before its folder exists: a new conversation, and its record begins", async () => {
+    const r = await rig(); rmSync(r.instance, { recursive: true }); const fm = r.boot("before"); await fm.prepareClaudeConversation("worker", fm.fleetConfig.instances.worker); expect(existsSync(r.instance)).toBe(false);
+    await r.start(fm); const id = r.last().id; expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([]); r.says("first words"); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ account: "after", resume: true, id });
+  });
   it("a record that can't be written: nothing is launched", async () => { const r = await rig(); await r.start(r.boot("before")); const n = r.launches().length; rmSync(join(r.instance, "claude-conversation.json")); mkdirSync(join(r.instance, "claude-conversation.json", "x"), { recursive: true }); await expect(r.start(r.boot("after"))).rejects.toThrow(); expect(r.launches()).toHaveLength(n); });
 });
 
 describe("an agent without a record", () => {
   it("one switched while paused before this existed is recovered; of several copies the latest, wherever it is", async () => {
     for (const [older, newer] of [["third", "before"], ["before", "third"], [null, "third"], ["after", "before"]] as const) { const r = await rig(older); r.put(newer, FIRST + LATER); const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(FIRST + LATER); expect(heard(fm)).toEqual([]); }
+  });
+  it("Go back keeps the record: it is in no snapshot, and a restore leaves it alone, unlike session-id", () => {
+    const file = "instances/worker/claude-conversation.json"; expect(classify(file)).toMatchObject({ included: false, kind: "user-state" }); expect(preserveOnRestore(file)).toBe(true); for (const other of ["instances/worker/session-id", "instances/worker/x/claude-conversation.json", "claude-conversation.json"]) expect(preserveOnRestore(other)).toBe(false);
   });
   it("a title is no conversation, and what can't be told is not guessed", async () => {
     const r = await rig("third"); r.put("third", JSON.stringify({ type: "custom-title", sessionId: SID }) + "\n"); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);

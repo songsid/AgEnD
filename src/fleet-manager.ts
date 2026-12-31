@@ -1,3 +1,4 @@
+import { peekInFlightTurnMarker } from "./turn-resume.js";
 import { beginsNew, cleared, closeLaunch, findConversation, freshStartAsked, goesOn, placeOf, planStart, ranWithoutRecord, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Notice } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
@@ -16990,6 +16991,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #1753: a credential-profile switch joining it still needs its conversation carried in that restart's stop →
       // start gap: handed to the restart while it has not reached the gap (and carries nothing else); otherwise not
       // carried, and said so — the restart has already started, or will start, the CLI without it.
+      if (opts?.carry?.backend === "claude-code") return this.withClaudeCarryResult(name, opts, inFlight);
       if (opts?.carry) {
         const gap = this.restartGaps.get(name);
         if (gap && !gap.reached && !gap.carry && !gap.noCarry) gap.carry = opts.carry;
@@ -17018,7 +17020,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.scheduleDeliveryOutboxPump();
       });
     this.restartsInFlight.set(name, run);
-    return run;
+    return opts?.carry?.backend === "claude-code" ? this.withClaudeCarryResult(name, opts, run) : run;
   }
 
   isInstanceRestarting(name: string): boolean {
@@ -17079,8 +17081,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!wasPaused) this.restartsHoldingSlot.add(name);
     try {
       await this.doRestartWithSlot(name, opts, transition, config, wasPaused, retry);
-      // M-5961: the answer of an account switch, also one that joined this restart, is what this start really did.
-      for (const carry of new Set([this.restartGaps.get(name)?.carry, opts?.carry])) if (carry?.backend === "claude-code" && !carry.result) carry.result = this.claudeCarryResult(name, carry.to);
       // An explicit restart of a paused instance is an operator wake (§1.6):
       // its success lifts the coordinator's park/backoff (the level stays).
       // Automatic restarts never do.
@@ -17124,7 +17124,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           await this.prepareAntigravityProfileSwitch(name, opts.antigravitySwitch.from, opts.antigravitySwitch.to, launchedIn);
         }
       }
-      if (!carry) { if (opts?.freshStart) this.writeFreshStartMarker(name); return; }
+      if (!carry || carry.backend === "claude-code") { if (opts?.freshStart) this.writeFreshStartMarker(name); return; }   // M-5961: a Claude start decides for itself
       // Only into the login this start really launches: a restart that read its configuration before the switch was
       // saved (one a switch joined) launches the old one — a copy into the new would be reported as carried, falsely.
       const launch = launching();
@@ -17133,10 +17133,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         carry.result = { carried: false, reason: `the restart launches ${launch.backend !== carry.backend ? launch.backend : login(launch.profile)}, not ${login(carry.to)}` };
         this.logger.info({ name, launches: launch, carry: { backend: carry.backend, from: carry.from, to: carry.to } }, "Conversation not carried: the restart launches another login");
         // The old login resumes its own conversation; any other starts fresh, as an uncarried switch does.
-        if (carry.backend !== "claude-code" && (launch.backend !== carry.backend || launch.profile !== carry.from)) this.writeFreshStartMarker(name);
+        if (launch.backend !== carry.backend || launch.profile !== carry.from) this.writeFreshStartMarker(name);
         return;
       }
-      if (carry.backend !== "claude-code") carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
+      carry.result = await this.switchConversation(name, { ...carry, workingDirectory: launchedIn });
     };
     if (opts?.safeguard) {
       if (!await opts.safeguard.beforeStop()) throw new Error("Safeguard hold changed");
@@ -17319,10 +17319,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return;   // refused by the launch itself
     const place = placeOf(instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), workingDirectory), accounts = { dataDir: this.dataDir };
     const status = readStatusLine(instanceDir);
-    let record = readConversationRecord(instanceDir);
-    if (!record || ranWithoutRecord(record, status)) record = await findConversation(accounts, instanceDir, place);
+    const kept = readConversationRecord(instanceDir);
+    let record = !kept || ranWithoutRecord(kept, status) ? await findConversation(accounts, instanceDir, place) : kept;
     const before = record.launch ?? record.own;
-    record = closeLaunch(accounts, record, status);
+    record = await closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
     const plan = freshStartAsked(instanceDir) ? null : planStart(accounts, record, place);
     let copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null = null, reason: string | undefined;
@@ -17333,7 +17333,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const result = await this.copyClaudeConversation(name, plan.from, plan.to, workingDirectory);
       if (result.carried) { copied = result; record = goesOn(record, plan.to); } else { reason = result.reason; record = beginsNew(record, place, "copy-failed"); }
     }
-    writeConversationRecord(instanceDir, record);
+    // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
+    if (kept || record.own || record.due || record.known.length) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
   }
@@ -17366,10 +17367,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return result;
   }
 
-  /** What the restart that switched the account really did: what was launched counts, not what was copied. */
+  /** M-5961: the answer of an account switch, also of one that joined a restart in flight, is what the finished start really did. */
+  private async withClaudeCarryResult(name: string, opts: RestartOpts, restart: Promise<void>): Promise<void> {
+    await restart;
+    if (opts.carry) opts.carry.result = this.claudeCarryResult(name, opts.carry.to);
+  }
+  /** What was launched counts, not what was copied. */
   private claudeCarryResult(name: string, to: string | null): CarryResult {
     const launch = readConversationRecord(this.getInstanceDir(name))?.launch, start = this.claudeStarts.get(name);
-    if (!launch || launch.account !== to) return { carried: false, reason: "the agent did not start on this account" };
+    const login = (account: string | null) => account ? `profile "${account}"` : "the default login";
+    if (!launch) return { carried: false, reason: "the agent did not start" };
+    if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}` };
     if (launch.began) return { carried: false, reason: start?.reason ?? "the agent had no conversation to go on with" };
     return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
   }

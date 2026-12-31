@@ -14,6 +14,7 @@ import { accessSync, closeSync, constants, fsyncSync, lstatSync, openSync, readd
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { lastTurnAt } from "./backend/claude-carry.js";
+import type { InFlightTurnMarker } from "./turn-resume.js";
 import { claudeConfigDirFor, claudeConversationHasTurn, claudeProjectKey } from "./backend/claude-code.js";
 import { credentialProfileHome, isCredentialProfileName, isSharedCredentialProfile } from "./backend/credential-profile.js";
 
@@ -136,10 +137,25 @@ export function settle(a: Accounts, record: ConversationRecord, launch: string, 
   return { ...record, ...missing };
 }
 
-/** At the end of a launch: settled once, then closed. Settled again later, it would undo what a start has decided since. */
-export function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, lost = false): ConversationRecord {
-  return record.launch ? { ...settle(a, record, record.launch.launch, status, lost), launch: null } : record;
+/**
+ * At the end of a launch: settled once, then closed. Settled again later, it would undo what a start has decided since.
+ * `inFlight`: the message this launch was still working on as it ended (turn-resume.ts).
+ */
+export async function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, inFlight: InFlightTurnMarker | null = null): Promise<ConversationRecord> {
+  const l = record.launch;
+  if (!l) return record;
+  const lost = !!inFlight && await isLost(a, { account: l.account, folder: l.folder, id: status?.launch === l.launch ? status.id : l.id }, inFlight);
+  return { ...settle(a, record, l.launch, status, lost), launch: null };
 }
+/** Claude had taken the message, and nothing of it is in the conversation: killed right after it, Claude 2.1.358 leaves no trace of it (measured). */
+async function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): Promise<boolean> {
+  const seen = lookAt(a, c);
+  if (seen !== "turn") return seen !== "unreadable";
+  const at = await lastTurnAt(conversationPath(a, c)), before = message.before?.sessionId === c.id ? message.before.tailTimestampMs : null;
+  return at !== null && (before !== null ? at <= before : at < message.armedAt - 10_000);
+}
+/** AgEnD has typed a `/clear` into this launch: until something shows what came of it, the conversation before it is not certain any more. */
+export const switchedByAgend = (record: ConversationRecord, launch: string): ConversationRecord => record.launch?.launch === launch ? { ...record, launch: { ...record.launch, switched: true } } : record;
 
 // ── What a start does ──
 
