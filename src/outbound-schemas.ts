@@ -724,7 +724,7 @@ export const BroadcastArgs = z.strictObject({
   task_summary: z.string().optional().describe("Brief summary shown in logs"),
   request_kind: BroadcastRequestKind.optional().describe("Message intent"),
   requires_reply: z.boolean().optional().describe("Whether recipients should reply"),
-  all: z.literal(true).optional().describe("Every running instance (required for that)."),
+  all: z.literal(true).optional().describe("Every running instance (required for that). General and tool_set coordinator only."),
 });
 
 // `correlation_id` is optional on both: omit it and one is minted, or pass the id
