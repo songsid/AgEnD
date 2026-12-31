@@ -4934,7 +4934,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "backend.chosen": "/backend {0}",
     "backend.switching": "⏳ 正在把 {0} 切換到 {1}…",
     "backend.switched": "✅ {0} 現在使用 {1}（模型：{2}，推理強度：{3}）。已用全新的工作階段重新啟動 — 對話沒有延續過來。",
-    "backend.switched_goes_on": "✅ {0} 又使用 {1} 了（模型：{2}，推理強度：{3}）。先前的切換沒有完成，所以它接續了原本的對話。",
+    "backend.switched_goes_on": "✅ {0} 已改回使用 {1}（模型：{2}，推理強度：{3}）。先前的切換沒有完成，所以它接續了原本的對話。",
     "backend.switched_not_running": "✅ 已儲存：{0} 下次啟動時使用 {1}（模型：{2}，推理強度：{3}），並開全新的工作階段。它目前是 {4}，所以沒有重新啟動。",
     "backend.switched_not_running_goes_on": "✅ 已儲存：{0} 下次啟動時使用 {1}（模型：{2}，推理強度：{3}），並接續原本的對話。它目前是 {4}，所以沒有重新啟動。",
     "backend.refused": "⚠️ {0} 維持目前的後端：\n{1}",

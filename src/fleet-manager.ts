@@ -9422,9 +9422,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return [["session-id", kept.session], ["session-id.backend", now.backend]];
   }
 
-  /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. A fleet agent only; a room's switch says it once it is up. */
+  /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. */
   private backendGoesOn(name: string, backend: string): boolean {
-    const instances = this.fleetConfig?.instances, config = instances && Object.hasOwn(instances, name) ? instances[name] : undefined;
+    const instances = this.fleetConfig?.instances, room = this.classicChannels?.getAll?.().find(r => r.instanceName === name);
+    const config = instances && Object.hasOwn(instances, name) ? instances[name] : room && { ...this.fleetConfig?.defaults, working_directory: this.classicWorkspaceDir(name),
+      backend_options: mergeBackendOptions(this.fleetConfig?.defaults?.backend_options, room.backendOptions) } as InstanceConfig;   // as startClassicInstance builds it
     if (!config) return false;
     const now = this.launchOf(config, backend), left = backFromFailedChange(this.getInstanceDir(name), now);
     return !!left && this.conversationToRestore(name, left.from, now, left.kept) !== null;
@@ -38187,16 +38189,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!stillCurrent()) return t("menu.click_stale");
     const { plan } = step;
     const shown = planDisplay(deps, plan);
-    const room = this.contactRoom(instanceName);
+    const room = this.contactRoom(instanceName), goesOn = this.backendGoesOn(instanceName, plan.backend);
     if (room && !Object.hasOwn(this.fleetConfig?.instances ?? {}, instanceName)) {
       const saved = await switchClassicRoomBackend(this as unknown as import("./settings-api.js").SettingsApiContext,
         room, plan, from, stillCurrent);
       if (!saved.ok) return t("backend.failed", instanceName, plan.backend, saved.error);
       return this.withHubShareLapse(instanceName, this.getInstanceStatus(instanceName) === "running"
         ? t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort)
-        : t("backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+        : t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
     }
-    const goesOn = this.backendGoesOn(instanceName, plan.backend);
     const { value, error } = await new Promise<{ value: unknown; error?: string }>(resolve => {
       applyInstanceConfigPatch(this, instanceName, { backend: plan.backend, model: plan.model, effort: plan.effort }, (value, error) => resolve({ value, error }));
     });

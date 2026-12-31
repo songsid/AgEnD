@@ -209,20 +209,19 @@ describe("S-1599: when a handover is due", () => {
       expect(saved("session-id")).toBe("conv-1");
     });
 
-    it.each<[string, InstanceConfig, InstanceConfig, string | null]>([
-      ["no conversation was saved", config("claude-code"), config("claude-code"), null],
-      ["in another folder", config("claude-code"), config("claude-code", { working_directory: "/elsewhere" }), "conv-1"],
-      ["run another way", config("grok", { cli_adapter: "acp" } as Partial<InstanceConfig>), config("grok"), "conv-1"],
-      ["a CLI that finds conversations by folder, with another agent of it in that folder", config("grok"), config("grok"), "conv-1"],
-      ["Codex, last seen in none", config("codex"), config("codex"), "conv-1"],
-    ])("not where that isn't safe: %s", async (why, was, back, id) => {
-      const a = agend(), name = was.backend === "grok" ? "Grok" : was.backend === "codex" ? "Codex" : "Claude Code";
-      if (why.startsWith("a CLI")) (a.fm.fleetConfig!.instances as Record<string, InstanceConfig>).twin = config("grok");
-      const fix = (c: InstanceConfig) => c.working_directory === "/elsewhere" ? { ...c, working_directory: home } : { ...c, working_directory: join(home, "work") };
-      await on(a, fix(was)); if (!id) rmSync(at("session-id"));
+    it.each<[string, string, { was?: Partial<InstanceConfig>; elsewhere?: boolean; twin?: boolean; id?: null }]>([
+      ["no conversation was saved", "claude-code", { id: null }],
+      ["in another folder", "claude-code", { elsewhere: true }],
+      ["run another way", "grok", { was: { cli_adapter: "acp" } as Partial<InstanceConfig> }],
+      ["a CLI that finds conversations by folder, with another agent of it in that folder", "grok", { twin: true }],
+      ["Codex, last seen in none", "codex", {}],
+    ])("not where that isn't safe: %s", async (_why, cli, { was, elsewhere, twin, id }) => {
+      const a = agend(), name = { grok: "Grok", codex: "Codex" }[cli] ?? "Claude Code";
+      if (twin) (a.fm.fleetConfig!.instances as Record<string, InstanceConfig>).twin = config(cli);
+      await on(a, config(cli, was)); if (id === null) rmSync(at("session-id"));
       await fail(a, config("opencode"));
       resumes = false;
-      expect(await a.start(fix(back))).toContain(full("OpenCode", name));
+      expect(await a.start(config(cli, elsewhere ? { working_directory: home } : {}))).toContain(full("OpenCode", name));
       expect([freshAsked(), saved("session-id")]).toEqual([true, null]);
     });
 
@@ -263,6 +262,17 @@ describe("S-1599: when a handover is due", () => {
       expect([says("claude-code"), says("codex")]).toEqual([false, false]);
       await fail(a, config("codex"));
       expect([says("claude-code"), says("codex"), says("grok")]).toEqual([true, false, false]);
+      const other = a.fm.fleetConfig!.instances as Record<string, InstanceConfig>, was = other.worker!;
+      other.worker = { ...was, working_directory: home };                // it would begin a new one there: today's words
+      expect(says("claude-code")).toBe(false);
+      other.worker = was;
+      delete other.worker;                                               // a room's agent: its folder and accounts are its room's
+      (a.fm as unknown as { classicChannels: unknown }).classicChannels = { getAll: () => [{ instanceName: "worker" }] };
+      const place = vi.spyOn(a.fm as unknown as { classicWorkspaceDir(n: string): string }, "classicWorkspaceDir").mockReturnValue(join(home, "work"));
+      expect(says("claude-code")).toBe(true);
+      place.mockReturnValue(join(home, "elsewhere"));
+      expect(says("claude-code")).toBe(false);
+      (a.fm as unknown as { classicChannels: unknown }).classicChannels = null; other.worker = was;
       await a.start(config("claude-code"));
       expect(says("claude-code")).toBe(false);
     });
