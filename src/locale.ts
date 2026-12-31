@@ -425,7 +425,7 @@ const enMessages = {
     "web.claude_saved_subscription": "{0} no longer uses its saved Claude credential and signs in with a subscription. Browser: {1} (fixed link). Time: {2}.",
     "web.assistant_token_made": "🔔 A personal assistant token was made over the fixed public link, with your account: {0}. Browser: {1}. Time: {2}. Whoever has it can use this Fleet as you. If you didn't make it, send /web revoke. To revoke only this token: Settings → Access & security → Personal assistant.",
     "web_auth.tokens_ended": "Personal assistant tokens made there were revoked too: {0}.",
-    "web_auth.tokens_ended_all": "Personal assistant tokens made over the public link, also revoked: {0}.",
+    "web_auth.tokens_ended_all": "Also revoked: {0} personal assistant token(s) made over the public link.",
     "web_auth.tokens_left": "⚠️ Personal assistant tokens made over the public link couldn't be revoked. Revoke them in Settings → Access & security → Personal assistant.",
     "web.claude_token_default": "Default connection",
     "web.public_login_notice": "🔐 New web sign-in · public: {0} (session {1}). If this was not you, use /web revoke.",

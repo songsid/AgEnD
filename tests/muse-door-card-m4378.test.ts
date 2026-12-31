@@ -84,15 +84,15 @@ describe("M-4724: Personal assistant token management", () => {
   ])("over the fixed link, unverified (%s): lists and revokes, and says who creates one", async (lang, note, create, revoke) => {
     museTokens = [{ id: "t", label: "my Muse", person: "Pat", created_at: "2026-12-11T01:00:00.000Z", revoked_at: null, last_used_at: null }];
     const { $, text } = await overLink(lang, "verified"); const buttons = [...$("museDoor").querySelectorAll("button")].map((b: any) => b.textContent);
-    expect(text()).toContain(note); expect(text()).toContain("my Muse"); expect(buttons).toContain(revoke); expect(buttons).not.toContain(create); expect($("museDoor").querySelector("[data-link-gate]")).not.toBeNull();
+    expect(text()).toContain(note); expect(text()).toContain("my Muse"); expect([...$("museDoor").querySelectorAll(".s-muse-tokens small")]).toHaveLength(2); expect(text()).not.toContain(". ·"); expect(buttons).toContain(revoke); expect(buttons).not.toContain(create); expect($("museDoor").querySelector("[data-link-gate]")).not.toBeNull();
     expect($("museLocalAddress")).toBeNull();                     // the link's own address isn't the AgEnD computer's
   });
   it("on a Fleet with no chat account: where to create one", async () => {
-    const { $, text } = await overLink("en", "chat_account", "verified"); expect(text()).toContain("sign in with your own Discord or Telegram account"); expect($("museDoor").querySelector("[data-link-gate]")).toBeNull(); expect(text()).not.toContain("Create token");
+    const { $, text } = await overLink("en", "chat_account", "verified"); expect(text()).toContain("so create the token on the AgEnD computer."); expect($("museDoor").querySelector("[data-link-gate]")).toBeNull(); expect(text()).not.toContain("Create token");
   });
   it("a verified browser creates one, and reads what ends it", async () => {
     const { $ } = await overLink("en", "", "verified"); fire([...$("museDoor").querySelectorAll("button")].find((b: any) => b.textContent === "Create token") as any, "click"); await settle(4);
-    expect(p.root.textContent).toContain("Pressing Not me for this browser, or sending /web revoke, also revokes it.");
+    expect($("museTokenName").closest(".field")).not.toBeNull(); expect(p.root.textContent).toContain("Pressing Not me for this browser, or sending /web revoke, also revokes it.");
   });
   it("over the temporary link it says what to open instead, not that saving failed", async () => {
     refusal = "public web request refused"; refusalStatus = 404; const { text } = await overLink("en", "", ""); expect(text()).toContain("This can't be done over a temporary public link."); expect(text()).not.toContain("Couldn't save");

@@ -480,7 +480,7 @@ describe("Owner verification and Web authorization: the reference page's words",
   });
   it("over the fixed link, not verified: why, with Authorize this browser, and the switch stays off limits", async () => {
     Object.assign(document.body.dataset, { publicLink: "1", fixedLink: "admin" });
-    try { const w = await open({ here: false, manage: false, enrolled: true, enrolledAt: 1, outside: true, link: { state: "open", quick: false } }); expect(w.$("#outSwitch").disabled).toBe(true); expect(w.$("#outsideCard [data-link-gate]")).not.toBeNull(); }
+    try { const w = await open({ here: false, manage: false, enrolled: true, enrolledAt: 1, outside: true, link: { state: "open", quick: false } }); expect(w.$("#outSwitch").disabled).toBe(true); expect(w.$("#outsideCard [data-link-gate]")).not.toBeNull(); expect(w.$("#outHereOnly")).toBeNull(); }
     finally { for (const k of ["publicLink", "fixedLink"]) delete document.body.dataset[k]; }
   });
   it("the Remove question has its own title and button, in both languages", async () => {

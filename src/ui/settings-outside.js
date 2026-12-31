@@ -279,13 +279,15 @@ export function OutsideCard() {
     if (!r.ok) toast(t("app.failed"), false);
   }); };
   const link = s.link, open = link && link.state === "open";
+  // #6243: over the fixed link, a browser that isn't verified yet is told that (below), not that the card is the computer's only.
+  const needsVerified = s.webOnly && !off && s.outside && !here && s.offOverLink !== true && linkKind() === "fixed";
   return html`<section class="card s-outside" id="outsideCard" ref=${card}><header class="s-auth-section-head"><div><h3>${to("title")}</h3><p id="outLead">${to(s.webOnly ? "lead" : "leadConfirm")}</p></div><span class=${`s-auth-state${s.enrolled ? " is-usable" : ""}`} id="outState">${to(s.enrolled ? "stateOn" : "stateOff")}</span></header>
     <div class="chips s-out-apps" id="outApps" role="list" aria-label=${to("appsLabel")}><span class="tag" role="listitem">Google Authenticator</span><span class="tag" role="listitem">Microsoft Authenticator</span><span class="tag" role="listitem">${to("appOther")}</span></div>
-    ${!manage ? html`<p class="note" id="outHereOnly">${to("hereOnly")}</p>` : null}
+    ${!manage && !needsVerified ? html`<p class="note" id="outHereOnly">${to("hereOnly")}</p>` : null}
     ${s.webOnly ? html`<label class="check"><input id="outSwitch" class="s-ui-toggle" type="checkbox" role="switch" checked=${s.outside} disabled=${!(here || s.offOverLink === true) || busy || (!s.enrolled && !s.outside)}
       onChange=${(e) => flip(e.target.checked)} /><span>${to("switch")}</span></label>
     ${off ? html`<p class="note" role="status" id="outOffDone">${to("offDone")}</p>` : s.offOverLink === true ? html`<p class="note" id="outOffOnly">${to("offOnly")}</p>`
-      : s.outside && !here && linkKind() === "fixed" ? html`<${NeedVerified} />` : manage && !here ? html`<p class="note" id="outSwitchHere">${to("switchHere")}</p>` : null}` : null}
+      : needsVerified ? html`<${NeedVerified} />` : manage && !here ? html`<p class="note" id="outSwitchHere">${to("switchHere")}</p>` : null}` : null}
     ${!s.enrolled && s.webOnly ? html`<p class="note" id="outNeedApp">${to("needApp")}</p>` : null}
     ${s.outside && open && link.url ? html`<p class="note" id="outOpenAt">${to("openAt", link.url)}${link.quick ? ` ${to("quick")}` : ""}</p>` : null}
     ${s.outside && link && !open ? html`<p class="note" id="outStarting">${t("app.loading")}</p>` : null}

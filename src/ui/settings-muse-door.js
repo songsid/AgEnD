@@ -52,7 +52,7 @@ register("musedoor", {
     revokeLead: "Revoking stops it at once. Removing the connector in Muse leaves the token valid, so revoke it here too.",
     revoked: "Token revoked.",
     linkVerified: "Over the fixed public link, only a verified administrator can create a token.",
-    linkAccount: "To create a token over the public link, sign in with your own Discord or Telegram account. On this Fleet, create it on the AgEnD computer.",
+    linkAccount: "AgEnD has no chat account of yours to notify here, so create the token on the AgEnD computer.",
     linkNote: "AgEnD tells your chat account about this token. Pressing Not me for this browser, or sending /web revoke, also revokes it.",
     linkUntold: "AgEnD couldn't tell your chat account, so no token was created. Send the bot a direct message, then try again.",
     failed: "Couldn't save. Try again.",
@@ -94,7 +94,7 @@ register("musedoor", {
     revokeLead: "撤銷後立即失效。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。",
     revoked: "已撤銷權杖。",
     linkVerified: "透過固定連結時，只有已驗證的管理員能建立權杖。",
-    linkAccount: "要透過公開連結建立權杖，請用你自己的 Discord 或 Telegram 帳號登入。這個 Fleet 請在 AgEnD 電腦上建立。",
+    linkAccount: "這裡沒有 AgEnD 可以通知的聊天帳號，請在 AgEnD 電腦上建立權杖。",
     linkNote: "AgEnD 會把這個權杖通知你的聊天帳號。對這個瀏覽器按「不是我」，或傳送 /web revoke，也會撤銷這個權杖。",
     linkUntold: "AgEnD 無法通知你的聊天帳號，所以沒有建立權杖。請先私訊機器人，再試一次。",
     failed: "沒能儲存，請再試一次。",
@@ -241,7 +241,7 @@ export function MuseDoorCard({ hostname = "", active = true, openSharing } = {})
     <h4>${to("tokens")}</h4>
     ${rows === "refused" ? html`<${LinkRefusal} />` : html`
     ${rows === null ? html`<p class="note">${to("empty")}</p>` : rows === false ? html`<p class="note">${to("failed")}</p>` : rows.length === 0 ? html`<p class="note">${to("empty")}</p>` : html`<ul class="s-muse-tokens">${rows.map((row) => html`<li>
-      <span><strong>${row.label}</strong><small>${to("bound", row.person)} · ${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
+      <span><strong>${row.label}</strong><small>${to("bound", row.person)}</small><small>${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
       ${!row.revoked_at ? html`<button type="button" class="btn btn-danger" onClick=${() => revoke(row)}>${to("revoke")}</button>` : null}
     </li>`)}</ul>`}
     ${make === "verified" ? html`<${LinkRefusal} note=${to("linkVerified")} onVerified=${load} />` : make ? html`<p class="note" role="status">${to("linkAccount")}</p>`
@@ -249,8 +249,8 @@ export function MuseDoorCard({ hostname = "", active = true, openSharing } = {})
     ${creating ? html`<${Dialog} title=${to("create")} onClose=${() => { if (!busy) setCreating(false); }} busy=${busy} actions=${html`
       <button type="button" class="btn" disabled=${busy} onClick=${() => setCreating(false)}>${t("app.cancel")}</button>
       <button type="button" class="btn btn-primary" id="museCreateGo" disabled=${busy || !name.trim()} onClick=${create}>${to("createGo")}</button>`}>
-      <p><label for="museTokenName">${to("nameLabel")}</label>
-      <input id="museTokenName" type="text" maxLength="64" value=${name} onInput=${(e) => setName(e.target.value)} /></p>
+      <div class="field"><label for="museTokenName">${to("nameLabel")}</label>
+        <input id="museTokenName" type="text" maxLength="64" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
       ${linkKind() ? html`<p class="note">${to("linkNote")}</p>` : null}
     </${Dialog}>` : null}
     ${fresh ? html`<${Dialog} title=${to("newTitle")} onClose=${() => setFresh(null)} actions=${html`

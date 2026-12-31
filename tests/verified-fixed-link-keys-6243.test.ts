@@ -146,14 +146,14 @@ describe("what ends it", () => {
   });
   it("/web revoke revokes every one made over the link, and leaves those made on the AgEnD computer", async () => {
     const f = mine(); await make(f.browser(), "one"); await make(f.browser({ user: "2" }), "theirs"); await make(f.browser({ link: null }), "home");
-    const r = f.fm.revokeWebSessions(); expect(f.live()).toEqual(["home"]); expect(r.tokens).toBe("\nPersonal assistant tokens made over the public link, also revoked: 2.");
+    const r = f.fm.revokeWebSessions(); expect(f.live()).toEqual(["home"]); expect(r.tokens).toBe("\nAlso revoked: 2 personal assistant token(s) made over the public link.");
     expect(f.fm.revokeWebSessions()).toEqual({ count: 0, durable: true });
   });
   it("its reply in a General topic others read says how many, never a token's name", async () => {
     const f = mine(); await make(f.browser(), "Sam private"); await make(f.browser({ user: "2" }), "Lee private"); f.adapter.sendText.mockClear();
     await f.any.topicCommands.handleDashboardCommand({ source: "telegram", adapterId: "a", chatId: "-1001", threadId: "1", messageId: "9", userId: "1", username: "sam", text: "/web revoke", timestamp: new Date() });
     const said = f.adapter.sendText.mock.calls as unknown as Array<[string, string]>; expect(said).toHaveLength(1); expect(said[0]![0]).toBe("-1001");
-    expect(said[0]![1]).toContain("also revoked: 2."); expect(said[0]![1]).not.toContain("private"); expect(f.live()).toEqual([]);
+    expect(said[0]![1]).toContain("Also revoked: 2 personal"); expect(said[0]![1]).not.toContain("private"); expect(f.live()).toEqual([]);
     await make(f.browser(), "Sam private"); vi.spyOn(MuseDoorTokens.prototype, "revokeMadeBy").mockImplementation(() => { throw Error("Sam private"); });
     await f.any.topicCommands.handleDashboardCommand({ source: "telegram", adapterId: "a", chatId: "-1001", threadId: "1", messageId: "10", userId: "1", username: "sam", text: "/web revoke", timestamp: new Date() });
     expect(said[1]![1]).toContain("couldn't be revoked"); expect(said[1]![1]).not.toContain("private");
