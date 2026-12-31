@@ -60,6 +60,8 @@ export const AUTHORIZATION_CARDS_MAX = 256;
 const PEERS: readonly string[] = ["loopback", "lan", "named_link", "quick_link"];
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+/** M-5997: a pending card's end. Saved with a fraction of a millisecond before that fix (it is counted from a monotonic clock). */
+const pendingEnd = (v: unknown): v is number => typeof v === "number" && time(Math.floor(v));
 
 function validCard(v: unknown): v is PersistedAuthorizationCard {
   if (!v || typeof v !== "object") return false;
@@ -67,7 +69,7 @@ function validCard(v: unknown): v is PersistedAuthorizationCard {
   return typeof c.nonce === "string" && /^[0-9a-f]{32}$/.test(c.nonce) && typeof c.handle === "string" && /^[0-9a-f]{16}$/.test(c.handle)
     && !!c.owner && text(c.owner.adapterId, 200) && text(c.owner.userId, 200) && typeof c.label === "string" && c.label.length <= 400
     && (c.owner.app === undefined || c.owner.app === "discord" || c.owner.app === "telegram") && PEERS.includes(c.peer) && !!c.where && text(c.where.chatId, 200) && text(c.where.messageId, 200)
-    && (c.state === "pending" ? time(c.expiresAtWall) : c.state === "confirmed" && time(c.until));
+    && (c.state === "pending" ? pendingEnd(c.expiresAtWall) : c.state === "confirmed" && time(c.until));
 }
 
 /**
@@ -90,7 +92,7 @@ export function fileAuthorizationCardStore(path: string, log: { warn(obj: object
           ...(c.state === "confirmed" && c.guestNotice === true ? { guestNotice: true as const } : {}),
           nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId, ...(c.owner.app ? { app: c.owner.app } : {}) },
           label: c.label, peer: c.peer, state: c.state, where: { chatId: c.where.chatId, messageId: c.where.messageId },
-          ...(c.state === "pending" ? { expiresAtWall: c.expiresAtWall } : { until: c.until }) }));
+          ...(c.state === "pending" ? { expiresAtWall: Math.floor(c.expiresAtWall!) } : { until: c.until }) }));
       } catch { log.warn({ path }, "Web authorization cards unreadable; none are kept"); return []; }
     },
     save(cards) {
@@ -228,7 +230,7 @@ export class SessionAuthorizationRequests {
       // Guest challenges are bound to this boot. Never restore one as an admin challenge.
       if (c.guestChallenge || !c.where || (c.state !== "pending" && c.state !== "confirmed")) continue;
       cards.push({ ...(c.guestNotice ? { guestNotice: true } : {}), nonce: c.nonce, handle: c.handle, owner: { ...c.owner }, label: c.label, peer: c.peer, state: c.state, where: { ...c.where },
-        ...(c.state === "pending" ? { expiresAtWall: this.deps.wallNow() + Math.max(0, c.expiresAt - this.deps.now()) } : { until: c.until }) });
+        ...(c.state === "pending" ? { expiresAtWall: Math.floor(this.deps.wallNow() + Math.max(0, c.expiresAt - this.deps.now())) } : { until: c.until }) });
     }
     try { this.deps.store.save(cards); } catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Web authorization cards could not be saved"); }
   }

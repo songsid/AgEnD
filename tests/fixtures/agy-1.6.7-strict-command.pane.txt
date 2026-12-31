@@ -1,0 +1,24 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.7
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      rig-model
+   ▄▀▀    ▀▀▄     /work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> PANEL please run the synthetic command
+
+● Ran (touch /work/approval-marker) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   touch /work/approval-marker
+
+Run this command?
+> 1. Yes, run command
+  2. No, cancel
+
+  ↑/↓ navigate · tab amend · ctrl+g edit/expand command
+Context 47% used

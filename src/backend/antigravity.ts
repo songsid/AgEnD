@@ -281,11 +281,12 @@ export function agyRetryPromptCard(pane: string): RemoteQuestionCard | null {
  * busy (so is a "Press up to edit queued messages" footer), so the pair is stale or quoted and is not the live
  * screen (a Close there would interrupt the turn).
  */
-const AGY_MODEL_RESOLVE_FOOTER = "Press Enter to retry or Esc to close.";
-const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?${AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`, "u");
+// 1.6.7 lowercases shortcut labels. Match the two shipped spellings at both gates.
+const AGY_MODEL_RESOLVE_FOOTER = /Press Enter to retry or Esc to close\.|Press enter to retry or esc to close\./;
+const AGY_MODEL_RESOLVE_FOOTER_ROW = new RegExp(`^ ?(?:[^\\p{L}\\p{N}\\s>▸]\\s+)?(?:${AGY_MODEL_RESOLVE_FOOTER.source})[ \\t]*$`, "u");
 const AGY_MODEL_RESOLVE_HEAD_ROW = /^ ?(?:[^\p{L}\p{N}\s>▸]\s+)?Failed to resolve model selection "([^"\n]{1,120})"\.[ \t]*$/u;
 const AGY_MODEL_RESOLVE_GAP_ROWS = 6;
-const AGY_MODEL_RESOLVE_ACTIVE_ROW = /^(?:[\u2800-\u28FF][ \t]+\p{L}[^\n]*?(?:…|\.\.\.)|[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.\.)|esc to cancel\b| {0,2}Press up to edit queued messages\b)/u;
+const AGY_MODEL_RESOLVE_ACTIVE_ROW = /^(?:[\u2800-\u28FF][ \t]+\p{L}[^\n]*?(?:…|\.\.\.)|[ \t]*[·✢✶✻✽][ \t]+\p{L}[^\n]*(?:…|\.\.\.)|esc to cancel\b| {0,2}(?:Press up to edit queued messages|press ↑ to edit queued messages)\b)/u;
 export function agyModelResolvePrompt(pane: string): { model: string; line: string } | null {
   const rows = pane.replace(/\r/g, "").split("\n");
   const nonBlank: number[] = [];
@@ -419,7 +420,8 @@ export function agyPermissionCard(pane: string, columns?: number): RemoteQuestio
   if (!escFooter) {
     const tail = rows.slice(lastOpt + 1).filter(r => r.trim());
     if (options.length !== 2 || options[0]!.title !== "Yes, run command" || options[1]!.title !== "No, cancel"
-      || tail.length !== 2 || tail[0] !== "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command"
+      || tail.length !== 2
+      || !/^  ↑\/↓ [Nn]avigate · tab [Aa]mend · ctrl\+g edit\/expand command$/.test(tail[0]!)
       || !/^Context (?:100|[1-9]?\d)% used$/.test(tail[1]!)) return null;
   }
   const footerWidth = escFooter?.length ?? columns;
@@ -532,10 +534,10 @@ const AGY_SUBAGENT_ROW = /^  ● Agent\([^:()]+: .*\) · \S.* · (?:\d+h)?(?:\d+
 const AGY_PANEL_MORE_ROW = /^  ↓ \d+ more$/;
 /** The footer row under the box: agy's own hints (idle, busy, a held queue) or AgEnD's statusLine, with the model label
  *  right-aligned after them, or the label alone. */
-const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}Press up to edit queued messages|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
+const AGY_FOOTER_ROW = /^(?:(?:\? for shortcuts|esc to cancel| {0,2}(?:Press up to edit queued messages|press ↑ to edit queued messages)|Context \d+% used)(?: {2,}\S.*)?| {20,}\S.*)$/;
 /** agy holds messages sent during a turn in its own queue (`▸ <first row>... (alt+m to send immediately)` above the box)
  *  and says so in the box's footer. */
-const AGY_QUEUED_FOOTER_ROW = /^ {0,2}Press up to edit queued messages(?: {2,}\S.*)?$/;
+const AGY_QUEUED_FOOTER_ROW = /^ {0,2}(?:Press up to edit queued messages|press ↑ to edit queued messages)(?: {2,}\S.*)?$/;
 /** The empty composer's mode placeholders, from agy 1.5.25's string table. */
 const AGY_COMPOSER_PLACEHOLDERS = new Set([
   "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
@@ -1705,7 +1707,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
   /** M-4782: agy 1.6.0's "Failed to resolve model selection" screen, at start-up and at runtime: never keyed by AgEnD. */
   private modelResolveHoldDialog(): RuntimeDialog {
     return {
-      pattern: new RegExp(AGY_MODEL_RESOLVE_FOOTER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+      pattern: AGY_MODEL_RESOLVE_FOOTER,
       isActive: pane => agyModelResolvePrompt(pane) !== null,
       requestIdentity: pane => agyModelResolveCard(pane)?.identity ?? null,
       humanOnly: true,

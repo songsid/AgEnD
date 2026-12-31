@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(),
   spawn: () => { throw Error("No process"); }, execFile: () => { throw Error("No CLI"); }, execFileSync: () => { throw Error("No CLI"); }, execSync: () => { throw Error("No CLI"); }, spawnSync: () => { throw Error("No CLI"); } }));
 vi.mock("node:inspector", () => ({ Session: class { constructor() { throw Error("No inspector"); } } }));
@@ -176,6 +177,32 @@ describe("web-authorization-cards.json", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(Object.keys(JSON.parse(readFileSync(path, "utf8")).cards[0]).sort()).toEqual(["handle", "label", "nonce", "owner", "peer", "state", "until", "where"]);
     expect(store.load()).toEqual([card()]);
+  });
+  it("M-5997: with the real clocks, a pending card saved to disk is read back after a restart, and Confirm still works", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m5997-")); dirs.push(dir);
+    const path = join(dir, "cards.json"), log = { warn: vi.fn() };
+    const real = () => ({ now: () => performance.now(), wallNow: () => Date.now(), store: fileAuthorizationCardStore(path, log) });
+    for (let n = 0; n < 20; n++) {                     // the clock's fraction differs each time
+      const before = rig({ cards: [] }, clockAt(), real());
+      expect(await before.r.ask({ handle: H, owner: { ...OWNER, userId: `admin${n}` }, label: "Firefox", peer: "loopback", sessionEnd: Date.now() + 3_600_000 })).toMatchObject({ ok: true });
+      const saved = JSON.parse(readFileSync(path, "utf8")).cards[0].expiresAtWall;
+      expect(Number.isSafeInteger(saved)).toBe(true);
+      const after = rig({ cards: [] }, clockAt(), real());
+      const left = after.r.pending(H)!.expiresInMs;
+      expect(left).toBeGreaterThan(AUTHORIZATION_CARD_TTL_MS - 60_000); expect(left).toBeLessThanOrEqual(AUTHORIZATION_CARD_TTL_MS);
+      await after.press(before.sent[0]!.choices[0]!, `admin${n}`);
+      expect(after.authorized).toEqual([H]);
+      writeFileSync(path, JSON.stringify({ v: 1, cards: [] }));
+    }
+  });
+  it("M-5997: a pending card an earlier version saved with a fraction is read too, never longer than it said; no number at all is not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m5997-")); dirs.push(dir);
+    const path = join(dir, "cards.json"), end = Date.now() + 60_000;
+    const read = (expiresAtWall: unknown) => {
+      writeFileSync(path, JSON.stringify({ v: 1, cards: [{ nonce: "a".repeat(32), handle: H, owner: OWNER, label: "x", peer: "loopback", state: "pending", where: { chatId: "dm", messageId: "m" }, expiresAtWall }] }));
+      return fileAuthorizationCardStore(path, { warn: vi.fn() }).load().map(c => c.expiresAtWall);
+    };
+    expect([read(end + 0.734), read(end), read(0.5), read(-1.5), read(2 ** 53 + 2), read(String(end)), read(null)]).toEqual([[end], [end], [], [], [], [], []]);
   });
   it("drops anything malformed, and an unreadable file keeps no card", () => {
     const dir = mkdtempSync(join(tmpdir(), "agend-m4333-")); dirs.push(dir);
