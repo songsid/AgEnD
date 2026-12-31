@@ -451,6 +451,18 @@ describe("kiro delivery: submission verification (F2)", () => {
     expect(h.events).not.toContain("message_failed");
   });
 
+  it.each([[1, false], [2, true]])("S-1723: a second attempt with its first copy in the history, %i copies afterwards: proven %s", async (copies, proven) => {
+    const h = makeHarness(kiro()); dirs.push(h.dir);
+    const shown = (n: number) => `${Array(n).fill(SUBMITTED_WITHOUT_SPINNER).join("\n")}\n3% !>`;
+    h.state.pane = shown(1); h.state.outputSince = false;
+    h.paste.mockImplementation(async () => { h.state.pane = shown(copies); return true; });
+    h.daemon.setDeliveryOutboxPort({ begin: () => "begun", complete: vi.fn(), markEnterStarted: () => true, markConsumed: vi.fn() });
+    const verdict: any = { reached: false }, signature = await settle(h.daemon.writeMessageToPane(MESSAGE, "@7", false, undefined, "1", verdict,
+      { deliveryId: "d-1", attemptNo: 2 }, false, () => true)) as any;
+    const result = signature?.kind === "kiro-pending" ? await h.daemon.kiroSubmissionEvidence("@7", MESSAGE, signature.signature) === "submitted" : signature;
+    expect(result).toBe(proven); expect(h.paste).toHaveBeenCalledTimes(1);
+  });
+
   it("still fails when the same message is visibly stranded after a safe retry", async () => {
     const h = makeHarness(kiro()); dirs.push(h.dir);
     h.state.outputSince = false;

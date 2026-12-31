@@ -13,11 +13,13 @@ import { confirmedWrite } from "./settings-confirm.js";
 import { CliProductMark, cliLabel } from "./cli-picker.js";
 import { WindowsCliPanel } from "./panel-windows-cli.js";
 import { useRuntimeCatalog } from "./runtime-catalog.js";
-import { safeRuntimeOrigin, runtimeConnectCommand, runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimeWindowsConnectCommand } from "./runtime-commands.js";
+import { runtimeConnectCommand, runtimeEnrollCommand, runtimeInstallCommand, runtimeInstallOnlyCommand, runtimeWindowsConnectCommand } from "./runtime-commands.js";
 import { RuntimeUpdateNotice, runtimeUpdateText, runtimeFreshInstallCommand } from "./runtime-update-status.js";
 import { credentialProfileView, credentialProfileState } from "./credential-profile-select.js";
 import { identityText } from "./account-identity.js";
 import { CliInstall, offersCliInstall } from "./runtime-cli-install.js";
+import { NeedVerified } from "./settings-link-gate.js";
+import { InstallRefusal, PairRefusal, RuntimeLinkAddressNote, directRuntimeOrigin, firstRuntimeServer, runtimeLinkText, useRuntimeLink } from "./runtime-link.js";
 import { WindowsCliDiscoveryStatus, useWindowsCliCatalog, refreshWindowsCliCatalog, useWindowsCliCatalogSnapshot } from "./windows-cli-catalog.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -226,12 +228,13 @@ function paneVerificationTag(cli, text) {
   return key ? html`<span class="tag" title=${text(`${key}Hint`)}>${text(key)}</span>` : null;
 }
 export function machineTime(value) { const date=new Date(value); return value && Number.isFinite(date.getTime()) ? dateTimeText(date) : machineText("unknown"); }
-function LocalPaneFolder({ lease, busy }) {
+function LocalPaneFolder({ lease, busy, link }) {
   const [state, setState] = useState(undefined);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
   const path = "/api/settings/local-pane-root";
   useEffect(() => {
+    if (!link.canInstall) return undefined;
     let active = true;
     void lease.fetch(path).then(async response => {
       if (!response.ok) return;
@@ -239,7 +242,8 @@ function LocalPaneFolder({ lease, busy }) {
       if (active && lease.current()) setState(result.state ?? null);
     }).catch(() => {});
     return () => { active = false; };
-  }, [lease]);
+  }, [lease, link.canInstall]);
+  if (!link.canInstall) return link.kind === "fixed" ? html`<div class="runtime-pane-link"><p>${machineText("privatePaneFolder")}</p><${NeedVerified} /></div>` : null;
   if (state === undefined) return null;
   const select = async () => {
     setPending(true);
@@ -262,7 +266,7 @@ function LocalPaneFolder({ lease, busy }) {
   </div>`;
 }
 
-function MachineCard({ machine, sameName, busy, refreshing, action, openDiagnostics, probe, repairUpdate, lease, onChanged }) {
+function MachineCard({ machine, sameName, busy, refreshing, action, openDiagnostics, probe, repairUpdate, lease, onChanged, link }) {
   const [editing,setEditing] = useState(false), [name,setName] = useState(machine.name), [info,setInfo] = useState(false);
   const detection = useWindowsCliCatalogSnapshot(machine.isLocal ? "" : machine.id);
   const probing = machine.probing || detection.loading;
@@ -283,11 +287,11 @@ function MachineCard({ machine, sameName, busy, refreshing, action, openDiagnost
     ${!local && !revoked && status !== "pending" ? html`<${CredentialProfiles} machine=${machine} />` : null}
     ${offersCliInstall(machine) && lease ? html`<${CliInstall} machine=${machine} lease=${lease} onChanged=${onChanged} />` : null}
     <div class="runtime-machine-actions">${ready ? html`<button type="button" class="btn btn-sm runtime-inspect" onClick=${() => openDiagnostics(local ? "" : machine.id)}>${machineText("diagnosticTitle")}</button><button type="button" class="btn btn-sm runtime-probe" disabled=${busy || probing || !local && status !== "online"} onClick=${() => probe(local ? "" : machine.id)}><${Icon} name="restart" size=${14} cls=${probing ? "out-spin" : ""} />${machineText(probing ? "probeBusy" : "probeAgain")}</button>` : null}
-      ${status === "pending" && !machine.pairingExpired ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy || !machine.pairingFingerprint} onClick=${() => action(machine,"approve",{fingerprint:machine.pairingFingerprint})}>${machineText("approve")}</button>` : null}
+      ${status === "pending" && !machine.pairingExpired ? link.canPair ? html`<button type="button" class="btn btn-primary btn-sm" disabled=${busy || !machine.pairingFingerprint} onClick=${() => action(machine,"approve",{fingerprint:machine.pairingFingerprint})}>${machineText("approve")}</button>` : html`<${PairRefusal} />` : null}
       ${status === "pending" && machine.pairingExpired ? html`<button type="button" class="btn btn-sm runtime-expired-reject" disabled=${busy} onClick=${() => action(machine,"reject")}>${machineText("askReject")}</button>` : null}
       <${Menu} cls="runtime-machine-menu" label=${machineText("machineActions",machine.name)} disabled=${busy} items=${menuItems} />
     </div>
-    ${local ? html`<${LocalPaneFolder} lease=${lease} busy=${busy} />` : null}
+    ${local ? html`<${LocalPaneFolder} lease=${lease} busy=${busy} link=${link} />` : null}
     ${local && detection.error ? html`<${WindowsCliDiscoveryStatus} state=${detection} showRetry=${false} />` : null}
     ${info ? html`<${Dialog} title=${`${machineText("machineInfo")} · ${machine.name}`} onClose=${()=>setInfo(false)}><dl class="runtime-machine-facts"><dt>${machineText("machineName")}</dt><dd>${machine.name}</dd><dt>${machineText("hostName")}</dt><dd>${machine.hostname || machine.inventory?.hostname || machineText("unknown")}</dd><dt>${machineText("platform")}</dt><dd>${machine.platform === "win32" ? "Windows" : machine.platform}</dd>${local ? html`<dt>${machineText("home")}</dt><dd>${machine.inventory?.home || machineText("unknown")}</dd>` : html`<dt>${machineText("version")}</dt><dd class="runtime-reported-version">${machine.runtimeInfo?.version || machineText(machine.runtimeInfo ? "versionUnreadable" : "versionNotReported")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("buildId")}</dt><dd class="runtime-reported-build"><code>${machine.runtimeInfo?.buildId || machineText("buildUnavailable")}</code></dd><dt>${machineText("protocols")}</dt><dd>${machine.runtimeInfo?.protocolVersions?.map(v=>`v${v}`).join(", ") || machineText("protocolUnknown")}</dd>` : null}<dt>${machineText("compatibility")}</dt><dd class="runtime-compatibility">${machineText(["compatible","legacy","incompatible"].includes(machine.runtimeCompatibility) ? machine.runtimeCompatibility : "protocolUnknown")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("capabilities")}</dt><dd>${machine.runtimeInfo?.capabilities?.map(capability=>["exec","mcp","panes"].includes(capability) ? machineText(`capability_${capability}`) : capability === "credential-profiles" ? machineText("capability_credentialProfiles") : capability).join(" · ") || machineText("unknown")}</dd>` : null}<dt>${machineText("lastSeenLabel")}</dt><dd>${machineTime(machine.lastSeenAt)}</dd><dt>${machineText("identity")}</dt><dd><code>${machine.id}</code></dd>`}</dl></${Dialog}>` : null}
     ${editing ? html`<${Dialog} title=${machineText("rename")} onClose=${()=>setEditing(false)} busy=${busy}
@@ -444,8 +448,6 @@ function readSeenJoined() {
 }
 function writeSeenJoined(set) { try { localStorage.setItem(JOINED_SEEN_KEY, JSON.stringify([...set].slice(-100))); } catch { /* the notice comes back after a reload */ } }
 const JOINED_NOTICE_MS = 7 * 24 * 3_600_000;
-/** M-4303: this page was opened over the public or named link (the server marks the page); the installer and the ZIP are refused there (M-3278). */
-const onSharedLink = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";
 register("linuxRuntime", {
   en: {
     title: "Linux and WSL 2",
@@ -512,11 +514,11 @@ function LinuxMachine({ machine, busy, submit }) {
   </article>`;
 }
 
-function LinuxPairing({ machines, post, refresh }) {
+function LinuxPairing({ machines, post, refresh, link }) {
   const lease = useLease("linux-pairing");
   const [open, setOpen] = useState(false);
-  const [server, setServer] = useState(() => typeof location === "undefined" ? "" : location.origin);
-  const origin = safeRuntimeOrigin(server);
+  const [server, setServer] = useState(firstRuntimeServer);
+  const origin = directRuntimeOrigin(server, link.over);
   const [code, setCode] = useState(null);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -552,6 +554,7 @@ function LinuxPairing({ machines, post, refresh }) {
       <p class="note">${linuxText("setup")}</p>
       <label class="field"><span>${machineText("server")}</span><input type="url" value=${server} disabled=${busy}
         onInput=${e => { setServer(e.currentTarget.value); setCode(null); }} /></label>
+      ${link.over ? html`<${RuntimeLinkAddressNote} asked server=${server} invalid=${machineText("serverInvalid")} />` : null}
       ${origin.startsWith("https://") ? html`
         <p class="note">${linuxText("check")}</p>
         <pre class="runtime-command-text"><code>${`node agend-runtime.mjs doctor "${origin}"`}</code></pre>
@@ -574,7 +577,7 @@ export function RuntimesPanel({navKey}) {
   // The one-time install-command token lives here, in memory, and nowhere else (the server keeps only its hash); `open` shows the connect panel.
   const [open,setOpen]=useState(false), [enroll,setEnroll]=useState(null), [,setTick]=useState(0), [seenJoined,setSeenJoined]=useState(readSeenJoined);
   const zipAsked=useRef(false);
-  const [server,setServer]=useState(() => typeof location === "undefined" ? "" : location.origin);
+  const link=useRuntimeLink(), [server,setServer]=useState(firstRuntimeServer);
   const drafts=useRef(new Map()), taskSessions=useRef(new Map()), downloadClaim=useRef(false);
   const [downloadedFor,setDownloadedFor]=useState(""), [copied,setCopied]=useState(false);
   const [tab,setTab]=useState("windows"), [copiedCommand,setCopiedCommand]=useState(""), [installCopied,setInstallCopied]=useState(false);
@@ -620,22 +623,25 @@ export function RuntimesPanel({navKey}) {
     installerRead.current=read;
     return read;
   };
-  // Over a shared link the installer and the ZIP are refused (M-3278), so nothing is asked for or made there: the page says where to go instead.
-  const linkOnly=onSharedLink();
-  useEffect(() => { if ((open || repairMachine) && installer.status === "idle" && !linkOnly) void loadInstaller(); },[open,repairMachine,installer.status]);
+  // #6243: over a public link these are the fixed one's verified administrator's, so for anyone else nothing is asked for or made: the page says why.
+  const linkOnly=!link.canInstall, directServer=directRuntimeOrigin(server,link.over), noAddress=link.over && !directServer;
+  const wasLinkOnly=useRef(linkOnly);
+  useEffect(() => { if(wasLinkOnly.current !== linkOnly){wasLinkOnly.current=linkOnly;void state.refresh();} },[linkOnly]);   // the Linux list comes, or goes, with it
+  useEffect(() => { if ((open || repairMachine) && installer.status === "idle" && !linkOnly) void loadInstaller(); },[open,repairMachine,installer.status,linkOnly]);
   // The ZIP route uses a pairing code, made only when that route is shown (or asked for under Manual options), never for the install command.
   // Once per opening of the panel: an expired code is not replaced behind the administrator's back (the card offers a new one).
   useEffect(() => { if (open && tab === "zip" && !pairing && !busy && !zipAsked.current && !linkOnly) { zipAsked.current=true;void newPairingCode(); } },[open,tab,pairing]);
   const post=async(path,body={}) => {
     const response=await lease.fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const value=await response.json();
-    if (!response.ok) throw Object.assign(new Error(value.error || `HTTP ${response.status}`),{status:response.status,code:value.code});
+    if (!response.ok) throw Object.assign(new Error(value.code === "verified_admin_required" ? runtimeLinkText("needVerified") : value.error || `HTTP ${response.status}`),{status:response.status,code:value.code});
     return value;
   };
   // Makes a one-time install-command token (and ends any earlier unused one). Same authorization as a pairing code.
   const connect=async() => {
-    // M-4303: no token while no command can be shown (over a shared link, or the installer unavailable): the panel says why instead.
-    if(linkOnly){setTab("windows");setOpen(true);return;}
+    // M-4303: no token while no command can be shown (not this browser's over a link, or the installer unavailable): the panel says why instead.
+    // Over a link the address comes first (#6243): a token counts down from the moment it is made.
+    if(linkOnly || noAddress){setTab("windows");setOpen(true);return;}
     if(installer.status !== "ready"){
       setBusy("pairing");setError("");
       const status=await loadInstaller();
@@ -726,13 +732,13 @@ export function RuntimesPanel({navKey}) {
   };
   const enrollRow=enroll ? (state.data?.enrollments || []).find(row => row.id === enroll.id) : null;
   const enrollStatus=!enroll ? "none" : enrollRow?.status === "used" ? "used" : enrollRow?.status === "revoked" ? "revoked" : enrollRow?.status === "expired" || enroll.localExpiresAt <= Date.now() ? "expired" : "unused";
-  const enrollCommand=enrollStatus === "unused" ? runtimeEnrollCommand(server,installer.sha,enroll.token,enroll.fingerprint) : "";
+  const enrollCommand=enrollStatus === "unused" ? runtimeEnrollCommand(directServer,installer.sha,enroll.token,enroll.fingerprint) : "";
   const joinedMachine=enrollStatus === "used" ? machines.find(machine => machine.id === enrollRow?.machineId) : null;
-  const command=runtimeConnectCommand(server), installCommand=runtimeInstallCommand(server,installer.sha), installOnlyCommand=runtimeInstallOnlyCommand(server,installer.sha), windowsConnectCommand=runtimeWindowsConnectCommand(server);
+  const command=runtimeConnectCommand(directServer), installOnlyCommand=runtimeInstallOnlyCommand(directServer,installer.sha), windowsConnectCommand=runtimeWindowsConnectCommand(directServer);
   const copyCommand=async(key,text) => {
     try {await navigator.clipboard.writeText(text);if(!lease.current())return;setCopiedCommand(key);if(key === "install" || key === "enroll")setInstallCopied(true);lease.timeout(() => setCopiedCommand(""),2000);}catch { /* the command is on screen to copy by hand */ }
   };
-  const awaitingApproval=machines.some(machine => machine.status === "pending" && !machine.pairingExpired), installed=tab === "windows" ? installCopied : !!downloadedFor, currentStep=tab === "windows" ? (enrollStatus === "used" ? 4 : installed || awaitingApproval ? 3 : 2) : awaitingApproval ? 4 : installed ? 3 : 2;
+  const awaitingApproval=machines.some(machine => machine.status === "pending" && !machine.pairingExpired), installed=tab === "windows" ? installCopied : !!downloadedFor, currentStep=noAddress ? 1 : tab === "windows" ? (enrollStatus === "used" ? 4 : installed || awaitingApproval ? 3 : 2) : awaitingApproval ? 4 : installed ? 3 : 2;
   const step=(n,title,body) => html`<li class=${`runtime-step${n < currentStep ? " is-done" : ""}`} aria-current=${n === currentStep ? "step" : undefined}><span class="runtime-step-n" aria-hidden="true">${n}</span><div><h4>${title}</h4>${body}</div></li>`;
   const downloadRuntime=async()=>{
     if(downloadClaim.current || !command)return;
@@ -763,7 +769,9 @@ export function RuntimesPanel({navKey}) {
     if(typeof document !== "undefined")lease.timeout(() => document.getElementById(`runtime-install-tab-${tabItems[next].id}`)?.focus(),0);
   };
   const installTabs=html`<div class="s-page-tabs runtime-install-tabs" role="tablist" aria-label=${machineText("installMethod")}>${tabItems.map((item,index) => html`<button key=${item.id} id=${`runtime-install-tab-${item.id}`} type="button" role="tab" class=${tab === item.id ? "on" : ""} aria-selected=${tab === item.id ? "true" : "false"} aria-controls="runtime-install-panel" tabindex=${tab === item.id ? 0 : -1} onClick=${() => setTab(item.id)} onKeyDown=${event => tabKeys(event,index)}>${item.label}</button>`)}</div>`;
-  const addressStep=step(1,machineText("server"),html`<div class="field"><input type="url" aria-label=${machineText("server")} value=${server} disabled=${busy === "download"} spellcheck=${false} onInput=${event => setServer(event.target.value)} /></div><p class="note">${machineText("serverHint")}</p>${command ? null : html`<p role="alert">${machineText("serverInvalid")}</p>`}`);
+  const addressNotes=link.over ? html`<${RuntimeLinkAddressNote} server=${server} invalid=${machineText("serverInvalid")} />`
+    : html`<p class="note">${machineText("serverHint")}</p>${command ? null : html`<p role="alert">${machineText("serverInvalid")}</p>`}`;
+  const addressStep=step(1,machineText("server"),html`<div class="field"><input type="url" aria-label=${machineText("server")} value=${server} disabled=${busy === "download"} spellcheck=${false} onInput=${event => setServer(event.target.value)} /></div>${addressNotes}`);
   const approveStep=step(4,machineText("stepApprove"),html`<p class="note">${machineText("stepApproveHint")}</p>`);
   const enrollNote=enrollStatus === "used" ? "enrollUsed" : enrollStatus === "revoked" ? "enrollRevoked" : "enrollExpired";
   const pairCodeBlock=() => pairing ? html`<label class="field"><span>${machineText("pairingCode")}</span><div class="runtime-pair-code-row"><input class="runtime-pair-code" value=${pairing.code} readOnly=${true} spellcheck=${false} autocomplete="off" /><button type="button" class="btn btn-sm" onClick=${copyCode}><${Icon} name="copy" size=${15} />${machineText(copied ? "codeCopied" : "copyCode")}</button></div></label><p class="note">${machineText("expires",machineTime(pairing.expiresAt))}</p><p class="runtime-pair-status" role="status"><span class="windows-cli-dot"></span>${machineText(awaitingApproval ? "pairingApprove" : "pairingWait")}</p><button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${newPairingCode}>${machineText("newCode")}</button>` : null;
@@ -771,8 +779,9 @@ export function RuntimesPanel({navKey}) {
       ${step(2,machineText("stepInstall"),html`<p class="note">${machineText("stepInstallHint")}</p>
         ${installer.status === "loading" || installer.status === "idle" ? html`<${Skeleton} lines=${3} label=${machineText("installerLoading")} />` : null}
         ${installer.status === "error" ? html`<p class="runtime-installer-error" role="alert">${machineText("installerUnavailable")} <button type="button" class="btn btn-ghost btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
-        ${!enroll ? html`<button type="button" class="btn btn-primary btn-sm runtime-enroll-generate" disabled=${!!busy || installer.status !== "ready"} onClick=${connect}>${machineText("enrollGenerate")}</button>` : null}
+        ${!enroll ? html`<button type="button" class="btn btn-primary btn-sm runtime-enroll-generate" disabled=${!!busy || noAddress || installer.status !== "ready"} onClick=${connect}>${machineText("enrollGenerate")}</button>` : null}
         ${enrollCommand ? html`${commandCard("enroll",machineText("installCommand"),enrollCommand)}<details class="runtime-more-details"><summary>${machineText("verifyAndHelp")}</summary><p class="note runtime-installer-hash">${machineText("installerHash")} <code>${installer.sha}</code></p><p class="note runtime-installer-hash">${machineText("enrollFingerprint")} <code>${enroll.fingerprint}</code></p><p class="note">${machineText("tlsHelp")}</p><p class="note">${machineText("restrictedHelp")}</p></details>`
+          : noAddress && ["none","unused"].includes(enrollStatus) ? html`<p class="note runtime-link-first" role="status">${runtimeLinkText("addressFirst")}</p>`
           : enroll && enrollStatus !== "unused" ? html`<p class="note runtime-enroll-ended" role="status">${machineText(enrollNote)}</p>` : null}
         ${windowsConnectCommand ? html`<details class="runtime-manual-command"><summary>${machineText("manualCommands")}</summary><p class="note">${machineText("manualCommandsHint")}</p>${installOnlyCommand ? commandCard("install-only",machineText("installOnlyCommand"),installOnlyCommand) : null}${commandCard("connect",machineText("connectCommand"),windowsConnectCommand)}${pairing ? pairCodeBlock() : html`<button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${newPairingCode}>${machineText("showPairingCode")}</button>`}<p class="note">${machineText("manualCodeNote")}</p></details>` : null}`)}
       ${step(3,machineText("stepConnect"),html`<p class="note">${machineText("stepConnectHint")}</p>${joinedMachine ? html`<p class="note" role="status">${machineText("enrollJoinedStep",joinedMachine.name)}</p>` : null}`)}`;
@@ -781,21 +790,23 @@ export function RuntimesPanel({navKey}) {
       ${step(3,machineText("stepLaunch"),html`<p class="note">${machineText("stepLaunchHint")}</p>${command ? html`<details class="runtime-manual-command"><summary>${machineText("manualCommand")}</summary><label class="field"><span>${machineText("command")}</span><input class="runtime-command" value=${command} readOnly=${true} spellcheck=${false} /></label><p class="note">${machineText("manualMultiHint")}</p></details>` : null}`)}
       ${approveStep}`;
 
-  const enrollAside=html`<aside class=${`runtime-pair-card runtime-enroll-card is-${enrollStatus}${awaitingApproval ? " is-pending" : ""}`}><h4>${machineText("enrollCardTitle")}</h4><p class="runtime-pair-status" role="status"><span class="windows-cli-dot"></span>${machineText(awaitingApproval ? "pairingApprove" : enrollStatus === "unused" || enrollStatus === "none" ? "enrollWait" : enrollNote)}</p>${enrollStatus === "unused" ? html`<${EnrollClock} lease=${lease} expiresAt=${enroll.localExpiresAt} />` : null}<p class="note lbar runtime-enroll-warning">${machineText("enrollSecurity")}</p><div class="runtime-pair-actions"><button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${connect}>${machineText("enrollNew")}</button><button type="button" class="btn btn-ghost btn-sm" disabled=${!!busy} onClick=${closePanel}>${machineText(enrollStatus === "unused" ? "enrollRevoke" : "closeCode")}</button></div></aside>`;
+  // Over a link with no command yet there is nothing to wait for or keep secret: only the way out (#6243).
+  const enrollAside=link.over && !enroll ? html`<div class="runtime-pair-actions runtime-link-close"><button type="button" class="btn btn-ghost btn-sm" disabled=${!!busy} onClick=${closePanel}>${machineText("diagnosticClose")}</button></div>` : html`<aside class=${`runtime-pair-card runtime-enroll-card is-${enrollStatus}${awaitingApproval ? " is-pending" : ""}`}><h4>${machineText("enrollCardTitle")}</h4><p class="runtime-pair-status" role="status"><span class="windows-cli-dot"></span>${machineText(awaitingApproval ? "pairingApprove" : enrollStatus === "unused" || enrollStatus === "none" ? "enrollWait" : enrollNote)}</p>${enrollStatus === "unused" ? html`<${EnrollClock} lease=${lease} expiresAt=${enroll.localExpiresAt} />` : null}<p class="note lbar runtime-enroll-warning">${machineText("enrollSecurity")}</p><div class="runtime-pair-actions"><button type="button" class="btn btn-sm" disabled=${!!busy || noAddress} onClick=${connect}>${machineText("enrollNew")}</button><button type="button" class="btn btn-ghost btn-sm" disabled=${!!busy} onClick=${closePanel}>${machineText(enrollStatus === "unused" ? "enrollRevoke" : "closeCode")}</button></div></aside>`;
   const zipAside=html`<aside class=${`runtime-pair-card${awaitingApproval ? " is-pending" : ""}`}>${pairing ? pairCodeBlock() : html`<button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${newPairingCode}>${machineText("newCode")}</button>`}<div class="runtime-pair-actions"><button type="button" class="btn btn-ghost btn-sm" onClick=${closePanel}>${machineText("closeCode")}</button></div></aside>`;
   const joinedNotices=machines.filter(machine => machine.enrolledVia === "install-command" && machine.status !== "revoked" && !revokedHere.has(machine.id) && !seenJoined.has(machine.id) && Date.now()-(machine.approvedAt || 0) < JOINED_NOTICE_MS)
     .map(machine => html`<section key=${machine.id} class="runtime-joined" role="status" data-machine-id=${machine.id}><${Icon} name="info" size=${18} /><div class="runtime-joined-text"><h4>${machineText("joinedTitle")}</h4><p class="note">${machineText("joinedBody",machine.name,machineTime(machine.approvedAt))}</p></div><div class="runtime-joined-actions"><button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${() => action(machine,"revoke")}>${machineText("joinedRevoke")}</button><button type="button" class="btn btn-ghost btn-sm" onClick=${() => dismissJoined(machine.id)}>${machineText("joinedDismiss")}</button></div></section>`);
   const computers = html`<section class="runtime-computers"><div class="runtime-computers-heading"><h3>${machineText("computersTitle")}</h3><div class="note">${state.data ? machineText((allMachines.length) === 1 ? "machineCountOne" : "machineCount",allMachines.length) : !state.error ? html`<${Skeleton} variant="inline" lines=${1} />` : "—"}</div></div>
     ${waiting.length ? html`<${TopNotice} cls="note lbar runtime-pending-banner" summary=${stripText(waiting.length === 1 ? "awaitingOne" : "awaitingMany", waiting.length)} actions=${html`<button type="button" class="btn btn-primary btn-sm runtime-pending-review" onClick=${review}>${machineText("awaitingReview")}</button>`}><span>${waiting.length === 1 ? machineText("awaitingOne") : machineText("awaitingMany",waiting.length)}</span></${TopNotice}>` : null}
     ${joinedNotices}
-    <section class="runtime-machines" ref=${machinesRef} aria-label=${machineText("machines")}>${!state.data && !state.error ? html`<${Skeleton} variant="cards" lines=${2} label=${machineText("loading")} />` : allMachines.map(machine=>html`<${MachineCard} key=${machine.isLocal ? "local" : machine.id} sameName=${sameNameInfo(allMachines,machine)} lease=${lease} onChanged=${state.refresh} machine=${machine} busy=${!!busy || !!machine.probing} refreshing=${state.loading} action=${action} openDiagnostics=${openDiagnostics} probe=${probeTarget} repairUpdate=${setRepairMachine} />`)}</section>
-    ${asking.length ? html`<${ApproveDialog} key=${asking[0].id} machine=${asking[0]} position=${ask.ids.indexOf(asking[0].id)+1} total=${ask.ids.length} sameName=${sameNameInfo(allMachines,asking[0])?.others.find(other=>other.status !== "pending")} busy=${!!busy} error=${error}
+    <section class="runtime-machines" ref=${machinesRef} aria-label=${machineText("machines")}>${!state.data && !state.error ? html`<${Skeleton} variant="cards" lines=${2} label=${machineText("loading")} />` : allMachines.map(machine=>html`<${MachineCard} key=${machine.isLocal ? "local" : machine.id} sameName=${sameNameInfo(allMachines,machine)} lease=${lease} onChanged=${state.refresh} machine=${machine} busy=${!!busy || !!machine.probing} refreshing=${state.loading} link=${link} action=${action} openDiagnostics=${openDiagnostics} probe=${probeTarget} repairUpdate=${setRepairMachine} />`)}</section>
+    ${asking.length ? html`<${ApproveDialog} key=${asking[0].id} machine=${asking[0]} position=${ask.ids.indexOf(asking[0].id)+1} total=${ask.ids.length} sameName=${sameNameInfo(allMachines,asking[0])?.others.find(other=>other.status !== "pending")} busy=${!!busy} error=${error} canPair=${link.canPair}
       onApprove=${()=>action(asking[0],"approve",{fingerprint:asking[0].pairingFingerprint})} onReject=${()=>action(asking[0],"reject")} onLater=${()=>setAsk(null)} />` : null}
     ${repairMachine ? html`<${Dialog} title=${runtimeUpdateText("repairTitle")} onClose=${() => setRepairMachine(null)}>
       <p>${runtimeUpdateText("repairHint")}</p>
       ${!linkOnly && (installer.status === "idle" || installer.status === "loading") ? html`<${Skeleton} lines=${3} label=${machineText("installerLoading")} />` : null}
-      ${linkOnly ? html`<p class="note runtime-installer-link" role="status">${machineText("installerOnLink")}</p>` : installer.status === "error" ? html`<p role="alert">${machineText("installerUnavailable")} <button class="btn btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
-      ${installer.status === "ready" ? commandCard("update-repair",machineText("installCommand"),runtimeFreshInstallCommand(typeof location === "undefined" ? "" : location.origin,installer.sha)) : null}
+      ${linkOnly ? html`<${InstallRefusal} />` : installer.status === "error" ? html`<p role="alert">${machineText("installerUnavailable")} <button class="btn btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
+      ${link.over && !linkOnly ? html`<label class="field"><span>${machineText("server")}</span><input type="url" value=${server} spellcheck=${false} onInput=${event => setServer(event.target.value)} /></label>${addressNotes}` : null}
+      ${installer.status === "ready" && !linkOnly && (!link.over || directServer) ? commandCard("update-repair",machineText("installCommand"),runtimeFreshInstallCommand(link.over ? directServer : typeof location === "undefined" ? "" : location.origin,installer.sha)) : null}
     </${Dialog}>` : null}
     ${state.data && !allMachines.some(machine=>!machine.isLocal) ? html`<p class="note runtime-empty-remotes">${machineText("empty")}</p>` : null}
     <article class="runtime-host-note"><${Icon} name="info" size=${18} /><span>${machineText("hostLocationNote")}</span></article></section>`;
@@ -805,24 +816,23 @@ export function RuntimesPanel({navKey}) {
     ${state.data?.enabled === false ? html`<p class="note runtime-connect-why" id="runtimeConnectWhy"><span>${machineText("disabled")}</span> <button type="button" class="btn runtime-open-policy" onClick=${() => { if (typeof document === "undefined") return; const d = document.querySelector("details.runtime-policy"); if (d) d.open = true; const el = document.getElementById("runtimeRemoteRuntime") || d; el?.scrollIntoView?.({ block: "center", behavior: "smooth" }); el?.focus?.(); }}>${machineText("openPolicy")}</button></p>` : null}
     <${LocalWindowsSwitch} sw=${switches} localClis=${(localInventory.data?.clis || []).some(cli => cli.path)} cardShown=${!!windowsCli && !!state.data} />
     ${error || state.error ? html`<div class="runtime-error" role="alert"><p>${error || state.error}</p>${state.data && state.error ? html`<p>${machineText("seenCached")}</p>` : null}<button type="button" class="btn btn-sm" onClick=${state.refresh}>${machineText("retry")}</button></div>` : null}
-    ${open && linkOnly ? html`<section class="runtime-pairing runtime-pairing-link" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3></header><p class="note runtime-installer-link" role="status">${machineText("installerOnLink")}</p><div class="runtime-pair-actions"><button type="button" class="btn btn-ghost btn-sm" onClick=${closePanel}>${machineText("diagnosticClose")}</button></div></section>` : null}
+    ${open && linkOnly ? html`<section class="runtime-pairing runtime-pairing-link" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3></header><${InstallRefusal} /><div class="runtime-pair-actions"><button type="button" class="btn btn-ghost btn-sm" onClick=${closePanel}>${machineText("diagnosticClose")}</button></div></section>` : null}
     ${open && !linkOnly ? html`<section class="runtime-pairing" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3><p class="note">${machineText("pairingHint")}</p></header><div class="runtime-pairing-body"><div class="runtime-install">${installTabs}<div id="runtime-install-panel" class="runtime-install-panel" role="tabpanel" aria-labelledby=${`runtime-install-tab-${tab}`} data-install-method=${tab}><ol class="runtime-steps">
       ${tab === "windows" ? windowsSteps : zipSteps}
     </ol></div></div>${tab === "windows" ? enrollAside : zipAside}</div></section>` : null}
     ${state.data?.enabled && !state.error && Array.isArray(state.data.linuxMachines)
-      ? html`<${LinuxPairing} machines=${state.data.linuxMachines} post=${post} refresh=${state.refresh} />` : null}
+      ? html`<${LinuxPairing} machines=${state.data.linuxMachines} post=${post} refresh=${state.refresh} link=${link} />`
+      : state.data?.enabled && !state.error && state.data.linuxNeedsVerified === true && !link.canInstall ? html`<section class="runtime-computers runtime-linux"><div class="runtime-computers-heading"><h3>${linuxText("title")}</h3></div><${InstallRefusal} /></section>` : null}
     <${RuntimeSwitches} sw=${switches} computers=${computers} />
     ${diagnosticMachineId !== null ? html`<${RuntimeDiagnosticsDialog} key=${diagnosticMachineId || "local"} navKey=${navKey} machineId=${diagnosticMachineId} machine=${target} enabled=${diagnosticMachineId !== "" || windowsCli} drafts=${drafts.current} session=${taskSessions.current.get(diagnosticMachineId)} taskLease=${lease} onChanged=${state.refresh} onClose=${()=>setDiagnosticMachineId(null)} />` : null}
     <p class="note runtime-operations-note">${machineText("operationsNote")}</p>
   </section>`;
 }
 
-// M-4303: the same-computer path's next step, and the install command asked for over a shared link.
+// M-4303: the same-computer path's next step.
 register("machines", {
-  en: { localNext:"Next: press Detect again on the AgEnD computer card below. When it works, your Windows CLIs are listed there.",
-    installerOnLink:"Install commands and the ZIP are made on the AgEnD computer's own dashboard, not over a shared link: a Runtime connects to that computer directly. Open the dashboard there to connect another PC." },
-  "zh-TW": { localNext:"下一步：按下方「AgEnD 電腦」卡片的「重新偵測」。成功時，Windows 上的 CLI 會列在那裡。",
-    installerOnLink:"安裝指令和 ZIP 要在 AgEnD 電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到那台電腦。請在那裡開啟儀表板來連接其他電腦。" },
+  en: { localNext:"Next: press Detect again on the AgEnD computer card below. When it works, your Windows CLIs are listed there." },
+  "zh-TW": { localNext:"下一步：按下方「AgEnD 電腦」卡片的「重新偵測」。成功時，Windows 上的 CLI 會列在那裡。" },
 });
 // Ridge #3321 S17: one computer, one CLI — not "1 computers", "1 CLIs".
 register("machines", {
@@ -867,7 +877,7 @@ export const APPROVE_ARM_MS = 1000;
  * The shortcut to approving: one waiting computer at a time, its pairing fingerprint large, to compare with the one in that
  * computer's terminal. Later, Esc, the backdrop and × only close it; the card keeps its own Approve. Reject drops the request.
  */
-function ApproveDialog({ machine, position, total, sameName, busy, error, onApprove, onReject, onLater }) {
+function ApproveDialog({ machine, position, total, sameName, busy, error, canPair, onApprove, onReject, onLater }) {
   const [armed,setArmed] = useState(false), lease = useLease(`runtime-approve:${machine.id}`);
   useEffect(() => {
     setArmed(false);
@@ -876,11 +886,12 @@ function ApproveDialog({ machine, position, total, sameName, busy, error, onAppr
   },[lease,machine.id]);
   const fingerprint = machine.pairingFingerprint;
   return html`<${Dialog} title=${machineText("askTitle")} cls="runtime-approve-dialog" busy=${busy} onClose=${onLater}
-    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${onLater}>${machineText("askLater")}</button><span class="dlg-spacer"></span><button type="button" class="btn btn-danger runtime-ask-reject" disabled=${busy} onClick=${onReject}>${machineText("askReject")}</button><button type="button" class="btn btn-primary runtime-ask-approve" disabled=${busy || !armed || !fingerprint} onClick=${onApprove}>${machineText("askApprove")}</button>`}>
+    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${onLater}>${machineText("askLater")}</button><span class="dlg-spacer"></span><button type="button" class="btn btn-danger runtime-ask-reject" disabled=${busy} onClick=${onReject}>${machineText("askReject")}</button><button type="button" class="btn btn-primary runtime-ask-approve" disabled=${busy || !armed || !fingerprint || !canPair} onClick=${onApprove}>${machineText("askApprove")}</button>`}>
     ${total > 1 ? html`<p class="note">${machineText("askOf",position,total)}</p>` : null}
     <dl class="runtime-machine-facts"><dt>${machineText("machineName")}</dt><dd>${machine.name}</dd><dt>${machineText("hostName")}</dt><dd>${machine.hostname || machineText("unknown")}</dd><dt>${machineText("platform")}</dt><dd>${machine.platform === "win32" ? "Windows" : machine.platform || machineText("unknown")}</dd><dt>${machineText("askRequested")}</dt><dd>${machineTime(machine.createdAt)}</dd></dl>
     <div><p class="note">${machineText("fingerprint")}</p><p class="runtime-approve-fingerprint">${fingerprint || machineText("unknown")}</p><p class="note">${machineText("approvalHint")}</p></div>
     ${sameName ? html`<p class="note lbar runtime-same-name">${machineText("askSameName",machineTime(sameName.approvedAt || sameName.createdAt))}</p>` : null}
+    ${canPair ? null : html`<${PairRefusal} />`}
     ${error ? html`<p class="err" role="alert">${error}</p>` : null}
   </${Dialog}>`;
 }

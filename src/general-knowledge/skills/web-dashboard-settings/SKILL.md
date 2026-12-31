@@ -192,7 +192,7 @@ If a Codex model or effort change needs a restart, AgEnD waits until the agent i
 **Runtime** (Windows computers, #2936/#2953) — **Use the AgEnD computer's Windows CLIs** (`runtimes.windows_cli`) is first on
 the page (all the AgEnD computer's own Windows needs; then **AgEnD computer → Detect again**); **Runtime policies** hold **Allow
 other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
-**Connect a computer** (for another Windows PC; over a public or named link it says to use the AgEnD computer's dashboard) shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
+**Connect a computer** (for another Windows PC; over the fixed link a verified admin has it too and enters an address of the AgEnD computer, not the link's; the temporary link has only a verified admin's approval) shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
 under **Manual options**, a pairing code. Each computer: its CLIs (**Install a CLI**, **Update to *version***, only while
 that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **AgEnD computer → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`). If detection fails, the card shows the reason and keeps the last list when one is available.
 If AgEnD refuses to create a persistent local Windows Agent because another Windows account can modify the folder where it keeps the Agent's files, leave the permissions in place and choose **Run once per message (default)** or use WSL.

@@ -8,6 +8,7 @@ let p:AppPage, Panel:any, Create:any, catalog:any, windowsCatalog:any, windowsIn
 const originalFetch=globalThis.fetch;
 const idA="12345678-1234-4321-abcd-123456789012", idB="22345678-1234-4321-abcd-123456789012";
 const requests:Array<{path:string;body:any}>=[];
+let authorization:any={state:"none"},linuxNeedsVerified:true|undefined;
 const cli=()=>({id:"codex",path:"C:\\tools\\codex.exe",runnable:true,authenticated:true,version:"1.0",readOnlySupport:true,supports:{execution:true,resume:true,mcp:true},models:[]});
 const machine=(id:string,name:string,status="online")=>({id,name,status,...(status==="pending"?{pairingFingerprint:"ABCD-1234-5678"}:{}),platform:"win32",version:"1.0",lastSeenAt:Date.now(),inventoryUpdatedAt:Date.now(),inventory:{home:`C:\\${name}`,clis:[cli(),{id:"muse",path:null,runnable:false}]}});
 let linuxLocations:any[]|undefined;
@@ -25,7 +26,8 @@ beforeAll(async()=>{
   p=page({url:"http://localhost/settings/runtimes",storage:{agend_lang:"en"}});
   globalThis.fetch=(async(path:string,options:any={})=>{
     const body=options.body?JSON.parse(options.body):null;requests.push({path,body});
-    if(path==="/ui/runtimes")return response({enabled,machines,enrollments,linuxMachines,linuxLocations});
+    if(path==="/ui/authorization")return response(authorization);
+    if(path==="/ui/runtimes")return response({enabled,machines,enrollments,linuxMachines,linuxLocations,linuxNeedsVerified});
     if(path==="/ui/runtimes/linux/check")return response({ticket:idB});
     if(path==="/ui/runtimes/linux/save")return response({ok:true,name:"Atlas"});
     if(path==="/ui/runtimes/linux/pairing")return response({code:"AAAA-BBBB-CCCC",expiresAt:Date.now()+600000},201);
@@ -910,7 +912,7 @@ describe("remote machine UI",()=>{
 
 describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over a shared link",()=>{
   const linkBody=()=>p.document.body;
-  afterEach(()=>{delete linkBody().dataset.publicLink;});
+  afterEach(()=>{delete linkBody().dataset.publicLink;delete linkBody().dataset.fixedLink;linuxNeedsVerified=undefined;});
   it("puts the Use the AgEnD computer's Windows CLIs switch first on the page, outside Runtime policies; pairing and the limit stay in the policies",async()=>{
     await p.mount(h(Panel,{navKey:"m4303-first"}));await settle(12);
     const first=p.root.querySelector(".runtime-local-first"), local=p.root.querySelector("#runtimeWindowsCli"), remote=p.root.querySelector("#runtimeRemoteRuntime");
@@ -956,41 +958,65 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     button("Connect a computer").click();await settle(10);
     expect(p.root.querySelector(".runtime-pairing header .note").textContent).toBe("For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. The AgEnD computer's own Windows needs only the switch at the top.");
   });
-  it("over a shared link: Connect makes no token and asks for no installer; it says to use the AgEnD computer's dashboard, not that files are missing",async()=>{
-    linkBody().dataset.publicLink="1";installerMode="link";
-    await p.mount(h(Panel,{navKey:"m4303-link"}));await settle(12);
-    button("Connect a computer").click();await settle(10);
-    expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
-    expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(0);
-    expect(requests.filter(item=>item.path==="/ui/runtimes/installer")).toHaveLength(0);
-    const panel=p.root.querySelector(".runtime-pairing");
-    expect(panel.querySelector(".runtime-installer-link").textContent).toBe("Install commands and the ZIP are made on the AgEnD computer's own dashboard, not over a shared link: a Runtime connects to that computer directly. Open the dashboard there to connect another PC.");
-    expect(p.root.querySelectorAll(".runtime-pairing")).toHaveLength(1);
-    expect(p.root.textContent).not.toContain("cannot offer the installer");expect(p.root.querySelector(".runtime-step")).toBeNull();expect(p.root.querySelector(".runtime-enroll-card")).toBeNull();
-    button("Close").click();await settle(6);expect(p.root.querySelector(".runtime-pairing")).toBeNull();
-    button("Download Runtime for another PC (ZIP)").click();await settle(10);
-    expect(p.root.querySelector(".runtime-installer-link")).toBeTruthy();expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(0);
+  /** #6243: the page as it is over a link; the server's answer about this browser comes with its mark. */
+  const over=async(kind:"admin"|"verified"|"temporary",navKey:string,lang="en")=>{
+    linkBody().dataset.publicLink="1";if(kind!=="temporary")linkBody().dataset.fixedLink=kind;
+    authorization={state:kind==="verified"?"verified":"none",...(kind==="verified"?{until:Date.now()+60_000}:{reason:"not_authorized",canRequest:true}),...(kind==="temporary"?{}:{fixedLink:kind})};
+    (await import("/assets/web-authorize.js" as string)).resetWebAuthorization();
+    (await import("/assets/app-i18n.js") as any).setLang(lang,{store:false});
+    await p.mount(h(Panel,{navKey}));await settle(12);
+  };
+  const asked=(path:string)=>requests.filter(item=>item.path===path).length;
+  it.each([["en","Connect a computer","Over a public link, only a verified administrator can connect a computer.","Authorize this browser"],["zh-TW","連接電腦","透過公開連結時，只有已驗證的管理員能連接電腦。","授權這個瀏覽器"]])("#6243: over the fixed link a browser that isn't verified is told why, and nothing is made or asked for (%s)",async(lang,connect,why,authorize)=>{
+    try {
+      await over("admin",`6243-admin-${lang}`,lang);button(connect).click();await settle(10);
+      const panel=p.root.querySelector(".runtime-pairing");expect(panel.textContent).toContain(why);expect(panel.textContent).toContain(authorize);
+      expect([asked("/ui/runtimes/enrollment"),asked("/ui/runtimes/pairing"),asked("/ui/runtimes/installer")]).toEqual([0,0,0]);
+      expect(p.root.querySelector(".runtime-step")).toBeNull();expect(p.root.querySelector(".runtime-enroll-card")).toBeNull();
+    } finally {(await import("/assets/app-i18n.js") as any).setLang("en",{store:false});}
   });
-  it("over a shared link the repair dialog says where to get the command, and asks for no installer",async()=>{
-    linkBody().dataset.publicLink="1";
+  it("#6243: over the temporary link it says which address to open instead",async()=>{
+    await over("temporary","6243-temporary");button("Connect a computer").click();await settle(10);
+    expect(p.root.querySelector(".runtime-pairing").textContent).toContain("This can't be done over a temporary public link.");expect(asked("/ui/runtimes/enrollment")).toBe(0);
+  });
+  it("#6243: a verified administrator connects a computer there, once they enter an address that isn't the link's",async()=>{
+    await over("verified","6243-verified");button("Connect a computer").click();await settle(12);
+    const field=p.root.querySelector(".runtime-step input[type=url]") as any, commands=()=>[...p.root.querySelectorAll(".runtime-command-text")].map((el:any)=>el.textContent).join("\n");
+    expect(field.value||"").toBe("");expect(p.root.textContent).toContain("other computer can reach directly. A Runtime doesn't connect through this public link.");expect(p.root.querySelector(".runtime-link-first")).toBeTruthy();expect(commands()).toBe("");
+    // No token before there is an address: it would count down with no command to show.
+    expect(asked("/ui/runtimes/enrollment")).toBe(0);expect(p.root.querySelector(".runtime-enroll-card")).toBeNull();expect(p.root.querySelector(".runtime-link-close button").textContent).toBe("Close");const make=()=>button("Generate the install command") as any;expect(make().disabled).toBeTruthy();
+    const enter=async(value:string)=>{field.value=value;fire(field,"input");await settle(6);};
+    await enter(location.origin);expect(p.root.textContent).toContain("This is the public link's own address.");expect(commands()).toBe("");
+    await enter("agend.lan");expect(p.root.textContent).toContain("Enter an HTTPS origin");expect(commands()).toBe("");
+    await enter("https://agend.lan:8443");expect(asked("/ui/runtimes/enrollment")).toBe(0);expect(make().disabled).toBeFalsy();make().click();await settle(10);expect(asked("/ui/runtimes/enrollment")).toBe(1);expect(p.root.querySelector(".runtime-enroll-card").textContent).toContain("Expires");expect(commands()).toContain("$agend = 'https://agend.lan:8443'");expect(commands()).toContain(TOKEN);expect(commands()).not.toContain(location.host);
+    await enter("");expect(commands()).toBe("");expect(p.root.querySelector(".runtime-link-first")).toBeTruthy();
+  });
+  it.each(["admin","temporary"] as const)("#6243: a computer waiting for approval can't be approved by a browser that isn't verified (%s)",async kind=>{
+    machines=[{...machine(idB,"Desk"),status:"pending",pairingFingerprint:"ABCD-1234"}];await over(kind,`6243-approve-${kind}`);
+    const card=p.root.querySelector(`[data-machine-id="${idB}"]`);expect([...card.querySelectorAll("button")].some((b:any)=>b.textContent==="Approve computer")).toBe(false);expect(card.textContent).toContain("only a verified administrator can connect a computer");
+    const ask=()=>p.root.querySelector("dialog.runtime-approve-dialog");expect(ask().textContent).toContain("only a verified administrator can connect a computer");
+    await new Promise(r=>setTimeout(r,1100));await settle(4);expect(ask().querySelector(".runtime-ask-approve").disabled).toBe(true);expect(ask().querySelector(".runtime-ask-reject").disabled).toBeFalsy();
+  });
+  it("#6243: a verified one can",async()=>{
+    machines=[{...machine(idB,"Desk"),status:"pending",pairingFingerprint:"ABCD-1234"}];await over("verified","6243-approve-verified");
+    expect([...p.root.querySelectorAll(`[data-machine-id="${idB}"] button`)].some((b:any)=>b.textContent==="Approve computer")).toBe(true);
+    const ask=p.root.querySelector("dialog.runtime-approve-dialog");expect(ask.textContent).not.toContain("only a verified administrator");await new Promise(r=>setTimeout(r,1100));await settle(4);expect(ask.querySelector(".runtime-ask-approve").disabled).toBeFalsy();
+  });
+  it.each(["admin","verified"] as const)("#6243: the repair dialog over the fixed link (%s)",async kind=>{
     const bootId="32345678-1234-4321-abcd-123456789012";
     machines=[{...machine(idA,"Fake desktop"),bootId,generation:3,runtimeInfo:{version:"2.3.5-alpha.11",buildId:"b".repeat(64),capabilities:["managed-update-status-v1"]},updateReport:{bootId,generation:3,reportedAt:1,status:{state:"manual",reason:"shared"}}}];
-    await p.mount(h(Panel,{navKey:"m4303-link-repair"}));await settle(12);
-    p.root.querySelector(".runtime-update-notice button").click();await settle(12);
-    expect(p.root.querySelector(".runtime-installer-link").textContent).toContain("the AgEnD computer's own dashboard");
-    expect(p.root.querySelector(".runtime-command-text")).toBeNull();expect(requests.some(r=>r.path==="/ui/runtimes/installer")).toBe(false);
+    await over(kind,`6243-repair-${kind}`);p.root.querySelector(".runtime-update-notice button").click();await settle(12);
+    expect(p.root.querySelector(".runtime-command-text")).toBeNull();expect(asked("/ui/runtimes/installer")).toBe(kind==="verified"?1:0);
+    if(kind==="admin"){expect(p.root.textContent).toContain("only a verified administrator can connect a computer");return;}
+    const field=[...p.root.querySelectorAll("input[type=url]")].at(-1) as any;field.value="https://agend.lan";fire(field,"input");await settle(6);
+    expect(p.root.querySelector(".runtime-command-text").textContent).toContain("$agend = 'https://agend.lan'");
   });
-  it("in zh-TW too, over a shared link",async()=>{
-    linkBody().dataset.publicLink="1";installerMode="link";
-    const {setLang}=await import("/assets/app-i18n.js") as any;setLang("zh-TW",{store:false});
-    try {
-      await p.mount(h(Panel,{navKey:"m4303-link-zh"}));await settle(12);
-      expect(button("重新載入電腦清單")).toBeTruthy();expect(button("下載 Runtime 給其他電腦（ZIP）")).toBeTruthy();
-      button("連接電腦").click();await settle(10);
-      expect(p.root.querySelector(".runtime-installer-link").textContent).toBe("安裝指令和 ZIP 要在 AgEnD 電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到那台電腦。請在那裡開啟儀表板來連接其他電腦。");
-
-      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
-    } finally {setLang("en",{store:false});}
+  it("#6243: the Linux section over the fixed link: a notice until this browser is verified, then its address starts empty",async()=>{
+    linuxNeedsVerified=true;await over("admin","6243-linux-admin");
+    expect(p.root.querySelector(".runtime-linux").textContent).toContain("Linux and WSL 2");expect(p.root.querySelector(".runtime-linux").textContent).toContain("only a verified administrator can connect a computer");expect(button("Add a Linux computer")).toBeUndefined();
+    await p.unmount();catalog.forgetRuntimeCatalog();linuxNeedsVerified=undefined;linuxMachines=[];await over("verified","6243-linux-verified");button("Add a Linux computer").click();await settle();
+    const field=p.root.querySelector(".runtime-linux input[type=url]") as any;expect(field.value||"").toBe("");expect(button("Get a one-time code")).toBeUndefined();
+    field.value="https://agend.lan";fire(field,"input");await settle(6);expect(button("Get a one-time code")).toBeTruthy();
   });
   for (const late of ["ready","error"] as const) it(`#5049 review: Connect while the ZIP panel's installer read is in flight shares that read (${late}); a token only with a command to show`,async()=>{
     let release!:()=>void;installerGate=new Promise<void>(r=>{release=r;});
@@ -1015,7 +1041,7 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     await p.mount(h(Panel,{navKey:"m4303-fail"}));await settle(12);
     button("Connect a computer").click();await settle(10);
     expect(p.root.querySelector(".runtime-installer-error").textContent).toContain("cannot offer the installer");
-    expect(p.root.querySelector(".runtime-installer-link")).toBeNull();
+    expect(p.root.querySelector("[data-link-gate]")).toBeNull();
     expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
   });
 });

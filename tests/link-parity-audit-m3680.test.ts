@@ -47,7 +47,6 @@ const NAMED: Record<string, string> = {
   "/api/settings": "a prefix the page builds paths from",
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
-  "/api/settings/local-pane-root": "Switches the Windows persistent-terminal private folder on this PC, a local security change. Like the Runtime installer (M-3278), it's done on this computer's dashboard only.",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",

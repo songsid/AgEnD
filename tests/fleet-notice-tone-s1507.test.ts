@@ -57,6 +57,7 @@ const SENDERS: Record<string, Look[]> = {
   't("outside.removed_notice_by"': ["info"],
   't(on ? "outside.strict_on_notice_by" : "outside.strict_off_notice_by"': ["info"],
   'hubLinkNoticeText(entry,who)': ["info"],
+  'approvedRuntimeNotice(computer, who)': ["info"],
   '`🔔 ${lines.map(': ["info"],
   'requestContextEnabledNotice(getLocale())': ["info"],
   'this.needsYouNotice(t("hub_owner.waiting"))': ["info"],

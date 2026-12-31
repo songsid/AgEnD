@@ -206,7 +206,8 @@ export class SettingsHttpConfirmation {
     // handler asks the same; a stdio connector is a command run as the Fleet's account). Locally, as before.
     if (isConnectorMutation(method, url.pathname) && gatewayRequestContext(req) && this.options.connectorsOverLink?.(req) !== true)
       throw new SettingsConfirmationError(403, "connectors_local_only");
-    if (url.pathname === LOCAL_PANE_ROOT_PATH && (gatewayRequestContext(req) || principal?.source !== "web_session" || localAdmin?.() !== true))
+    // The private folder for this computer's Windows panes: an administrator's; over the fixed public link a verified one's (#6243, below).
+    if (url.pathname === LOCAL_PANE_ROOT_PATH && (principal?.source !== "web_session" && principal?.source !== "public_link" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
     // M-5947: whose Hub account agents recognize — an administrator's; over the fixed public link a verified one's (below).
     if (url.pathname === HUB_ACCOUNT_RECOGNITION_PATH && (principal?.source !== "web_session" && principal?.source !== "public_link" || localAdmin?.() !== true))
@@ -265,7 +266,7 @@ export class SettingsHttpConfirmation {
     }
     if (!principal?.current()) throw new SettingsConfirmationError(401, "session_required");
     const binding = requestSessionBinding(req), snapshot = settingsFingerprint(this.options.snapshot());
-    const linkNotice = link ? linkNoticeOf(method, url.pathname, body) : null;
+    const linkNotice = linkNoticeOf(method, url.pathname, body);
     const payload = { method, url: url.pathname + url.search, key, body: Buffer.from(raw), binding, localAdmin, requester: principal.requester,
       localSession: principal.localSession ?? (url.pathname === "/api/hub/member/company-join/remove" ? principal.removeSession : undefined) };
     const result = this.store.propose({ session: principal.id, key: key ?? `operation:${requestFingerprint}`,
@@ -276,7 +277,7 @@ export class SettingsHttpConfirmation {
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
       ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
       ...(verifiedLink ? { verifiedLink } : {}),
-      ...(linkNotice ? { linkNotice } : {}),
+      ...(linkNotice ? { linkNotice: { kind: linkNotice, asked: !!link } } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
       current: () => principal.current() && stillAllowed(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,

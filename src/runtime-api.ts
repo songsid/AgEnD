@@ -17,7 +17,19 @@ import type { RuntimeInstallService } from "./runtime-install.js";
 import { LATEST_ACK_FIELD } from "./cli-audited.js";
 import { cachedSettingsBody, isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestRequester } from "./settings-request-capability.js";
 
-export interface RuntimeApiContext extends WindowsCliApiContext { linuxDashboard?: import("./linux-runtime-dashboard.js").LinuxDashboard; runtimeCoordinator?(): RuntimeCoordinator; runtimeInstaller?(): RuntimeInstallService }
+export interface RuntimeApiContext extends WindowsCliApiContext { linuxDashboard?: import("./linux-runtime-dashboard.js").LinuxDashboard; runtimeCoordinator?(): RuntimeCoordinator; runtimeInstaller?(): RuntimeInstallService;
+  /** #6243: a computer was just approved over a public link (FleetManager posts the Notice). */
+  runtimeApprovedOverLink?(req: IncomingMessage, computer: { name: string; hostname?: string }): void }
+/** #6243: over a public link, why a Runtime step was refused: the sentence, and a code the page says in its own words with "Authorize this browser". */
+const VERIFIED_ONLY = { error: "Over a public link, only a verified administrator can do this", code: "verified_admin_required" };
+/**
+ * #6243: a Runtime connects straight to the AgEnD computer and the public link never carries that connection (`/runtime/v1/*`),
+ * so an address that is the link's own can't be the one a package connects to. By name, whatever the port or a final dot.
+ */
+export function isLinkAddress(req: IncomingMessage, origin: string): boolean {
+  const link = gatewayRequestContext(req), name = (value: string): string => new URL(value).hostname.toLowerCase().replace(/\.$/, "");
+  try { return !!link && name(origin) === name(link.expectedOrigin); } catch { return true; }
+}
 /**
  * #3190 Part 3b: one CLI install the dashboard asked a computer for. Kept in memory only (never the journal, never a file): who asked, which CLI and
  * how it ended. The text is the Runtime's own refusal sentence (it carries no path, URL or output), or a fixed one of ours.
@@ -51,13 +63,11 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, url: URL, ctx: RuntimeApiContext, bundle = createRuntimeBundle): boolean {
   if (url.pathname !== "/ui/runtimes" && !url.pathname.startsWith("/ui/runtimes/")) return false;
   const method = req.method ?? "GET";
-  // M-3278 (Fable on #4107, N2): the Windows package and its installer pin stay on this computer's dashboard. A Runtime
-  // talks `/runtime/v1/*` to this computer, which the public link never carries, so a package or command made there could
-  // not connect; anyone over the link (its admin included) is told where to do it instead of handed one.
-  if (gatewayRequestContext(req) && (url.pathname === "/ui/runtimes/download/windows" || url.pathname === "/ui/runtimes/installer")) {
-    json(res, 403, { error: "Download the Runtime and copy its install command on the AgEnD computer's own dashboard: a Runtime connects to that computer, never through the public link." });
-    return true;
-  }
+  // The Windows package and its installer pin: over a public link the fixed one's verified admin only (#6243), and the package
+  // only for an address that isn't the link's own (isLinkAddress), since a Runtime connects to this computer directly.
+  const forComputer = url.pathname === "/ui/runtimes/download/windows" || url.pathname === "/ui/runtimes/installer";
+  const linkRefused = (): boolean => forComputer && !!gatewayRequestContext(req) && !runtimePairingAdmin(req, url, ctx, "fixed");
+  if (linkRefused()) { json(res, 403, VERIFIED_ONLY); return true; }
   if (!nativeCliAuthorization(req, url, ctx)) { json(res, 403, { error: "Runtime settings require a local dashboard administrator" }); return true; }
   const enabled = remoteRuntimeEnabled() && !!ctx.runtimeCoordinator;
   if (!enabled) { json(res, method === "GET" && url.pathname === "/ui/runtimes" ? 200 : 404, { enabled: false, machines: [] }); return true; }
@@ -70,20 +80,23 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
       res.end(method === "HEAD" ? undefined : file.bytes);
     } catch { json(res,503,{error:"The matching Windows Runtime package is unavailable on this host. Update or reinstall AgEnD and retry."}); }
     };
+    if (method !== "POST" && gatewayRequestContext(req)) { json(res,400,{error:"Over a public link, say which address of the AgEnD computer the Runtime connects to"});return true; }
     if (method === "POST") {
       void (async () => {
         const raw = await readBoundedWebBody(req,4096);
+        if (linkRefused()) { json(res,403,VERIFIED_ONLY);return; }
         if (!nativeCliAuthorization(req,url,ctx)) { json(res,403,{error:"Authorization expired"});return; }
         const body: unknown = JSON.parse(raw.toString("utf8"));
         if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key=>key!=="server") || !("server" in body)) throw Error("Invalid connection information");
         const origin=runtimeServerOrigin(body.server);
+        if (isLinkAddress(req,origin)) { json(res,400,{error:"A Runtime connects to the AgEnD computer directly. Enter an address of that computer, not this public link's.",code:"link_address"});return; }
         if (!res.destroyed && !res.writableEnded) send(origin);
       })().catch(()=>json(res,nativeCliAuthorization(req,url,ctx)?400:403,{error:nativeCliAuthorization(req,url,ctx)?"Enter a valid HTTPS AgEnD origin (HTTP is allowed only for loopback)":"Authorization expired"}));
     } else send();
     return true;
   }
   // What the copied PowerShell command pins: the SHA-256 of the exact install.ps1 bytes this server sends. The dashboard an
-  // administrator is looking at is the trust anchor, so this is read here (local administrator only), never from the script's own response.
+  // administrator is looking at is the trust anchor, so this is read here (that administrator only), never from the script's own response.
   if (method === "GET" && url.pathname === "/ui/runtimes/installer") {
     if (url.search) { json(res, 400, { error: "The installer information takes no options" }); return true; }
     try { json(res, 200, ctx.runtimeInstaller!().installer()); }
@@ -96,16 +109,22 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   // `enrollments` is what the page shows next to a token it issued (a status and a time, never the token or its hash), so a computer that joins is noticed on the next refresh. Only the administrator
   // session that makes and revokes them is shown them: the header token (an agent's) gets none.
   // Paired Linux requires the separate Fleet opt-in. Keep its records out of the Windows picker.
-  // #5285 requires the local dashboard. The public link cannot carry the Runtime connection,
-  // and a remote pairing approval could grant control of a computer running as root.
-  const linuxAdmin = () => !gatewayRequestContext(req) && nativeCliAuthorization(req, url, ctx) && runtimePairingAdmin(req, url, ctx);
+  // An approval can grant control of a computer running as root (#5285): over a public link only the fixed one's verified
+  // admin has any of it (#6243), and the computer itself still connects to this one directly.
+  const linuxAdmin = () => nativeCliAuthorization(req, url, ctx) && runtimePairingAdmin(req, url, ctx, "fixed");
+  // The fixed link's other admins are told the section is there for a verified one; the temporary link says nothing.
+  const linuxNeedsVerified = () => gatewayRequestContext(req)?.named === true && !linuxAdmin() && accountIdentityVisible(req, url, ctx);
+  const approvedOverLink = (computer: { name: string; hostname?: string } | undefined): void => {
+    if (!computer || !gatewayRequestContext(req)) return;
+    try { ctx.runtimeApprovedOverLink?.(req, computer); } catch { /* the approval stands; its Notice logs its own failures */ }
+  };
   const locations = hub.linux?.dispatch && ctx.linuxDashboard?.linux === hub.linux ? ctx.linuxDashboard : undefined;
   if (method === "GET" && url.pathname === "/ui/runtimes") {
     json(res, 200, {
       enabled: true, machines: hub.listMachines().map(machineFor),
       enrollments: accountIdentityVisible(req, url, ctx) ? hub.listEnrollments() : [],
       ...(locations && linuxAdmin() ? { linuxLocations: locations.machines() } : {}),
-      ...(hub.linux && linuxAdmin() ? { linuxMachines: hub.linux.list() } : {}),
+      ...(hub.linux && linuxAdmin() ? { linuxMachines: hub.linux.list() } : hub.linux && linuxNeedsVerified() ? { linuxNeedsVerified: true } : {}),
     });
     return true;
   }
@@ -139,7 +158,9 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
       if (action === "approve") {
         if (Object.keys(body).length !== 2 || body.acceptPrivileges !== true || typeof body.fingerprint !== "string")
           return json(res, 400, {});
+        const computer = linux.list().find(machine => machine.id === id);
         linux.approve(id, body.fingerprint);
+        approvedOverLink(computer);
       } else {
         if (Object.keys(body).length) return json(res, 400, {});
         if (!action) return json(res, 201, linux.issue());
@@ -150,12 +171,14 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
     return true;
   }
   // One-time install-command tokens. Exactly the people who may create a pairing code (#3327): an administrator signed in on this dashboard (its session and CSRF, the
-  // page's own buttons), never the bare header token, because a token is a way to join a computer with nobody approving it. Asked again after the body is read. The token
+  // page's own buttons; over a public link a verified one, #6243 — ending an unused token stays any admin's), never the bare header token, because a token is a way to join a computer with nobody approving it. Asked again after the body is read. The token
   // is in the one reply that issues it and nowhere else. `actor` is the opaque session handle the audit record keeps.
   const enrollRoute = /^\/ui\/runtimes\/enrollment(?:\/([a-f0-9-]{36})\/(revoke))?$/.exec(url.pathname);
   if (enrollRoute) {
     if (method !== "POST") { json(res, 404, { error: "Unknown runtime operation" }); return true; }
-    const actorNow = (): string | null => nativeCliAuthorization(req, url, ctx) ? remoteSetupActor(req, url, ctx) : null;
+    const mayIssue = (): boolean => !!enrollRoute[1] || runtimePairingAdmin(req, url, ctx);
+    const actorNow = (): string | null => nativeCliAuthorization(req, url, ctx) && mayIssue() ? remoteSetupActor(req, url, ctx) : null;
+    if (remoteSetupActor(req, url, ctx) && !mayIssue()) { json(res, 403, VERIFIED_ONLY); return true; }
     if (!actorNow()) { json(res, 403, { error: "An install command needs an administrator signed in on this dashboard" }); return true; }
     void (async () => {
       const raw = await readBoundedWebBody(req, 1024);
@@ -296,6 +319,7 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
   // the page's own buttons), never the bare header token — asked again after the body is read.
   const pairingStep = url.pathname === "/ui/runtimes/pairing" || route?.[2] === "approve";
   const allowed = (): boolean => nativeCliAuthorization(req, url, ctx) && (!pairingStep || runtimePairingAdmin(req, url, ctx));
+  if (pairingStep && gatewayRequestContext(req) && accountIdentityVisible(req, url, ctx) && !allowed()) { json(res, 403, VERIFIED_ONLY); return true; }
   if (!allowed()) { json(res, 403, { error: "Pairing a computer needs an administrator signed in on this dashboard" }); return true; }
   void (async () => {
     const raw = await readBoundedWebBody(req, 4096);
@@ -309,7 +333,7 @@ export function handleRuntimeRequest(req: IncomingMessage, res: ServerResponse, 
     if (!route) throw Error("Unknown runtime operation");
     const id = route[1], op = route[2];
     if (Object.keys(input).some(key => op === "rename" ? key !== "name" : op === "approve" ? key !== "fingerprint" : true)) throw Error("Unknown runtime operation field");
-    if (op === "approve") json(res, 200, { machine: machineFor(hub.approve(id, input.fingerprint)) });
+    if (op === "approve") { const machine = hub.approve(id, input.fingerprint); approvedOverLink(machine); json(res, 200, { machine: machineFor(machine) }); }
     else if (op === "revoke") json(res, 200, { machine: machineFor(hub.revoke(id)) });
     // The page's Reject: only a computer still waiting. One that was approved meanwhile (another tab) is not touched: 409, and the page says it was already handled.
     else if (op === "reject") {
