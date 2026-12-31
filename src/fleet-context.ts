@@ -135,6 +135,8 @@ export interface FleetContext {
   revokeWebSessions?(): { count: number; durable: boolean };
   /** #1920 step 4: a non-admin's `/web` while guest sign-in is on (decided synchronously), and its handling. */
   isGuestWebAsk?(adapterId: string | undefined, userId: string): boolean;
+  /** M-5956: the connection of the same chat app that lists this person as a fleet admin, or null. */
+  personAdminConnection?(userId: string, adapterId: string): string | null;
   guestWebCommand?(ask: { adapterId: string; userId: string; username?: string; arg: string; replyHere: (text: string) => Promise<unknown>; replyPrivately?: (text: string) => Promise<unknown> }): Promise<boolean>;
   /** Bare `/update`: the one card, in words. `/update now` is the immediate path. */
   describeUpdateOffer?(): string;

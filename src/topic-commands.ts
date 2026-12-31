@@ -593,7 +593,7 @@ export class TopicCommands {
   private tableRefusal(msg: InboundMessage, command: string | undefined, scope: "general" | "fleet"): [string, ...unknown[]] | null {
     const spec = command ? commandSpec(TELEGRAM_COMMAND_ALIASES[command] ?? command) : undefined;
     if (!spec) return null;
-    const fleetAdmin = (): "ok" | "disabled" | "denied" => this.ctx.isFleetAdmin(msg.userId, msg.adapterId) ? "ok"
+    const fleetAdmin = (): "ok" | "disabled" | "denied" => this.ctx.isFleetAdmin(msg.userId, msg.adapterId) || (spec.name === "dashboard" && this.webAdmin(msg)) ? "ok"
       : this.ctx.hasFleetAdmins && !this.ctx.hasFleetAdmins(msg.adapterId) ? "disabled" : "denied";
     const decision = decideCommand(spec, scope, {
       fleetAdmin,
@@ -605,6 +605,11 @@ export class TopicCommands {
     // A command off for want of fleet admins names where they go (`{0}` in its disabled reply).
     if (decision.reply === spec.disabled) return [...decision.reply, this.adminListKey(msg.adapterId)] as [string, ...unknown[]];
     return decision.reply as [string, ...unknown[]];
+  }
+
+  /** M-5956: `/web` signs the person in: a fleet admin is one whichever of the fleet's bots of that chat app they asked. */
+  private webAdmin(msg: InboundMessage): boolean {
+    return !!msg.adapterId && !!this.ctx.personAdminConnection?.(msg.userId, msg.adapterId);
   }
 
   /** Where the adapter's fleet-admin list is in fleet.yaml (the fleet's answer; a bare key without it). */
@@ -798,9 +803,10 @@ export class TopicCommands {
     if (!adapter) return;
     const chatId = msg.chatId;
     const threadId = msg.threadId;
-    // The caller's own adapter decides, and an empty list means the command is off for everyone.
-    if (!this.ctx.hasFleetAdmins(msg.adapterId)) { await adapter.sendText(chatId, t("dashboard.disabled", this.adminListKey(msg.adapterId)), { threadId }); return; }
-    if (!this.ctx.isFleetAdmin(msg.userId, msg.adapterId)) { await adapter.sendText(chatId, t("not_authorized"), { threadId }); return; }
+    // An empty list means the command is off, unless a sibling bot lists this person (webAdmin).
+    const listed = this.webAdmin(msg);
+    if (!listed && !this.ctx.hasFleetAdmins(msg.adapterId)) { await adapter.sendText(chatId, t("dashboard.disabled", this.adminListKey(msg.adapterId)), { threadId }); return; }
+    if (!listed && !this.ctx.isFleetAdmin(msg.userId, msg.adapterId)) { await adapter.sendText(chatId, t("not_authorized"), { threadId }); return; }
 
     const arg = (msg.text ?? "").trim().replace(/^\/(?:dashboard|web)(?:@\S+)?/i, "").trim().toLowerCase();
     if (arg === "revoke") {
