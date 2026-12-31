@@ -15,6 +15,10 @@ const plain = (value: string | undefined, fallback: string): string => {
   const text = (value ?? "").replace(/\./g, "\u00b7").replace(/[^A-Za-z0-9 \u00b7_-]/g, "?").replace(/\s+/g, " ").trim().slice(0, 40);
   return `"${text || fallback}"`;
 };
+/** #6243: the same fact for a computer approved over a public link, with who approved it; the names are the computer's own words too. */
+export function approvedRuntimeNotice(computer: { name: string; hostname?: string }, who: string): string {
+  return t("runtime.approved_over_link", who, plain(computer.name, "?"), plain(computer.hostname ?? computer.name, "?"));
+}
 /** Null when the entry is not a use, or its computer is gone. */
 export function enrolledRuntimeNotice(entry: RuntimeEnrollmentAuditEntry, machine: Pick<RuntimeMachine, "name" | "hostname"> | null): string | null {
   if (entry.event !== "used" || !entry.machineId || !machine) return null;

@@ -28,6 +28,7 @@ import { WEB_CSRF_HEADER } from "../src/web-auth.js";
 import { guestRouteDecision } from "../src/web-guest-access.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
 
 const TOKEN = "c".repeat(48), HOST = "agend.example.com", QUICK = "sample.trycloudflare.com", EXPOSURE = "e".repeat(32);
 const FAILURES = "/auth/signin-failures", CLOCK = "/api/settings/host-clock", REVOKE = "/api/settings/web-authority/revoke", LIMITS = "/api/settings/fleet/appearance", HW = { method: "hwclock" };
@@ -35,7 +36,7 @@ const roots: string[] = [], fleets: Array<{ fm: FleetManager; any: any }> = [];
 afterEach(() => {
   for (const f of fleets.splice(0)) { for (const p of f.any.pendingNonceButtons.values()) clearTimeout(p.timer); f.any.settingsConfirmation?.store?.close?.(); f.fm.stormWindow.shutdown(); f.fm.spawnGate.shutdown(); }
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
-  vi.useRealTimers(); vi.restoreAllMocks();
+  vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs();
 });
 interface Who { tier?: "admin" | "read" | "guest"; link?: "fixed" | "temporary" | null; verified?: boolean; user?: string }
 
@@ -338,6 +339,13 @@ describe("Hub items over the fixed link", () => {
     }
     expect((await h.browser({ link: null, verified: false }).call("POST", `${PAIR}/connect`, CODE)).status).toBe(202);
   });
+  it("a connection asked for on this computer's network owes that Notice too if it is ever applied over a link, and only then", async () => {
+    const h = hub({ state: "pending", memberOrigin: "https://member.example.org", fingerprint: { digest: DIGEST } }), hold = vi.spyOn(h.any, "settingsSelfConfirmation").mockReturnValue(null);
+    const r = await h.browser({ link: null }).call("POST", `${PAIR}/confirm`, { digest: DIGEST }), id = r.body.pending_change.id, store = h.store(); hold.mockRestore(); expect(store.inspect(id).state).toBe("pending");
+    const kind = (onHost: boolean, overLink: boolean) => h.any.settingsRemoteNoticeKind(store, id, onHost, overLink); expect([kind(false, true), kind(false, false), kind(true, false)]).toEqual(["hub", null, null]);
+    h.any.settingsSelfConfirmation(store, h.browser({ link: null }).req, id).done(store.inspect(id)); expect(h.notices()).toEqual([]);
+    h.any.settingsSelfConfirmation(store, h.browser().req, id).done(store.inspect(id)); expect(h.notices()).toHaveLength(1); expect(h.notices()[0]).toContain("connects this Fleet to a Hub");
+  });
   it("its last step is told in a Notice over a link; Disconnect stays any administrator's", async () => {
     const h = hub({ state: "pending", memberOrigin: "https://member.example.org", fingerprint: { digest: DIGEST } });
     expect((await h.browser({ verified: false }).call("POST", `${PAIR}/confirm`, { digest: DIGEST })).status).toBe(403);
@@ -374,5 +382,73 @@ describe("who may set up a Hub", () => {
   });
   it.each<[string, (f: ReturnType<typeof fleet>) => void]>([["the confirmation is revoked", f => { f.fm.revokeWebAuthority(); }], ["the account loses the administrator right", f => { f.demote(); }]])("…no longer once %s", (_what, change) => {
     const f = mine(), here = f.fm.hubSetupSession(f.browser({ link: null }).req)!, link = f.fm.hubSetupSession(f.browser().req)!; change(f); expect([here.current(), link.current()]).toEqual([false, false]);
+  });
+});
+
+/** #6243, part 3: Settings → Runtime over a link. The Fleet, its checks and the Runtime's own records are real; no computer connects. */
+describe("Runtime items over a link", () => {
+  const PANE = "/api/settings/local-pane-root", LINUX = "/ui/runtimes/linux/pairing";
+  function runtime() {
+    vi.stubEnv("AGEND_REMOTE_RUNTIME", "1");
+    const f = mine(), hub = new RuntimeCoordinator(mkdtemp(), { linuxPairing: true }), select = vi.fn(async () => ({ state: "private" }));
+    Object.assign(f.any, { runtimeCoordinator: () => hub, localPaneRootStatus: () => null, selectLocalPaneRoot: select, runtimeInstaller: () => ({ installer: () => ({ scriptSha256: "a".repeat(64) }) }) });
+    const windows = () => { const m = hub.pair({ code: hub.createPairing().code, name: "Desk <b>", platform: "win32" }); return { id: m.machineId, path: `/ui/runtimes/machines/${m.machineId}/approve`, body: { fingerprint: hub.machine(m.machineId)!.pairingFingerprint! }, status: () => hub.machine(m.machineId)!.status }; };
+    const linux = () => { const { machineId } = hub.linux!.pair({ code: hub.linux!.issue().code, platform: "linux", name: "Build", environment: "native" }), row = () => hub.linux!.list().find(m => m.id === machineId)! as any;
+      return { path: `/ui/runtimes/linux/${machineId}/approve`, revoke: `/ui/runtimes/linux/${machineId}/revoke`, body: { fingerprint: row().fingerprint, acceptPrivileges: true }, approved: () => row()?.approved }; };
+    return { ...f, hub, select, windows, linux, notices: () => f.any.notifyFleetError.mock.calls.map((c: unknown[]) => String(c[0])) };
+  }
+  const mkdtemp = () => { const d = mkdtempSync(join(tmpdir(), "agend-6243-rt-")); roots.push(d); return d; };
+  const CODE = { error: expect.any(String), code: "verified_admin_required" };
+
+  it("Windows codes, install-command tokens and approval: a verified administrator over either link, nobody else over one", async () => {
+    const r = runtime();
+    for (const link of ["fixed", "temporary"] as const) {
+      const w = r.windows(), no = r.browser({ link, verified: false }), yes = r.browser({ link });
+      for (const [path, body] of [["/ui/runtimes/pairing", {}], ["/ui/runtimes/enrollment", {}], [w.path, w.body]] as const) expect(await no.call("POST", path, body), `${link} ${path}`).toEqual({ status: 403, body: CODE });
+      expect([w.status(), r.hub.listEnrollments().filter(e => e.status === "unused").length]).toEqual(["pending", 0]);
+      expect((await yes.call("POST", "/ui/runtimes/pairing", {})).status).toBe(201); const made = await yes.call("POST", "/ui/runtimes/enrollment", {}); expect(made.status).toBe(201);
+      expect((await yes.call("POST", w.path, w.body)).status).toBe(200); expect(w.status()).toBe("offline");
+      // Ending an unused token, or a computer's connection, takes something away: any administrator's, as before.
+      expect((await no.call("POST", `/ui/runtimes/enrollment/${made.body.id}/revoke`, {})).status).toBe(200); expect((await no.call("POST", w.path.replace("approve", "revoke"), {})).status).toBe(200);
+    }
+    for (const who of [{ tier: "read" }, { tier: "guest" }] as Who[]) expect((await r.browser(who).call("POST", "/ui/runtimes/pairing", {})).status).toBe(403);
+  });
+  it("on the AgEnD computer any administrator does them as before, with no Notice", async () => {
+    const r = runtime(), w = r.windows(), l = r.linux(), b = r.browser({ link: null, verified: false });
+    expect([(await b.call("POST", "/ui/runtimes/pairing", {})).status, (await b.call("POST", w.path, w.body)).status, (await b.call("POST", l.path, l.body)).status]).toEqual([201, 200, 200]); expect(r.notices()).toEqual([]);
+  });
+  it.each(["windows", "linux"] as const)("a %s computer approved over the link is told in a Notice, with who did it and its name as plain text", async kind => {
+    const r = runtime(), c = r[kind](); expect((await r.browser().call("POST", c.path, c.body)).status).toBe(200);
+    expect(r.notices()).toHaveLength(1); expect(r.notices()[0]).toContain("approved a computer over a public link"); expect(r.notices()[0]).toContain(kind === "windows" ? '"Desk ?b?"' : '"Build"'); expect(r.notices()[0]).not.toContain("<b>");
+  });
+  it("a Notice that fails doesn't undo the approval or change its answer", async () => {
+    const r = runtime(), w = r.windows(); r.any.runtimeApprovedOverLink = () => { throw Error("no"); }; expect((await r.browser().call("POST", w.path, w.body)).status).toBe(200); expect(w.status()).toBe("offline");
+  });
+  it("Linux and WSL 2: codes, approval, revoking and the list for a verified administrator over the fixed link only", async () => {
+    const r = runtime(), l = r.linux(), list = async (who: Who) => (await r.browser(who).call("GET", "/ui/runtimes")).body;
+    expect((await list({})).linuxMachines).toHaveLength(1);
+    const no = await list({ verified: false }); expect(no.linuxNeedsVerified).toBe(true); expect(no).not.toHaveProperty("linuxMachines");
+    const temporary = await list({ link: "temporary" }); expect(temporary).not.toHaveProperty("linuxMachines"); expect(temporary).not.toHaveProperty("linuxNeedsVerified");
+    for (const who of [{ verified: false }, { link: "temporary" }, { tier: "read" }, { tier: "guest" }] as Who[])
+      for (const [path, body] of [[LINUX, {}], [l.path, l.body], [l.revoke, {}]] as const) expect((await r.browser(who).call("POST", path, body)).status, `${JSON.stringify(who)} ${path}`).toBe(403);
+    expect(l.approved()).toBe(false); const yes = r.browser();
+    expect((await yes.call("POST", LINUX, {})).status).toBe(201); expect((await yes.call("POST", l.path, l.body)).status).toBe(200); expect(l.approved()).toBe(true);
+  });
+  it.each<[string, (f: ReturnType<typeof fleet>) => void]>([["the link closed", f => { f.links.fixed = false; }], ["the confirmation was revoked", f => { f.fm.revokeWebAuthority(); }]])("nothing is let in once %s while the request's body arrived", async (_what, change) => {
+    for (const kind of ["windows", "linux"] as const) {
+      const r = runtime(), c = r[kind](); expect((await r.browser().call("POST", c.path, c.body, () => { change(r); })).status).toBe(403); expect("status" in c ? c.status() : c.approved()).toBe("status" in c ? "pending" : false); expect(r.notices()).toEqual([]);
+    }
+  });
+  it("the package and the installer's pin: the fixed link's verified administrator, and never for the link's own address", async () => {
+    const r = runtime(), ZIP = "/ui/runtimes/download/windows", PIN = "/ui/runtimes/installer";
+    expect((await r.browser().call("GET", PIN)).status).toBe(200); expect(await r.browser().call("POST", ZIP, { server: `https://${HOST}` })).toMatchObject({ status: 400, body: { code: "link_address" } });
+    for (const who of [{ verified: false }, { link: "temporary" }] as Who[]) for (const [m, p] of [["GET", PIN], ["POST", ZIP]] as const) expect(await r.browser(who).call(m, p, m === "POST" ? { server: "https://agend.lan" } : undefined)).toEqual({ status: 403, body: CODE });
+  });
+  it("the private folder for Windows panes: read and switched by a verified administrator over the fixed link, through the same confirmation", async () => {
+    const r = runtime(), b = r.browser(); expect(await b.call("GET", PANE)).toEqual({ status: 200, body: { state: null } });
+    const made = await b.call("POST", PANE, {}); expect(made.status).toBe(202); const id = made.body.pending_change.id; expect(r.store().needsVerifiedLink(id)).toBe("fixed");
+    await vi.waitFor(() => expect(r.store().inspect(id)?.state).toBe("applied")); expect(r.select).toHaveBeenCalledTimes(1);
+    for (const who of [{ verified: false }, { link: "temporary" }, { tier: "read" }, { tier: "guest" }] as Who[]) { const no = r.browser(who); for (const [m, body] of [["GET", undefined], ["POST", {}]] as const) expect([401, 403, 404], `${JSON.stringify(who)} ${m}`).toContain((await no.call(m, PANE, body)).status); expect(r.store().list(no.record.idHash)).toEqual([]); }
+    expect(r.select).toHaveBeenCalledTimes(1); expect([isFixedLinkRoute("GET", PANE), isFixedLinkRoute("POST", PANE), isFixedLinkRoute("PUT", PANE), isPublicWebRoute("GET", PANE), isPublicWebRoute("PUT", PANE)]).toEqual([true, true, false, true, false]);
   });
 });

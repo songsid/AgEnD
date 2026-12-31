@@ -124,8 +124,8 @@ export interface SettingsChangeProposal {
   stdioCommand?: true;
   /** #6243: over a public link only a verified admin applies it (settings-effect.ts, linkVerifiedChange), wherever it was proposed. */
   verifiedLink?: VerifiedLinkScope;
-  /** #6243: proposed over a public link and always told in a Notice once confirmed (settings-effect.ts, linkNoticeOf). */
-  linkNotice?: LinkNoticeKind;
+  /** #6243: asked for or applied over a public link, always told in a Notice once confirmed (settings-effect.ts, linkNoticeOf); `asked`: it was asked for over one. */
+  linkNotice?: { kind: LinkNoticeKind; asked: boolean };
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -265,7 +265,8 @@ export class SettingsConfirmationStore {
   /** #6243: over a public link this change needs a verified admin (see SettingsChangeProposal.verifiedLink). */
   needsVerifiedLink(id: string): VerifiedLinkScope | null { return this.records.get(id)?.proposal?.verifiedLink ?? null; }
   /** #6243: what its Notice says it does, for a change that is never silent over a public link; null: not one of those. */
-  linkNotice(id: string): LinkNoticeKind | null { return this.records.get(id)?.proposal?.linkNotice ?? null; }
+  /** `overLink`: the request that applies it arrived over a public link. */
+  linkNotice(id: string, overLink = false): LinkNoticeKind | null { const owed = this.records.get(id)?.proposal?.linkNotice; return owed && (owed.asked || overLink) ? owed.kind : null; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;

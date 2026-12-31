@@ -223,22 +223,22 @@ it("holds the private pane folder selection for the local admin and presents an 
   expect(h.ctx.selectLocalPaneRoot).toHaveBeenCalledOnce();
 });
 
-it("refuses a linked session even with claimed admin privileges and a caller-selected path", async () => {
-  const linked = harness({ localAdmin: true, source: "public_link" });
+it("refuses a linked session that isn't a verified administrator's, and a caller-selected path", async () => {
+  const linked = harness({ localAdmin: true, source: "public_link", namedLink: true });
   const local = harness({ localAdmin: true });
   const path = "/api/settings/local-pane-root";
   expect((await linked.request("POST", path, {})).status).toBe(403);
   expect((await local.request("POST", path, { path: "C:\\arbitrary" })).status).toBe(400);
 });
 
-it.each([false, true])("withholds the private-folder button status on a linked dashboard (named=%s)", async namedLink => {
+it.each([false, true])("withholds the private-folder button status from an unverified administrator on a linked dashboard (named=%s)", async namedLink => {
   const local = harness({ localAdmin: true });
   const linked = harness({ localAdmin: true, source: "public_link", namedLink });
   local.ctx.localPaneRootStatus = () => null;
   linked.ctx.localPaneRootStatus = vi.fn(() => null);
   const path = "/api/settings/local-pane-root";
   expect(await local.request("GET", path)).toEqual({ status: 200, body: { state: null } });
-  expect(await linked.request("GET", path)).toEqual({ status: 403, body: { error: "not_over_public_link" } });
+  expect(await linked.request("GET", path)).toEqual({ status: 403, body: { error: "verified_admin_required" } });
   expect(linked.ctx.localPaneRootStatus).not.toHaveBeenCalled();
 });
 

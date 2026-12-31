@@ -894,7 +894,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** M-5487: setup's last step, the first agent's answer (setup-check.ts). */
   setupCheck?(): import("./setup-check.js").SetupCheck;
   /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
-  verifiedLinkAdmin?(req: IncomingMessage): boolean;
+  verifiedLinkAdmin?(req: IncomingMessage, scope?: "fixed" | "any"): boolean;
   /** M-4350 PR 2: the sub-topic lifecycle (sub-topic-controller.ts). */
   subTopics?(): import("./sub-topic-controller.js").SubTopicController;
   /** #2636: Office share links (office-share-service.ts): the open ones, making and ending one. */
@@ -7776,7 +7776,7 @@ export interface AppShellContext {
   readonly webToken?: string | null;
   readonly webSessions?: WebApiContext["webSessions"];
   /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
-  verifiedLinkAdmin?(req: IncomingMessage): boolean;
+  verifiedLinkAdmin?(req: IncomingMessage, scope?: "fixed" | "any"): boolean;
   /** #1920 phase 3: a guest's page says who it is signed in as (its web name and platform), for its "Guest" chip. */
   guestBadge?(owner: WebAccount): { name: string; platform: string };
   /** M-4320 (#5053): the signing person's display name, for owner-bound token records (not the device label). */

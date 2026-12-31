@@ -174,8 +174,8 @@ export function isPublicWebRoute(method: string, path: string): boolean {
  * app icon, AgEnD's own update, owner CSS, mods, sign-ins and accounts, installing and updating a CLI, an agent's Files &
  * changes, Runtimes and the Windows CLI. Over the link each admits an admin session only and refuses guests and read
  * sessions itself (owner CSS, update and mods by web-api's linkRestricted check; the header token never works over the
- * link); the public link's admin session is answered as locally. `/ui/events` only on the fixed link (below); Runtime's Windows package and
- * installer pin answer 403 there (runtime-api).
+ * link); the public link's admin session is answered as locally. `/ui/events` only on the fixed link (below); Runtime's Windows package,
+ * its installer pin and Linux pairing are the fixed link's verified admin's there (runtime-api).
  */
 function isPublicPrivilegedRoute(method: string, path: string): boolean {
   const reads = method === "GET" || method === "HEAD";
@@ -234,10 +234,11 @@ export function isPublicMuseDoorSettingsRoute(method: string, path: string): boo
 /**
  * #6243: Settings items an admin has over the fixed link as on the AgEnD computer, and nobody over the temporary one (404
  * before dispatch). The handlers decide who: an admin session for the first-use guide, a verified admin for the failed
- * sign-ins, the clock and whose Hub account agents recognize (FleetManager.verifiedLinkAdmin).
+ * sign-ins, the clock, the private folder for Windows panes and whose Hub account agents recognize (FleetManager.verifiedLinkAdmin).
  */
 export function isFixedLinkRoute(method: string, path: string): boolean {
   if (path === "/api/settings/hub/account-recognition") return method === "GET" || method === "PUT";
+  if (path === "/api/settings/local-pane-root") return method === "GET" || method === "POST";
   if (method === "GET") return path === "/auth/signin-failures" || path === "/api/settings/host-clock" || path === "/ui/setup-check";
   return method === "POST" && (path === "/api/settings/host-clock/sync" || /^\/ui\/setup-check(?:\/(?:later|dismiss))?$/.test(path));
 }
