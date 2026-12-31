@@ -27,7 +27,7 @@ In **Settings → AI accounts & keys → Accounts → Claude Code**, choose **Su
 
 In the local dashboard on the AgEnD computer, verify your administrator session and choose **Token from setup-token → Get a token for me**. AgEnD opens a private sign-in session. Choose **Open sign-in page** and sign in on Claude’s website; if prompted, paste the **Authorization code** back into AgEnD. The token goes directly into encrypted storage and is never displayed. The flow expires after 10 minutes; you can retry or paste a token on the local dashboard. Saving makes no model request.
 
-On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting, replacing or removing a saved credential works there too, and AgEnD messages you before the change and after it.
 
 To obtain a token yourself instead:
 

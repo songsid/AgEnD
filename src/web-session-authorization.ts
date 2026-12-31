@@ -174,7 +174,7 @@ export interface SessionAuthorizationDeps {
    * false only when the file could neither be rewritten nor removed — a restart may bring the session back);
    * `authorizationDurable`: the authorization's end is too (alone it cannot bring a session back).
    */
-  signOut(handle: string): { durable: boolean; authorizationDurable: boolean };
+  signOut(handle: string): { durable: boolean; authorizationDurable: boolean; tokens?: string };
   event(type: string, payload: Record<string, unknown>): void;
   /** M-4333: live cards on disk (absent: memory only). */
   store?: AuthorizationCardStore;
@@ -405,8 +405,8 @@ export class SessionAuthorizationRequests {
       data.ack?.();
       // Said to the person only when it matters: the session itself was signed out in memory only (as POST /auth/logout
       // answers then). An authorization whose end was not saved cannot outlive a session that is gone for good.
-      const text = !out.durable ? this.deps.text.notSaved({ label: c.label })
-        : was === "confirmed" ? this.deps.text.revoked({ label: c.label }) : this.deps.text.denied({ label: c.label });
+      const text = (!out.durable ? this.deps.text.notSaved({ label: c.label })
+        : was === "confirmed" ? this.deps.text.revoked({ label: c.label }) : this.deps.text.denied({ label: c.label })) + (out.tokens ?? "");
       await this.edit(c, text, null);
       return true;
     }

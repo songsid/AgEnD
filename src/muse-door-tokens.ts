@@ -27,6 +27,8 @@ export interface MuseDoorTokenRecord {
   revokedAt: string | null;
   /** M-4378: the last authenticated door request with this token (any method, tools/list included), at most a minute stale. */
   lastUsedAt?: string | null;
+  /** #6243: the web session (its handle) that made it over the fixed public link. "Not me" on that browser, and /web revoke, revoke it. Absent: made on the AgEnD computer or its network. */
+  madeBy?: string;
 }
 
 interface TokenFile { version: 1; tokens: MuseDoorTokenRecord[] }
@@ -40,6 +42,7 @@ const MAX_FILE = 64 * 1024;
 const REVOKE_GROWTH = 32;
 const TOKEN_BYTES = 32;
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
+const SESSION_RE = /^[0-9a-f]{16}$/;
 const VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
 /** M-4378: a token's last use is written at most once a minute (a connector lists its tools on every turn). */
 export const MUSE_DOOR_LAST_USED_WRITE_MS = 60_000;
@@ -67,7 +70,8 @@ function validRecord(r: unknown): r is MuseDoorTokenRecord {
     && typeof o.personLabel === "string" && o.personLabel.length >= 1 && o.personLabel.length <= 128
     && typeof o.createdAt === "string"
     && (o.revokedAt === null || typeof o.revokedAt === "string")
-    && (o.lastUsedAt === undefined || o.lastUsedAt === null || typeof o.lastUsedAt === "string");
+    && (o.lastUsedAt === undefined || o.lastUsedAt === null || typeof o.lastUsedAt === "string")
+    && (o.madeBy === undefined || typeof o.madeBy === "string" && SESSION_RE.test(o.madeBy));
 }
 
 export class MuseDoorTokens {
@@ -124,18 +128,19 @@ export class MuseDoorTokens {
 
   list(): MuseDoorTokenRecord[] { return this.read().tokens; }
 
-  /** Create a token bound to an admin. Returns the record plus the one-time secret. */
-  create(label: string, personId: string, personLabel: string): { record: MuseDoorTokenRecord; secret: string } {
+  /** Create a token bound to an admin. Returns the record plus the one-time secret. `madeBy`: the session that asks, over the fixed link. */
+  create(label: string, personId: string, personLabel: string, madeBy?: string): { record: MuseDoorTokenRecord; secret: string } {
     if (typeof label !== "string" || label.length < 1 || label.length > 64) throw new MuseDoorTokenError("token label is not valid");
     if (typeof personId !== "string" || personId.length < 1 || personId.length > 128) throw new MuseDoorTokenError("token owner is not valid");
     if (typeof personLabel !== "string" || personLabel.length < 1 || personLabel.length > 128) throw new MuseDoorTokenError("token owner name is not valid");
+    if (madeBy !== undefined && !SESSION_RE.test(madeBy)) throw new MuseDoorTokenError("token session is not valid");
     const file = this.read();
     // Revoked tokens do not count: without this, 16 creations lock the feature for good.
     if (file.tokens.filter(t => t.revokedAt === null).length >= 16) throw new MuseDoorTokenError("too many muse tokens");
     const secret = generateMuseDoorToken();
     const record: MuseDoorTokenRecord = {
       id: randomUUID(), verifier: museDoorVerifierOf(secret), label,
-      personId, personLabel, createdAt: new Date().toISOString(), revokedAt: null,
+      personId, personLabel, createdAt: new Date().toISOString(), revokedAt: null, ...(madeBy ? { madeBy } : {}),
     };
     file.tokens.push(record);
     if (!this.fits(file)) throw new MuseDoorTokenError("muse token file is too large");
@@ -151,6 +156,18 @@ export class MuseDoorTokens {
     this.reclaim(file);
     this.write(file);
     return true;
+  }
+
+  /** #6243: revoke every live token made over the fixed link — by this session, or by any (no handle) — in one write. Returns them. */
+  revokeMadeBy(handle?: string): MuseDoorTokenRecord[] {
+    const file = this.read();
+    const ended = file.tokens.filter(t => t.revokedAt === null && t.madeBy !== undefined && (handle === undefined || t.madeBy === handle));
+    if (!ended.length) return [];
+    const at = new Date().toISOString();
+    for (const t of ended) t.revokedAt = at;
+    this.reclaim(file);
+    this.write(file);
+    return ended;
   }
 
   /**

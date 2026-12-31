@@ -80,15 +80,16 @@ AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & ch
 **Open beside** (split chat; its layout is kept), the **Subagents** row and the chat's
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
 page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
-Refused over any public link, for an admin too: **Personal assistant** tokens, pasting or removing a saved Claude
-credential, and **Test Room**. Fixed link only, for an admin: **Finish setup** and the Hub's **Group permissions** row.
-**Identity card upload limits**: the page offers it on the fixed link. Fixed link only, for a verified admin: **Get a token for me** (it can
-replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, the Windows Runtime package and its
+Refused over any public link, for an admin too: **Test Room**. Fixed link only, for an admin: **Finish setup** and the Hub's **Group permissions** row.
+**Identity card upload limits**: the page offers it on the fixed link. Fixed link only, for a verified admin: AgEnD connectors, setting up a Hub, its directory and addresses, the Windows Runtime package and its
 install command (enter an address of the AgEnD computer, not the link's), Linux and WSL 2 pairing, connecting this Fleet to a Hub with an
 organization account, **Reconnect**, letting agents recognize the connected account, **The AgEnD computer's clock**
 (**Sync time now** too), **Recent failed sign-ins** and **Revoke other devices' authorization**. **Remove this connection** (Settings → Hub) is any admin's there. An admin whose browser isn't
 verified sees why there, with **Authorize this browser**. Connecting to a Hub with a pairing code and approving a computer (Settings → Runtime) need a verified admin over any
-public link.
+public link. Fixed link only, for a verified admin signed in with their own Discord or Telegram account (AgEnD messages it): creating a
+**Personal assistant** token (any admin lists and revokes), and pasting, replacing, removing or fetching (**Get a token for me**) a saved
+Claude credential. **Not me** and `/web revoke` also revoke tokens made over the link. A web-only fleet's verified owner can turn **Allow
+connections from outside** off over the fixed link; only the AgEnD computer turns it on.
 HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`) puts them on a second route of the same tunnel instead: Cloudflare → the

@@ -133,12 +133,13 @@ describe("the Tools & modes row", () => {
 });
 
 describe("Settings → AgEnD connectors over the public link (M-4291: the server decides)", () => {
-  const overLink = async (language: string, answer: { status: number; body: unknown }) => {
+  const overLink = async (language: string, answer: { status: number; body: unknown }, mark = "") => {
     const pg = page({ url: "https://link.example.invalid/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
     const calls: string[] = [];
     (globalThis as any).fetch = async (path: string) => { calls.push(path);
       return { ok: answer.status < 300, status: answer.status, headers: { get: () => "application/json" }, json: async () => answer.body }; };
-    (globalThis as any).document.body.dataset.publicLink = "1";
+    (globalThis as any).document.body.dataset.publicLink = "1"; if (mark) (globalThis as any).document.body.dataset.fixedLink = mark;
+    (await import("/assets/web-authorize.js" as string)).resetWebAuthorization();
     await import("/ui/js/settings-strings.js");
     const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
     const module = await import("/ui/js/settings-agend-connectors.js");
@@ -146,16 +147,14 @@ describe("Settings → AgEnD connectors over the public link (M-4291: the server
     return { pg, calls };
   };
   const refusals = [
-    ["the temporary link (404)", { status: 404, body: { error: "not found" } }],
-    ["not a verified admin on the fixed link (403 connectors_local_only)", { status: 403, body: { error: "connectors_local_only" } }],
+    ["the temporary link (404)", { status: 404, body: { error: "not found" } }, "", { en: "This can't be done over a temporary public link.", "zh-TW": "無法透過臨時公開連結操作。" }],
+    ["not a verified admin on the fixed link (403 connectors_local_only)", { status: 403, body: { error: "connectors_local_only" } }, "admin", { en: "Over the fixed public link, only a verified administrator can use this.", "zh-TW": "透過固定連結時，只有已驗證的管理員能使用這項功能。" }],
   ] as const;
-  for (const [what, answer] of refusals) {
-    it.each(["en", "zh-TW"])(`${what}: says in one line that they are managed on the AgEnD computer, with no error and no dead buttons (%s)`, async (language) => {
-      const { pg, calls } = await overLink(language, answer);
+  for (const [what, answer, mark, words] of refusals) {
+    it.each(["en", "zh-TW"] as const)(`${what}: says why in one line, with no error and no dead buttons (%s)`, async (language) => {
+      const { pg, calls } = await overLink(language, answer, mark);
       const text = pg.root.textContent;
-      expect(text).toContain(language === "en"
-        ? "AgEnD connectors can be viewed and changed on the AgEnD computer's own dashboard, or by a verified administrator over the fixed public link."
-        : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更，或由已驗證的管理員透過固定連結操作。");
+      expect(text).toContain(words[language]);
       expect(text).not.toContain(language === "en" ? "That didn't work" : "操作失敗");
       expect(pg.root.querySelectorAll("button").length).toBe(0);
       expect(pg.root.querySelector("[role=alert]")).toBeNull();

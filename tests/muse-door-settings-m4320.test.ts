@@ -1,6 +1,6 @@
 /**
- * M-4320 (#5053): Settings token routes — list/create/revoke for a verified
- * admin on the local dashboard only; the gateway refuses them.
+ * M-4320 (#5053): Settings token routes — list/create/revoke for an admin on
+ * the AgEnD computer. Over the fixed link: verified-fixed-link-keys-6243.test.ts.
  */
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -80,12 +80,12 @@ describe("settings muse-door tokens", () => {
     expect(await call("POST", "/api/settings/muse-door/revoke", { id: "nope" })).toMatchObject({ status: 200, body: { ok: true, revoked: false } });
   });
 
-  it("refuses guests: no session, a read tier, and any public link", async () => {
+  it("refuses no session, a read tier, and a session that is not the link's own", async () => {
     const anon = await call("GET", "/api/settings/muse-door", undefined, { noAuth: true });
     const reader = await call("GET", "/api/settings/muse-door", undefined, { tier: "read" });
     const linked = await call("GET", "/api/settings/muse-door", undefined, { link: true });
     expect([anon.status, reader.status, linked.status]).toEqual([403, 403, 403]);
-    expect((linked.body as { error: string }).error).toBe("muse_door_local_only");
+    expect((linked.body as { error: string }).error).toBe("admin_required");
   });
 
   it("validates input", async () => {

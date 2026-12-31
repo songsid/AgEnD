@@ -208,6 +208,8 @@ import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
 import { externalSpikeText, HubAddressAttention, HubExternalSpikeAttention } from "./hub-address-attention.js";
 import { HubRoomHistoryNotice } from "./hub-room-history-notice.js";
 import { MuseDoorStream } from "./muse-door-stream.js";
+import { MuseDoorTokens } from "./muse-door-tokens.js";
+import { noticeName, type LinkChatAdmin } from "./link-chat-admin.js";
 import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
 import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
@@ -686,7 +688,7 @@ import { WebNotices, WEB_NOTICES_FILE, type NoticeKind } from "./web-notices.js"
 import { approvedRuntimeNotice, enrolledRuntimeNotice } from "./runtime-enroll-notice.js";
 import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
-import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
+import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_ANSWER_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
 import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebChatApp, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
@@ -7492,6 +7494,41 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: link.named === true ? "named_link" : "quick_link" });
       return authority.kind === "web-verified" && authority.session?.handle === auth.session.handle;
     } catch { return false; }
+  }
+  /**
+   * #6243: a verified admin's browser over the fixed link, signed in with its own Discord or Telegram account, and a way to
+   * write to that account privately. For what must not happen without that person being told: an assistant token, a saved Claude
+   * credential. Null for a Fleet with no chat connection: its owner has no such account.
+   */
+  linkChatAdmin(req: IncomingMessage): LinkChatAdmin | null {
+    try {
+      if (!this.verifiedLinkAdmin(req)) return null;
+      const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
+      const owner = auth.kind === "ok" ? auth.session.owner : undefined;
+      const adapter = owner && this.adapters.get(owner.adapterId);
+      if (auth.kind !== "ok" || !owner || !adapter?.sendDirect || (adapter.type !== "discord" && adapter.type !== "telegram")) return null;
+      return { handle: auth.session.handle, browser: auth.session.label, actor: { adapterId: owner.adapterId, userId: owner.userId },
+        // Only that account, on its own connection: never a room instead.
+        tell: async text => { await withinBudget(adapter.sendDirect!(owner.userId, text, { disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 5_000); } };
+    } catch { return null; }
+  }
+  /**
+   * #6243: revoke the assistant tokens made over the fixed link, by this session or by any. `tokens`: the line to add to the
+   * reply, when there is one to say. One session's (Not me) are named: that card is the account's own private message. All of
+   * them (/web revoke) are only counted: they are every administrator's, and that reply can be in a room others read.
+   */
+  private endLinkTokens(handle?: string): { tokens?: string } {
+    if (!this.dataDir) return {};
+    try {
+      const ended = new MuseDoorTokens(this.dataDir).revokeMadeBy(handle);
+      for (const token of ended) this.assistantTokenRevoked(token.id);
+      if (ended.length) this.logger.info({ count: ended.length }, "Assistant tokens made over the fixed link revoked");
+      if (!ended.length) return {};
+      return { tokens: `\n${handle === undefined ? t("web_auth.tokens_ended_all", ended.length) : t("web_auth.tokens_ended", ended.map(token => noticeName(token.label)).join(", "))}` };
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, "Assistant tokens made over the fixed link could not be revoked");
+      return { tokens: `\n${t("web_auth.tokens_left")}` };
+    }
   }
   /** #6243: this held change needs a verified admin over a link, and this request over one is not: it neither applies nor takes a code. */
   private settingsLinkUnverified(store: SettingsConfirmationStore, req: IncomingMessage, id: string): boolean {
@@ -15731,7 +15768,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } else if (data.command === "dashboard") {
       if (webArg === "revoke") {
         const result = this.revokeWebSessions();
-        await data.respond(result.durable ? t("dashboard.revoked", result.count) : t("dashboard.revoked_not_durable", result.count));
+        await data.respond((result.durable ? t("dashboard.revoked", result.count) : t("dashboard.revoked_not_durable", result.count)) + (result.tokens ?? ""));
       } else {
         const owner = this.dashboardOwner(data.userId, adapterId, data.channelId, undefined, data.username);
         if (!owner) { await this.sendLocalDashboard(data, adapterId); return; }
@@ -18496,7 +18533,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** `/dashboard revoke`: sign out every browser and withdraw any unused code. */
-  revokeWebSessions(): { count: number; durable: boolean } {
+  revokeWebSessions(): { count: number; durable: boolean; tokens?: string } {
     this.initializeWebSessions();
     void this.publicWebLink?.close("dashboard revoke");
     this.forgetPublicLinkOwner();
@@ -18510,7 +18547,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const sessions = this.webSessions!.revokeAll();
     // #1939 §10: and every web authority given so far (its receipts read as none).
     const authority = this.revokeWebAuthority();
-    const result = { count: sessions.count, durable: sessions.durable && devices.durable && authority.durable };
+    const result = { count: sessions.count, durable: sessions.durable && devices.durable && authority.durable, ...this.endLinkTokens() };
     if (result.durable) this.logger.info({ count: result.count, devices: devices.count }, "Web sessions revoked (all)");
     else this.logger.warn({ count: result.count }, "Web sessions revoked in memory only — the session file could not be updated or removed");
     return result;
@@ -23427,17 +23464,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private connectorSettings: ConnectorSettings | null = null;
   /**
    * M-4291 (decision 7933bf90): whether a request over the public link may use Settings → AgEnD connectors — on the fixed
-   * (named) link only, by a verified admin (the settings role: an admin session of the current token epoch, web authority
-   * on with the fixed-link option, an admin account or the web-only owner, not "Only the AgEnD computer can authorize"). Asked
-   * afresh at each call. Never throws: a failed check is a refusal.
+   * (named) link only, by a verified admin (#6243: the one check of such items, verifiedLinkAdmin). A connector can be a
+   * command run as the Fleet's account. Asked afresh at each call.
    */
-  connectorsOverLink(req: IncomingMessage): boolean {
-    try {
-      if (gatewayRequestContext(req)?.named !== true) return false;
-      const { role } = this.settingsRole(req);
-      return role.ok;
-    } catch { return false; }
-  }
+  connectorsOverLink(req: IncomingMessage): boolean { return this.verifiedLinkAdmin(req); }
   /** S-340: Settings → AgEnD connectors (settings-api.ts reads it from this context). */
   connectors(): ConnectorSettings | null {
     if (!this.fleetConfig) return null;
@@ -29929,7 +29959,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * may set it up or change it here and whether that asks their current code; and, for the host operator on a web-only fleet,
    * the outside switch, a wait in force and the link — its address only to this computer.
    */
-  webOutsideStatus(req: IncomingMessage): { webOnly: boolean; here: boolean; manage: boolean; codeNeeded: boolean; strict: boolean; enrolled: boolean; enrolledAt: number | null; outside: boolean;
+  webOutsideStatus(req: IncomingMessage): { webOnly: boolean; here: boolean; manage: boolean; codeNeeded: boolean; strict: boolean; enrolled: boolean; enrolledAt: number | null; outside: boolean; offOverLink?: true;
     pausedForMs: number; link: { state: string; url?: string; expiresAt?: number; noExpiry?: true; quick: boolean } | null } {
     const store = this.webRemoteAccess();
     const manager = this.authenticatorOwner(req);
@@ -29940,7 +29970,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const linkStatus = this.outsideOn() ? this.getPublicWebStatus() : null;
     return { webOnly: this.isWebOnlyFleet(), here, enrolled: !!status?.enrolled, enrolledAt: status?.enrolledAt ?? null,
       manage: !!manager, codeNeeded: !!manager && !!store && this.authenticatorCodeAsked(manager, store), strict: !!status?.strict,
-      outside: this.outsideOn(), pausedForMs: status?.pausedForMs ?? 0,
+      outside: this.outsideOn(), ...(gatewayRequestContext(req) && this.outsideOffOverLink(req) ? { offOverLink: true as const } : {}), pausedForMs: status?.pausedForMs ?? 0,
       link: linkStatus && linkStatus.state !== "closed" ? { ...linkStatus, ...(here && mine ? { url: open!.url } : {}), quick: !publicLinkNamedHostname(this.fleetConfig?.web) } : null };
   }
 
@@ -30076,9 +30106,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return r;
   }
 
+  /** #6243: over the fixed link, the verified owner may turn the switch off. On is this computer's: while it is off, nobody is there from outside. */
+  private outsideOffOverLink(req: IncomingMessage): boolean {
+    return this.outsideOn() && this.verifiedLinkAdmin(req) && !!this.liveOwner(req, { hostOnly: false });
+  }
   /** The switch. On: needs an app set up; the link opens. Off: it closes and every session from outside ends. */
   webOutsideSwitch(req: IncomingMessage, on: boolean): "ok" | "not_enrolled" | "not_here" | "not_allowed" | "unsaved" {
-    const owner = this.liveOwner(req, { hostOnly: true }), store = this.webRemoteAccess();
+    const store = this.webRemoteAccess(), overLink = !on && !!gatewayRequestContext(req) && this.outsideOffOverLink(req);
+    const owner = overLink ? this.liveOwner(req, { hostOnly: false }) : this.liveOwner(req, { hostOnly: true });
     if (!owner || !store || !owner.current()) return "not_here";
     if (on && !publicLinkSettings(this.fleetConfig?.web).allowed) return "not_allowed";
     const r = store.setOutside(on);
@@ -30086,7 +30121,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.logger.info({ on, saved: r === "ok" }, "Connections from outside switched");
     // #3008 review (Prism P2 1): Off shuts at once even when it could not be saved (the store retries); On opens only
     // once saved — a switch the disk does not hold would not survive a restart.
-    if (!on) this.closeOutsideLink("outside off");
+    if (!on) this.closeOutsideLink("outside off", overLink ? OUTSIDE_ANSWER_MS : 0);
     else if (r === "ok") this.openOutsideLink([0, ...OUTSIDE_LINK_RETRY_MS]);
     return r;
   }
@@ -30121,10 +30156,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     };
     this.outsideAttempt = outsideTimer(() => attempt(0), delays[0] ?? 0);
   }
-  private closeOutsideLink(reason: string): void {
+  /**
+   * `answerMs`: asked over that very link (#6243), so its tunnel stays this long for the answer to get out. Nothing else does:
+   * the switch is off (no sign-in, no session is judged from outside) and every session from outside has ended.
+   */
+  private closeOutsideLink(reason: string, answerMs = 0): void {
     this.outsideAttempt?.cancel(); this.outsideAttempt = null;
     const open = this.publicWebLink?.openSignin();
-    if (this.publicWebLink && (!open || isOutsideLinkOwner(open.owner))) void this.publicWebLink.close(reason);
+    if (this.publicWebLink && (!open || isOutsideLinkOwner(open.owner))) {
+      const link = this.publicWebLink, id = link.exposureId;
+      if (answerMs && id) outsideTimer(() => { if (!this.outsideOn()) void link.close(reason, id); }, answerMs);   // on again meanwhile: it stays
+      else void link.close(reason);
+    }
     this.endOutsideSessions();
   }
   /** PublicWebLink.onClose for the outside link: what closed it decides what happens next (#3008 B). */
@@ -30463,7 +30506,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       signOut: (handle) => {
         const session = this.webSessions?.revokeByHandle(handle) ?? { found: false, durable: true };
         const authorization = this.sessionAuthorizationStore()?.prune(a => a.handle !== handle) ?? { dropped: 0, durable: true };
-        return { durable: session.durable, authorizationDurable: authorization.durable };
+        return { durable: session.durable, authorizationDurable: authorization.durable, ...this.endLinkTokens(handle) };
       },
       event: (type, payload) => { try { this.eventLog?.insert("web", type, payload); } catch { /* the event log is best effort */ } },
       // M-4333: live cards survive a restart (Not me still signs the session out).

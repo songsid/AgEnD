@@ -814,9 +814,9 @@ export class TopicCommands {
 
     const arg = webArg(msg);
     if (arg === "revoke") {
-      const result = this.ctx.revokeWebSessions?.() ?? { count: 0, durable: true };
+      const result = this.ctx.revokeWebSessions?.() ?? { count: 0, durable: true, tokens: undefined };
       // Not durable: they are signed out now, but a restart may bring them back — say so, never "done".
-      await adapter.sendText(chatId, result.durable ? t("dashboard.revoked", result.count) : t("dashboard.revoked_not_durable", result.count), { threadId });
+      await adapter.sendText(chatId, (result.durable ? t("dashboard.revoked", result.count) : t("dashboard.revoked_not_durable", result.count)) + (result.tokens ?? ""), { threadId });
       return;
     }
 

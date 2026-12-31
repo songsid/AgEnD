@@ -8,9 +8,9 @@ roles: [general, worker, classic]
 
 **Settings → Web dashboard → Dashboard previews** (`web.dashboard_preview`) is off by default. Enabling it requires confirmation. While the local development helper runs, an admin can open `/preview` on the same dashboard link to try the sidebar with live agent status. List and theme changes stay in the preview on this browser. It cannot send messages or operate agents.
 
-On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+On the AgEnD computer's dashboard, or as a verified administrator over the fixed public link, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
-Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
+Under **Settings → Access & security → Personal assistant**, create a token and copy it when shown. Over the fixed public link this takes a verified administrator signed in with their own Discord or Telegram account, and AgEnD tells that account. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect. A token made over the link is also revoked by **Not me** for that browser and by `/web revoke`.
 
 Use one token for both connections. The MCP connector calls Fleet tools. The WebSocket (WSS) helper also sends and receives messages and files through your fixed link. Revoking the token disconnects both.
 
@@ -119,7 +119,7 @@ subscription login, a token made with `claude setup-token`, or an Anthropic API 
 
 In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. Fleet Usage keeps the totals already counted.
 
-On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting credentials still requires the local dashboard.
+On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting, replacing or removing a saved credential works there too, and AgEnD messages you before the change and after it.
 
 **Antigravity (agy) in Accounts (#3771; AGEND-224)** — agy **can** be connected from the dashboard now (it could not
 before), from Settings → AI accounts & keys → Accounts, admin sessions only (the public link's too, M-3278). What the Antigravity
@@ -256,7 +256,7 @@ can turn it on lists what the switch waits for:
 With the switch on, each request is decided on its own card, **Clear retained origin** is gone, and the section reads
 **Retained origin (history)**.
 
-**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278), except **Personal assistant**; **Recent failed sign-ins** and **Revoke other devices' authorization** need a verified admin on the fixed link.
+**Access & security** (sessions, browser terminal, public link and fixed address, guests, web authority; web echo is in Chat & connections, the Log tab and usage over the link in **Web dashboard**) — all apply at once; loosening waits for an admin; an admin has it over a public link too (M-3278); **Personal assistant** is on the fixed link: any admin lists and revokes, a verified admin with their own chat account creates; **Allow connections from outside** can only be turned off there, by the verified owner; **Recent failed sign-ins** and **Revoke other devices' authorization** need a verified admin on the fixed link.
 
 On the dashboard reached directly, or for a verified admin over the fixed link, Settings → Access & security → Overview → Recent failed sign-ins shows the time, address and sign-in method of up to 100 attempts from the last 7 days. It clears when the Fleet restarts; the log keeps a per-minute summary.
 

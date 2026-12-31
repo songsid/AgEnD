@@ -9,13 +9,13 @@ import { Skeleton } from "/assets/ui-states.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { register, t } from "/assets/app-i18n.js";
 import { api, confirmedWrite } from "./settings-confirm.js";
+import { LinkRefusal } from "./settings-link-gate.js";
 
 register("agendConnectors", {
   en: {
     title: "AgEnD connectors",
     hint: "Each connector is an MCP server. Set it up once here, and the agents you choose use it through AgEnD, which keeps its keys out of their AI tools' settings.",
     restart: "Changes apply when each agent restarts.",
-    localOnly: "AgEnD connectors can be viewed and changed on the AgEnD computer's own dashboard, or by a verified administrator over the fixed public link.",
     empty: "No connectors yet.", add: "Add a connector", import: "Bring in from an AI tool's settings",
     id: "Short name", idHint: "Lowercase letters, digits and _, starting with a letter. Its tools are listed as name_tool.",
     displayName: "Display name", kind: "Kind", kindStdio: "Runs a command", kindHttp: "Web address",
@@ -89,7 +89,6 @@ register("agendConnectors", {
     title: "AgEnD 連接器",
     hint: "每個連接器都是一個 MCP 伺服器。在這裡設定一次，你選的 Agent 就會透過 AgEnD 使用它，AgEnD 不會把金鑰寫進各 AI 工具的設定。",
     restart: "變更會在各 Agent 重新啟動後生效。",
-    localOnly: "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更，或由已驗證的管理員透過固定連結操作。",
     empty: "還沒有連接器。", add: "新增連接器", import: "從 AI 工具的設定匯入",
     id: "簡稱", idHint: "使用小寫英文字母、數字和 _，並以字母開頭。它的工具會列為 名稱_工具。",
     displayName: "顯示名稱", kind: "類型", kindStdio: "執行指令", kindHttp: "網址",
@@ -514,11 +513,11 @@ function ImportFlow({ existingIds, onDone, onCancel }) {
 const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
 /**
  * M-4291: over the public link the server decides — the fixed link answers a verified admin as locally; the temporary link
- * (404) and anyone else (403 connectors_local_only) are refused, and the tab says so in the #4950 line, with no dead buttons.
+ * (404) and anyone else (403 connectors_local_only) are refused, and the tab says why, with "Authorize this browser" on the fixed link (#6243) and no dead buttons.
  */
 const refusedOverLink = (r) => overPublicLink() && (r.status === 404 || (r.status === 403 && r.body?.error === "connectors_local_only"));
-const LocalOnly = () => html`<div class="agend-connectors">
-    <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note agend-connectors-local-only" role="status">${ct("localOnly")}</p></section>
+const RefusedOverLink = ({ onVerified }) => html`<div class="agend-connectors">
+    <section class="card agend-connectors-intro"><p>${ct("hint")}</p><div class="agend-connectors-local-only" role="status"><${LinkRefusal} onVerified=${onVerified} /></div></section>
   </div>`;
 
 export function AgendConnectorsSection() {
@@ -544,7 +543,7 @@ function LocalConnectorsSection() {
     return read;
   };
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
-  if (localOnly) return html`<${LocalOnly} />`;
+  if (localOnly) return html`<${RefusedOverLink} onVerified=${reload} />`;
   return html`<div class="agend-connectors">
     <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note">${ct("restart")}</p>
       <div class="row"><button type="button" class="btn btn-primary" disabled=${!data} onClick=${() => { setMode("add"); setNotice(""); }}>${ct("add")}</button>
