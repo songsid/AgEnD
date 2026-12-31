@@ -9395,7 +9395,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * S-1599 (#6237): asked at every start, before the CLI is launched. The handover an agent is owed when it starts without
    * its earlier conversation (another CLI, another computer, an account it can't follow), whichever way that was changed.
    */
-  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void }> {
+  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }> {
     const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
     // General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says.
     const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
@@ -9418,7 +9418,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       chatFile: () => { const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
     });
     if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
-    return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now) };
+    return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now),
+      current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
 
   configureClassicRestriction(name: string, daemon: InstanceRunner): void {

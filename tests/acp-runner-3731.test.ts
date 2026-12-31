@@ -141,6 +141,33 @@ describe("a turn through the IPC socket", () => {
     expect([prompts[0]!.includes("HANDOVER-FIRST"), prompts[1]!.includes("wake up"), taken]).toEqual([true, true, 1]);
   });
 
+  it("S-1599: a message never goes ahead of a handover the agent refused: it is told failed, and the next one tries both again", async () => {
+    const h = await boot();
+    await h.runner.pause("operator");
+    let taken = 0, refuse = true;
+    const prompt = h.adapter.prompt.bind(h.adapter);
+    h.adapter.prompt = async (text: string) => { if (refuse && text === "HANDOVER-FIRST") throw new Error("refused"); return prompt(text); };
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => { taken++; } });
+    h.fleet.send(person("too early", "msg-1"));
+    await until(() => (h.events.message_failed ?? []).length === 1, 8000, "the message to be told failed");
+    expect(h.events.message_failed![0]).toMatchObject({ messageId: "msg-1" });
+    expect([h.adapter.health().process, prompted(h.state), taken]).toEqual(["running", [], 0]);
+    refuse = false;
+    h.fleet.send(person("now it works", "msg-2"));
+    await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 8000, "both turns");
+    const [first, second] = prompted(h.state);
+    expect([first, second!.includes("now it works"), second!.includes("too early"), taken]).toEqual(["HANDOVER-FIRST", true, false, 1]);
+  });
+
+  it("S-1599: another agent's message waits in the outbox while the handover is refused", async () => {
+    const h = await boot();
+    h.adapter.prompt = async () => { throw new Error("refused"); };
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => { throw new Error("not taken"); } });
+    h.fleet.send({ type: "fleet_inbound", content: "a task", meta: { from_instance: "peer", chat_id: "", user: "peer", ts: new Date().toISOString(), delivery_id: "d-1", delivery_attempt: "1" } });
+    await until(() => h.outbox.calls.length > 0, 5000, "the verdict");
+    expect(h.outbox.calls).toEqual(["retry:d-1:the agent did not take the handover"]);
+  });
+
   it("does not send a proxy reply when the agent already replied with a tool", async () => {
     const h = await boot();
     h.fleet.send(person("hello #linger"));

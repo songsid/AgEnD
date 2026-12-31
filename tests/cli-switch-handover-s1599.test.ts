@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { gitState, handoverText, LAST_LAUNCH_FILE, type HandoverFacts } from "../src/cli-switch-handover.js";
+import { gitState, handoverText, LAST_LAUNCH_FILE, SwitchHandover, type HandoverFacts } from "../src/cli-switch-handover.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
 import type { InstanceConfig } from "../src/types.js";
@@ -41,7 +41,7 @@ const config = (backend: string, extra: Partial<InstanceConfig> = {}): InstanceC
 const account = (backend: string, profile: string) => ({ backend_options: { [backend]: { credential_profile: profile } } }) as Partial<InstanceConfig>;
 
 /** One AgEnD process: its own manager and lifecycle over the same folder. */
-function agend() {
+function agend(over: Record<string, unknown> = {}) {
   const fm = new FleetManager(home);
   fm.fleetConfig = { defaults: {}, instances: {} } as never;
   const logger: any = { info() {}, warn() {}, error() {}, debug() {}, child() { return logger; } };
@@ -49,6 +49,7 @@ function agend() {
     fleetConfig: fm.fleetConfig, logger, eventLog: null, deliveryOutbox: null, controlClient: null, dataDir: home,
     getInstanceDir: (n: string) => fm.getInstanceDir(n), instanceIpcClients: new Map(), isPlannedRestart: () => false, notifyInstanceTopic: () => true,
     prepareSwitchHandover: (n: string, c: InstanceConfig, b: string) => fm.prepareSwitchHandover(n, c, b),
+    ...over,
   };
   const ctx = new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : () => Promise.resolve(undefined)) }) as unknown as LifecycleContext;
   const lifecycle = new InstanceLifecycle(ctx);
@@ -77,8 +78,8 @@ describe("S-1599: when a handover is due", () => {
     expect(text).toContain("You now run on Codex instead of Claude Code.");
     expect(text).toContain("Below are the last 2 messages from before the switch.");
     expect(text).toContain("<record>\nhanna: please fix the export button\nyou: done\n</record>");
-    expect([freshAsked(), a.lifecycle.handoverChars("worker")]).toEqual([true, text!.length]);
-    expect([await a.start(config("codex")), a.lifecycle.handoverChars("worker")]).toEqual([null, 0]);
+    expect([freshAsked(), await a.lifecycle.handoverChars("worker")]).toEqual([true, text!.length]);
+    expect([await a.start(config("codex")), await a.lifecycle.handoverChars("worker")]).toEqual([null, 0]);
   });
 
   it("changed while the agent was stopped, with a restart of AgEnD in between: the messages come from the saved chat", async () => {
@@ -105,10 +106,53 @@ describe("S-1599: when a handover is due", () => {
     await expect(a.start(config("codex"))).rejects.toThrow("did not start");
     dies = false; takes = false;
     expect(await a.start(config("codex"))).toContain("instead of Claude Code.");
-    expect(a.lifecycle.handoverChars("worker")).toBe(0);
+    expect(await a.lifecycle.handoverChars("worker")).toBe(0);
     takes = true;
     expect(await a.start(config("codex"))).toContain("instead of Claude Code.");
     expect(await a.start(config("codex"))).toBeNull();
+  });
+
+  it("a handover that is only still due leaves the new CLI's own conversation alone", async () => {
+    const a = agend();
+    await a.start(config("claude-code"));
+    takes = false;
+    await a.start(config("grok"));                              // its sign-in screen: not taken
+    expect(freshAsked()).toBe(true);
+    rmSync(join(dir(), "crash-state.json"));                    // what the start does with the marker
+    writeFileSync(join(dir(), "acp-session-id"), "own-session"); // then signed in, and a turn done
+    takes = true;
+    expect(await a.start(config("grok"))).toContain("You now run on Grok instead of Claude Code.");
+    expect(freshAsked()).toBe(false);
+    expect(readFileSync(join(dir(), "acp-session-id"), "utf8")).toBe("own-session");
+    expect(await a.start(config("grok"))).toBeNull();
+  });
+
+  it("an account saved while the handover is made: the hold, the record and the launch are all of the new account", async () => {
+    const holds: Array<{ profile: string | null; state: string }> = [];
+    const profileOf = (c: InstanceConfig) => (c.backend_options as Record<string, { credential_profile?: string }> | undefined)?.codex?.credential_profile ?? null;
+    let slow: (() => void) | null = null, prepared = 0;
+    const a = agend({
+      admitCredentialUse: async (_n: string, c: InstanceConfig) => {
+        const hold = { profile: profileOf(c), state: "held" }; holds.push(hold);
+        return { key: String(hold.profile), current: (x: InstanceConfig) => profileOf(x) === hold.profile, release: () => { hold.state = "released"; }, published: () => { hold.state = "published"; }, unknownEnd() {} };
+      },
+      prepareSwitchHandover: async (n: string, c: InstanceConfig, b: string) => { const s = await a.fm.prepareSwitchHandover(n, c, b); if (++prepared === 1) slow?.(); return s; },
+    });
+    const c = config("codex");
+    slow = () => { Object.assign(c, account("codex", "second")); };
+    await a.start(c);
+    expect(holds).toEqual([{ profile: null, state: "released" }, { profile: "second", state: "published" }]);
+    expect([prepared, boots.length]).toEqual([2, 1]);
+    expect(JSON.parse(readFileSync(join(dir(), LAST_LAUNCH_FILE), "utf8")).launch.profile).toBe("second");
+    expect(profileOf((a.lifecycle.daemons.get("worker") as unknown as { config: InstanceConfig }).config)).toBe("second");
+  });
+
+  it("the size that is told counts only what the CLI has taken", async () => {
+    const note = new SwitchHandover(dir(), { backend: "grok", cwd: "/w" }, { backend: "codex", cwd: "/w" }, "TEXT");
+    mkdirSync(dir(), { recursive: true });
+    expect(await note.taken(20)).toBe(false);
+    const waiting = note.taken(5_000); note.accept();
+    expect([await waiting, await note.taken(0)]).toEqual([true, true]);
   });
 
   it("there and back again: a handover each way, always fresh", async () => {

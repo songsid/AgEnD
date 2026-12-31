@@ -2034,7 +2034,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   ).then(
     async () => {
       const carried = carry?.result?.carried === true;
-      const handoverChars = ctx.lifecycle.handoverChars?.(name) ?? 0;
+      const handoverChars = await ctx.lifecycle.handoverChars?.(name) ?? 0;
       respond({
         success: true,
         name,

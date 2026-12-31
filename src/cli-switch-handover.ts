@@ -61,16 +61,20 @@ export function rememberBeforeRuntimeChange(instanceDir: string, before: Launch)
   writeRecord(instanceDir, known ?? { launch: before });
 }
 
-/** What the agent ran on before, when this start comes without that conversation; null when there is nothing to tell. */
-export function leftBehind(instanceDir: string, now: Launch, startsFresh = false): Launch | null {
+/**
+ * What the agent ran on before, when this start comes without that conversation; null when there is nothing to tell.
+ * `moved`: this very start leaves another CLI or computer, so it needs a new conversation. A note that is only still due
+ * says nothing about that: the CLI that didn't take it may have a conversation of its own by now, and keeps it.
+ */
+export function leftBehind(instanceDir: string, now: Launch, startsFresh = false): { readonly from: Launch; readonly moved: boolean } | null {
   const record = readRecord(instanceDir, now.cwd);
   if (!record) return null;
   const last = record.launch;
-  if (last.backend !== now.backend || !!last.windows !== !!now.windows) return last;
+  if (last.backend !== now.backend || !!last.windows !== !!now.windows) return { from: last, moved: true };
   const otherAccount = last.profile !== undefined && now.profile !== undefined && last.profile !== now.profile;
   // Kiro keeps its conversations beside the login. Claude Code's are copied along, and the switch asks for a fresh start when that failed.
-  if (otherAccount && credentialSwitchStartsFresh(now.backend) && (startsFresh || !credentialSwitchCarriesConversation(now.backend))) return last;
-  return record.owes ?? null;
+  if (otherAccount && credentialSwitchStartsFresh(now.backend) && (startsFresh || !credentialSwitchCarriesConversation(now.backend))) return { from: last, moved: false };
+  return record.owes ? { from: record.owes, moved: false } : null;
 }
 
 export interface HandoverCard { readonly code: string; readonly title: string; readonly status: string }
@@ -146,10 +150,19 @@ export async function gitState(cwd: string): Promise<HandoverFacts["git"]> {
 export class SwitchHandover {
   private given = false;
   private started = false;
+  private readonly waiting = new Set<() => void>();
   constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, readonly text: string) {}
   get accepted(): boolean { return this.given; }
   /** The CLI took the note: it isn't due again. */
-  accept(): void { this.given = true; if (this.started) this.record(); }
+  accept(): void { this.given = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
+  /** Whether the CLI has taken it, waiting at most `ms` (an ACP agent gets it as its first turn, after its start). */
+  async taken(ms: number): Promise<boolean> {
+    if (this.given || ms <= 0) return this.given;
+    let timer: NodeJS.Timeout | undefined, done!: () => void;
+    await new Promise<void>(resolve => { done = resolve; this.waiting.add(done); timer = setTimeout(resolve, ms); });
+    clearTimeout(timer); this.waiting.delete(done);
+    return this.given;
+  }
   /** The new CLI is up: from here on it is what the agent last ran on. */
   up(): void { this.started = true; this.record(); }
   private record(): void { recordLaunch(this.instanceDir, this.now, this.given ? undefined : this.from); }
@@ -185,9 +198,10 @@ export interface HandoverSources {
 
 /** At a start: the note this agent is owed, with the fresh start it needs; null when it carries on where it was. */
 export async function dueHandover(name: string, instanceDir: string, now: Launch, sources: HandoverSources): Promise<SwitchHandover | null> {
-  const from = leftBehind(instanceDir, now, freshStartAsked(instanceDir));
-  if (!from) return null;
-  if (from.backend !== now.backend || !!from.windows !== !!now.windows) startFresh(instanceDir);
+  const left = leftBehind(instanceDir, now, freshStartAsked(instanceDir));
+  if (!left) return null;
+  const { from } = left;
+  if (left.moved) startFresh(instanceDir);
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
   const here = !now.windows;   // on a Windows computer this computer's files can't be read
   const [git, transcript] = await Promise.all([here ? gitState(now.cwd) : null, here ? sources.transcript(from).catch(() => null) : null]);
