@@ -565,6 +565,13 @@ describe("applying it: update_instance_config's write, whole or not at all", () 
     expect(await s.fm.applyBackendSwitch("worker", ["codex", "gpt-5.5"], "claude-code", () => true)).toBe(t("backend.switched_not_running_goes_on", "worker", "codex", "gpt-5.5", "—", "stopped"));
   });
 
+  it("M-6000: a CLI that ended right after its start is a failed restart, said once, and never \"now runs\"", async () => {
+    const f = fleet(); f.any.restartSingleInstance = vi.fn(async () => { throw new Error("CLI failed to start: it ended right after it started"); });
+    const said = await f.fm.applyBackendSwitch("worker", ["codex", "gpt-5.5"], "claude-code", () => true);
+    expect(said).toBe(t("backend.restart_failed", "worker", "codex", "CLI failed to start: it ended right after it started"));
+    expect(said.match(/restart failed/g)).toHaveLength(1); expect(said).not.toContain("backend_options");
+  });
+
   it("a stopped instance is saved and not started", async () => {
     const f = fleet({}, { status: "stopped" });
     const reply = await f.fm.applyBackendSwitch("worker", ["codex", "gpt-5.5"], "claude-code", () => true);

@@ -71,8 +71,9 @@ describe("one Hub connection card", () => {
   });
   it("#6243: a verified administrator over the fixed link has the same card as on the AgEnD computer", async () => {
     const f = await fixture({ fixed: true, verified: true, enabled: true });
-    await until(() => f.p.root.querySelector("#hubCompanyAddress"));
-    expect(f.p.root.querySelector("[data-link-gate]")).toBeNull(); expect(f.p.root.querySelector("#hubAddress")).toBeTruthy();
+    // The organization's address and the pairing code's come from two modules the card loads on its own, in either order.
+    await until(() => f.p.root.querySelector("#hubCompanyAddress") && f.p.root.querySelector("#hubAddress"));
+    expect(f.p.root.querySelector("[data-link-gate]")).toBeNull();
   });
   it.each([false, true])("#6243: Reconnect waits for a verified browser; Remove doesn't (verified: %s)", async verified => {
     const pairing = { state: "held", hold: "revoked", hubId: id, binding: "b".repeat(64), memberOrigin: "https://member.example.test" }, display = { webOrigin: "https://hub.example.test", label: "My Fleet", hubName: "Example Hub", ownerLabel: null };
@@ -138,7 +139,7 @@ describe("one Hub connection card", () => {
     expect(f.c.setExposed).toHaveBeenCalledOnce(); expect(f.c.setExposed.mock.calls[0]).toMatchObject(["atlas", true, 0, { dataViewId: "agent" }]);
   });
   it("Pause uses only the existing boolean write, keeps the saved binding and physically removes active share reads", async () => {
-    const f = await fixture({ enabled: true, pairing: paired() }); await until(() => button(f.p, "Pause connection")); await click(f.p, "Pause connection");
+    const f = await fixture({ enabled: true, pairing: paired() }); await until(() => f.p.root.querySelector(".hub-exposures")); await click(f.p, "Pause connection");
     await until(() => f.p.root.querySelector("#hub-connection").getAttribute("data-state") === "paused");
     expect(f.p.root.textContent).toContain("Example Hub"); expect(f.p.root.textContent).toContain("existing conversations are kept");
     expect(f.p.root.querySelector(".hub-exposures")).toBeNull(); expect(f.off).toHaveBeenCalled();
