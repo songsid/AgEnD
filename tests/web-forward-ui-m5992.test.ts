@@ -17,19 +17,18 @@ const row = (over: Record<string, unknown> = {}) => ({ boot: "ab12", id: 1, inst
 const agent = (name: string, over: Record<string, unknown> = {}) => ({ name, status: "running", backend: "claude-code", ...over });
 
 describe("the chooser", () => {
-  const FLEET = [agent("a", { display_name: "Atlas" }), agent("b", { tags: ["Work"] }), agent("c", { tags: ["Work"], display_name: "Docs helper" }), agent("d", { tags: ["Home"] }), agent("s1", { sub_topic: { parent: "c", title: "A side question", state: "open" } }), agent("s2", { sub_topic: { parent: "c", title: "Old", state: "archived" } }), agent("s3", { sub_topic: { parent: "c", title: "Ending", state: "closing" } })];
-  async function open(opts: { lang?: "en" | "zh-TW"; row?: any; answer?: (body: any) => { status: number; body: unknown }; guests?: unknown } = {}) {
+  const FLEET = [agent("a", { display_name: "Atlas" }), agent("b", { tags: ["Work"] }), agent("c", { tags: ["Work"], display_name: "Docs helper", guests_read: true }), agent("d", { tags: ["Home"] }), agent("s1", { parent: "c", sub_topic: { title: "A side question", state: "open" } }), agent("s2", { parent: "c", sub_topic: { title: "Old", state: "archived" } }), agent("s3", { parent: "c", sub_topic: { title: "Ending", state: "closing" } })];
+  async function open(opts: { lang?: "en" | "zh-TW"; row?: any; answer?: (body: any) => { status: number; body: unknown } } = {}) {
     const pg = page(); mounted.push(pg); await i18n(opts.lang);
     const store = await import("/assets/app-store.js") as any, nav = await import("/assets/instance-nav.js") as any, m = await import("/ui/js/chat-forward.js") as any, toasts = await import("/assets/ui-toast.js") as any;
     store.appStore.set((v: any) => ({ ...v, instances: FLEET, exec: {}, awaiting: {} }));
     nav.navStore.set({ order: { groups: new Map([["Home", 0], ["Work", 1]]), insts: new Map([["c", 0], ["b", 1]]) }, favorites: ["d"], sort: { mode: "custom", favs: "fixed" }, filter: { q: "zzz", status: ["crashed"], cli: [] }, collapsed: new Set(["Work"]) });
     offs.push(() => { m.forwardStore.set({ open: null }); nav.navStore.set({ order: { groups: new Map(), insts: new Map() }, favorites: [], filter: { q: "", status: [], cli: [] }, collapsed: new Set() }); store.appStore.set((v: any) => ({ ...v, instances: [] })); });
-    const sent: any[] = []; vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => { if (url.startsWith("/api/settings/guests")) return opts.guests ? { ok: true, status: 200, json: async () => opts.guests } : { ok: false, status: 403, json: async () => ({}) };
-      const body = JSON.parse(init.body); sent.push(body); const r = opts.answer?.(body) ?? { status: 200, body: { sent: true, messageId: "m" } }; return { ok: r.status < 300, status: r.status, json: async () => r.body }; }));
+    const sent: any[] = []; vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: any) => { const body = JSON.parse(init.body); sent.push(body); const r = opts.answer?.(body) ?? { status: 200, body: { sent: true, messageId: "m" } }; return { ok: r.status < 300, status: r.status, json: async () => r.body }; }));
     await pg.mount(h("div", {}, h(m.ForwardHost, { name: "a" }), h(toasts.Toasts, {}))); m.openForward("a", opts.row ?? row()); await settle(3);
     const q = (s: string) => pg.root.querySelector(s), all = (s: string) => [...pg.root.querySelectorAll(s)];
     return { pg, m, nav, store, sent, q, names: () => all(".fwd-name").map((e: any) => e.textContent), groups: () => all(".fwd-group-head").map((e: any) => e.textContent), toasts: () => all(".toast").map((e: any) => e.textContent),
-      pick: async (name: string) => { const r = all('input[type="radio"]').find((e: any) => e.getAttribute("value") === name) as any; r.checked = true; fire(r, "change"); await settle(2); },
+      pick: async (name: string) => { const r = all('input[type="radio"]').find((e: any) => (e.value ?? e.getAttribute("value")) === name) as any; r.checked = true; fire(r, "change"); await settle(2); },
       type: async (sel: string, v: string) => { const e = q(sel); e.value = v; fire(e, "input"); await settle(2); }, press: async () => { fire(q(".fwd-send"), "click"); await settle(4); } };
   }
   it("the agents stand as in the sidebar: favourites, then its groups in its order, a sub-topic under its parent; not this chat's agent, nor a closed sub-topic; folds and the filter are ignored", async () => {
@@ -58,7 +57,7 @@ describe("the chooser", () => {
     offs.splice(0).forEach((f) => f()); const text = await open({ answer: () => ({ status: 200, body: { sent: true, files_left: ["a.png"], text_only: true } }) }); await text.pick("c"); await text.press(); expect(text.toasts()).toContain("This agent can only take text. The files weren't sent.");
   });
   it("says that guests read there, only for an agent they may use", async () => {
-    const d = await open({ guests: { enabled: true, explicit: true, guests: [{ platform: "discord", userId: "1", name: "G", grant: { instances: ["c"] } }] } }); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("b"); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("c"); expect(d.q(".fwd-guests").textContent).toBe("Guests of this agent can read it too.");
+    const d = await open(); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("b"); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("c"); expect(d.q(".fwd-guests").textContent).toBe("Guests of this agent can read it too.");
   });
   it("shows what goes: a forward's own words and first writer; in zh-TW", async () => {
     const d = await open({ lang: "zh-TW", row: row({ role: "user", sender: "Ops", text: "看\n\n轉傳自 Mia：\n原本的話", forward: { at: 3, words: 12, from: "Mia", ts: "2026-12-30T09:00:00Z" } }) }); expect(d.q(".fwd-what .fwd-head").textContent.startsWith("Mia · ")).toBe(true); expect(d.q(".fwd-words").textContent).toBe("原本的話");

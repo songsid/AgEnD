@@ -175,6 +175,12 @@ describe("what is kept and who sees it", () => {
     const h = new WebChatHistory(), made = forwardRowText("", { text: "words", from: "Docs" }), row = h.record({ instance: "b", sender: "Ops", role: "user", text: made.text, ts: now(), channel: true, forward: { at: made.at, words: made.words, from: "Docs", ref: { instance: "docs", boot: "ab12", id: 3 } } });
     const guest = { owner: ALICE, scope: () => new Set(["b"]), current: () => true, chat: () => true, history: () => h } as any; expect(guestMessage(row, guest, new Set(["b"])).forward).toEqual({ at: made.at, words: made.words, from: "Docs" });
   });
+  it("which chats guests read is told to an administrator's page, never to a guest's", async () => {
+    const { guestStatus } = await import("../src/web-guest-access.js"); expect(fm.guestReaders().size).toBe(0);
+    fm.fleetConfig.web = { guests: { enabled: true, grants: { "discord:1": { instances: ["b", "nobody"] } } } }; expect([...fm.guestReaders()]).toEqual(["b"]);
+    const rows = fm.getUiStatus().instances, by = (n: string) => rows.find((i: any) => i.name === n); expect([by("b").guests_read, by("docs").guests_read]).toEqual([true, undefined]);
+    expect(guestStatus({ instances: rows }, new Set(["b"])).instances[0]).not.toHaveProperty("guests_read"); fm.fleetConfig.web.guests.enabled = false; expect(fm.guestReaders().size).toBe(0);
+  });
   it("a channel's copy says that something was forwarded, never the words", () => {
     expect(forwardEchoText("look", "Docs")).toBe("look\nForwarded a message from Docs"); expect(forwardEchoText("", undefined)).toBe("Forwarded a message"); setLocale("zh-TW"); expect(forwardEchoText("", "Docs")).toBe(t("web.forward_echo_from", "Docs"));
   });

@@ -9,7 +9,6 @@ import { chatTimeFull } from "/assets/chat-time.js";
 import { msgKey } from "/assets/chat-thread.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
-import { whoCanUse } from "./agent-who-can-use.js";
 
 // With its consumer, so a tab with an older dictionary has them. The card in the chat (chat-thread.js) reads them too.
 register("chatForward", {
@@ -64,13 +63,8 @@ function ForwardDialog({ from, row }) {
   const groups = useMemo(() => forwardTargets(app.instances, from), []);           // the order as it was when this opened
   const states = useMemo(() => new Map(groups.flatMap((g) => g.rows.map(({ it }) => [it.name, dotState(it, app.exec?.[it.name] ?? null, app.awaiting?.[it.name] ?? null)]))), []);
   const [query, setQuery] = useState(""), [to, setTo] = useState(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [guests, setGuests] = useState(null), attempt = useRef({ key: "", id: "" }), live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    // Who else reads the chat it goes to: Settings → Guests' own answer. Refused or not reachable: nothing is said.
-    fetch("/api/settings/guests").then((r) => (r.ok ? r.json() : null)).then((g) => { if (live.current && g && g.enabled) setGuests(g); }, () => {});
-    return () => { live.current = false; };
-  }, []);
+  const attempt = useRef({ key: "", id: "" }), live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const shown = matching(groups, query), label = (it) => namesOf(it).primary, picked = groups.flatMap((g) => g.rows).find(({ it }) => it.name === to)?.it ?? null;
   const command = /^\s*\//.test(note);
   const was = row.forward, words = was ? String(row.text || "").slice(was.words) : String(row.click?.label ?? row.text ?? "");
@@ -117,7 +111,7 @@ function ForwardDialog({ from, row }) {
       <textarea rows="2" maxLength=${NOTE_MAX} value=${note} disabled=${busy} aria-invalid=${command ? "true" : undefined} onInput=${(e) => { setNote(e.target.value); setError(""); }}
         onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea></label>
     ${command ? html`<p class="feedback error" role="alert">${f("noCommands")}</p>` : null}
-    ${to && guests && whoCanUse(guests, to).length ? html`<p class="note fwd-guests" role="note">${f("guests")}</p>` : null}
+    ${picked?.guests_read === true ? html`<p class="note fwd-guests" role="note">${f("guests")}</p>` : null}
     ${error ? html`<p class="feedback error" role="alert">${error}</p>` : null}
   </${Dialog}>`;
 }

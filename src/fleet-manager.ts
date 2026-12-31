@@ -42398,6 +42398,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * named agents), its own Telegram private room, its verified group rooms. Narrowing can only take from this set, so it
    * is what Settings offers to narrow to. Empty while guest sign-in is off.
    */
+  /** M-5992: the agents whose chats some guest can read now: of everyone granted, signed in, or remembered on a device. */
+  private guestReaders(): Set<string> {
+    const guests = this.fleetConfig?.web?.guests, out = new Set<string>();
+    if (guests?.enabled !== true) return out;
+    const keys = new Set([...Object.keys(guests.grants ?? {}), ...[...(this.returningDevices?.guestCounts().keys() ?? [])].map(k => k.replace("\u0000", ":")),
+      ...(this.webSessions?.guestActivity() ?? []).map(a => `${a.adapterId}:${a.userId}`)]);
+    for (const key of keys) { const at = key.indexOf(":"); if (at > 0) for (const name of this.guestScope({ adapterId: key.slice(0, at), userId: key.slice(at + 1) })) out.add(name); }
+    return out;
+  }
   private guestReach(owner: { readonly adapterId: string; readonly userId: string }): Set<string> {
     const guests = this.fleetConfig?.web?.guests;
     const scope = new Set<string>();
@@ -43237,12 +43246,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { bots = this.webBots(); } catch (err) { this.logger.debug({ err }, "bots unreadable (getUiStatus)"); }
 
     const parents = reportingLines(this.fleetConfig?.instances, name => isGeneralInstance(this.fleetConfig, name));
+    const guestReaders = this.guestReaders();
     const instances = names.map(name => {
       const parent = parents.get(name);
       // M-4350 PR 2: a sub-topic names its parent and its state (the sidebar nests it; its chat shows Close or Reopen).
       const subTopic = subTopicOf(this.fleetConfig?.instances[name]);
       const reporting = {
         ...(this.discordParentConfig(name) ? { discord_sub_topics: this.shareSubTopics(name) } : {}),
+        ...(guestReaders.has(name) ? { guests_read: true } : {}),   // M-5992: said before a message is forwarded there; a guest's own status leaves it out
         ...(parent === undefined ? {} : { reports_to: parent }),
         ...(subTopic ? { parent: this.fleetConfig!.instances[name]!.parent, sub_topic: {
           ...(this.discordChildren?.isPaused(name) ? { discord_paused: true } : {}),
