@@ -20,7 +20,7 @@ describe.skipIf(!SYSTEM_TMUX)("a real window whose program exits at once", () =>
   let sock: string, root: string;
   const tmux = (...args: string[]) => execFileSync(SYSTEM_TMUX, ["-L", sock, "-f", "/dev/null", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   beforeEach(() => {
-    sock = `m5999-${randomUUID().slice(0, 8)}`;
+    sock = `agend-test-m5999-${randomUUID().slice(0, 8)}`;
     root = realpathSync(mkdtempSync("/tmp/m5999-"));   // short: a Unix socket's path has a limit
     process.env.TMUX_TMPDIR = root; process.env.AGEND_TMUX_BIN = SYSTEM_TMUX; resetTmuxResolution();
     TmuxManager.setSocketName(sock);
