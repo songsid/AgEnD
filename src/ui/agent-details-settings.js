@@ -27,6 +27,7 @@ import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
 import { batchImpact, impactOf, shortName } from "./settings-model.js";
 import { askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
+import { askRoomCli, isRoomCliConfirm, roomCli, roomCliConfirms } from "./room-cli-confirm.js";
 import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 import { stagedChangeCount } from "./settings-change-count.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
@@ -77,6 +78,7 @@ export function changeFor(ctx, kind, name, inst, room, patch) {
   if (kind === "classic") {
     const hotOnly = Object.keys(patch).every((k) => impactOf(schema, `classic.${k}`) === "now");
     return { label: tn("updateAgent", room.name || room.instanceName), impact: hotOnly ? "now" : "instance",
+      cli: { name: room.name || room.instanceName, from: roomCli(room, ctx.classic?.defaults, ctx.fleet?.defaults) },
       request: { method: "PATCH", url: `/api/settings/classic/channels/${encodeURIComponent(room.key)}`, body: patch } };
   }
   const native = inst.runtime === "windows";
@@ -242,8 +244,8 @@ export function useAgentSettings({ name, lease, enabled, navKey }) {
     applying.current = true;
     try {
       for (const c of [...stagedRef.current.values()]) {
-        for (const k of c.confirms || []) {
-          const yes = isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
+        for (const k of [...(c.confirms || []), ...roomCliConfirms(c)]) {
+          const yes = isRoomCliConfirm(k) ? await askRoomCli(k) : isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
           if (!lease.current()) return;
           if (!yes) { toast(tn("accessChangeCancelled"), false); return; }
         }
