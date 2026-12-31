@@ -1069,9 +1069,10 @@ export function createChatStore(deps) {
       const r = await api("GET", `/ui/history/older?instance=${encodeURIComponent(name)}&before=${keyOfRow(rows[0])}&limit=${PAGE_SIZE}`);
       if (stale(name, gen, p)) return false;                            // what it was for was replaced meanwhile
       if (!r || !Array.isArray(r.messages)) { p.olderMore = false; return false; }
+      let next = R().mergeMessages(r.messages, s.msgs[name] || [], Infinity);
+      if (fill && next.length > SCREEN_MAX) return false;               // messages came meanwhile: left as if never asked for
       p.olderMore = r.more === true;
       if (!r.messages.length) return false;
-      let next = R().mergeMessages(r.messages, s.msgs[name] || [], Infinity);
       if (next.length > SCREEN_MAX) { next = next.slice(0, SCREEN_MAX); p.detached = true; }     // the newest end unloaded
       s.msgs[name] = next;
       changed(name, "page");

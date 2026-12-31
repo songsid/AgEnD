@@ -6,7 +6,7 @@
  * - It took Focus to see it: with most rows hidden the chat reads older messages, and then holds the time that group is from.
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { installDom, settle } from "./helpers/mini-dom.js";
+import { fire, installDom, settle } from "./helpers/mini-dom.js";
 import { h, page, type AppPage } from "./helpers/app-harness.js";
 import { ClaudeStepParser } from "../src/log-steps.js";
 
@@ -33,20 +33,20 @@ function steps() {
   return p.steps;
 }
 
-let panel: any, act: any, appStore: any, current: AppPage | null = null, olderReads: string[] = [];
+let panel: any, act: any, appStore: any, current: AppPage | null = null, olderReads: string[] = [], olderAnswer: (() => Promise<object>) | null = null;
 beforeAll(async () => {
   // @ts-expect-error — a JS module of the app, with no types
   await import("../src/ui/chat-render.js");
   const base = installDom({ storage: { agend_tour_done: "1" } });
   // @ts-expect-error — a JS module of the app, with no types
   panel = await import("../src/ui/panel-chat.js"); act = await import("/ui/js/chat-activity.js"); ({ appStore } = await import("/assets/app-store.js"));
-  const older = async (url: string) => { olderReads.push(url); return { ok: true, status: 200, json: async () => ({ messages: OLDER.map(r => ({ ...r })), more: false }) }; };
+  const older = async (url: string) => { olderReads.push(url); return { ok: true, status: 200, json: async () => olderAnswer ? await olderAnswer() : { messages: OLDER.map(r => ({ ...r })), more: false } }; };
   panel.boot({ stream: { on() {} }, boot: {}, deps: { fetch: (url: string) => url.startsWith("/ui/history/older") ? older(url) : new Promise(() => {}) } });
   appStore.set({ ready: true, instances: [{ name: "w", status: "running", backend: "claude-code" }], streamOn: () => () => {} });
   base.restore();
 });
 afterEach(async () => {
-  panel.setFocus(false); await current?.unmount(); panel.forgetKeptThreads(); act.forgetActivity(); panel.store.state.msgs.w = []; delete panel.store.state.paging.w; olderReads = [];
+  panel.setFocus(false); await current?.unmount(); panel.forgetKeptThreads(); act.forgetActivity(); panel.store.state.msgs.w = []; delete panel.store.state.paging.w; olderReads = []; olderAnswer = null;
   current?.restore(); current = null;
 });
 async function open() {
@@ -78,6 +78,22 @@ describe("M-6005 tool history stays between the messages it belongs to", () => {
     panel.store.state.msgs.w = [...many, ...NEWEST.map(r => ({ ...r }))]; panel.setFocus(true); await settle(30);
     expect([olderReads.length, panel.store.pagingState("w").detached, shown(doc)]).toEqual([0, false, [10, 12]]);
     panel.setFocus(false); await settle(30); expect(shown(doc).slice(-5)).toEqual([10, "5 tools", 11, 12, "live 1 tools"]);
+  });
+  const held = (n: number) => [...Array.from({ length: n - NEWEST.length }, (_, i) => ({ ...cross(1000 + i, 75), text: `Leader → w: held ${i}` })), ...NEWEST.map(r => ({ ...r }))];
+  const older100 = () => Array.from({ length: 100 }, (_, i) => ({ ...cross(200 + i, 1), text: `Leader → w: older ${i}` }));
+  it("…nor when a message comes while that page is on its way: the page is left, and can be read later", async () => {
+    const doc = await open(); let send!: (v: object) => void; olderAnswer = () => new Promise(done => { send = done; });
+    panel.store.state.msgs.w = held(900); panel.store.state.paging.w = { olderMore: true }; panel.setFocus(true); await wait(() => olderReads.length === 1 && !!send);
+    panel.store.ingest({ ...row(5000, 401, "agent", "just now"), instance: "w" }); await settle(5); send({ messages: older100(), more: false }); await settle(30);
+    expect(panel.store.pagingState("w")).toEqual({ olderMore: true, detached: false }); expect([panel.store.state.msgs.w.length, panel.store.state.msgs.w.at(-1).text]).toEqual([901, "just now"]);
+    expect(doc.querySelector(".thread").textContent).toContain("just now");
+  });
+  it("…nor when the browser moves the shrunken thread to its top; the reader's own scroll there still reads on", async () => {
+    const doc = await open(), scroller = doc.querySelector(".thread").closest(".scroller"); olderAnswer = async () => ({ messages: older100(), more: true });
+    panel.store.state.msgs.w = held(950); panel.store.state.paging.w = { olderMore: true }; panel.setFocus(true); await settle(30); expect(shown(doc)).toEqual([10, 12]);
+    scroller.scrollTop = 0; fire(scroller, "scroll"); await settle(30); expect([olderReads.length, panel.store.pagingState("w").detached]).toEqual([0, false]);
+    Object.defineProperty(scroller, "scrollHeight", { value: 5000, configurable: true }); Object.defineProperty(scroller, "clientHeight", { value: 500, configurable: true });
+    fire(scroller, "wheel"); scroller.scrollTop = 0; fire(scroller, "scroll"); await wait(() => olderReads.length === 1);
   });
   it("scrolled back past an unloaded newest end: what the agent did after it isn't heaped under the last message held", async () => {
     const doc = await open(), many = Array.from({ length: 998 }, (_, i) => ({ ...cross(1000 + i, 75), text: `Leader → w: held ${i}` }));
