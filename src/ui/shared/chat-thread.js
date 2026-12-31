@@ -351,6 +351,7 @@ export function createThread(list, scroller, opts) {
     const buttons = x.role === "agent" ? replyButtonsHtml(x.buttons) + secretAskHtml(x.secretRequest) : "";
     // A person's click on a reply button shows as the button's label, never the line the agent was given (its value).
     const clicked = x.role === "user" && x.click && typeof x.click.label === "string";
+    const fwd = u ? forwardIn(x) : null, own = fwd ? x.text.slice(0, fwd.at).trimEnd() : x.text;
     // #2272: reply to it — a hover strip at its top right (phones: swipe left or long-press; R on a focused message).
     const key = msgKey(x);
     // M-3127: a Hub room (opts.react, a message of the room) also offers Add reaction in the same strip; the Fleet passes none.
@@ -364,7 +365,7 @@ export function createThread(list, scroller, opts) {
     // M-3339: a contact request's badge (聯絡申請 #R… / 已准轉交 #R…) — escaped HTML from the Fleet chat's hook; a Hub passes none.
     const contact = typeof opts.contactBadge === "function" && x.contactTicket ? String(opts.contactBadge(x) || "") : "";
     // M-3092 (Hub rooms): another person's message, a bubble on the left (`msg-person`); the fleet never sets x.person.
-    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}${marks}</div>${quoteHtml(x.replyTo, x.kept === true)}<div class="body">${clicked ? clickHtml(x.click) : reviewHtml(x) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}${x.kept && x.keptNote ? `<div class="kept-note">${escAttr(x.keptNote)}</div>` : ""}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
+    return `<div class="msg ${u ? "user" : "agent"}${x.person ? " msg-person" : ""}" data-key="${escAttr(key)}" tabindex="-1">${act}<div class="meta"><span class="sender"${badge}>${escAttr(senderOf(x))}</span>${time}${ticks}${contact}${marks}</div>${quoteHtml(x.replyTo, x.kept === true)}<div class="body">${clicked ? clickHtml(x.click) : fwd && !own ? "" : (fwd ? "" : reviewHtml(x)) || `<div class="md">${x.externalAnswer ? escAttr(String(x.text || "")).replace(/\n/g,"<br>") : renderedMarkdown(own, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)}</div>`}${fwd ? forwardHtml(fwd, x.text.slice(fwd.words), mentionLabels) : ""}${R().attachmentsHtml(x.attachments, { htmlCards: x.role === "agent" || x.htmlFileCards === true, goneTitle: tr(x.archived ? "chat.attNotKeptTitle" : "chat.attGone"), goneLabel: tr(x.archived ? "chat.attNotKept" : "chat.attUnavailable"), inlinePreviews: !PUBLIC_LINK(), textPreviews: true })}${buttons}${x.kept && x.keptNote ? `<div class="kept-note">${escAttr(x.keptNote)}</div>` : ""}</div>${Array.isArray(x.reactionBar) ? reactBarHtml(x, key, reactable) : R().reactionsHtml(x.reactions, tr("chat.reactedBy", x.instance || ""))}${tools}${resend}${ownNote}</div>`;
   }
   /** M-3127: a room's words for its reaction controls (opts.reactText(key)), English when the page gives none. */
   function reactText(k, ...a) {
@@ -489,6 +490,22 @@ export function createThread(list, scroller, opts) {
     if (kept) return `<div class="msg-quote is-kept"><span class="quote-mark">${REPLY}</span> ${who}<span class="quote-text">${escAttr(words)}</span></div>`;
     return `<button type="button" data-trust="thread-control" class="msg-quote" data-act="jumpQuote" data-arg="${escAttr(`${q.boot}-${q.id}`)}" title="${escAttr(tr("chat.replyJump"))}"><span class="quote-mark">${REPLY}</span> ${who}<span class="quote-text">${escAttr(words)}</span></button>`;
   }
+  /**
+   * M-5992: a forwarded message inside a person's (`x.forward`: where in the text it begins, whose it is). A card under their
+   * own words: who wrote it and when, the words, what didn't go along, and the way to the message itself. Its words are the page's
+   * (register "chatForward", with the Fleet chat); a Hub thread never has one.
+   */
+  function forwardHtml(f, words, mentionLabels) {
+    const say = (key, ...args) => trf(`chatForward.${key}`, ...args);
+    const who = [f.from, f.chat && f.chat !== f.from ? f.chat : ""].filter(Boolean), when = f.ts ? chatTimeFull(f.ts) : "";
+    const head = [say("card"), ...who, when].filter(Boolean).join(" · ");
+    const left = f.textOnly ? say("textOnly") : Array.isArray(f.gone) && f.gone.length ? say("left", f.gone.join(", ")) : "";
+    const ref = f.ref && typeof f.ref.instance === "string" ? `/ui/chat/${encodeURIComponent(f.ref.instance)}#m=${encodeURIComponent(`${f.ref.boot}-${f.ref.id}`)}` : "";
+    return `<div class="fwd-card"><div class="fwd-head">${escAttr(head)}</div>${words ? `<div class="md">${renderedMarkdown(words, false, opts.emojis, opts.mentions, mentionLabels)}</div>` : ""}`
+      + `${left ? `<div class="fwd-left">${escAttr(left)}</div>` : ""}${ref ? `<a class="fwd-open" data-trust="navigation" href="${escAttr(ref)}">${escAttr(say("open"))}</a>` : ""}</div>`;
+  }
+  /** Where the forwarded part begins, or null: positions that don't fit the text show it as the plain text it is. */
+  const forwardIn = (x) => { const f = x.forward, end = typeof x.text === "string" ? x.text.length : 0; return f && Number.isInteger(f.at) && Number.isInteger(f.words) && f.at >= 0 && f.at < f.words && f.words <= end ? f : null; };
   /**
    * A button click as a chip: 🔘 and the label (escaped: the label is the agent's text). With `of` (live, while its
    * reply is in this thread) it is a button that shows that reply; restored from disk, plain.

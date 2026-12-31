@@ -1,0 +1,123 @@
+// M-5992 (the user): forward a message to another agent, from its menu, as in Discord. Here: who it goes to, and the words.
+// The page names the message only; the Fleet reads its words, its writer and its files (web-forward.ts). Administrators only,
+// one agent at a time. The agents stand as in the sidebar, read once when this opens, so nothing moves while a person chooses.
+import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+import { appStore, createStore, guestPage, useStore } from "/assets/app-store.js";
+import * as nav from "/assets/instance-nav.js";
+import { chatTimeFull } from "/assets/chat-time.js";
+import { msgKey } from "/assets/chat-thread.js";
+import { Dialog } from "/assets/ui-dialog.js";
+import { toast } from "/assets/ui-toast.js";
+import { whoCanUse } from "./agent-who-can-use.js";
+
+// With its consumer, so a tab with an older dictionary has them. The card in the chat (chat-thread.js) reads them too.
+register("chatForward", {
+  en: {
+    menu: "Forward", title: "Forward message", find: "Find an agent", note: "Add a note (optional)", send: "Send", cancel: "Cancel",
+    done: "Forwarded to {0}", card: "Forwarded", open: "Open the original", none: "No agent matches",
+    left: "Not sent along: {0}", textOnly: "This agent can only take text. The files weren't sent.",
+    goneMessage: "That message is no longer here.", guests: "Guests of this agent can read it too.",
+    noCommands: "A note can't start with /.", failed: "Couldn't forward it: {0}",
+  },
+  "zh-TW": {
+    menu: "轉傳", title: "轉傳訊息", find: "尋找 Agent", note: "加上說明（選填）", send: "傳送", cancel: "取消",
+    done: "已轉傳給 {0}", card: "轉傳", open: "查看原訊息", none: "找不到符合的 Agent",
+    left: "沒有一起傳送：{0}", textOnly: "這個 Agent 只能收文字，檔案沒有傳送。",
+    goneMessage: "這則訊息已經不在了。", guests: "這個 Agent 的訪客也看得到。",
+    noCommands: "說明不能以 / 開頭。", failed: "無法轉傳：{0}",
+  },
+});
+const { dotLabel, dotState, InstanceAvatar, namesOf } = nav;   // sidebarSnapshot is newer: a tab opened before it offers no Forward (M-4548)
+const f = (key, ...args) => t(`chatForward.${key}`, ...args);
+
+const NOTE_MAX = 16_384;
+/** The open chooser: { from (the chat it is in), row } or null. */
+export const forwardStore = createStore({ open: null });
+export const openForward = (from, row) => forwardStore.set({ open: { from, row } });
+const close = () => forwardStore.set({ open: null });
+
+/** A stored message of a person or an agent; never a status line, or one that asks for a secret or a decision. The Fleet decides again. */
+export const mayForward = (x) => !guestPage() && typeof nav.sidebarSnapshot === "function" && !!x && (x.role === "agent" || x.role === "user") && !x.secretRequest && !x.contactTicket && !x.outgoing && !x.kept
+  && /^[0-9a-f]{1,32}-\d{1,15}$/.test(msgKey(x));
+
+/** Whom it can go to, in the sidebar's order: not this chat's agent, nor a sub-topic that takes no more messages. */
+export function forwardTargets(items, from, groups = nav.sidebarSnapshot(items)) {
+  return groups.map((g) => ({ ...g, rows: g.rows.filter(({ it }) => it && it.name !== from && !["archived", "closing"].includes(it.sub_topic?.state)) })).filter((g) => g.rows.length);
+}
+/** The search box: by any of an agent's names. The groups and their order stay. */
+export function matching(groups, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return groups;
+  return groups.map((g) => ({ ...g, rows: g.rows.filter(({ it }) => [it.name, it.display_name, namesOf(it).primary].some((n) => typeof n === "string" && n.toLowerCase().includes(q))) })).filter((g) => g.rows.length);
+}
+
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+export function ForwardHost({ name }) {
+  const open = useStore(forwardStore).open;
+  return open && open.from === name && !guestPage() ? html`<${ForwardDialog} key=${msgKey(open.row)} from=${open.from} row=${open.row} />` : null;
+}
+
+function ForwardDialog({ from, row }) {
+  const app = appStore.get();
+  const groups = useMemo(() => forwardTargets(app.instances, from), []);           // the order as it was when this opened
+  const states = useMemo(() => new Map(groups.flatMap((g) => g.rows.map(({ it }) => [it.name, dotState(it, app.exec?.[it.name] ?? null, app.awaiting?.[it.name] ?? null)]))), []);
+  const [query, setQuery] = useState(""), [to, setTo] = useState(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [guests, setGuests] = useState(null), attempt = useRef({ key: "", id: "" }), live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    // Who else reads the chat it goes to: Settings → Guests' own answer. Refused or not reachable: nothing is said.
+    fetch("/api/settings/guests").then((r) => (r.ok ? r.json() : null)).then((g) => { if (live.current && g && g.enabled) setGuests(g); }, () => {});
+    return () => { live.current = false; };
+  }, []);
+  const shown = matching(groups, query), label = (it) => namesOf(it).primary, picked = groups.flatMap((g) => g.rows).find(({ it }) => it.name === to)?.it ?? null;
+  const command = /^\s*\//.test(note);
+  const was = row.forward, words = was ? String(row.text || "").slice(was.words) : String(row.click?.label ?? row.text ?? "");
+  const files = (row.attachments || []).map((a) => a.name).join(", ");
+  const who = was ? was.from || "" : row.role === "agent" ? label(app.instances.find((i) => i.name === from) || { name: from }) : row.sender;
+  async function send() {
+    if (busy || !to || command) return;
+    setBusy(true); setError("");
+    // One id for one message to one agent: pressing Send again after a lost answer never sends it twice.
+    const key = `${to}\n${note}`; if (attempt.current.key !== key) attempt.current = { key, id: newId() };
+    let r = null, ok = false;
+    try {
+      const res = await fetch("/ui/send", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instance: to, message: note, forward: { instance: from, boot: row.boot, id: row.id }, clientId: attempt.current.id }) });
+      r = await res.json().catch(() => null); ok = res.ok && r?.sent !== false && !r?.error;
+    } catch { r = { error: t("chat.sendNoConnection") }; }
+    if (!ok) {
+      if (!live.current) return;
+      const known = typeof r?.reason === "string" ? `chat.sendFailure_${r.reason}` : "", said = known ? t(known) : "";
+      setBusy(false); setError(r?.reason === "forward_gone" ? f("goneMessage") : f("failed", (said && said !== known ? said : r?.error) || t("app.failed")));
+      return;
+    }
+    close();
+    toast(f("done", label(picked)));
+    if (r.text_only) toast(f("textOnly"), false); else if (Array.isArray(r.files_left) && r.files_left.length) toast(f("left", r.files_left.join(", ")), false);
+  }
+  return html`<${Dialog} title=${f("title")} onClose=${close} busy=${busy} cls="fwd-dlg"
+    actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${f("cancel")}</button>
+      <button type="button" class="btn btn-primary fwd-send" disabled=${busy || !to || command} onClick=${send}>${f("send")}</button>`}>
+    <div class="fwd-what"><div class="fwd-head">${[who, chatTimeFull(was ? was.ts || row.ts : row.ts)].filter(Boolean).join(" · ")}</div>
+      ${words.trim() ? html`<div class="fwd-words">${words}</div>` : null}${files ? html`<div class="fwd-files">${files}</div>` : null}</div>
+    <input type="search" class="fwd-find" value=${query} placeholder=${f("find")} aria-label=${f("find")} autocomplete="off" spellcheck=${false} autofocus=${true} disabled=${busy}
+      onInput=${(e) => setQuery(e.target.value)} />
+    <div class="fwd-list" role="radiogroup" aria-label=${f("title")}>
+      ${shown.map((g) => html`<div key=${g.group} class="fwd-group" role="group" aria-label=${g.label}><div class="fwd-group-head">${g.label}</div>
+        ${g.rows.map(({ it, depth }) => { const names = namesOf(it), state = states.get(it.name);
+          return html`<label key=${it.name} class=${`fwd-row${to === it.name ? " on" : ""}`} data-depth=${Math.min(depth, 3)}>
+            <input type="radio" class="sr-only" name="fwd-to" value=${it.name} checked=${to === it.name} disabled=${busy} aria-label=${`${names.primary}${names.secondary ? `, ${names.secondary}` : ""}, ${dotLabel(state)}`}
+              onChange=${() => { setTo(it.name); setError(""); }} />
+            <${InstanceAvatar} it=${it} state=${state} /><span class="fwd-name" title=${names.secondary || names.primary}>${names.primary}</span></label>`; })}</div>`)}
+      ${shown.length ? null : html`<p class="note fwd-none" role="status">${f("none")}</p>`}
+    </div>
+    <label class="field fwd-note"><span>${f("note")}</span>
+      <textarea rows="2" maxLength=${NOTE_MAX} value=${note} disabled=${busy} aria-invalid=${command ? "true" : undefined} onInput=${(e) => { setNote(e.target.value); setError(""); }}
+        onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void send(); } }}></textarea></label>
+    ${command ? html`<p class="feedback error" role="alert">${f("noCommands")}</p>` : null}
+    ${to && guests && whoCanUse(guests, to).length ? html`<p class="note fwd-guests" role="note">${f("guests")}</p>` : null}
+    ${error ? html`<p class="feedback error" role="alert">${error}</p>` : null}
+  </${Dialog}>`;
+}

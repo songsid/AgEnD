@@ -186,6 +186,7 @@ import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
 import { FORWARD_ONLY_TEXT, forwardedInbound, inSenderWords } from "./forwarded-message.js";
+import { forwardEchoText, forwardRowText } from "./web-forward.js";
 import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, receiptApp, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
@@ -15042,14 +15043,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     // #1939 §7: each ordinary verified web message, for the S1 beta to watch. No text, cookie or session id: the handle.
     const authority = origin.authority;
-    if ((authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized") && authority.actor && authority.session) {
+    if ((authority?.kind === "web-verified" || authority?.kind === "web-guest-authorized") && authority.actor && authority.session && origin.forward !== "bare") {
       try {
         this.eventLog?.insert(instanceName, "web_authority", { receipt_id: row.receipt_id, session: authority.session.handle,
           peer: authority.session.peer, surface: authority.session.peer.endsWith("_link") ? "gateway" : "local", actor: `${authority.actor.adapter_id}:${authority.actor.user_id}`,
           input_kind: String(payload.type), outcome: authority.kind, authority_epoch: authority.authority_epoch });
       } catch (err) { this.logger.warn({ err, instanceName }, "Could not record web authority"); }
     }
-    const verified = origin.platform === "web" && authority?.kind === "web-verified";
+    const verified = origin.platform === "web" && authority?.kind === "web-verified" && origin.forward !== "bare";   // M-5992: nothing typed, so nothing to vouch for (its receipt says none)
     const admitted={ ...payload, meta: { ...(payload.meta as Record<string, unknown> ?? {}),
       ...(origin.platform === "web" && origin.ingress === "web" && authority?.kind !== "web-guest" && authority?.kind !== "web-guest-authorized"
         && !admittedHumanWebIngress(origin)?.guest ? { human_web_chat: "1" } : {}),
@@ -23327,14 +23328,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const thread = msg.transportThreadId ?? msg.threadId;
     const posts = msg.adapterId && msg.chatId && msg.messageId
       ? [{ adapterId: msg.adapterId, chatId: msg.chatId, ...(thread && thread !== msg.chatId ? { threadId: thread } : {}), messageId: msg.messageId }] : undefined;
+    let forward: unknown;
     // M-5992: the web chat shows a forward in the person's own way (whose it is, then its words), not the agent's quote.
     if (msg.forwarded?.length && msg.forwardQuote && text.includes(msg.forwardQuote)) {
       const bare = `${FORWARD_ONLY_TEXT}\n\n${msg.forwardQuote}`;
-      const shown = msg.forwarded.map(f => `${f.from ? t("web.forwarded_from", f.from) : t("web.forwarded")}${f.text.trim() ? `\n${f.text.trim()}` : ""}`);
-      text = text.split(text.includes(bare) ? bare : msg.forwardQuote).join(shown.join("\n\n"));
+      const parts = msg.forwarded.map(f => forwardRowText("", f)), shown = parts.map(p => p.text).join("\n\n");
+      text = text.split(text.includes(bare) ? bare : msg.forwardQuote).join(shown);
+      const at = text.indexOf(shown), one = msg.forwarded.length === 1 ? msg.forwarded[0]! : null;
+      if (one && at >= 0) forward = { at, words: at + parts[0]!.words, from: one.from, chat: one.chat, ts: one.sentAt?.toISOString() };
     }
     this.emitSseEvent("message", {
-      instance, sender: msg.username, role: "user", text: text.slice(0, WEB_CHAT_TEXT_MAX), ts: new Date().toISOString(),
+      instance, sender: msg.username, role: "user", text: forward ? text : text.slice(0, WEB_CHAT_TEXT_MAX), ts: new Date().toISOString(), ...(forward ? { forward } : {}),
       channel: true, from: webChatFrom(msg.adapterId, msg.userId), ...(posts ? { posts } : {}),
       ...(msg.messageId ? { anchor: msg.messageId } : {}),   // AGEND-181: the transcript names it `(message_id: <platform id>)`
     });
@@ -35267,6 +35271,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         crossInstance: m.crossInstance,                  // M-4432: one agent's message to another
         from: m.from,
         replyTo: m.replyTo,
+        forward: m.forward,
         cards: m.cards,
         subTopic: m.subTopic,                            // M-4350 PR 2: a sub-topic line's card (status lines only)
         posts: m.posts,                                  // #2281: kept beside the row, never broadcast (not a row field)
@@ -35283,7 +35288,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
            (recorded.role === "user" && m.retryOwner && !m.channel))) {
         const route = this.childRoute(recorded.instance);
         if (route) {
-          const text = recorded.role === "user" ? formatWebChannelEcho(recorded.sender, recorded.text, t("web.echo_full_text")) : recorded.text;
+          const said = recorded.forward ? forwardEchoText(recorded.text.slice(0, recorded.forward.at), recorded.forward.from) : recorded.text;   // M-5992: never the forwarded words
+          const text = recorded.role === "user" ? formatWebChannelEcho(recorded.sender, said, t("web.echo_full_text")) : recorded.text;
           void this.childThreads().echo(recorded.instance, route, String(m.messageId ?? m.anchor ?? recorded.boot + "-" + recorded.id), text);
         }
       }

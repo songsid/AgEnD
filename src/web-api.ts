@@ -108,6 +108,8 @@ import { chatCopyOff, chatCopyOffCookies, chatCopyOffRenewal, type ChatCopyKeys 
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
 import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost, type WebSteerState } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, PageShareJobTracker, htmlFences, htmlTitle, pageShareBlockKey, type PageShareJob } from "./page-share.js";
+import { forwardedInbound } from "./forwarded-message.js";
+import { copyForwardFiles, forwardEchoText, forwardRowText, forwardSource, forwardedOf, inboxOf } from "./web-forward.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
 import { SkillInventory, type SkillAgent } from "./skill-inventory.js";
@@ -328,6 +330,11 @@ const SendMessageSchema = z.object({
   attachments: z.array(z.string().regex(/^[0-9a-f]{32}$/)).max(UPLOAD_LIMITS.maxFiles, `at most ${UPLOAD_LIMITS.maxFiles} files per message`).optional(),
   /** #2272: the message of this chat this one replies to — its row only; the server reads what it quotes. */
   replyTo: z.object({ boot: z.string().regex(/^[0-9a-f]{1,32}$/), id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict().optional(),
+  /**
+   * M-5992: a message of another chat to forward with this one; `message` is then the person's own note, or empty. The page names
+   * the message only: its words, its writer, its time and its files are read here.
+   */
+  forward: z.object({ instance: z.string().min(1).max(128), boot: z.string().regex(/^[0-9a-f]{1,32}$/), id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict().optional(),
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page
    *  swaps its "sending" bubble for the real one even when the stream beats this answer. */
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
@@ -341,7 +348,7 @@ const SendMessageSchema = z.object({
   scene: z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), interaction: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional(),
     /** The character of the agent's the person is talking to (the scene's talkCharacter switch; one its manifest declares). */
     character: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional() }).strict().optional(),
-}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0 || !!v.scene?.interaction, { message: "a message or at least one file", path: ["message"] });
+}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0 || !!v.scene?.interaction || !!v.forward, { message: "a message or at least one file", path: ["message"] });
 
 /** An instance name that is safe as one path segment (no separator, no NUL, not a dot name). */
 const safeInstanceSegment = (name: string): boolean => /^[^\\/\x00]+$/.test(name) && name !== "." && name !== "..";
@@ -7083,7 +7090,10 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   if (claimed.kind === "refused") { json(res, 409, { error: "This delivery changed; refresh and try again" }); return; }
   if (claimed.kind === "already") { json(res, 200, { sent: true, repeated: true, message: claimed.message }); return; }
   update();
-  const delivery = attachmentDelivery(row.text, files);
+  // M-5992: a forward is put together again as it was: the note, and the words with whose they are.
+  const was = row.forward, note = was ? row.text.slice(0, was.at).trimEnd() : row.text;
+  const inbound = was ? forwardedInbound(note, [forwardedOf({ words: row.text.slice(was.words), from: was.from ?? "", chat: was.chat ?? "", ts: was.ts ?? "" })], person.name) : null;
+  const delivery = attachmentDelivery(inbound?.text ?? row.text, files);
   const adapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
   const reactions = ctx.pendingReactionsMeta?.(instance, delivery.text) ?? { meta: {}, consume: () => {} };   // #4336 (M-4350: and notes)
   const payload = { type: "fleet_inbound", content: delivery.text, ...(nativeRequestId ? { requestId: nativeRequestId } : {}), targetSession: instance, meta: {
@@ -7094,7 +7104,9 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   } };
   let handedOff = false;
   try {
-    const delivered = ctx.deliverHumanToInstance ? await ctx.deliverHumanToInstance(instance, payload, webHumanOrigin(false, authority, webIdentityOf(req, url, ctx), !!guest, webSessionHandleOf(req, url, ctx)), row.text, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
+    const origin = webHumanOrigin(false, authority, webIdentityOf(req, url, ctx), !!guest, webSessionHandleOf(req, url, ctx));
+    if (inbound) origin.forward = inbound.kind;
+    const delivered = ctx.deliverHumanToInstance ? await ctx.deliverHumanToInstance(instance, payload, origin, inbound?.receiptBody ?? row.text, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
       : await ctx.deliverToInstance(instance, payload, { stillCurrent, ...(native ? { authorityCurrent } : {}) });
     if (delivered === false) throw new Error("delivery changed");
     handedOff = true;
@@ -7318,7 +7330,13 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 400, { error: `${issue.path.join(".") || "body"}: ${issue.message}` });
         return;
       }
-      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene, steer: steerAsked } = parsed.data;
+      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene, steer: steerAsked, forward: toForward } = parsed.data;
+      // M-5992: forwarding is an administrator's, for now, and a message of its own kind: no reply, no files of its own, no scene.
+      if (toForward) {
+        if (guestRequestOf(req) || !adminAdmissionOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)) { json(res, 403, { error: "forward_admin_only" }); return; }
+        if (attachments.length || replyTo || fromScene || toForward.instance === instance) { json(res, 400, { error: "invalid_request" }); return; }
+        if (/^\s*\//.test(given)) { json(res, 400, { error: "forward_no_commands", reason: "forward_no_commands" }); return; }   // a note never runs a command
+      }
       // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
       // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
       // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
@@ -7392,6 +7410,10 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           return;
         }
       }
+      // M-5992: read from this Fleet's own record, never from the page.
+      const agentName = (name: string): string => { const d = ctx.fleetConfig?.instances[name]?.display_name ?? ctx.classicRoomFor?.(name)?.display_name; return typeof d === "string" && d.trim() ? d : name; };
+      const source = toForward && ctx.webChatHistory ? forwardSource(ctx.webChatHistory, toForward, agentName) : null;
+      if (toForward && !source) { json(res, 409, { error: t("web.forward_gone"), reason: "forward_gone" }); return; }
       const registered = registeredChatInstance(ctx, instance);
       if (!registered && !ctx.instanceIpcClients.has(instance)) {
         json(res, 404, { error: `Instance not found: ${instance}` });
@@ -7421,6 +7443,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       }
       const locationHold = ctx.generalLocationDeliveryHold?.(instance);
       if (locationHold) {
+        if (source) { json(res, 409, { error: locationHold }); return; }   // nothing is kept of a forward that didn't go
         const messageId = newWebMessageId(), ts = new Date().toISOString();
         // Settle this client ID as answered. A Retry after reconnect must never queue its old input.
         acceptedId = messageId;
@@ -7429,6 +7452,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 200, { sent: true, messageId, serviceResponse: true }); return;
       }
       let files: UploadEntry[] = [];
+      // Not delivered: the person's own uploads wait for their next try; a forward's copies go (each try makes its own).
+      const giveBack = () => { if (source) ctx.webFiles?.discardUnsent(files); else ctx.webFiles?.release(files); };
       if (attachments.length > 0) {
         const taken = ctx.webFiles?.takeForMessage(instance, attachments);
         if (!taken || !taken.ok) { json(res, 400, { error: taken && !taken.ok ? taken.error : "files are not available here" }); return; }
@@ -7439,8 +7464,20 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           json(res, 400, { error: "scene_images_only" }); return;
         }
       }
+      // M-5992: the forwarded message's files, as copies of the other agent's own. One that takes only text gets the words.
+      let forwardGone: string[] = [];
+      const textOnly = !!source && (native || !!linux) && !!source.row.attachments?.length;
+      if (source?.row.attachments?.length && !textOnly && ctx.webFiles) {
+        const limits = uploadLimits(ctx.fleetConfig?.web, { publicLink: gatewayRequestContext(req) !== undefined });
+        const copied = await copyForwardFiles(ctx.webFiles, source.row, instance, inboxOf(getAgendHome(), instance), limits);
+        if (res.destroyed) { ctx.webFiles.discardUnsent(copied.entries); return; }
+        const taken = copied.entries.length ? ctx.webFiles.takeForMessage(instance, copied.entries.map(e => e.id)) : { ok: true as const, entries: [] };
+        if (!taken.ok) { ctx.webFiles.discardUnsent(copied.entries); json(res, 400, { error: taken.error }); return; }
+        files = taken.entries; forwardGone = copied.gone;
+      } else if (textOnly) forwardGone = source!.row.attachments!.map(a => a.name);
+      const inbound = source ? forwardedInbound(typed, [forwardedOf(source)], person.name) : null;
       // The same tags and meta a Telegram photo/document produces, so the agent needs nothing new.
-      const delivery = attachmentDelivery(typed, files);
+      const delivery = attachmentDelivery(inbound?.text ?? typed, files);
       // The task cards the person's words name (`#M-3`, typed or chosen from the list), read from the board now, go to
       // the agent as a short block under them, so it need not guess. Nothing is added for a number that is no card (never was,
       // or deleted since), for a guest (a guest has no board), for an instance whose task board is switched off (it is told
@@ -7462,7 +7499,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // M-3278 (decision 7933bf90): the public link's admin session may do that too, as a local one may; anyone else
       // over the link (a guest) still may not.
       if (gatewayRequestContext(req) && delivery.text.startsWith("/raw ") && !adminAdmissionOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)) {
-        ctx.webFiles?.release(files);
+        giveBack();
         json(res, 403, { error: t("web.raw_public_refused") });
         return;
       }
@@ -7479,7 +7516,9 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           : native ? isWindowsInstance(ctx.fleetConfig?.instances[instance]) && nativeCliAuthorization(req, requestUrl, ctx)
           : registered ? registeredChatInstance(ctx, instance) : ctx.instanceIpcClients.has(instance));
       const stillCurrent = () => !res.destroyed && authorityCurrent();
-      const message = typed;
+      // What the chat keeps: with a forward, whose words follow the note, and the words (web-forward.ts).
+      const kept = source ? forwardRowText(typed, forwardedOf(source)) : null, message = kept?.text ?? typed;
+      const forward = source && kept ? { at: kept.at, words: kept.words, from: source.from, chat: source.chat, ts: source.ts, ref: source.ref, ...(forwardGone.length ? { gone: forwardGone, ...(textOnly ? { textOnly: true } : {}) } : {}) } : undefined;
       // #1939 S1: what the receipt records about who authorized it (observe only: agents still read web as recognition).
       const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx, instance));
       const ts = new Date().toISOString();
@@ -7511,7 +7550,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // Add no runtime credentials or local attachment paths to the display copy. A reply opens with the line it
       // answers (#2272) — quoted only if that message reached the channel; a web-only one is named, never copied out.
       const quoteLine = quoted ? webReplyEchoLine(quoted) : "";
-      const plainPreview = webEchoPreview(message, files.map(f => f.name));
+      const plainPreview = source ? webEchoPreview(forwardEchoText(typed, source.from), []) : webEchoPreview(message, files.map(f => f.name));   // M-5992: never the forwarded words or files
       const preview = (quoteLine ? `${quoteLine}\n` : "") + plainPreview;
       // #2281: where the quoted message is on a platform. An echo to the same place is a native reply to it there, and
       // then needs no quoted line; anywhere else (or a message with no known post) keeps the line, as before.
@@ -7546,7 +7585,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // the message queues normally (#3731 review §4). Cancelling is allowed only for the running turn's author or a fleet admin (must-fix 3).
       const steerAdmin = !guest && !gatewayRequestContext(req) && adminAdmissionOf(req, requestUrl, ctx) !== null;
       const steerRestricted = !steerAdmin && ctx.classicContactRestricted?.(instance) === true;
-      const steerMode = steerAsked && !fromScene && !native && !linux && !guest && !gatewayRequestContext(req) && !steerRestricted
+      const steerMode = steerAsked && !fromScene && !source && !native && !linux && !guest && !gatewayRequestContext(req) && !steerRestricted
         ? ctx.webSteerMode?.(instance, { user_id: person.userId, source: "web" }, steerAdmin) ?? "idle" : "idle";
       const asSteer = steerMode === "add" || steerMode === "interrupt" || steerMode === "native";
       const steerMark: WebSteerState | undefined = steerMode === "add" ? "added" : steerMode === "interrupt" ? "interrupted" : steerMode === "native" ? "sent"
@@ -7560,10 +7599,12 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const options = linux ? { stillCurrent, authorityCurrent, linuxChatConfig: assigned }
           : { stillCurrent, ...(native ? { authorityCurrent } : {}) };
         const origin = webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx));
+        if (inbound) origin.forward = inbound.kind;   // on the object itself: its admission fact is kept by identity
+        const said = inbound?.receiptBody ?? typed;   // the receipt holds what the person typed, never the forwarded words
         const deliver = (name: string, payload: Record<string, unknown>) => asSteer && ctx.sendWebSteer
-          ? ctx.sendWebSteer(name, payload, origin, typed, steerAdmin)
+          ? ctx.sendWebSteer(name, payload, origin, said, steerAdmin)
           : ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, origin, typed, options)
+          ? ctx.deliverHumanToInstance(name, payload, origin, said, options)
           : ctx.deliverToInstance(name, payload, options);
         delivered = await deliver(instance, {
           type: "fleet_inbound",
@@ -7592,7 +7633,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         // next accepted echo queues behind a reservation that never settles
         // and is dropped by expiry (#1330 R2).
         settleClassicEcho?.(false);
-        ctx.webFiles?.release(files);                  // not delivered: the same ids can be sent again
+        giveBack();
         ctx.logger.error({ err, instance }, "Web message delivery failed");
         json(res, 503, webDeliveryFailure(err));
         return;
@@ -7600,7 +7641,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       if (delivered === false) {
         settleEcho?.(false);
         settleClassicEcho?.(false);
-        ctx.webFiles?.release(files);
+        giveBack();
         ctx.logger.error({ instance }, "Web message not delivered (the instance went away or restarted)");
         json(res, 503, { reason: "delivery_changed", error: "The session or instance changed before this message was sent. Sign in again if needed, then retry." });
         return;
@@ -7625,8 +7666,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       ctx.eventLog?.logActivity("message", person.name, (message || `[${files.length} file(s)]`).slice(0, 200), instance);
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
-        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(steerMark ? { steer: steerMark } : {}), ...(room?.character ? { character: room.character } : {}) });
-      json(res, 200, { sent: true, messageId, ...(steerMark ? { steer: steerMark } : {}), ...(room?.gesture ? { gesture: room.gesture } : {}) });
+        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(forward ? { forward } : {}), ...(clientId ? { clientId } : {}), ...(steerMark ? { steer: steerMark } : {}), ...(room?.character ? { character: room.character } : {}) });
+      json(res, 200, { sent: true, messageId, ...(forwardGone.length ? { files_left: forwardGone, ...(textOnly ? { text_only: true } : {}) } : {}), ...(steerMark ? { steer: steerMark } : {}), ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).
       if (res.headersSent) { /* answered already: the failure was in or after the answer */ }

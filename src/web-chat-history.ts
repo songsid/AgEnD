@@ -247,6 +247,8 @@ export interface WebChatMessage {
    * row with files and no text. A person's messages, and (M-3491) an agent's reply whose `reply_to` names a kept row.
    */
   replyTo?: WebChatReplyRef;
+  /** M-5992: the message holds one its sender forwarded: where in `text` it begins, and whose it is. */
+  forward?: WebChatForward;
   /**
    * #2305: the instance's reactions to this message — its minimal reply ("OK" answered with 👍), as on the platforms.
    * Distinct emojis of the web set (web-reactions.ts), at most WEB_REACTIONS_MAX, in the order they were added.
@@ -311,6 +313,27 @@ function webCardCodes(v: unknown): string[] | undefined {
   const codes = [...new Set(v.filter((c): c is string => typeof c === "string" && CARD_CODE.test(c)))];
   if (codes.length > WEB_CHAT_CARDS_MAX) return [WEB_CHAT_CARDS_OVERFLOW];               // fail closed, never truncate
   return codes.length ? codes : undefined;
+}
+
+/**
+ * M-5992: a forwarded message inside a person's. `text` holds the note, a line that says whose words follow, and the words, so
+ * whatever reads it reads them as somebody else's. `at`: where that line begins; `words`: where the words do. `ref`: the
+ * message itself, for a link (a web forward's; never given to a guest). `gone`: its files that didn't go along; `textOnly`: because this
+ * agent takes only text.
+ */
+export interface WebChatForward { at: number; words: number; from?: string; chat?: string; ts?: string; ref?: { instance: string; boot: string; id: number }; gone?: string[]; textOnly?: true }
+/** Checked field by field against the text it is about; undefined when the positions don't fit it. */
+export function webChatForward(raw: unknown, text: string): WebChatForward | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>, place = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= text.length;
+  if (!place(r.at) || !place(r.words) || r.words <= r.at) return undefined;
+  const name = (v: unknown) => typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 200) : undefined;
+  const from = name(r.from), chat = name(r.chat), ts = typeof r.ts === "string" && r.ts.length <= 64 && Number.isFinite(Date.parse(r.ts)) ? r.ts : undefined;
+  const o = r.ref as Record<string, unknown> | undefined;
+  const ref = o && typeof o === "object" && typeof o.instance === "string" && /^[^\s/\\]{1,128}$/.test(o.instance) && typeof o.boot === "string" && BOOT_RE.test(o.boot)
+    && typeof o.id === "number" && Number.isSafeInteger(o.id) && o.id > 0 ? { instance: o.instance, boot: o.boot, id: o.id } : undefined;
+  const gone = Array.isArray(r.gone) ? r.gone.filter((g): g is string => typeof g === "string" && !!g).slice(0, UPLOAD_LIMITS.maxFiles).map(g => g.slice(0, 255)) : [];
+  return { at: r.at, words: r.words, ...(from ? { from } : {}), ...(chat ? { chat } : {}), ...(ts ? { ts } : {}), ...(ref ? { ref } : {}), ...(gone.length ? { gone } : {}), ...(gone.length && r.textOnly === true ? { textOnly: true as const } : {}) };
 }
 
 /** #2272: a reply's reference to an earlier message of the same chat (see WebChatMessage.replyTo). */
@@ -464,6 +487,8 @@ export interface StoredWebChatMessage {
   seenSeq?: number;
   /** #2272: what a person's reply quotes (see WebChatMessage). */
   replyTo?: WebChatReplyRef;
+  /** M-5992: see WebChatMessage.forward. */
+  forward?: WebChatForward;
   /** #2305: the instance's reactions (see WebChatMessage). */
   reactions?: string[];
   /** #2341: a status line's card numbers (see WebChatMessage). */
@@ -497,6 +522,8 @@ export interface WebChatPersistence {
 export const WEB_CHAT_TEXT_MAX = 16_000;
 // /ui/send accepts 16 KiB of text. A retry must retain that complete payload.
 const WEB_CHAT_RETRY_TEXT_MAX = 16_384;
+/** M-5992: a note of that length and a forwarded message of the longest kind (in UTF-16 units), with the line between them. */
+const WEB_CHAT_FORWARD_TEXT_MAX = WEB_CHAT_RETRY_TEXT_MAX + 2 * WEB_CHAT_TEXT_MAX + 512;
 
 /** A native turn id is inert history identity, never a revived web delivery or interactive control. */
 function nativeHistoryMessageId(value: unknown, role: WebChatRole): value is string {
@@ -611,7 +638,7 @@ export class WebChatHistory {
   private stored(m: WebChatMessage): StoredWebChatMessage {
     const row: StoredWebChatMessage = { boot: m.boot, id: m.id, instance: m.instance, role: m.role, sender: m.sender, text: m.text, ts: m.ts, ...(m.anchor ? { anchor: m.anchor } : {}), ...(m.character ? { character: m.character } : {}), ...(m.click ? { click: { label: m.click.label } } : {}), ...(m.links ? { links: m.links } : {}),
       ...(m.channel ? { channel: true as const } : {}), ...(m.crossInstance ? { crossInstance: true as const } : {}), ...(m.compaction ? { compaction: { ...m.compaction } } : {}), ...(m.before ? { before: m.before } : {}), ...(m.from ? { from: m.from } : {}), ...(m.seenSeq !== undefined ? { seenSeq: m.seenSeq } : {}),
-      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.forward ? { forward: m.forward } : {}), ...(m.reactions?.length ? { reactions: [...m.reactions] } : {}), ...(m.cards?.length ? { cards: [...m.cards] } : {}), ...(m.subTopic ? { subTopic: { ...m.subTopic } } : {}), ...(m.role === "agent" && m.previews?.length ? { previews: m.previews } : {}) };
     if (nativeHistoryMessageId(m.messageId, m.role)) row.messageId = m.messageId;
     const retired = this.retiredNativeIds.get(m);
     if (retired?.length) row.retiredNativeIds = [...retired];
@@ -761,7 +788,7 @@ export class WebChatHistory {
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; steer?: unknown; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; before?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; steer?: unknown; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; compaction?: unknown; before?: unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; crossInstance?: unknown; from?: unknown; replyTo?: unknown; forward?: unknown; cards?: unknown; subTopic?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -793,7 +820,7 @@ export class WebChatHistory {
       // Anything not one of the three — or absent — is a person's message.
       role: typeof msg.role === "string" && ROLES.has(msg.role) ? msg.role as WebChatRole : "user",
       sender: String(msg.sender),
-      text: msg.retryOwner ? String(msg.text ?? "").slice(0, WEB_CHAT_RETRY_TEXT_MAX) : String(msg.text ?? "").slice(0, WEB_CHAT_TEXT_MAX),
+      text: msg.forward ? String(msg.text ?? "").slice(0, WEB_CHAT_FORWARD_TEXT_MAX) : msg.retryOwner ? String(msg.text ?? "").slice(0, WEB_CHAT_RETRY_TEXT_MAX) : String(msg.text ?? "").slice(0, WEB_CHAT_TEXT_MAX),
       ts: String(msg.ts),
       ...(msg.attachments && msg.attachments.length ? { attachments: msg.attachments.slice(0, UPLOAD_LIMITS.maxFiles).map(a => ({ id: a.id, kind: a.kind, name: a.name, size: a.size, mime: a.mime, ...drawnSize(a) })) } : {}),
       ...(typeof msg.messageId === "string" && msg.messageId ? { messageId: msg.messageId.slice(0, 64) } : {}),
@@ -838,6 +865,8 @@ export class WebChatHistory {
     // #2272: a person's message replies to another; M-3491: so does an agent's reply (its `reply_to`, resolved by the server).
     const replyTo = entry.role === "user" || entry.role === "agent" ? webChatReplyRefOf(msg.replyTo) : undefined;
     if (replyTo) entry.replyTo = replyTo;
+    const forward = entry.role === "user" ? webChatForward(msg.forward, entry.text) : undefined;
+    if (forward) entry.forward = forward;
     if (entry.role === "user" && isWebSteerState(msg.steer)) entry.steer = msg.steer;
     // #2281: where it is on a platform, beside the row (the caller that sent or received it knows).
     const posts = webChatPosts(msg.posts);
@@ -1499,7 +1528,7 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if (r.instance !== instance || typeof r.sender !== "string" || typeof r.text !== "string" || typeof r.ts !== "string") return null;
   // The role as stored — a person's message unless it is one of the three; never upgraded to `agent`.
   const role: WebChatRole = typeof r.role === "string" && ROLES.has(r.role) ? r.role as WebChatRole : "user";
-  const message: WebChatMessage = { boot: r.boot, id: r.id, instance, role, sender: r.sender.slice(0, 256), text: r.retry ? r.text.slice(0, WEB_CHAT_RETRY_TEXT_MAX) : r.text.slice(0, WEB_CHAT_TEXT_MAX), ts: r.ts.slice(0, 64) };
+  const message: WebChatMessage = { boot: r.boot, id: r.id, instance, role, sender: r.sender.slice(0, 256), text: r.forward ? r.text.slice(0, WEB_CHAT_FORWARD_TEXT_MAX) : r.retry ? r.text.slice(0, WEB_CHAT_RETRY_TEXT_MAX) : r.text.slice(0, WEB_CHAT_TEXT_MAX), ts: r.ts.slice(0, 64) };
   if (role === "user" && typeof r.from === "string" && FROM.test(r.from)) message.from = r.from;
   if (role === "user" && r.retry && typeof r.retry === "object") {
     const saved = r.retry as Record<string, unknown>, retry = retryInfo(saved.info);
@@ -1537,6 +1566,8 @@ function restoredRow(raw: unknown, instance: string, thisBoot: string): { messag
   if ((role === "user" || role === "agent") && typeof r.character === "string" && CHARACTER_ID.test(r.character)) message.character = r.character;
   const replyTo = role === "user" || role === "agent" ? webChatReplyRefOf(r.replyTo) : undefined;
   if (replyTo) message.replyTo = replyTo;
+  const forward = role === "user" ? webChatForward(r.forward, message.text) : undefined;
+  if (forward) message.forward = forward;
   if (role === "user" && isWebSteerState(r.steer)) message.steer = r.steer;
   if (role === "user" && typeof r.sentAt === "string" && r.sentAt.length <= 64 && Number.isFinite(Date.parse(r.sentAt))) message.sentAt = r.sentAt;
   const reactions = webReactionsOf(r.reactions);
