@@ -310,6 +310,23 @@ describe("other ways a conversation changes", () => {
       expect(heard(fm)).toEqual([]);
     }
   });
+  it("S-1613: the change was stopped before its start got to the handover (a sign-in being renewed): back on Claude it goes on all the same", async () => {
+    const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); const now = r.says("on Claude"), claude = fm.fleetConfig.instances.worker;
+    // As /backend does it while the agent runs: the new CLI is saved, the old one stopped, a fresh start asked for, then the start.
+    await fm.stopInstance("worker"); fm.fleetConfig.instances.worker = { ...claude, backend: "codex" }; fm.writeFreshStartMarker("worker");
+    vi.spyOn(fm, "admitCredentialUse").mockRejectedValueOnce(Error("Codex sign-in renewal has not exited"));
+    await expect(r.start(fm)).rejects.toThrow("Codex sign-in renewal has not exited"); expect(freshStartAsked(r.instance)).toBe(true);
+    fm.fleetConfig.instances.worker = claude; fm.writeFreshStartMarker("worker"); await r.start(fm);
+    expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(r.read("before")).toBe(now);
+    expect((given.mock.calls.at(-1)![0] as { text: string }).text).toContain("the change to Codex was not completed. Your conversation goes on.");
+    expect(readConversationRecord(r.instance)).toMatchObject({ own: { id: SID }, next: "resume" });
+  });
+  it("S-1613: a fresh start on the same CLI is still one: nothing was changed, so nothing goes on and no handover is due", async () => {
+    const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("on Claude"); await fm.stopInstance("worker"); given.mockClear();
+    fm.writeFreshStartMarker("worker"); await r.start(fm); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); expect(given).not.toHaveBeenCalled();
+  });
   it("S-1613: cleared before the change that failed, there is nothing to go on with: a new one, with the whole handover", async () => {
     const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
     const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); r.put("before", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await onCodex(r, true);

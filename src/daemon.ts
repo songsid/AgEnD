@@ -3732,12 +3732,12 @@ export class Daemon extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void } | null = null;
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean, id?: string | null): void } | null = null;
   /** This start tried and the CLI didn't take it (its sign-in screen, say): the next launch of this CLI tries again. */
   private handoverMissed = false;
   /** Whether the CLI a change moved to really came up: a start also ends well when the CLI is gone or asks for a sign-in. */
   switchedCliUp = true;
-  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void }): void { this.switchHandover = handover; }
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean, id?: string | null): void }): void { this.switchHandover = handover; }
 
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
   private thinkingSummaries: (() => boolean) | undefined;
@@ -16987,7 +16987,7 @@ export class Daemon extends EventEmitter {
   private async giveSwitchHandover(): Promise<void> {
     const handover = this.switchHandover, admission = this.startupAdmission;
     if (!handover) return;
-    handover.launched?.(this.launchConversation !== "fresh");
+    handover.launched?.(this.launchConversation !== "fresh", this.backend?.workingSessionId?.());
     let taken = false;
     try {
       await new Promise(r => setTimeout(r, 1_000));   // as for a snapshot: the CLI finishes painting its prompt

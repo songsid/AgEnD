@@ -101,10 +101,22 @@ export function backFromFailedChange(instanceDir: string, now: Launch): { readon
  * Before that start, when it can safely go on with its conversation: the files that make it do so, put back as they were.
  * The fresh start the change asked for no longer holds. Once: a conversation that then can't be opened is not put back again.
  */
-export function goBack(instanceDir: string, left: { readonly from: Launch; readonly tried: Launch }, restore: ReadonlyArray<readonly [file: string, content: string]>): void {
+export function goBack(instanceDir: string, left: { readonly from: Launch; readonly tried: Launch; readonly kept?: Kept }, restore: ReadonlyArray<readonly [file: string, content: string]>): void {
   for (const [file, content] of restore) atomicWriteFileSync(join(instanceDir, file), content, { mode: 0o600 });
   if (freshStartAsked(instanceDir)) unlinkSync(join(instanceDir, CRASH_STATE));
-  writeRecord(instanceDir, { launch: left.from, owes: left.from, tried: left.tried, back: true });
+  // Codex can come up in another conversation of the folder: which one it was stays on record, and `launched` compares.
+  writeRecord(instanceDir, { launch: left.from, owes: left.from, tried: left.tried, back: true, ...(left.kept?.shown ? { kept: { shown: left.kept.shown } } : {}) });
+}
+/**
+ * A change to another CLI or computer is under way: on record as soon as anything is set aside for it, before whatever can
+ * still stop its start (a sign-in being renewed, a CLI that isn't installed). Back on the old CLI, that start then knows
+ * that the change was never completed. A start on the CLI the agent last ran on changes nothing here.
+ */
+export function beginMove(instanceDir: string, now: Launch, shown: (from: Launch) => string | null): void {
+  const record = readRecord(instanceDir, now.cwd);
+  if (!record || record.launch.backend === now.backend && !!record.launch.windows === !!now.windows) return;
+  const from = record.launch, kept = record.kept ?? keep(instanceDir, from, shown(from));
+  recordLaunch(instanceDir, from, { owes: from, tried: now, moving: true, ...(kept ? { kept } : {}) });
 }
 
 /**
@@ -213,12 +225,15 @@ export class SwitchHandover {
   private running = false;
   private readonly waiting = new Set<() => void>();
   /** `goingOn`: what it is told instead when the CLI really came up in its earlier conversation. */
-  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, private readonly full: string, private readonly tried?: Launch, private goingOn: string | null = null, private whenUp?: () => void) {}
+  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, private readonly full: string, private readonly tried?: Launch, private goingOn: string | null = null, private whenUp?: () => void, private readonly session?: string) {}
   get text(): string { return this.goingOn ?? this.full; }
   /** The CLI is up in its earlier conversation, and nothing was lost. */
   get wentOn(): boolean { return this.goingOn !== null; }
-  /** Asked before it is given: a CLI that came up in a new conversation is owed the whole note, now and later. */
-  launched(resumed: boolean): void { if (!resumed) this.goingOn = null; }
+  /**
+   * Asked before it is given: a CLI that came up in a new conversation is owed the whole note, now and later. So is one that
+   * came up in another conversation than the one it had, where that is known (`session`, Codex): `id` is what it opened.
+   */
+  launched(resumed: boolean, id?: string | null): void { if (!resumed || this.session !== undefined && id !== undefined && id !== this.session) this.goingOn = null; }
   /** The CLI took the note: it isn't due again. */
   accept(): void { this.given = true; this.record(); for (const done of this.waiting) done(); }
   /** The CLI took a message without it: too late to say "this is a new session". It isn't due again. */
@@ -236,7 +251,7 @@ export class SwitchHandover {
   /** The new CLI is up: from here on it is what the agent last ran on. */
   private record(): void {
     if (!this.published || !(this.running || this.given || this.lapsed)) return;
-    launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true } : {}) });
+    launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true, ...(this.session ? { kept: { shown: this.session } } : {}) } : {}) });
     const first = this.whenUp; this.whenUp = undefined; first?.();
   }
 }
@@ -310,5 +325,6 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
   const text = handoverText({ name, from, to: now, ...(tried ? { tried } : {}), git, transcript,
     history: attempt(() => sources.history(), []), cards: attempt(() => sources.cards(), []).slice(0, MAX_CARDS),
     soul: here && existsSync(join(now.cwd, "soul.md")), chatFile: here ? attempt(() => sources.chatFile(), null) : null });
-  return new SwitchHandover(instanceDir, now, from, text, tried, tried && left.back ? wentOnText(now, tried) : null, () => sources.up?.());
+  return new SwitchHandover(instanceDir, now, from, text, tried, tried && left.back ? wentOnText(now, tried) : null, () => sources.up?.(),
+    left.back ? readRecord(instanceDir, now.cwd)?.kept?.shown : undefined);
 }

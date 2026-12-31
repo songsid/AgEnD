@@ -15,14 +15,14 @@ import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecy
 import type { InstanceConfig } from "../src/types.js";
 
 const boots: Array<{ handover: { text: string; accept(): void } | null }> = [];
-let takes = true, dies = false, resumes = true;
+let takes = true, dies = false, resumes = true, opens: string | null | undefined;   // opens: the conversation a CLI that can say so came up in
 vi.mock("../src/daemon.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../src/daemon.js")>();
   class NoLaunchDaemon extends mod.Daemon {
     override async start(): Promise<void> {
       if (dies) throw new Error("the CLI did not start");
-      const handover = (this as unknown as { switchHandover: { text: string; accept(): void; launched?(resumed: boolean): void } | null }).switchHandover;
-      handover?.launched?.(resumes);                                     // as the real one asks, once its CLI is up
+      const handover = (this as unknown as { switchHandover: { text: string; accept(): void; launched?(resumed: boolean, id?: string | null): void } | null }).switchHandover;
+      handover?.launched?.(resumes, opens);                                     // as the real one asks, once its CLI is up
       boots.push({ handover });
       if (takes) handover?.accept();
     }
@@ -32,7 +32,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
 });
 
 let home: string, savedHome: string | undefined;
-beforeEach(() => { savedHome = process.env.AGEND_HOME; home = mkdtempSync(join(tmpdir(), "agend-s1599-")); process.env.AGEND_HOME = home; boots.length = 0; takes = true; dies = false; resumes = true; });
+beforeEach(() => { savedHome = process.env.AGEND_HOME; home = mkdtempSync(join(tmpdir(), "agend-s1599-")); process.env.AGEND_HOME = home; boots.length = 0; takes = true; dies = false; resumes = true; opens = undefined; });
 afterEach(() => {
   if (savedHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = savedHome;
   rmSync(home, { recursive: true, force: true }); vi.restoreAllMocks();
@@ -234,14 +234,56 @@ describe("S-1599: when a handover is due", () => {
       expect(await start(config("kiro-cli", account("kiro-cli", "second")))).toContain(full("Codex", "Kiro"));
     });
 
-    it("Codex: the conversation AgEnD last saw it in, asked for by its id", async () => {
-      const id = "019fa7a4-0000-7000-8000-000000000001", a = agend();
-      (a.fm as unknown as { deliveryOutbox: unknown }).deliveryOutbox = { getWorkingState: () => ({ current: { observation: { backend: "codex", sessionId: id } } }) };
+    const thread = "019fa7a4-0000-7000-8000-000000000001", another = "019fa7a4-0000-7000-8000-000000000002";
+    /** A conversation of this folder, as Codex saves it. */
+    const rollout = (id: string) => {
+      const sessions = join(dir(), "codex-home", "sessions", "2026", "12", "31"); mkdirSync(sessions, { recursive: true }); mkdirSync(join(home, "work"), { recursive: true });
+      const file = join(sessions, `rollout-2026-12-31T10-00-00-${id}.jsonl`);
+      writeFileSync(file, JSON.stringify({ type: "session_meta", payload: { id, cwd: join(home, "work"), originator: "codex-tui", source: "cli" } }) + "\n");
+      return file;
+    };
+    const seenIn = (a: ReturnType<typeof agend>, id: string) => { (a.fm as unknown as { deliveryOutbox: unknown }).deliveryOutbox = { getWorkingState: () => ({ current: { observation: { backend: "codex", sessionId: id } } }) }; };
+
+    it("Codex: the conversation AgEnD last saw it in, asked for by its id, that one or none", async () => {
+      const a = agend(); seenIn(a, thread); rollout(thread); opens = thread;
       await a.start(config("codex"));
       await fail(a, config("claude-code"));
       expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
-      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id });
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: thread, only: true });
       expect(freshAsked()).toBe(false);
+    });
+
+    it("Codex: that conversation is gone, and another one of the folder is there: a new one, with the whole handover", async () => {
+      const a = agend(); seenIn(a, thread); const file = rollout(thread); rollout(another);
+      await on(a, config("codex"));
+      await fail(a, config("claude-code"));
+      rmSync(file);
+      expect((a.fm as unknown as { backendGoesOn(n: string, b: string): boolean }).backendGoesOn("worker", "codex")).toBe(false);
+      resumes = false;
+      const text = await a.start(config("codex"));
+      expect(text).toContain(full("Claude Code", "Codex")); expect(text).toContain("hanna: remember the blue folder");
+      expect([saved("codex-resume-next.json"), freshAsked()]).toEqual([null, true]);
+    });
+
+    it.each([["another conversation", another], ["none", null]])("Codex came up in %s after all: the whole handover, now and at the next start", async (_what, opened) => {
+      const a = agend(); seenIn(a, thread); rollout(thread);
+      await on(a, config("codex"));
+      await fail(a, config("claude-code"));
+      opens = opened; takes = false;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+      expect(a.lifecycle.wentOn("worker")).toBe(false);
+      takes = true;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+    });
+
+    it("Codex: the line not taken, and the next start opens another conversation: then it doesn't claim to go on", async () => {
+      const a = agend(); seenIn(a, thread); rollout(thread); opens = thread;
+      await on(a, config("codex"));
+      await fail(a, config("claude-code"));
+      takes = false;
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      opens = another; takes = true;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
     });
 
     it("an ACP agent: its own saved session, and only while it still runs over ACP", async () => {

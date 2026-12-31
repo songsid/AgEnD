@@ -347,7 +347,8 @@ import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
 import { effortOfferedUnasked, readEffortMetadata, readGrokEffortLevels } from "./backend/effort-metadata.js";
 import { codexEffort, flagEffort } from "./backend/launch-effort.js";
-import { CODEX_RESUME_NEXT_FILE } from "./backend/codex.js";
+import { codexSessionsDirOf, CODEX_RESUME_NEXT_FILE } from "./backend/codex.js";
+import { checkResumeId } from "./backend/codex-session-lookup.js";
 import { codexMetadataHomes, readCodexModelEffortLevels, resolveCodexLaunchModel } from "./backend/codex-metadata.js";
 import { readGrokModelCache } from "./backend/grok-model-cache.js";
 import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, type BackendCliVersionSnapshot } from "./backend/types.js";
@@ -643,7 +644,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
-import { backFromFailedChange, dueHandover, goBack, launchUp, rememberBeforeRuntimeChange, type Kept, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
+import { backFromFailedChange, beginMove, dueHandover, goBack, launchUp, rememberBeforeRuntimeChange, type Kept, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
 import { oldTranscript } from "./cli-transcripts.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -9435,12 +9436,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (now.windows || from.cwd !== now.cwd || !!from.acp !== !!now.acp) return null;
     const saved: Array<[string, string]> = kept.session ? [["session-id", kept.session], ["session-id.backend", now.backend]] : [];
     if (now.backend === "claude-code" && !now.acp) {   // under any account: the start copies it along (prepareClaudeConversation)
-      const record = readConversationRecord(this.getInstanceDir(name));
-      return (record ? record.own : kept.session) ? saved : null;
+      // As the start will settle it: a change that failed early never closed Claude's last launch (closeClaudeLaunch).
+      const dir = this.getInstanceDir(name), record = readConversationRecord(dir);
+      return (record ? closeLaunch({ dataDir: this.dataDir }, record, readStatusLine(dir), peekInFlightTurnMarker(dir)).own : kept.session) ? saved : null;
     }
     if (from.profile !== now.profile && credentialSwitchStartsFresh(now.backend)) return null;
     if (now.acp) return kept.acp ? [["acp-session-id", kept.acp]] : null;
-    if (now.backend === "codex") return kept.shown ? [[CODEX_RESUME_NEXT_FILE, JSON.stringify({ id: kept.shown, at: new Date().toISOString() })]] : null;
+    if (now.backend === "codex") {   // that conversation, if it is still there: without it Codex would open another one of the folder
+      const sessions = kept.shown ? codexSessionsDirOf(this.getInstanceDir(name)) : undefined;
+      return sessions && checkResumeId(sessions, now.cwd, kept.shown!).ok ? [[CODEX_RESUME_NEXT_FILE, JSON.stringify({ id: kept.shown, only: true, at: new Date().toISOString() })]] : null;
+    }
     if (now.backend === "kiro-cli") {
       const own = { agendHome: this.dataDir, instance: name, workingDirectory: now.cwd, credentialProfile: now.profile ?? null };
       return kiroOwnedConversation({ ...own, engine: "v2" }) || kiroOwnedConversation({ ...own, engine: "v1" }) ? [] : null;   // it finds its own by this record
@@ -9449,11 +9454,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return saved.length && (now.backend === "opencode2" || !this.cliFolderShared(name, now)) ? saved : null;
   }
 
+  /** What an agent or a room's agent would start with now. */
+  private configForLaunch(name: string): InstanceConfig | undefined {
+    const instances = this.fleetConfig?.instances, room = this.classicChannels?.getAll?.().find(r => r.instanceName === name);
+    return instances && Object.hasOwn(instances, name) ? instances[name] : room && { ...this.fleetConfig?.defaults, working_directory: this.classicWorkspaceDir(name),
+      backend: this.classicChannels!.getBackendByInstance?.(name, this.fleetConfig?.defaults?.backend),
+      backend_options: mergeBackendOptions(this.fleetConfig?.defaults?.backend_options, room.backendOptions) } as InstanceConfig;   // as startClassicInstance builds it
+  }
+
+  /** S-1613: a fresh start is being asked for. If that is for a change of CLI or computer, the change is on record from here on, whatever stops the start. */
+  private noteMove(name: string, config = this.configForLaunch(name)): void {
+    if (!config || this.generalMoves(name, config)) return;
+    const now = this.launchOf(config, config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code");
+    beginMove(this.getInstanceDir(name), now, from => this.shownConversation(name, from));
+  }
+
   /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. */
   private backendGoesOn(name: string, backend: string): boolean {
-    const instances = this.fleetConfig?.instances, room = this.classicChannels?.getAll?.().find(r => r.instanceName === name);
-    const config = instances && Object.hasOwn(instances, name) ? instances[name] : room && { ...this.fleetConfig?.defaults, working_directory: this.classicWorkspaceDir(name),
-      backend_options: mergeBackendOptions(this.fleetConfig?.defaults?.backend_options, room.backendOptions) } as InstanceConfig;   // as startClassicInstance builds it
+    const config = this.configForLaunch(name);
     if (!config) return false;
     const now = this.launchOf(config, backend), left = backFromFailedChange(this.getInstanceDir(name), now);
     return !!left && this.conversationToRestore(name, left.from, now, left.kept) !== null;
@@ -17409,7 +17427,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * it — reuses the crash-state → resumeDisabled path from crash-loop recovery.
    * One-shot: the daemon deletes it on startup.
    */
-  private writeFreshStartMarker(name: string): void {
+  private writeFreshStartMarker(name: string, config?: InstanceConfig): void {
+    try { this.noteMove(name, config); }
+    catch (err) { this.logger.warn({ err: (err as Error).message, name }, "The change could not be noted before its start; a start that gets further notes it"); }
     try {
       writeFileSync(join(this.getInstanceDir(name), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
     } catch (err) {
@@ -39720,7 +39740,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           await this.stopInstance(name).catch(() => {});
           if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
           // S-1588: another CLI starts fresh, as confirmed: Codex, Kiro and Antigravity would resume an old conversation of this folder.
-          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name);
+          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name, adoption.config);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
           observe?.(name, "restart", "done");
         } else if (change === "hot") {
