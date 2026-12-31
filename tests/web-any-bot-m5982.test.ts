@@ -6,7 +6,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { performance } from "node:perf_hooks";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,9 +140,6 @@ describe("the chat app its account confirmed through stays with the authorizatio
   });
   /** The person asks for a card; the bot "one" sends it to their DM. */
   async function card(h: Rig, who: Who) {
-    // Whole milliseconds: a card saved with a fraction of one is not read back (M-5997).
-    const clock = performance.now.bind(performance);
-    vi.spyOn(performance, "now").mockImplementation(() => Math.floor(clock()));
     const sendDirect = vi.fn(async (user: string, _text: string, _opts: any) => ({ chatId: user, messageId: "dm1" }));
     const adapter = { id: "one", type: "discord", sendDirect, editMessage: vi.fn(async () => {}), editMessageRemoveButtons: vi.fn(async () => {}) };
     h.s.adapters.set("one", adapter);
