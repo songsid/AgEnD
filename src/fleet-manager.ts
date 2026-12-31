@@ -7512,14 +7512,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         tell: async text => { await withinBudget(adapter.sendDirect!(owner.userId, text, { disablePreview: true, allowedMentions: { parse: [] } }), performance.now() + 5_000); } };
     } catch { return null; }
   }
-  /** #6243: revoke the assistant tokens made over the fixed link, by this session or by any. `tokens`: the line to add to the reply, when there is one to say. */
+  /**
+   * #6243: revoke the assistant tokens made over the fixed link, by this session or by any. `tokens`: the line to add to the
+   * reply, when there is one to say. One session's (Not me) are named: that card is the account's own private message. All of
+   * them (/web revoke) are only counted: they are every administrator's, and that reply can be in a room others read.
+   */
   private endLinkTokens(handle?: string): { tokens?: string } {
     if (!this.dataDir) return {};
     try {
       const ended = new MuseDoorTokens(this.dataDir).revokeMadeBy(handle);
       for (const token of ended) this.assistantTokenRevoked(token.id);
       if (ended.length) this.logger.info({ count: ended.length }, "Assistant tokens made over the fixed link revoked");
-      return ended.length ? { tokens: `\n${t("web_auth.tokens_ended", ended.map(token => noticeName(token.label)).join(", "))}` } : {};
+      if (!ended.length) return {};
+      return { tokens: `\n${handle === undefined ? t("web_auth.tokens_ended_all", ended.length) : t("web_auth.tokens_ended", ended.map(token => noticeName(token.label)).join(", "))}` };
     } catch (err) {
       this.logger.warn({ err: (err as Error).message }, "Assistant tokens made over the fixed link could not be revoked");
       return { tokens: `\n${t("web_auth.tokens_left")}` };
