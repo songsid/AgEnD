@@ -176,6 +176,9 @@ export const AGENT_WHATS_NEW: readonly WhatsNewEntry[] = [
   // Supersedes the beta.9 rule so an upgrade skipping that beta gets one instruction.
   { id: "2.5-guest-delegated-approval", since: "2.5.1-beta.11", tools: ["delivery_status"],
     text: GO_AHEAD_RECEIPT_RULE },
+  // M-5963: `since` is this line's next beta (2.5.1-beta.15 is published without it).
+  { id: "2.5-fleet-reach", since: "2.5.1-beta.16", tools: ["broadcast", "post_decision"],
+    text: "Only General and agents with `tool_set: coordinator` can now use `broadcast` with `all: true` or `post_decision` with `scope: \"fleet\"`. Everyone else, `full` included, uses a team, named agents, or scope `team` or `project`; the refusal says which. Fleet decisions already posted stay active." },
 ];
 
 /** #2799: the entries as every session is told them (Canvas Worker effects were removed: their guidance is gone). */

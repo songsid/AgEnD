@@ -492,6 +492,30 @@ export function cacheReportScope(profile: ToolSetName): "fleet" | "own" {
   return SCHEDULES_OTHERS.has(profile) ? "fleet" : "own";
 }
 
+/**
+ * M-5963: who may address the whole fleet at once (broadcast `all: true`, a decision with scope "fleet"): General and
+ * the agents a person gave `tool_set: coordinator`. `full` is not enough: it is often just a fleet's default.
+ */
+export function mayAddressFleet(config: { tool_set?: string } | undefined, name: string, isGeneral: boolean): boolean {
+  return isGeneral || resolveToolSet(config, name) === "coordinator";
+}
+
+const ADDRESS_FLEET_ONLY = 'Only General and agents with tool_set "coordinator" can';
+
+/** The refusal for a broadcast to everyone. It names what the caller can use instead. */
+export function broadcastAllRefusal(teams: readonly string[]): string {
+  return `${ADDRESS_FLEET_ONLY} broadcast to every running agent. ${teams.length
+    ? `Pass team to reach a team (your teams: ${teams.join(", ")}), or targets for named agents.`
+    : "You are in no team: pass targets for named agents."} Nothing was sent.`;
+}
+
+/** The refusal for a new decision with scope "fleet". It names the scopes the caller can use instead. */
+export function fleetDecisionRefusal(teams: readonly string[]): string {
+  return `${ADDRESS_FLEET_ONLY} post a decision with scope "fleet". ${teams.length
+    ? `Use scope "team" (your teams: ${teams.join(", ")}) or scope "project" (this folder).`
+    : 'You are in no team: use scope "project" (this folder).'} Nothing was saved.`;
+}
+
 export type ScheduleOp = "create" | "update" | "delete";
 
 /**

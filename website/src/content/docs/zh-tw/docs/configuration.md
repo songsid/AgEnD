@@ -201,8 +201,8 @@ instances:
 | 權限組 | 怎麼拿到 | 是什麼 |
 |---|---|---|
 | `worker` | 預設 | 跟人和同儕說話、讀 fleet、把工作做完、替自己排程 |
-| `coordinator` | `tool_set: coordinator` | worker 再加上經營 fleet 的動詞：建立、刪除、重啟 instance、team、替其他 instance 排程 |
-| `full` | `tool_set: full` | 所有工具 |
+| `coordinator` | `tool_set: coordinator` | worker 再加上經營 fleet 的動詞：建立、刪除、重啟 instance、team、替其他 instance 排程。除了 General，只有這個工具組可以廣播給所有執行中的 Agent，或發布整個 Fleet 的決議 |
+| `full` | `tool_set: full` | 所有工具，但不能廣播給所有執行中的 Agent，也不能發布整個 Fleet 的決議。團隊負責人可以留在這個工具組，改用團隊範圍 |
 | `standard` / `minimal` | 手動設定 | `worker` 去掉下載附件、委派任務、索取資訊、列出團隊、模型與部署，以及取出與歸還 repo / 訊息、下載附件、讀取決策（不能發布），以及查看 emoji 與貼圖 |
 
 `general` 是指派給 General instance 的，不能手動設定：手寫會驗證失敗。

@@ -198,8 +198,8 @@ instances:
 | Profile | How you get it | What it is |
 |---|---|---|
 | `worker` | the default | Talk to people and peers, read the fleet, do the work, and schedule for itself |
-| `coordinator` | `tool_set: coordinator` | Worker, plus the verbs that run the fleet: create, delete, restart instances, teams, and schedules for other instances |
-| `full` | `tool_set: full` | Every tool |
+| `coordinator` | `tool_set: coordinator` | Worker, plus the verbs that run the fleet: create, delete, restart instances, teams, and schedules for other instances. Besides General, only this profile may broadcast to every running agent or post a decision for the whole fleet |
+| `full` | `tool_set: full` | Every tool, but no broadcast to every running agent and no decision for the whole fleet. A team leader can stay on it and use the team's scope |
 | `standard` / `minimal` | set by hand | `worker` without downloading attachments, delegating tasks, requesting information, listing teams, models or deployments, or checking out and releasing repos / messages, downloading attachments, reading decisions (not posting them), and viewing emoji and stickers |
 
 `general` is assigned to General instances and cannot be set by hand: writing it fails validation.
