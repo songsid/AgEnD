@@ -1,0 +1,121 @@
+/** M-5961: the record of an agent's own Claude conversation, rule by rule, on real files with invented conversations. No CLI. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import * as m from "../src/claude-conversation.js";
+import { credentialProfileHome } from "../src/backend/credential-profile.js";
+
+let dir: string, inst: string, a: m.Accounts;
+const id = (n: number) => `${n}1111111-2222-4333-8444-55555555555${n}`, L = (n: number) => `${n}aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee${n}`;
+const A: m.Place = { account: "a", folder: "-w" }, B: m.Place = { account: "b", folder: "-w" }, C: m.Place = { account: "c", folder: "-w" };
+const turn = (n: number) => JSON.stringify({ type: "user", sessionId: id(n), message: { role: "user", content: "invented" } }) + "\n", title = (n: number) => JSON.stringify({ type: "custom-title", sessionId: id(n) }) + "\n";
+const at = (p: m.Place, n: number) => m.conversationPath(a, { ...p, id: id(n) }), put = (p: m.Place, n: number, text = turn(n)) => { mkdirSync(dirname(at(p, n)), { recursive: true }); writeFileSync(at(p, n), text); };
+const own = (p: m.Place, n: number, more: Partial<m.ConversationRecord> = {}): m.ConversationRecord => ({ ...m.emptyRecord(), own: { ...p, id: id(n) }, next: "resume", ...more });
+const ran = (p: m.Place, n: number, began: boolean, more: Partial<m.LaunchNote> = {}): Partial<m.ConversationRecord> => ({ launch: { ...p, id: id(n), launch: L(1), began, ...more }, known: [L(1)] });
+const status = (n: number, launch = 1): m.StatusLine => ({ launch: L(launch), id: id(n) });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "agend-5961c-")); vi.stubEnv("HOME", dir); vi.stubEnv("CLAUDE_CONFIG_DIR", ""); a = { dataDir: dir }; inst = join(dir, "i"); mkdirSync(inst); for (const p of ["a", "b", "c"]) mkdirSync(credentialProfileHome(dir, "claude-code", p), { recursive: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+describe("the file", () => {
+  it("is written whole and read back; what it can't have written counts as no record", () => {
+    const r = own(A, 1, { ...ran(B, 2, true, { switched: true }), due: "back", told: { id: id(1), account: "b", what: "copy-failed" } });
+    m.writeConversationRecord(inst, r); expect(m.readConversationRecord(inst)).toEqual(r); expect(readdirSync(inst)).toEqual(["claude-conversation.json"]);
+    const file = join(inst, "claude-conversation.json"), bad = (v: unknown) => { writeFileSync(file, typeof v === "string" ? v : JSON.stringify(v)); return m.readConversationRecord(inst); };
+    for (const o of [{ account: "../x" }, { account: "default" }, { account: "" }, { account: 7 }, { id: "" }, { id: ".." }, { id: `../${id(1)}` }, { folder: ".." }, { folder: "a/b" }, { folder: "" }]) expect(bad({ ...r, own: { ...r.own, ...o } }), JSON.stringify(o)).toBeNull();
+    expect(bad("{broken")).toBeNull(); expect(bad({ ...r, own: null })).toBeNull(); expect(bad({ ...r, launch: { id: ".." }, known: ["x"], due: "x", told: { id: ".." } })).toEqual({ v: 1, own: r.own, next: "resume", launch: null, known: [] });
+    rmSync(file); writeFileSync(join(dir, "elsewhere"), JSON.stringify(r)); symlinkSync(join(dir, "elsewhere"), file); expect(m.readConversationRecord(inst)).toBeNull();
+    expect(() => m.conversationPath(a, { ...A, id: ".." })).toThrow();
+  });
+  it("a write that fails throws and leaves the record before it", () => {
+    m.writeConversationRecord(inst, own(A, 1)); chmodSync(inst, 0o500); try { expect(() => m.writeConversationRecord(inst, own(B, 2))).toThrow(); } finally { chmodSync(inst, 0o700); }
+    expect(m.readConversationRecord(inst)).toEqual(own(A, 1)); expect(readdirSync(inst)).toEqual(["claude-conversation.json"]);
+  });
+  it("gone is only what is certainly not there", () => {
+    const look = (p: m.Place, n = 1) => m.lookAt(a, { ...p, id: id(n) }); expect(look(A)).toBe("gone"); put(A, 1, title(1)); expect(look(A)).toBe("empty"); put(A, 1, ""); expect(look(A)).toBe("empty"); put(A, 1); expect(look(A)).toBe("turn");
+    chmodSync(at(A, 1), 0); expect(look(A)).toBe("unreadable"); chmodSync(at(A, 1), 0o600); symlinkSync(at(A, 1), at(A, 2)); expect(look(A, 2)).toBe("unreadable"); mkdirSync(at(A, 3)); expect(look(A, 3)).toBe("unreadable");
+    chmodSync(dirname(at(A, 1)), 0); expect(look(A)).toBe("unreadable"); chmodSync(dirname(at(A, 1)), 0o700); expect(look({ account: "not-mounted", folder: "-w" })).toBe("unreadable");
+  });
+});
+
+describe("what the last launch left", () => {
+  const S = (r: m.ConversationRecord, s: m.StatusLine | null = null, lost = false) => m.settle(a, r, L(1), s, lost);
+  it("a new conversation with a turn becomes the record, with or without a status line", () => { put(B, 2); for (const s of [null, status(2)]) expect(S(own(A, 1, { next: "new", ...ran(B, 2, true), told: { id: id(1), account: "b", what: "copy-failed" } }), s)).toMatchObject({ own: { ...B, id: id(2) }, next: "resume", told: undefined }); });
+  it("a new one nobody wrote to, or with only a title, changes nothing", () => { const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r)).toBe(r); put(B, 2, title(2)); expect(S(r, status(2))).toBe(r); });
+  it("/clear: with a message the new one; without, the one before is retired and stays so", () => {
+    put(A, 1); const r = own(A, 1, ran(A, 1, false)); expect(S(r, status(2))).toMatchObject({ own: null, next: "new" }); expect(S(r, status(2)).due).toBeUndefined(); put(A, 2); expect(S(r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" });
+  });
+  it("the file a /clear begins, as Claude 2.1.358 writes it: no conversation yet, until a message or an answer is in it", () => {
+    const e = (more: object) => JSON.stringify({ sessionId: id(2), isSidechain: false, ...more }) + "\n", caveat = e({ type: "user", isMeta: true, message: { role: "user", content: "<local-command-caveat>The command below was run directly</local-command-caveat>" } });
+    const clear = e({ type: "mode" }) + caveat + e({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>\n            <command-message>clear</command-message>" } }) + e({ type: "system", subtype: "local_command", content: "<local-command-stdout></local-command-stdout>" }) + title(2);
+    put(A, 1); put(A, 2, clear); const r = own(A, 1, ran(A, 1, false)); expect(S(r, status(2))).toMatchObject({ own: null, next: "new" });
+    for (const said of [e({ type: "user", promptId: id(9), message: { role: "user", content: "hello" } }), e({ type: "user", message: { role: "user", content: [{ type: "text", text: "hello" }] } }), e({ type: "assistant", message: { role: "assistant", content: [] } })]) { put(A, 2, clear + said + title(2)); expect(S(r, status(2)).own).toEqual({ ...A, id: id(2) }); }
+    put(A, 2, clear + e({ type: "assistant", isSidechain: true, message: { role: "assistant", content: [] } })); expect(S(r, status(2)).own).toBeNull();
+  });
+  it("/resume inside the CLI: what was selected last, in the account and folder the launch ran in", () => { put(A, 3); expect(S(own(A, 1, ran(A, 1, false)), status(3)).own).toEqual({ ...A, id: id(3) }); });
+  it("an end or a checkpoint of another launch, or another launch's status line, is not used", () => {
+    put(A, 1); put(A, 2); const r = own(A, 1, ran(A, 1, false)); expect(m.settle(a, r, L(9), status(2, 9))).toBe(r); expect(S(r, status(2, 9)).own).toEqual(r.own); expect(m.settle(a, own(A, 1), L(1), status(2)).own).toEqual(r.own);
+  });
+  it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared; after a /clear through AgEnD that shows nothing, too", () => {
+    put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
+    expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "gone" }); expect(S(own(A, 1, ran(A, 1, false, { switched: true })), null, true)).toMatchObject({ own: null, due: "gone" });
+    expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "gone" });
+  });
+  it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
+});
+
+describe("what a start does", () => {
+  it("resumes in place, copies from the recorded account, and begins anew otherwise", () => {
+    put(A, 1); put(B, 1); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "resume" }); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "copy", from: { ...A, id: id(1) }, to: { ...B, id: id(1) } });
+    expect(m.planStart(a, own(A, 1, { next: "new" }), A)).toEqual({ kind: "resume" });   // a new start asks again
+    expect(m.planStart(a, m.emptyRecord(), A)).toEqual({ kind: "new", why: null }); put({ ...A, folder: "-other" }, 1); expect(m.planStart(a, own(A, 1), { ...A, folder: "-other" })).toEqual({ kind: "new", why: null });
+    rmSync(at(A, 1)); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "new", why: "gone" }); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: "gone" }); put(A, 1, title(1)); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: null });
+    chmodSync(at(A, 1), 0); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "new", why: "unreadable" });
+  });
+  it("a failed copy: the record stays, said once for each account, and taken back when it works after all", () => {
+    let r = m.beginsNew(own(A, 1), B, "copy-failed"); expect(r).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: "copy-failed" });
+    expect(m.goesOn(r, { ...A, id: id(1) }).due).toBeUndefined();   // never said, so nothing to take back
+    r = m.said(r, B); expect(r.due).toBeUndefined(); expect(m.beginsNew(r, B, "copy-failed").due).toBeUndefined(); expect(m.beginsNew(r, C, "copy-failed").due).toBe("copy-failed"); expect(m.beginsNew(r, B, "unreadable").due).toBe("unreadable");
+    expect(m.goesOn(r, { ...B, id: id(1) })).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: "back", told: undefined }); expect(m.said(m.goesOn(r, { ...B, id: id(1) }), B)).not.toHaveProperty("due");
+  });
+  it("what is due survives a start that ends early: gone, not found, may be missing", () => {
+    const gone = m.beginsNew(own(A, 1), B, "gone"); expect(gone).toMatchObject({ own: null, due: "gone" }); m.writeConversationRecord(inst, gone); expect(m.beginsNew(m.readConversationRecord(inst)!, B, null).due).toBe("gone"); expect(m.said(gone, B)).not.toHaveProperty("due");
+    expect(m.goesOn(own(A, 1, { due: "may-be-missing" }), { ...A, id: id(1) }).due).toBe("may-be-missing");
+  });
+  it("a fresh start that was asked for is written down and stays", () => { put(A, 1); const r = m.cleared(own(A, 1, { told: { id: id(1), account: "b", what: "copy-failed" } })); m.writeConversationRecord(inst, r); expect(m.readConversationRecord(inst)).toMatchObject({ own: null, next: "new" }); expect(m.planStart(a, m.readConversationRecord(inst)!, A)).toEqual({ kind: "new", why: null }); });
+});
+
+describe("what a launch does", () => {
+  it("follows the record: exactly the recorded id, or a new unused one each time", () => {
+    put(A, 1); const on = m.noteLaunch(a, own(A, 1), L(1), A); expect(on.launch).toEqual({ ...A, id: id(1), launch: L(1), began: false }); expect(on.record.known).toEqual([L(1)]);
+    const ids = [id(1), id(2), id(3)]; put(B, 1); put(B, 2, title(2)); const r = own(A, 1, { next: "new" }), n = m.noteLaunch(a, r, L(2), B, () => ids.shift()!); expect(n.launch).toEqual({ ...B, id: id(3), launch: L(2), began: true }); expect(n.record.own).toEqual(r.own);
+    expect(m.noteLaunch(a, n.record, L(3), B).launch.id).not.toBe(id(3));
+  });
+  it("never resumes under an account or a folder that is not the recorded one, whatever is there", () => { put(A, 1); put(B, 1); for (const p of [B, { ...A, folder: "-other" }]) expect(m.noteLaunch(a, own(A, 1), L(1), p).launch.began).toBe(true); });
+  it("only a launch that no record named shows an AgEnD without this record", () => { const r = own(A, 1, { known: [L(1), L(2)] }); expect(m.ranWithoutRecord(r, status(1, 2))).toBe(false); expect(m.ranWithoutRecord(r, null)).toBe(false); expect(m.ranWithoutRecord(r, status(1, 9))).toBe(true); });
+});
+
+it("any order of events: a launch goes on with the recorded conversation or begins a new one, and a later conversation is never given up for an earlier one without a word", () => {
+  let launches = 0, resumed = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    let x = seed; const next = () => (x = (x * 48271) % 2147483647) / 2147483647, pick = <T,>(l: readonly T[]) => l[Math.floor(next() * l.length)]!, trail: string[] = [];
+    for (const p of [A, B, C]) rmSync(join(credentialProfileHome(dir, "claude-code", p.account!), "projects"), { recursive: true, force: true });
+    let r = m.emptyRecord(), truth: { id: string; text: string } | null = null, n = 0, clock = 0; m.writeConversationRecord(inst, r);
+    for (let step = 0; step < 14; step++) {
+      const to = pick([A, B, C]), copyFails = next() < 0.35, plan = m.planStart(a, r, to); let heard: string | undefined;
+      if (plan.kind === "resume") r = m.goesOn(r, r.own!); else if (plan.kind === "new") r = m.beginsNew(r, to, plan.why);
+      else if (copyFails) r = m.beginsNew(r, to, "copy-failed"); else { mkdirSync(dirname(m.conversationPath(a, plan.to)), { recursive: true }); writeFileSync(m.conversationPath(a, plan.to), readFileSync(m.conversationPath(a, plan.from))); r = m.goesOn(r, plan.to); }
+      m.writeConversationRecord(inst, r); if (next() < 0.2) { trail.push("start ended early"); r = m.readConversationRecord(inst)!; continue; }
+      heard = r.due; r = m.said(r, to);
+      for (let again = 0; again <= Math.floor(next() * 3); again++) {   // the start, then wakes and respawns
+        const launch = `${String(++n).padStart(8, "0")}-bbbb-4ccc-8ddd-eeeeeeeeeeee`, l = m.noteLaunch(a, r, launch, to); r = l.record; m.writeConversationRecord(inst, r); launches++;
+        const file = m.conversationPath(a, l.launch), text = existsSync(file) ? readFileSync(file, "utf8") : ""; trail.push(`${to.account}${l.launch.began ? " new" : " resume"}`);
+        if (l.launch.began) { expect(text, trail.join(" > ")).toBe(""); if (truth && !again) expect(heard || r.told, `seed ${seed}: ${trail.join(" > ")}`).toBeTruthy(); }
+        else { resumed++; expect({ id: l.launch.id, text }, `seed ${seed}: ${trail.join(" > ")}`).toEqual(truth); }
+        if (next() < 0.55) { mkdirSync(dirname(file), { recursive: true }); truth = { id: l.launch.id, text: text + JSON.stringify({ type: "user", at: ++clock, message: { role: "user", content: "x" } }) + "\n" }; writeFileSync(file, truth.text); }
+        r = m.settle(a, r, launch, next() < 0.5 ? { launch, id: l.launch.id } : null); m.writeConversationRecord(inst, r); r = m.readConversationRecord(inst)!;
+      }
+    }
+  }
+  expect(launches).toBeGreaterThan(600); expect(resumed).toBeGreaterThan(200);
+}, 40_000);

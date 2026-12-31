@@ -792,6 +792,22 @@ export function claudeSessionResumable(transcript: string): boolean {
   return lastTranscriptEntry(transcript, '"user"', e => e.type === "user" && e.isSidechain !== true
     && !!e.message && typeof e.message === "object" ? true : undefined) === true;
 }
+/**
+ * M-5961: whether anything was said in this conversation: an answer, or a person's own message. Claude 2.1.356 and 2.1.358
+ * begin the file of a `/clear` with "user" entries for the command itself (measured): those are not one. "unreadable": its
+ * last part was read and doesn't say.
+ */
+export function claudeConversationHasTurn(transcript: string): boolean | "unreadable" {
+  const found = lastTranscriptEntry(transcript, '"role"', e => {
+    const message = e.message as { role?: unknown; content?: unknown } | undefined;
+    if (e.isSidechain === true || e.isMeta === true || !message || typeof message !== "object") return undefined;
+    if (e.type === "assistant") return true;
+    if (e.type !== "user") return undefined;
+    const text = typeof message.content === "string" ? message.content : Array.isArray(message.content) && message.content.length === 1 && (message.content[0] as { type?: unknown })?.type === "text" ? String((message.content[0] as { text?: unknown }).text) : null;
+    return text === null || !/^\s*<(?:command-name|command-message|local-command-)/.test(text) ? true : undefined;
+  });
+  return found === "unreadable" ? found : found === true;
+}
 /** The release that added `-n, --name` (2.1.75's cli.js has no such option; 2.1.76's has it). */
 const CLAUDE_NAME_SINCE = [2, 1, 76] as const;
 /**
