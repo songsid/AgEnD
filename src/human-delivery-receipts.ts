@@ -49,6 +49,10 @@ export interface HumanOrigin {
   web_identity?: WebSessionIdentity;
 }
 
+/** The chat app a stored origin names: its own platform, or for a web message the app its session's account is on. */
+export const receiptApp = (origin: HumanOrigin | undefined): string | undefined =>
+  origin?.platform !== "web" ? origin?.platform : isWebSessionIdentity(origin.web_identity) ? origin.web_identity.platform : undefined;
+
 export interface NativeHumanAdmissionBasis {readonly kind:"guild"|"group"|"user";readonly id:string;readonly roomId:string}
 const nativeIngress=new WeakMap<HumanOrigin,Readonly<NativeHumanAdmissionBasis>>();
 export function admittedNativeHumanIngress(origin:HumanOrigin):Readonly<NativeHumanAdmissionBasis>|null{return nativeIngress.get(origin)??null;}

@@ -271,6 +271,16 @@ describe.each([false, true])("what an agent sees of a human receipt (detail: %s)
     h.fm.fleetConfig.channels[0] = channel("bot-one", "telegram", ["9"]);
     expect((await asked(h, id, detail)).authority.actor).toEqual({ platform: "discord", user_id: "9" });
   });
+  it("an administrator's web receipt ends when its sign-in connection is removed, or its id goes to the other chat app (M-5982)", async () => {
+    const h = chat(), id = receiveWeb(h, webAuthority(h, "web-verified", "bot-one", "7"), "discord"), reads = async () => (await asked(h, id, detail)).authority;
+    expect((await reads()).kind).toBe("web-verified");
+    h.fm.fleetConfig.channels[0] = channel("bot-one", "telegram", ["7"]);
+    expect(await reads()).toMatchObject({ kind: "none", actor: null, downgraded: "revoked" });
+    h.fm.fleetConfig.channels[0] = channel("bot-one", "discord", ["7"]);
+    expect((await reads()).kind).toBe("web-verified");
+    h.fm.worlds.set("bot-one", { channelConfig: h.fm.fleetConfig.channels.shift() });   // removed, still running
+    expect(await reads()).toMatchObject({ kind: "none", downgraded: "revoked" });
+  });
   it("a web receipt written before the record named the app: from fleet.yaml, and no authority once that connection is gone", async () => {
     const h = chat(), id = receiveWeb(h, webAuthority(h, "web-verified", "bot-one", "7")), guest = receiveWeb(h, webAuthority(h, "web-guest", "bot-one", "9"));
     const before = await asked(h, id, detail);
@@ -323,13 +333,16 @@ describe("a Hub room post's go-ahead", () => {
     h.fm.fleetConfig.channels[0].access.allowed_users = ["9"];
     expect(proof.current()).toBe(false);
   });
-  it("a web go-ahead still needs the agent's own bot to be the one it signed in through", () => {
-    const h = rig([channel("main", "discord", ["7"]), channel("persona", "discord", ["7"])]);
-    const id = delivered(h, receiveWeb(h, webAuthority(h, "web-verified", "main", "7"), "discord"));
-    h.fm.getInstanceAdapterId = () => "main";
-    expect(allowed(h, id)).toBe(true);
-    h.fm.getInstanceAdapterId = () => "persona";
-    expect(allowed(h, id)).toBe(false);
+  it("a web go-ahead counts for the agents of every bot of its chat app, by the sign-in bot's own list (M-5982)", () => {
+    const h = rig([channel("main", "discord", ["7"]), channel("persona", "discord", ["8"]), channel("tg", "telegram", ["7"])]);
+    const through = (bot: string, user = "7") => delivered(h, receiveWeb(h, webAuthority(h, "web-verified", bot, user), bot === "tg" ? "telegram" : "discord"));
+    const id = through("main"), tg = through("tg"), unlisted = through("persona");
+    const by = (own: string | undefined, receipt: string) => { h.fm.getInstanceAdapterId = () => own; return allowed(h, receipt); };
+    expect(["main", "persona", "tg", undefined].map(own => by(own, id))).toEqual([true, true, false, false]);
+    expect(["main", "persona", "tg"].map(own => by(own, tg))).toEqual([false, false, true]);
+    expect(["main", "persona"].map(own => by(own, unlisted))).toEqual([false, false]);
+    h.fm.fleetConfig.channels.shift();
+    expect(by("persona", id)).toBe(false);
   });
 });
 

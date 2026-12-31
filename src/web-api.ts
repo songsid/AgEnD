@@ -358,7 +358,8 @@ const streamContactProjection = new WeakMap<ServerResponse, (event: string, data
 function webPromptViewer(req: IncomingMessage, url: URL, ctx: WebApiContext): WebPromptViewer | undefined {
   const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
   if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return undefined;
-  return { actor: ctx.contactActor?.(req, url) ?? null };
+  const signInApp = ctx.webSignInApp?.(auth.session.handle);
+  return { actor: ctx.contactActor?.(req, url) ?? null, ...(signInApp ? { signInApp } : {}) };
 }
 
 function webPromptsFor(req: IncomingMessage, url: URL, ctx: WebApiContext): WebPrompt[] {
@@ -704,6 +705,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   contactAuthorizations?: ContactApiHost["contactAuthorizations"];
   decideContactAuthorization?: ContactApiHost["decideContactAuthorization"];
   contactActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
+  /** M-5982: the chat app recorded with this session's authorization. */
+  webSignInApp?(handle: string): import("./authority/web-authority.js").WebChatApp | undefined;
   contactNeeds?(actor: import("./contact-auth-types.js").ContactPerson): unknown[];
   /** M-3710: the pending contact requests' count and the oldest one's time — nothing that names them. */
   contactPendingCount?(): { count: number; since: number; revision?: string };

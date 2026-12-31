@@ -6,6 +6,8 @@ import type { NonceButtonEntry } from "./spec.js";
 
 export interface WebPromptViewer {
   actor: ContactPerson | null;
+  /** M-5982: the chat app this browser's account confirmed through; absent for an authorization from before AgEnD kept it. */
+  signInApp?: "discord" | "telegram";
 }
 
 type WebPromptCard = NonNullable<NonceButtonEntry["web"]> & { kind: "answer"; instance: string; nonce: string; since: number };

@@ -70,7 +70,7 @@ async function startFleet(opts: { chat?: boolean; web?: Record<string, unknown> 
   fm.logger = { info: (o: unknown, m?: string) => { infos.push(typeof o === "string" ? [{}, o] : [o, m]); }, warn: sink, error: sink, debug: sink, trace: sink, fatal: sink, child: () => fm.logger } as unknown as typeof fm.logger;
   vi.spyOn(fm, "notifyFleetError").mockImplementation(() => true);
   fm.fleetConfig = { defaults: {}, instances: {}, web: { verified_authority: { enabled: true }, ...opts.web },
-    ...(opts.chat ? { channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } } : {}) } as never;
+    ...(opts.chat ? { channel: { id: "tg", type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } } : {}) } as never;
   any.initializeWebAuthTokens();
   any.startHealthServer(0);
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));

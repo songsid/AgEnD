@@ -7,7 +7,7 @@
  */
 import { readFileSync, unlinkSync } from "node:fs";
 import { atomicWriteFileSync } from "../atomic-write.js";
-import type { WebPeer } from "./web-authority.js";
+import type { WebChatApp, WebPeer } from "./web-authority.js";
 
 export interface SessionAuthorization {
   readonly handle: string;
@@ -22,7 +22,14 @@ export interface SessionAuthorization {
    * authorizations. Absent on records written before §0.3 (then only a local session or a named-link one could be).
    */
   readonly peer?: WebPeer;
+  /**
+   * M-5982: the chat app of the sign-in connection, from fleet.yaml, when its account confirmed it. A connection id can be
+   * removed and given to the other app, where the same number is another account. Absent on records written before M-5982
+   * (then it counts for the sign-in connection's own agents only) and for this computer's admin.
+   */
+  readonly app?: WebChatApp;
 }
+const APPS: readonly string[] = ["discord", "telegram"];
 const PEERS: readonly string[] = ["loopback", "lan", "named_link", "quick_link"];
 
 /** At most this many kept: one per signed-in session (the store's own caps are far lower). */
@@ -45,7 +52,7 @@ function valid(v: unknown): v is SessionAuthorization {
   return typeof a.handle === "string" && HANDLE.test(a.handle) && !!a.owner && typeof a.owner.adapterId === "string" && !!a.owner.adapterId
     && typeof a.owner.userId === "string" && !!a.owner.userId && Number.isSafeInteger(a.authorizedAt) && a.authorizedAt > 0
     && Number.isSafeInteger(a.until) && a.until > a.authorizedAt && Number.isSafeInteger(a.epoch) && a.epoch >= 0
-    && (a.peer === undefined || PEERS.includes(a.peer));
+    && (a.peer === undefined || PEERS.includes(a.peer)) && (a.app === undefined || APPS.includes(a.app));
 }
 
 export class SessionAuthorizations {
@@ -74,7 +81,7 @@ export class SessionAuthorizations {
       const v = JSON.parse(raw) as { v?: unknown; authorizations?: unknown };
       if (v.v === 1 && Array.isArray(v.authorizations)) for (const a of v.authorizations.slice(0, SESSION_AUTHORIZATIONS_MAX)) {
         if (valid(a)) this.persisted.add(a.handle);
-        if (valid(a)) this.byHandle.set(a.handle, Object.freeze({ handle: a.handle, owner: Object.freeze({ adapterId: a.owner.adapterId, userId: a.owner.userId }), authorizedAt: a.authorizedAt, until: a.until, epoch: a.epoch, ...(a.peer ? { peer: a.peer } : {}) }));
+        if (valid(a)) this.byHandle.set(a.handle, Object.freeze({ handle: a.handle, owner: Object.freeze({ adapterId: a.owner.adapterId, userId: a.owner.userId }), authorizedAt: a.authorizedAt, until: a.until, epoch: a.epoch, ...(a.peer ? { peer: a.peer } : {}), ...(a.app ? { app: a.app } : {}) }));
       }
     } catch { this.log.warn({ path: this.path }, "Web session authorizations unreadable; none are kept"); }
     return this.byHandle;
@@ -129,8 +136,8 @@ export class SessionAuthorizations {
   get(handle: string): SessionAuthorization | null { this.retry(); return this.load().get(handle) ?? null; }
 
   /** §0: this session is authorized by its account, from now until `until`, under `epoch` (it replaces an earlier one). */
-  authorize(handle: string, owner: { adapterId: string; userId: string }, authorizedAt: number, epoch: number, until: number, peer?: WebPeer): { authorization: SessionAuthorization; durable: boolean } {
-    const a = Object.freeze({ handle, owner: Object.freeze({ adapterId: owner.adapterId, userId: owner.userId }), authorizedAt, until, epoch, ...(peer ? { peer } : {}) });
+  authorize(handle: string, owner: { adapterId: string; userId: string }, authorizedAt: number, epoch: number, until: number, peer?: WebPeer, app?: WebChatApp): { authorization: SessionAuthorization; durable: boolean } {
+    const a = Object.freeze({ handle, owner: Object.freeze({ adapterId: owner.adapterId, userId: owner.userId }), authorizedAt, until, epoch, ...(peer ? { peer } : {}), ...(app ? { app } : {}) });
     if (!valid(a)) throw new Error("invalid session authorization");
     const map = this.load();
     map.delete(handle);
