@@ -49,6 +49,22 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
+/* M-5977: the browser sign-in is the person's step, and each app starts it its own way. The AI adds the server, stops and
+   says that step. `codex mcp add --url` starts the sign-in by itself and waits (0.180.0), so Codex edits its config file.
+   Own namespace for the same reason; the server's name is the one in hubConnectorPrompt's config. */
+register("hubAppSetup",{
+  en:{
+    claude:"Connect Claude Code to my Hub: add the remote HTTP MCP server below for all my projects (user scope). This setting is all it needs, and the certificate is checked as usual. Don't start the sign-in or wait for it, because only I can do it in the browser. Once the server is added, stop and tell me to do this: start a new Claude Code session, type /mcp, select agend_hub, choose Authenticate, then sign in to the Hub in the browser and press Allow.",
+    codex:"Connect Codex to my Hub: add the remote HTTP MCP server below to ~/.codex/config.toml and keep everything else in that file. This setting is all it needs, and the certificate is checked as usual. Don't run codex mcp add or codex mcp login, because both wait for a browser sign-in that only I can do. Once the server is added, stop and tell me to do this: run codex mcp login agend_hub in a terminal, sign in to the Hub in the browser and press Allow, then start a new Codex session. In the Codex app, I restart it and choose Authenticate under Settings → MCP servers instead."
+  },
+  "zh-TW":{
+    claude:"請把 Claude Code 連接到我的 Hub：把下方的遠端 HTTP MCP 伺服器加到我的所有專案（user scope）。只需要這一段設定，連接時照常檢查憑證。不要自己開始登入，也不要等待登入完成，因為只有我能在瀏覽器裡登入。加入伺服器後就停下來，請我做這些事：開一個新的 Claude Code 對話，輸入 /mcp，選 agend_hub，再選 Authenticate，然後在瀏覽器登入 Hub 並按「允許」。",
+    codex:"請把 Codex 連接到我的 Hub：把下方的遠端 HTTP MCP 伺服器加到 ~/.codex/config.toml，並保留檔案裡的其他內容。只需要這一段設定，連接時照常檢查憑證。不要執行 codex mcp add 或 codex mcp login，因為兩者都會等待瀏覽器登入，而只有我能登入。加入伺服器後就停下來，請我做這些事：在終端機執行 codex mcp login agend_hub，在瀏覽器登入 Hub 並按「允許」，再開一個新的 Codex 對話。如果我用的是 Codex App，就改為重新啟動 App，再到 Settings → MCP servers 選 Authenticate。"
+  }
+});
+/** The words of an app's setup prompt: its own sign-in steps where we know them, the general ones otherwise. */
+export const setupWords=app=>key=>key==="prompt"&&(app==="claude"||app==="codex")?t(`hubAppSetup.${app}`):ha(key);
+
 /* M-4806 (#5496) + M-4850 (#5559), #5877: how to connect an external agent (Orca or herdr) through the bridge,
    in its own namespace for the same reason. */
 register("hubOrcaCard",{
@@ -220,10 +236,11 @@ export function AppConsentPage({client,request,person,returnTo=url=>location.ass
    <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination||gateway&&!agents.length} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
    ${error?html`<p class="err" role="alert">${error}</p>`:null}</section></div>`;
 }
-/** M-4181: the manual text shows whole — its config block's last line too (7 rows cut Claude Code's JSON after `"agend_hub": {`); two rows spare for the prompt's wrapping. */
-export const manualRows=text=>Math.max(7,String(text||"").split("\n").length+2);
+/** M-4181: the manual text shows whole — its config block's last line too (7 rows cut Claude Code's JSON after `"agend_hub": {`); two rows spare. M-5977: a long line counts the rows it wraps to (about 60 columns; a CJK character takes two). */
+const rowsOf=line=>Math.max(1,Math.ceil([...line].reduce((n,c)=>n+(c>"\u2e7f"?2:1),0)/60));
+export const manualRows=text=>Math.max(7,String(text||"").split("\n").reduce((n,line)=>n+rowsOf(line),0)+2);
 function SetupCard({address}){
- const[app,setApp]=useState("claude"),[note,setNote]=useState("");const prompt=hubConnectorPrompt(address,app,ha);
+ const[app,setApp]=useState("claude"),[note,setNote]=useState("");const prompt=hubConnectorPrompt(address,app,setupWords(app));
  const copy=async text=>{try{await navigator.clipboard.writeText(text);setNote(ha("copied"));}catch{setNote(ha("copyFailed"));}};
  return html`<section class="card"><h3>${ha("connectTitle")}</h3><p class="note">${ha("connectLead")}</p>
   <label class="field"><span>${ha("address")}</span><input type="url" readonly=${true} value=${address||""}/></label><div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${!prompt} onClick=${()=>copy(address)}>${ha("copyAddress")}</button></div>
