@@ -56,8 +56,10 @@
 /* Beside quick replies the chip gives way first, down to its name; the state has what it needs, to the pixel. (Shrinking both
    by a flex ratio takes a fraction of a pixel from the state too, enough for "處理…".) */
 .composer-shortcuts:has(> .qr) > .work-line:has(> .subagent-progress) { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, max-content); }
-/* …in a row of its own there is room for both: the chip as wide as its words, at the end of the row. */
+/* …in a row of its own the chip is as wide as its words, at the end of the row; short of room, it gives way first here too:
+   its counts wrap, and without them it keeps its name (subagent-row.js fitCounts). */
 .composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line:has(> .work-bar) { display: flex; justify-content: flex-end; }
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line:has(> .work-bar) > .subagent-progress:not([data-counts="off"]) { flex: 0 1000 auto; }
 /* One line high and wrapping: counts that don't fit whole go to a second line nobody sees, instead of being cut to "1…". */
 .work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
 .work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
