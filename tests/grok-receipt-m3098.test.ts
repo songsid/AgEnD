@@ -77,16 +77,17 @@ describe("root cause: Grok's echo is cut before the envelope's message_id (fail-
 
 describe("the delivery path, end to end on the recorded frames", () => {
   const ENVELOPE = (id: string) => `${lead(id)}\n[from:fixture-sender] please stall: an inert three-line fleet message for the M-3098 fixture. Its middle line is long enough to wrap across the echo row, as the incident messages did on the live pane.\n(message_id: xmsg-1794587073675-m3098s | correlation_id: cid-m3098-short)`;
-  async function write(v: string, after: string, deliveryId = SHORT) {
+  /** `again`: the second attempt of this delivery, on a screen that shows its first echo; `echoes`: how many stand there afterwards. */
+  async function write(v: string, after: string, deliveryId = SHORT, again?: { echoes: number }) {
     const d = grokDaemon();
     const begin = vi.fn(() => "begun"), complete = vi.fn();
     d.setDeliveryOutboxPort({ begin, complete, markEnterStarted: () => true, markConsumed: vi.fn() } as any);
-    const state = { pane: frame(v, "00-ready") };
+    const state = { pane: frame(v, again ? "15-short-after-8s" : "00-ready") }, twice = (pane: string) => pane.replace(/^( {5}❯ \[agend-delivery-id:.*\n)/m, "$1$1");
     const sent: string[] = [];
     d.tmux = {
-      getWindowId: () => "@w", capturePane: vi.fn(async () => state.pane), getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
+      getWindowId: () => "@w", capturePane: vi.fn(async () => state.pane), capturePaneWithHistory: vi.fn(async () => state.pane), getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
       pasteBuffer: vi.fn(async () => { state.pane = frame(v, "10-short-draft"); return true; }),
-      sendSpecialKey: vi.fn(async (key: string) => { sent.push(key); state.pane = frame(v, after); return true; }),
+      sendSpecialKey: vi.fn(async (key: string) => { sent.push(key); state.pane = again?.echoes === 2 ? twice(frame(v, after)) : frame(v, after); return true; }),
       getLastPasteError: () => null, isLastPasteFailureRecoverable: () => false, getLastSendSpecialKeyError: () => null,
     };
     d.controlClient = { isIdle: () => true, waitUntilIdle: async () => true, hasOutputSince: () => true, getLastOutputAt: () => 0, getObservationResetAt: () => 0 };
@@ -99,7 +100,7 @@ describe("the delivery path, end to end on the recorded frames", () => {
     vi.spyOn(d, "markTurnStarted").mockImplementation(() => {});
     const verdict: any = { reached: false };
     const ok = await d.writeMessageToPane(ENVELOPE(deliveryId), "@w", false, undefined, "xmsg-1794587073675-m3098s", verdict,
-      { deliveryId, attemptNo: 1 }, false, () => true);
+      { deliveryId, attemptNo: again ? 2 : 1 }, false, () => true);
     return { ok, verdict, sent, begin };
   }
   it.each(VERSIONS)("%s: the incident's 3-line envelope is proven by its echo — one Enter, no strand, no uncertain", async v => {
@@ -113,6 +114,12 @@ describe("the delivery path, end to end on the recorded frames", () => {
     const r = await write(v, "11-short-after-0.2s", "f0f0f0f0-0000-4000-8000-000000003098");
     expect(r.ok).toBe(false);
     expect(r.verdict.phase).toBe("post-submit-proof");
+  });
+  it.each(VERSIONS)("%s: S-1723: a second attempt that was lost is not proven by the first one's echo; its own echo proves it", async v => {
+    const lost = await write(v, "15-short-after-8s", SHORT, { echoes: 1 });
+    expect(lost.ok).toBe(false); expect(lost.verdict.phase).toBe("post-submit-proof"); expect(lost.sent).toEqual(["Enter"]);
+    const taken = await write(v, "15-short-after-8s", SHORT, { echoes: 2 });
+    expect(taken.ok).toBe(true); expect(taken.sent).toEqual(["Enter"]);
   });
 });
 

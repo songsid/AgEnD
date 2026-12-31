@@ -41,7 +41,7 @@ interface Case {
   /** The agent is idle: an ordinary delivery instead of a hand-off to a busy one. */
   idle?: boolean;
   /** Where a first copy of it stands already, and whether the CLI took the second one. */
-  old?: "above the screen" | "on the screen" | "nowhere";
+  old?: "above the screen" | "on the screen" | "nowhere" | "back on the screen after the paste";
   taken?: boolean;
   /** Runs at each scrollback read. */
   onHistory?: (daemon: any, s: State) => void;
@@ -71,7 +71,7 @@ async function send(cli: Cli, c: Case = {}) {
   const first = () => `${marker}\n[user:person@tg#42] line 1\nPlease run /login\n`;
   const above = () => `${c.old === "nowhere" ? "" : first()}${s.enters && c.taken ? `${s.wire}\n` : ""}${now()}`;
   const now = () => s.idled ? screens.idle : screens.busy, tail = () => s.wire.split("\n").slice(-20).join("\n");
-  const screen = () => c.old ? `${c.old === "on the screen" ? first() : ""}${s.enters && c.taken ? `${tail()}\n` : ""}${now()}` : !s.enters ? now() : c.after ? c.after(s, cli) : `${tail()}\n${now()}`;
+  const screen = () => c.old ? `${c.old === "on the screen" || (c.old === "back on the screen after the paste" && s.enters) ? first() : ""}${s.enters && c.taken ? `${tail()}\n` : ""}${now()}` : !s.enters ? now() : c.after ? c.after(s, cli) : `${tail()}\n${now()}`;
   const tmux = {
     getWindowId: () => "@private", getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
     capturePane: vi.fn(async () => screen()),
@@ -149,12 +149,12 @@ describe("M-5995: a tall message from a person, just as the agent's turn ends", 
 
 describe("S-1723: a message AgEnD delivers again carries the same marker as its first copy", () => {
   const paths = CLIS.flatMap(cli => [true, false].map(idle => [cli, idle ? "an idle agent" : "a busy one", idle] as const));
-  it.each(paths.flatMap(p => (["above the screen", "on the screen"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: the first copy still stands %s and the second paste was lost: no tick, nothing sent again by this", async (cli, _to, old, idle) => {
+  it.each(paths.flatMap(p => (["above the screen", "on the screen", "back on the screen after the paste"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: the first copy stands %s and the second paste was lost: no tick, nothing sent again by this", async (cli, _to, old, idle) => {
     const r = await send(cli, { again: true, idle, old, taken: false });
     expect(r.s.wire).toContain("[hid:");
     expect(r.confirmed).not.toHaveBeenCalled(); expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
   });
-  it.each(paths.flatMap(p => (["above the screen", "nowhere"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: a first copy %s, and the second one was taken: it counts", async (cli, _to, old, idle) => {
+  it.each(paths.flatMap(p => (["above the screen", "nowhere", "back on the screen after the paste"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: a first copy %s, and the second one was taken: it counts", async (cli, _to, old, idle) => {
     const r = await send(cli, { again: true, idle, old, taken: true });
     expect(r.confirmed).toHaveBeenCalledTimes(1); once(r);
   });
