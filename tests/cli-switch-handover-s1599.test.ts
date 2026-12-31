@@ -90,10 +90,10 @@ describe("S-1599: when a handover is due", () => {
     a.say("user", "remember the blue folder");
     await chat.webChatStore.flush();
     const next = agend();
-    (next.fm.fleetConfig!.instances as Record<string, InstanceConfig>).worker = config("kiro-cli");
+    (next.fm.fleetConfig!.instances as Record<string, InstanceConfig>).worker = config("grok");
     await (next.fm as unknown as Chat).restoreWebChat(next.fm.fleetConfig);
-    const text = await next.start(config("kiro-cli"));
-    expect(text).toContain("You now run on Kiro instead of Claude Code.");
+    const text = await next.start(config("grok"));
+    expect(text).toContain("You now run on Grok instead of Claude Code.");
     expect(text).toContain("hanna: remember the blue folder");
     expect(text).toContain(`- Your saved chat messages: ${join(home, "workspaces", "worker", "web-chat.json")}`);
   });
@@ -134,15 +134,19 @@ describe("S-1599: when a handover is due", () => {
   });
 
   it("an account change: Kiro loses the conversation; Codex keeps it; Claude Code only when the copy failed", async () => {
-    const a = agend();
-    await a.start(config("kiro-cli"));
-    expect(await a.start(config("kiro-cli", account("kiro-cli", "second")))).toContain('You now use the account "second" instead of the default account.');
-    await a.start(config("codex")); rmSync(join(dir(), "crash-state.json"));
-    expect(await a.start(config("codex", account("codex", "second")))).toBeNull();
-    await a.start(config("claude-code")); rmSync(join(dir(), "crash-state.json"));
-    expect(await a.start(config("claude-code", account("claude-code", "second")))).toBeNull();
+    const { fm } = agend();
+    mkdirSync(dir(), { recursive: true });
+    // The start's own check, without the lifecycle around it (its Kiro backend would ask the installed CLI for its version).
+    const start = async (c: InstanceConfig) => { const s = await fm.prepareSwitchHandover("worker", c, c.backend!); s.handover?.accept(); s.up(); return s.handover?.text ?? null; };
+    const consumed = () => rmSync(join(dir(), "crash-state.json"), { force: true });   // what the daemon does with the marker
+    await start(config("kiro-cli"));
+    expect(await start(config("kiro-cli", account("kiro-cli", "second")))).toContain('You now use the account "second" instead of the default account.');
+    await start(config("codex")); consumed();
+    expect(await start(config("codex", account("codex", "second")))).toBeNull();
+    await start(config("claude-code")); consumed();
+    expect(await start(config("claude-code", account("claude-code", "second")))).toBeNull();
     writeFileSync(join(dir(), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));   // switchConversation: not carried
-    expect(await a.start(config("claude-code"))).toContain('You now use the default account instead of the account "second".');
+    expect(await start(config("claude-code"))).toContain('You now use the default account instead of the account "second".');
   });
 
   it("an ACP agent's saved session is set aside: the other CLI never loads it", async () => {
