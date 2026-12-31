@@ -7011,6 +7011,9 @@ function webDeliveryFailure(err: unknown): { reason: string; error: string; limi
   return { reason: "delivery_unavailable", error: "The instance could not receive this message. Check its status in Fleet, then retry." };
 }
 
+/** M-5992: why General takes no message now, by name: a page says it in its own language, which may not be the Fleet's. */
+const GENERAL_HOLDS = ["offline", "start_failed", "exit_unconfirmed"] as const;
+
 /** Handle POST /ui/send — extracted for readability. */
 /** Each web server's own memory of the sends it accepted by clientId (web-send-dedupe.ts). */
 const webSendDedupes = new WeakMap<object, WebSendDedupe>();
@@ -7444,7 +7447,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       }
       const locationHold = ctx.generalLocationDeliveryHold?.(instance);
       if (locationHold) {
-        if (source) { json(res, 409, { error: locationHold, reason: "general_hold" }); return; }   // nothing is kept of a forward that didn't go
+        if (source) { json(res, 409, { error: locationHold, reason: `general_${GENERAL_HOLDS.find(k => t(`general_location.${k}`) === locationHold) ?? "hold"}` }); return; }   // nothing is kept of a forward that didn't go
         const messageId = newWebMessageId(), ts = new Date().toISOString();
         // Settle this client ID as answered. A Retry after reconnect must never queue its old input.
         acceptedId = messageId;

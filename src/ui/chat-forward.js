@@ -42,9 +42,10 @@ export const openForward = (from, row) => forwardStore.set({ open: { from, row }
 const close = () => forwardStore.set({ open: null });
 
 const WHY = { forward_file: "whyFile", forward_admin_only: "whyAdmin", forward_local_admin: "whyLocal", sub_topic_closing: "whyClosing", sub_topic_archived: "whyArchived" };
+const GENERAL = { general_offline: "offline", general_start_failed: "start", general_exit_unconfirmed: "exit" };
 /**
  * What the dialog says when it didn't go, in the page's language: the server's own English is never shown. The reasons an
- * ordinary send has are the chat's words; `general_hold` comes in the Fleet's language; any other is "That did not work".
+ * ordinary send has are the chat's words, General's are its notice's (general-location.js); any other is "That did not work".
  */
 export function whyNot(r, status) {
   const why = typeof r?.reason === "string" ? r.reason : typeof r?.code === "string" ? r.code : "";
@@ -52,7 +53,7 @@ export function whyNot(r, status) {
   if (why === "forward_no_commands") return f("noCommands");
   if (Object.hasOwn(WHY, why)) return f("failed", f(WHY[why]));
   if (why === "no_connection") return f("failed", t("chat.sendNoConnection"));
-  if (why === "general_hold" && typeof r.error === "string") return f("failed", r.error);
+  if (Object.hasOwn(GENERAL, why)) { const key = `generalLocation.${GENERAL[why]}`, said = t(key); return f("failed", said !== key ? said : t("app.failed")); }
   if (why === "machine_limit") {
     const holders = (Array.isArray(r.holders) ? r.holders : []).filter((h) => typeof h?.name === "string").map((h) => (h.unknown ? t("chat.machineLimitUnknown", h.name) : h.name)).join(", ");
     return f("failed", t("chat.sendFailure_machine_limit", String(r.limit ?? "?"), holders || "?"));

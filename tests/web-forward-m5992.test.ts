@@ -103,6 +103,11 @@ describe("/ui/send with forward", () => {
     expect((await send(admin, { forward: at(row), replyTo: { boot: row.boot, id: row.id } })).status).toBe(400); expect((await send(admin, { message: "" })).status).toBe(400);
     expect((await raw("/ui/send", admin, { instance: "gone", message: "", forward: at(row) })).status).toBe(404); expect(got).toEqual([]);
   });
+  it.each(["en", "zh-TW"] as const)("General is held: refused by the notice's name, whatever language the Fleet speaks (%s), and nothing is kept", async (lang) => {
+    const got = delivering(), row = said("docs", { sender: "docs", role: "agent", text: "to General" }), before = fm.webChatHistory.list("b").length; setLocale(lang);
+    for (const hold of ["offline", "start_failed", "exit_unconfirmed"] as const) { vi.spyOn(fm, "generalLocationDeliveryHold").mockReturnValue(t(`general_location.${hold}`)); expect(await send(session("admin"), { forward: at(row) })).toMatchObject({ status: 409, body: { reason: `general_${hold}` } }); }
+    vi.spyOn(fm, "generalLocationDeliveryHold").mockReturnValue("another text"); expect((await send(session("admin"), { forward: at(row) })).body.reason).toBe("general_hold"); expect(got).toEqual([]); expect(fm.webChatHistory.list("b")).toHaveLength(before);
+  });
   it("the same id twice is one message", async () => {
     const got = delivering(), admin = session("admin"), row = said("docs", { sender: "docs", role: "agent", text: "once" }), body = { message: "n", forward: at(row), clientId: "0123456789abcdef" };
     const one = await send(admin, body), two = await send(admin, body); expect([one.status, two.status, two.body.repeated]).toEqual([200, 200, true]); expect(got).toHaveLength(1);
