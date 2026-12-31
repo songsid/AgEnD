@@ -4,8 +4,9 @@
 // reload key includes this setting). Own lazy module with its own words, so an older tab's strings still work.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton } from "/assets/ui-states.js";
-import { register, t } from "/assets/app-i18n.js";
+import { register } from "/assets/app-i18n.js";
 import { api, confirmedWrite } from "./settings-confirm.js";
+import { atAgendComputer } from "./settings-link-words.js";
 register("hubPreview", {
   en: {
     title: "HTML previews on this Hub",
@@ -32,7 +33,7 @@ register("hubPreview", {
     unavailable: "這個 Fleet 執行自己的 Hub 之後，才能在這裡設定預覽。",
   },
 });
-const copy = (key) => t(`hubPreview.${key}`);
+const copy = (key) => atAgendComputer(`hubPreview.${key}`);
 const REFUSALS = new Set(["invalid_port", "port_conflict", "port_in_use", "busy"]);
 // #3451: a confirmed save answers through the pending change; the route's own refusal is its failed outcome's detail.
 const refusalOf = (r) => /^apply_rejected: ([a-z_]+)$/.exec(r.confirmed?.outcome?.detail ?? "")?.[1] ?? r.body?.error;

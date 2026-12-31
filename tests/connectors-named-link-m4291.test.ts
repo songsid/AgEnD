@@ -239,7 +239,7 @@ const { SettingsExecution } = await import("../src/settings-transaction.js");
 describe("M-4291 (Fable 1): a stdio command confirmed off the AgEnD computer is never silent", () => {
   const P = FleetManager.prototype as any;
   const store = (o: { link?: boolean; command?: boolean; section?: string }) => ({ opensLink: () => !!o.link, runsCommand: () => !!o.command,
-    inspect: () => ({ section: o.section ?? "connectors" }), codePolicy: () => null, needsVerifiedLink: () => false });
+    inspect: () => ({ section: o.section ?? "connectors" }), codePolicy: () => null, needsVerifiedLink: () => null, linkNotice: () => null });
   it("its Notice kind is 'command' off the computer, none on it; a link-opening change keeps 'link'", () => {
     expect(P.settingsRemoteNoticeKind.call({}, store({ command: true }), "id", false)).toBe("command");
     expect(P.settingsRemoteNoticeKind.call({}, store({ command: true }), "id", true)).toBeNull();

@@ -9,6 +9,7 @@ import { j1 } from "./hub-join-one-strings.js";
 import { joinError } from "./hub-company-join-strings.js";
 import { refusalCode, refusalMessage } from "./settings-hub-join-refusal.js";
 import { clockMessage } from "./settings-hub-join-clock.js";
+import { LinkRefusal, linkKind } from "./settings-link-gate.js";
 register("hubConnection", {
   en: {
     rights: "Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.",
@@ -16,7 +17,7 @@ register("hubConnection", {
     external: "External addresses", emailCode: "A new browser needs a code sent to your organization email before sign-in.",
     externalHint: "Use one of these when you are outside your organization's network.",
     hub: "Hub", fleet: "Fleet", thisFleet: "This Fleet", open: "Open Hub", pause: "Pause connection", resume: "Resume connection",
-    companySignInOnHost: "To sign in with your organization account, open Settings › Hub on the AgEnD computer.",
+    verifyFirst: "Over the fixed public link, only a verified administrator can connect this Fleet to a Hub or let agents recognize its account.",
     connectedHint: "This Fleet can use the Hub. Connecting does not share any agent: other people can see and ask one only after you share it.",
     pausedHint: "New Hub work and answer delivery are stopped. The saved connection and existing conversations are kept.",
     pauseLine: "Pause: this Fleet gets no new Hub questions and sends no answers until you resume. The connection and what you share are kept.",
@@ -41,7 +42,7 @@ register("hubConnection", {
     external: "外部位址", emailCode: "新瀏覽器登入前，需要先輸入寄到組織信箱的驗證碼。",
     externalHint: "不在組織內部網路時，請用這裡的位址開啟 Hub。",
     hub: "Hub", fleet: "Fleet", thisFleet: "這個 Fleet", open: "開啟 Hub", pause: "暫停連接", resume: "恢復連接",
-    companySignInOnHost: "要用組織帳號登入，請到 AgEnD 電腦上開啟「設定 › Hub」。",
+    verifyFirst: "透過固定連結時，只有已驗證的管理員能把這個 Fleet 連接到 Hub，或讓 Agent 辨認它的帳號。",
     connectedHint: "這個 Fleet 已可使用 Hub。連接不會自動分享 Agent：要你自己分享之後，其他人才看得到、才能提問。",
     pausedHint: "已停止新的 Hub 工作與回答傳送；連接資料和既有對話仍保留。",
     pauseLine: "暫停：恢復之前，這個 Fleet 不會收到 Hub 的新提問，也不會傳送回答。連接和分享設定都會保留。",
@@ -121,7 +122,9 @@ export function HubConnectionSettings({ onMode } = {}) {
   const [asking, setAsking] = useState(false), [cardError, setCardError] = useState(""), [cardNotice, setCardNotice] = useState("");
   // A reconnect's waiting tab: the join panel follows its handoff even while this pairing still reads held (it is started over in the same request).
   const joinWait = (() => { try { return !!new URLSearchParams(location.search).get("joinWait"); } catch { return false; } })();
-  const companySignInOnHost = view?.companySignInOnHost === true;
+  // #6243: over the fixed public link, whether this browser still has to be a verified administrator's to connect. (The answer's
+  // name is an older page's, which sent the person to the AgEnD computer.)
+  const verifyFirst = view?.verifyFirst === true;
   const life = useRef({ live: true, sequence: 0, busy: false, read: null });
   const read = () => {
     if (life.current.read) return life.current.read;
@@ -133,7 +136,7 @@ export function HubConnectionSettings({ onMode } = {}) {
         if (r.status === 404 || r.ok && typeof r.body?.enabled === "boolean" && r.body.connectionCardV1 === undefined) { setFallback(true); return; }
         if (!r.ok || r.body?.connectionCardV1 !== true || typeof r.body.enabled !== "boolean" || !validPairing(r.body.pairing)) throw Error("unavailable");
         legacy.markMember(r.body.enabled);
-        setView({ enabled: r.body.enabled, pairing: r.body.pairing, companySignInOnHost: r.body.companySignInOnHost === true });
+        setView({ enabled: r.body.enabled, pairing: r.body.pairing, verifyFirst: r.body.companySignInOnHost === true });
         setFailureCode("");
       } catch { if (life.current.live && life.current.sequence === seq) setFailureCode("unavailable"); }
     })();
@@ -145,11 +148,11 @@ export function HubConnectionSettings({ onMode } = {}) {
   }, [fallback]);
   useEffect(() => {
     let live = true;
-    if (view && !companySignInOnHost && (view.pairing.state === "unpaired" || joinWait) && !fallback) import("./settings-hub-company-join.js").then(m => {
+    if (view && !verifyFirst && (view.pairing.state === "unpaired" || joinWait) && !fallback) import("./settings-hub-company-join.js").then(m => {
       if (!live) return; if (m.companyJoinEmbedV1 !== true) { setFallback(true); return; } setCompany(() => m.CompanyJoinSettings);
     }, () => { if (live) setCompany(false); });
     return () => { live = false; };
-  }, [view?.pairing?.state, companySignInOnHost, fallback, joinWait]);
+  }, [view?.pairing?.state, verifyFirst, fallback, joinWait]);
   useEffect(() => {
     let live = true;
     if (view?.enabled && !fallback) import("./settings-hub.js").then(m => {
@@ -159,13 +162,13 @@ export function HubConnectionSettings({ onMode } = {}) {
   }, [view?.enabled, fallback]);
   useEffect(() => {
     let live = true; const st = view?.pairing?.state;
-    if (companySignInOnHost || st !== "paired" && st !== "held") { setDisplay(null); return; }
+    if (st !== "paired" && st !== "held") { setDisplay(null); return; }
     api("/api/hub/member/company-join").then(r => { if (live) setDisplay(r.ok && r.body?.display && typeof r.body.display.webOrigin === "string" ? r.body.display : null); }, () => { if (live) setDisplay(null); });
     return () => { live = false; };
-  }, [view?.pairing?.state, view?.pairing?.binding, companySignInOnHost]);
+  }, [view?.pairing?.state, view?.pairing?.binding, verifyFirst]);
   const card = async step => {
     const p = view?.pairing;
-    if (companySignInOnHost || busy || !p?.binding || !(p.hubId || p.hub?.hubId)) return;
+    if (verifyFirst && step === "reconnect" || busy || !p?.binding || !(p.hubId || p.hub?.hubId)) return;
     const hubId = p.hubId || p.hub.hubId, address = display?.webOrigin || p.hub?.webOrigin;
     if (!address) return;
     // Reconnect ends at the Hub's sign-in: open the Fleet's own waiting tab now, in the press (as Start does), for this handoff.
@@ -214,11 +217,11 @@ export function HubConnectionSettings({ onMode } = {}) {
   const restart = paired && view.enabled && !online ? hubRestart(p) : null;
   const status = paused ? "paused" : online ? "connected" : restart ? "restarting" : paired ? "connecting" : bound ? "attention" : "unconnected";
   const mode = !view ? "unknown" : paused ? "paused" : online ? "connected" : paired ? "connecting" : "unconnected";
-  const connected = Connect ? html`<${Connect} embedded=${true} restarting=${!!restart} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect"), disconnectLine: hc("revokeLine"), disconnectAsk: name => hc("revokeAsk", name) }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
+  const connected = Connect ? html`<${Connect} embedded=${true} key=${verifyFirst ? "verify" : ""} verifyFirst=${verifyFirst} restarting=${!!restart} prefill=${prefill} labels=${{ settings: hc("settings"), pair: hc("pair"), disconnect: hc("disconnect"), disconnectLine: hc("revokeLine"), disconnectAsk: name => hc("revokeAsk", name) }} onPairing=${pairing => setView(v => v ? { ...v, pairing } : v)} />`
     : Connect === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`;
   const hubName = display?.hubName || p?.hub?.name || p?.hub?.webOrigin || display?.webOrigin || p?.memberOrigin || "";
-  const reconnectable = !companySignInOnHost && p?.state === "held" && ["revoked", "rejected", "refused", "expired", "disconnected"].includes(p.hold) && !!p.binding;
-  const removable = !companySignInOnHost && (paired || p?.state === "held") && !!p.binding && !!(display?.webOrigin || p.hub?.webOrigin);
+  const reconnectable = !verifyFirst && p?.state === "held" && ["revoked", "rejected", "refused", "expired", "disconnected"].includes(p.hold) && !!p.binding;
+  const removable = (paired || p?.state === "held") && !!p.binding && !!(display?.webOrigin || p.hub?.webOrigin);
   const removeAsk = asking ? html`<div class="form hub-remove-ask" role="alertdialog" aria-labelledby="hubRemoveAsk"><p class="note" id="hubRemoveAsk">${j1("removeAsk", hubName)}</p>
     <div class="field-row"><button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${() => card("remove")}>${j1("removeYes")}</button><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setAsking(false)}>${j1("removeNo")}</button></div></div>` : null;
   const removeLink = removable && !asking ? html`<button type="button" class="btn btn-ghost btn-sm hub-remove" disabled=${busy} onClick=${() => setAsking(true)}>${j1("remove")}</button>` : null;
@@ -228,11 +231,11 @@ export function HubConnectionSettings({ onMode } = {}) {
   return html`<section class="card s-group s-hub-connection" id="hub-connection" data-state=${mode}>
     <header class="s-group-head"><h3>${(paired || p?.state === "held") && display?.hubName ? display.hubName : hc("title")}</h3>${view ? html`<span class=${`tag ${online ? "ok" : bound ? "warn" : ""}`}><span class=${`dot ${online ? "ok" : bound ? "warn" : ""}`}></span>${hc(status)}</span>` : null}</header>
     ${restart ? html`<p class="note hub-restart-hint" role="status">${hc("restartingHint", restart.version)}</p>` : null}
-    ${error ? html`<${ErrorState} message=${hc(error)} onRetry=${read} />` : null}
+    ${error && linkKind() === "temporary" ? html`<${LinkRefusal} />` : error ? html`<${ErrorState} message=${hc(error)} onRetry=${read} />` : null}
     ${!view && !error ? html`<${Skeleton} variant="form" lines=${4} />` : null}
     ${cardError ? html`<p class="note" role="alert">${cardError}</p>` : null}${cardNotice ? html`<p class="note" role="status">${cardNotice}</p>` : null}
-    ${companySignInOnHost ? html`<p class="note">${hc("companySignInOnHost")}</p>` : null}
-    ${paired ? html`<div class="grid2 hub-connection-summary"><div class="field"><span>${hc("hub")}</span><strong>${hubName}</strong>${companySignInOnHost ? html`<small class="note">${p.hub.webOrigin}</small>` : null}</div><div class="field"><span>${hc("fleet")}</span><strong>${display?.label || hc("thisFleet")}</strong></div></div>${owner}
+    ${verifyFirst ? html`<${LinkRefusal} note=${hc("verifyFirst")} onVerified=${read} />` : null}
+    ${paired ? html`<div class="grid2 hub-connection-summary"><div class="field"><span>${hc("hub")}</span><strong>${hubName}</strong></div><div class="field"><span>${hc("fleet")}</span><strong>${display?.label || hc("thisFleet")}</strong></div></div>${owner}
       <p class="note hub-rights-line">${hc("rights")}</p>
       ${restart ? null : html`<p class="note">${hc(paused ? "pausedHint" : online ? "connectedHint" : "connectingHint")}</p>`}
       <div class="field-row">${!paused && hubLink(p.hub?.webOrigin) ? html`<a class=${restart ? "btn" : "btn btn-primary"} href=${hubLink(p.hub?.webOrigin)} target="_blank" rel="noopener noreferrer">${hc("open")}</a>` : null}
@@ -240,14 +243,14 @@ export function HubConnectionSettings({ onMode } = {}) {
       ${online ? externalLinks(p.externalAddresses) : null}
       <${HubRoomHistorySettings} />
       ${paused ? html`<details class="s-ui-disclosure"><summary>${hc("settings")}</summary><p class="note">${hc("pausedSettings")}</p></details>` : connected}`
-    : view ? html`${p.state === "held" && (!joinWait || companySignInOnHost) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
+    : view ? html`${p.state === "held" && (!joinWait || verifyFirst) ? html`<div class="hub-held"><strong>${hubName}</strong>${owner}
           ${reconnectable && p.hold === "revoked" && j1("revokedHint") !== "joinOne.revokedHint" ? html`<p class="note hub-revoked-hint">${j1("revokedHint")}</p>` : null}
           ${reconnectable || removable ? html`<div class="field-row">${reconnectable ? display ? html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${() => card("reconnect")}>${j1("reconnect")}</button>`
             : html`<button type="button" class="btn btn-primary" onClick=${() => setManualOpen(true)}>${j1("reconnect")}</button>` : null}${removeLink}</div>${removeAsk}${removeLine}` : null}</div>` : null}
-      ${!companySignInOnHost && (p.state === "unpaired" || joinWait) ? Company ? html`<${Company} embedded=${true} memberEnabled=${view.enabled} onSaved=${read} pilotRevision=${pilotRevision} onPairingCode=${v => { setPrefill(v); setManualOpen(true); }} onOffer=${setCompanyOffered} />` : Company === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`
+      ${!verifyFirst && (p.state === "unpaired" || joinWait) ? Company ? html`<${Company} embedded=${true} memberEnabled=${view.enabled} onSaved=${read} pilotRevision=${pilotRevision} onPairingCode=${v => { setPrefill(v); setManualOpen(true); }} onOffer=${setCompanyOffered} />` : Company === false ? html`<${ModuleLoadFailure} />` : html`<${Skeleton} variant="form" lines=${3} />`
         : p.state === "unpaired" ? null
         : p.state === "held" && display ? null : view.enabled ? connected : html`<p class="note">${hc("attention")}</p>`}
-      ${p.state === "unpaired" && companyOffered && !companySignInOnHost ? null : html`<details class="s-ui-disclosure hub-connection-manual" open=${manualOpen} onToggle=${e => setManualOpen(e.target.open)}><summary>${p.state === "unpaired" && !companySignInOnHost ? j1("other") : hc("advanced")}</summary><div class="s-disclosure-body form">${companySignInOnHost ? null : html`<p class="note">${hc("manualHint")}</p>`}
+      ${p.state === "unpaired" && companyOffered && !verifyFirst ? null : html`<details class="s-ui-disclosure hub-connection-manual" open=${manualOpen} onToggle=${e => setManualOpen(e.target.open)}><summary>${p.state === "unpaired" ? j1("other") : hc("advanced")}</summary><div class="s-disclosure-body form">${verifyFirst ? null : html`<p class="note">${hc("manualHint")}</p>`}
         <label class="check"><input id="hubMemberEnabled" class="s-ui-toggle" type="checkbox" role="switch" checked=${view.enabled} disabled=${busy || !!error} onChange=${e => change(e.target.checked)} /><span>${hc("enabled")}</span></label>
         ${view.enabled && p.state === "unpaired" ? connected : null}
       </div></details>`}` : null}

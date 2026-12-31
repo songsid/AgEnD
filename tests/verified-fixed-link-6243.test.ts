@@ -203,14 +203,14 @@ describe("applying is checked like asking", () => {
   });
   it("over a link neither Apply now nor a code is offered to a browser that isn't verified; on this computer Apply now is", async () => {
     const f = mine(), id = await held(f, f.browser()), store = f.store(), plain = f.browser({ verified: false });
-    expect(store.needsVerifiedLink(id)).toBe(true);
+    expect(store.needsVerifiedLink(id)).toBe("fixed");
     const ask = (req: unknown) => f.any.settingsSelfConfirmation(store, req, id);
     expect([ask(f.browser().req) !== null, ask(f.browser({ link: null }).req) !== null, ask(plain.req), ask(f.browser({ link: "temporary" }).req)]).toEqual([true, true, null, null]);
     vi.spyOn(f.any, "strictFor").mockReturnValue(true);
     vi.spyOn(f.any, "webRemoteAccess").mockReturnValue({ isEnrolled: () => true, strictOf: () => true });
     expect([f.any.settingsTotpState(store, f.browser().req, id), f.any.settingsTotpState(store, plain.req, id), f.any.settingsCodeSession(store, plain.req, id)]).toEqual(["ready", null, null]);
     // A change that needs no verified administrator is confirmed as before.
-    vi.spyOn(store, "needsVerifiedLink").mockReturnValue(false);
+    vi.spyOn(store, "needsVerifiedLink").mockReturnValue(null);
     expect(f.any.settingsTotpState(store, plain.req, id)).toBe("ready");
   });
   it("a change asked for on this computer is that browser's own: a browser on the link, verified or not, can't apply it", async () => {
@@ -223,7 +223,11 @@ describe("applying is checked like asking", () => {
     expect(self.current()).toBe(true); f.fm.revokeWebAuthority(); expect(self.current()).toBe(false);
   });
   it("names exactly the changes it is about", () => {
-    expect([linkVerifiedChange("POST", HOST_CLOCK_SYNC_PATH), linkVerifiedChange("GET", HOST_CLOCK_SYNC_PATH), linkVerifiedChange("PUT", "/api/settings/fleet/web")]).toEqual([true, false, false]);
+    expect([linkVerifiedChange("POST", HOST_CLOCK_SYNC_PATH), linkVerifiedChange("GET", HOST_CLOCK_SYNC_PATH), linkVerifiedChange("PUT", "/api/settings/fleet/web")]).toEqual(["fixed", null, null]);
+    const of = (path: string) => linkVerifiedChange("POST", `/api/hub/member/${path}`);
+    expect(["start", "resume", "repair-trust", "reconnect", "remove"].map(s => of(`company-join/${s}`))).toEqual(["fixed", "fixed", "fixed", "fixed", null]);
+    expect(["connect", "confirm", "disconnect"].map(s => of(`pairing/${s}`))).toEqual(["any", "any", null]);
+    expect(["PUT", "GET"].map(m => linkVerifiedChange(m, "/api/settings/hub/account-recognition"))).toEqual(["fixed", null]);
   });
 });
 
@@ -257,5 +261,118 @@ describe("the first-use guide and the route list", () => {
     g.setHost(HOST); for (const [m, p] of routes) call(HOST, m, p);
     expect(dispatch).toHaveBeenCalledTimes(routes.length);
     for (const [m, p] of [["GET", LIMITS], ["PUT", LIMITS], ["POST", FAILURES], ["DELETE", CLOCK], ["GET", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check/later"], ["POST", "/ui/setup-check/other"]] as const) expect([m, p, isFixedLinkRoute(m, p)]).toEqual([m, p, false]);
+  });
+});
+
+/** #6243, part 2: Settings → Hub over the fixed link. The Hub's own controllers are stand-ins; the Fleet, its gate and its handlers are real. */
+describe("Hub items over the fixed link", () => {
+  const JOIN = "/api/hub/member/company-join", PAIR = "/api/hub/member/pairing", RECOGNIZE = "/api/settings/hub/account-recognition", HUB = "https://hub.example.org";
+  const ID = "a1111111-1111-4111-8111-111111111111", BINDING = "b".repeat(64), DIGEST = "c".repeat(64), START = { address: HUB, label: "My Fleet" }, CURRENT = { hubId: ID, binding: BINDING, address: HUB };
+  /** What reaches the Hub controllers, and the Notices posted. */
+  function hub(pairing: Record<string, unknown> = { state: "unpaired" }) {
+    const f = mine(), ran: Array<[string, any]> = [], view = { ...pairing }, op = { operationId: ID, state: "awaiting-sign-in" };
+    const act = (name: string, answer: unknown) => vi.fn(async (input: any) => { ran.push([name, input]); return answer; });
+    const join = { start: act("start", op), reconnect: act("reconnect", op), remove: act("remove", { removed: true }), probe: act("probe", { ok: true }), bound: () => true, current: vi.fn(() => null), display: () => ({ hubName: "Team Hub", webOrigin: HUB }) };
+    const gate = { opened: async () => {} };
+    f.any.hubCompanyJoin = async () => { await gate.opened(); return join; };
+    f.any.hubMemberPairingApi = { view: () => view, boundHub: () => ({ hubId: ID, binding: BINDING }), connect: act("connect", { ok: true }), confirmFingerprint: act("confirm", { ok: true }), disconnect: act("disconnect", { ok: true }) };
+    const consent = { view: () => ({ on: false, available: true, binding: BINDING, hub: { name: "Team Hub", webOrigin: HUB }, account: "directory/x", accountName: "Sam" }), set: vi.fn((on: boolean) => { ran.push(["recognize", on]); return { on }; }) };
+    f.any.hubRecognition = consent;
+    const notices = () => f.any.notifyFleetError.mock.calls.map((c: unknown[]) => String(c[0]));
+    const settled = async (r: { body: any }) => { await vi.waitFor(() => expect(["applied", "failed", "stale"]).toContain(f.store().inspect(r.body.pending_change.id)?.state)); return f.store().inspect(r.body.pending_change.id).state; };
+    return { ...f, ran, gate, notices, settled, consent };
+  }
+  const NOT_VERIFIED: Array<[string, Who]> = [["an administrator who isn't verified", { verified: false }], ["a read-only session", { tier: "read" }], ["a guest", { tier: "guest" }], ["a verified administrator over the temporary link", { link: "temporary" }]];
+
+  it("the sign-in's session returns to the link's own address, whatever Host the request names", () => {
+    const f = mine(), b = f.browser(); b.req.headers.host = "elsewhere.example.org";
+    const s = f.any.hubCompanySession(b.req);
+    expect(s).toMatchObject({ fleetOrigin: `https://${HOST}`, overLink: true, hostHere: false, sessionId: b.record.idHash }); expect(s.current()).toBe(true);
+    const local = f.any.hubCompanySession(f.browser({ link: null }).req); expect(local.fleetOrigin).toBe("http://127.0.0.1:19280"); expect(local).not.toHaveProperty("overLink");
+  });
+  it.each(NOT_VERIFIED)("%s has no such session", (_what, who) => { const f = mine(); expect(f.any.hubCompanySession(f.browser(who).req)).toBeNull(); });
+  it("nor has a request with the header token", () => { const f = mine(), b = f.browser(); b.req.headers["x-agend-token"] = TOKEN; expect(f.any.hubCompanySession(b.req)).toBeNull(); });
+  it.each<[string, (f: ReturnType<typeof fleet>) => void]>([["the link closes", f => { f.links.fixed = false; }], ["the confirmation is revoked", f => { f.fm.revokeWebAuthority(); }],
+    ["the account loses the administrator right", f => { f.demote(); }], ["the fixed-link option is turned off", f => { f.web().named_link = false; }]])("a sign-in under way ends when %s", (_what, change) => {
+    const f = mine(), s = f.any.hubCompanySession(f.browser().req); expect(s.current()).toBe(true); change(f); expect(s.current()).toBe(false);
+  });
+
+  it.each([["start", START], ["reconnect", CURRENT]] as const)("a verified administrator's %s runs at once, for the link's address, and posts a Notice", async (step, body) => {
+    const h = hub(), r = await h.browser().call("POST", `${JOIN}/${step}`, body);
+    expect(r.status).toBe(202); expect(await h.settled(r)).toBe("applied");
+    expect(h.ran).toEqual([[step, expect.objectContaining({ address: HUB, fleetOrigin: `https://${HOST}` })]]);
+    await vi.waitFor(() => expect(h.notices()).toHaveLength(1)); expect(h.notices()[0]).toContain("connects this Fleet to a Hub"); expect(h.notices()[0]).toContain(HUB);
+  });
+  it("on the AgEnD computer it runs as before, with no Notice", async () => {
+    const h = hub(), r = await h.browser({ link: null, verified: false }).call("POST", `${JOIN}/start`, START);
+    expect(await h.settled(r)).toBe("applied"); expect(h.ran[0]![1].fleetOrigin).toBe("http://127.0.0.1:19280"); await new Promise(ok => setTimeout(ok, 5)); expect(h.notices()).toEqual([]);
+  });
+  it.each(NOT_VERIFIED)("%s: sign-in, Reconnect, the Hub look-up and account recognition are refused, and nothing runs", async (_what, who) => {
+    const h = hub(), b = h.browser(who), asks = [["POST", `${JOIN}/start`, START], ["POST", `${JOIN}/reconnect`, CURRENT], ["POST", `${JOIN}/resume`, { operationId: ID }], ["POST", `${JOIN}/probe`, { address: HUB }],
+      ["GET", `${JOIN}?operationId=${ID}`], ["GET", RECOGNIZE], ["PUT", RECOGNIZE, { enabled: true, binding: BINDING }], ["PUT", RECOGNIZE, { enabled: false }]] as const;
+    for (const [method, path, body] of asks) { const r = await b.call(method, path, body); expect([401, 403, 404], `${method} ${path}`).toContain(r.status); if (who.verified === false) expect(r.body.error, `${method} ${path}`).toBe("verified_admin_required"); }
+    expect([h.ran, h.store().list(b.record.idHash)]).toEqual([[], []]);
+  });
+  it("a link that closes while the sign-in is being prepared: nothing is started", async () => {
+    const h = hub(); h.gate.opened = async () => { h.links.fixed = false; };
+    const r = await h.browser().call("POST", `${JOIN}/start`, START); expect(await h.settled(r)).not.toBe("applied"); expect(h.ran).toEqual([]);
+  });
+  it("an administrator whose own switch asks for their code is asked for it over the link too, and only a verified one", async () => {
+    const h = hub(); vi.spyOn(h.any, "strictFor").mockReturnValue(true); vi.spyOn(h.any, "webRemoteAccess").mockReturnValue({ isEnrolled: () => true, strictOf: () => true, enrollmentOf: () => "e" });
+    const b = h.browser(), r = await b.call("POST", `${JOIN}/start`, START), id = r.body.pending_change.id;
+    expect([r.body.pending_change.state, h.any.settingsTotpState(h.store(), b.req, id)]).toEqual(["pending", "ready"]); expect(h.ran).toEqual([]);
+    h.fm.revokeWebAuthority(); expect(h.any.settingsTotpState(h.store(), b.req, id)).toBeNull();
+  });
+  it("any administrator of the fixed link reads the saved connection and removes it, as on the AgEnD computer; not over the temporary link", async () => {
+    const h = hub({ state: "paired", hub: { memberOrigin: "https://member.example.org" } }), b = h.browser({ verified: false });
+    expect(await b.call("GET", JOIN)).toEqual({ status: 200, body: { ok: true, bound: true, operation: null, display: { hubName: "Team Hub", webOrigin: HUB } } });
+    const r = await b.call("POST", `${JOIN}/remove`, CURRENT); expect(r.status).toBe(202); expect(await h.settled(r)).toBe("applied"); expect(h.ran.map(x => x[0])).toEqual(["remove"]);
+    for (const who of [{ link: "temporary" }, { tier: "guest" }] as Who[]) expect([401, 403, 404]).toContain((await h.browser(who).call("GET", JOIN)).status);
+  });
+
+  it("connecting with a code: a verified administrator over either link; another is refused there, and not on the AgEnD computer", async () => {
+    const h = hub(), CODE = { address: HUB, code: "ABCD-1234-EF56" };
+    for (const link of ["fixed", "temporary"] as const) {
+      expect(await h.browser({ link, verified: false }).call("POST", `${PAIR}/connect`, CODE), link).toEqual({ status: 403, body: { error: "verified_admin_required" } });
+      const r = await h.browser({ link }).call("POST", `${PAIR}/connect`, CODE); expect(r.status, link).toBe(202); expect(await h.settled(r)).toBe("applied");
+    }
+    expect((await h.browser({ link: null, verified: false }).call("POST", `${PAIR}/connect`, CODE)).status).toBe(202);
+  });
+  it("its last step is told in a Notice over a link; Disconnect stays any administrator's", async () => {
+    const h = hub({ state: "pending", memberOrigin: "https://member.example.org", fingerprint: { digest: DIGEST } });
+    expect((await h.browser({ verified: false }).call("POST", `${PAIR}/confirm`, { digest: DIGEST })).status).toBe(403);
+    expect(await h.settled(await h.browser().call("POST", `${PAIR}/confirm`, { digest: DIGEST }))).toBe("applied"); await vi.waitFor(() => expect(h.notices()).toHaveLength(1)); expect(h.notices()[0]).toContain("connects this Fleet to a Hub");
+    const d = hub({ state: "paired", hub: { memberOrigin: "https://member.example.org" } });
+    expect(await d.settled(await d.browser({ verified: false }).call("POST", `${PAIR}/disconnect`, { hubId: ID, binding: BINDING }))).toBe("applied"); expect(d.ran.map(x => x[0])).toEqual(["disconnect"]);
+  });
+  it("a code's connection confirmed over the temporary link needs a verified administrator there too", async () => {
+    const h = hub(), self = vi.spyOn(h.any, "settingsSelfConfirmation").mockReturnValue(null), b = h.browser({ link: "temporary" });
+    const r = await b.call("POST", `${PAIR}/connect`, { address: HUB, code: "ABCD-1234-EF56" }), id = r.body.pending_change.id; self.mockRestore();
+    expect(h.store().needsVerifiedLink(id)).toBe("any"); expect(h.any.settingsSelfConfirmation(h.store(), b.req, id)).not.toBeNull();
+    h.fm.revokeWebAuthority(); expect(h.any.settingsSelfConfirmation(h.store(), b.req, id)).toBeNull();
+    expect((await h.store().decide(id, "confirm", { label: "General", current: () => true })).state).toBe("stale"); expect(h.ran).toEqual([]);
+  });
+
+  it("whose account agents recognize: read, turned on with a Notice, and off at once", async () => {
+    const h = hub(), b = h.browser(); expect((await b.call("GET", RECOGNIZE)).body).toMatchObject({ ok: true, on: false, account: "directory/x" });
+    const r = await b.call("PUT", RECOGNIZE, { enabled: true, binding: BINDING }); expect(r.status).toBe(202); expect(await h.settled(r)).toBe("applied");
+    await vi.waitFor(() => expect(h.notices()).toHaveLength(1)); expect(h.notices()[0]).toContain("lets agents recognize a Hub account");
+    expect(await b.call("PUT", RECOGNIZE, { enabled: false })).toMatchObject({ status: 200 }); expect(h.ran).toEqual([["recognize", true], ["recognize", false]]); expect(h.notices()).toHaveLength(1);
+  });
+  it.each<[string, (h: ReturnType<typeof hub>) => void]>([["the link closed", h => { h.links.fixed = false; }], ["the browser's confirmation was revoked", h => { h.fm.revokeWebAuthority(); }]])("…but not off once %s while the request's body arrived", async (_what, change) => {
+    const h = hub(); expect((await h.browser().call("PUT", RECOGNIZE, { enabled: false }, () => { change(h); })).status).toBeGreaterThanOrEqual(400); expect(h.ran).toEqual([]);
+  });
+});
+
+describe("who may set up a Hub", () => {
+  it("a verified administrator over the fixed link, and one signed in with a chat account on the AgEnD computer itself; nobody else", () => {
+    const f = mine(), may = (who: Who, change?: (req: any) => void) => { const { req } = f.browser(who); change?.(req); return f.fm.hubSetupSession(req); };
+    expect(may({})?.overLink).toEqual({ who: expect.any(String) }); const here = may({ link: null }); expect(here?.current()).toBe(true); expect(here).not.toHaveProperty("overLink");
+    for (const who of [{ verified: false }, { link: "temporary" }, { tier: "read" }, { tier: "guest" }, { link: null, verified: false }, { link: null, tier: "read" }, { link: null, tier: "guest" }] as Who[]) expect(may(who), JSON.stringify(who)).toBeNull();
+    // Verified, but from another computer on the network, through a proxy, or with the header token.
+    for (const change of [(r: any) => { r.socket.remoteAddress = "192.0.2.7"; }, (r: any) => { r.headers["x-forwarded-for"] = "192.0.2.7"; }, (r: any) => { r.headers["x-agend-token"] = TOKEN; }]) expect(may({ link: null }, change)).toBeNull();
+  });
+  it.each<[string, (f: ReturnType<typeof fleet>) => void]>([["the confirmation is revoked", f => { f.fm.revokeWebAuthority(); }], ["the account loses the administrator right", f => { f.demote(); }]])("…no longer once %s", (_what, change) => {
+    const f = mine(), here = f.fm.hubSetupSession(f.browser({ link: null }).req)!, link = f.fm.hubSetupSession(f.browser().req)!; change(f); expect([here.current(), link.current()]).toEqual([false, false]);
   });
 });

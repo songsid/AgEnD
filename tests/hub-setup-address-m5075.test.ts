@@ -56,23 +56,23 @@ describe("who may ask", () => {
   };
   const control = (initialized = false) => ({ inspect: vi.fn(async () => ({ v: 1, initialized, incomplete: false, existingFleet: false })), addresses: vi.fn(() => ["192.0.2.10"]), place: vi.fn(async () => ({ place: "elsewhere" })) });
   const SETUP = "/api/settings/hub/setup";
-  it("the setup's own read lists the addresses for this computer's sign-in: not over the fixed link, and not once a Hub is set up", async () => {
+  it("the setup's own read lists the addresses, over the fixed link too (#6243: its session is a verified admin's); not once a Hub is set up", async () => {
     expect((await drive("GET", SETUP, null, false, control())).answer.addresses).toEqual(["192.0.2.10"]);
-    for (const [link, set] of [[true, false], [false, true]] as const) { const c = control(set), { answer } = await drive("GET", SETUP, null, link, c); expect(answer).not.toHaveProperty("addresses"); expect(c.addresses).not.toHaveBeenCalled(); }
+    expect((await drive("GET", SETUP, null, true, control())).answer.addresses).toEqual(["192.0.2.10"]);
+    for (const [link, set] of [[true, true], [false, true]] as const) { const c = control(set), { answer } = await drive("GET", SETUP, null, link, c); expect(answer).not.toHaveProperty("addresses"); expect(c.addresses).not.toHaveBeenCalled(); }
   });
-  it("the lookup: refused over the fixed link before anything is loaded; one plain host name and nothing else", async () => {
-    const c = control(), link = await drive("POST", SETUP + "/address", { host: "hub.example.test" }, true, c);
-    expect([link.status, link.answer, link.made]).toEqual([403, { error: "host_session_required" }, 0]);
+  it("the lookup: the same over the fixed link; one plain host name and nothing else", async () => {
+    const c = control();
+    expect((await drive("POST", SETUP + "/address", { host: "hub.example.test" }, true, control())).answer).toEqual({ place: "elsewhere" });
     expect((await drive("POST", SETUP + "/address", { host: "hub.example.test" }, false, c)).answer).toEqual({ place: "elsewhere" });
     for (const body of [{}, { host: "" }, { host: "a".repeat(254) }, { host: "hub.example.test", port: 1 }]) expect((await drive("POST", SETUP + "/address", body, false, c)).status).toBe(400);
     expect(c.place).toHaveBeenCalledTimes(1);
   });
-  it("the controller checks the same again: names only, never over the link, and no answer once the session is gone", async () => {
+  it("the controller checks the same again: names only, and no answer once the session is gone", async () => {
     let live = true; const resolveName = vi.fn(async () => { live = false; return ["192.0.2.10"]; });
     const setup = createHubWebInitializer({ home: (homes.push(tempDir("m5075-")), homes[0]!), readConfig: () => ({}), writeFleet: () => {}, interfaces: () => NETS, resolveName });
-    const owner = { kind: "host-session" as const, ownerKey: {}, sessionId: "s1", authorityEpoch: 1, requestId: "r", current: () => live }, link = { ...owner, overLink: { who: "Alex" } };
-    expect([setup.addresses(owner).length, setup.addresses(link)]).toEqual([3, []]);
-    await expect(setup.place("hub.example.test", link)).rejects.toMatchObject({ code: "denied" });
+    const owner = { kind: "host-session" as const, ownerKey: {}, sessionId: "s1", authorityEpoch: 1, requestId: "r", current: () => live };
+    expect(setup.addresses(owner)).toHaveLength(3);
     for (const host of ["https://hub.example.test", "hub.example.test:443", "a b", "../x"]) await expect(setup.place(host, owner)).rejects.toMatchObject({ code: "invalid" });
     // S-798: "a Hub is set up" as the address list reads it: in the config, or only its keys on disk from a setup that didn't finish.
     for (const made of [(home: string) => writeFileSync(join(home, "fleet.yaml"), "hub:\n  hubId: h1\n"), (home: string) => mkdirSync(join(home, "hub/keys"), { recursive: true })]) {
@@ -81,5 +81,6 @@ describe("who may ask", () => {
     }
     expect(resolveName).not.toHaveBeenCalled();
     await expect(setup.place("hub.example.test", owner)).rejects.toMatchObject({ code: "denied" });
+    expect(() => setup.addresses(owner)).toThrow();
   });
 });

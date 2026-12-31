@@ -24,7 +24,7 @@ import { HUB_QUESTION_SOURCE_CAPABILITY, type HubQuestionSourceKind } from "../s
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import type { HubQuestion } from "../src/hub/types.js";
-import { isPublicWebRoute } from "../src/public-web-gateway.js";
+import { isFixedLinkRoute, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { WEB_SESSION_COOKIE, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -212,7 +212,8 @@ describe("who may turn it on, and how", () => {
     expect((await f.call("PUT", { enabled: true, binding: "0".repeat(64) })).status).toBe(409); expect((await f.call("PUT", { ...on, account: "directory/x" })).status).toBe(400);
     f.fm.hubRecognition = null; expect((await f.call("PUT", on)).status).toBe(503);
     expect(f.s.rows()).toBe(0); expect(f.fm.settingsConfirmation.store.list("local-owner")).toHaveLength(0);
-    for (const method of ["GET", "PUT"]) expect(isPublicWebRoute(method, PATH)).toBe(false);
+    for (const method of ["GET", "PUT"]) expect([isPublicWebRoute(method, PATH), isFixedLinkRoute(method, PATH)]).toEqual([true, true]);   // #6243: the fixed link only, a verified admin's
+    expect(isPublicWebRoute("POST", PATH)).toBe(false);
   });
   it("read: only by an administrator signed in on this Fleet's own dashboard, also when the route is asked directly", async () => {
     const f = fleet(), fm = f.fm, token = "f".repeat(48); writeFileSync(join(f.root, "web.token"), token, { mode: 0o600 });
@@ -222,7 +223,7 @@ describe("who may turn it on, and how", () => {
     expect(await f.call("GET", undefined, false, signedIn("admin"))).toMatchObject({ status: 200, body: { ok: true, on: false, account: f.c.view().account } });
     for (const tier of ["read", "guest"] as const) expect(await f.call("GET", undefined, false, signedIn(tier)), tier).toMatchObject({ status: 403, body: { error: "admin_required" } });
     expect(await f.call("GET", undefined, false, { host: "localhost", "x-agend-token": token })).toMatchObject({ status: 403, body: { error: "admin_required" } });
-    expect(await f.call("GET", undefined, true, signedIn("admin", "gateway"))).toMatchObject({ status: 403, body: { error: "local_only" } });
+    expect(await f.call("GET", undefined, true, signedIn("admin", "gateway"))).toMatchObject({ status: 403, body: { error: "verified_admin_required" } });
   });
   it("is not a fleet.yaml setting: one written there turns nothing on", () => {
     const f = fleet(); f.fm.saveFleetConfig([{ path: ["hub_member", "account_recognition"], value: true }]); expect(f.c.view().on).toBe(false); expect(f.c.recognition()).toBeNull();

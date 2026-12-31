@@ -8,6 +8,8 @@ import { joinBindingSchema, validateJoinBinding, verifierSchema } from "./protoc
 import { createJoinPrivate, deleteJoinPrivate, syncJoinPrivateForRead, writeJoinPrivate } from "./private.js";
 export interface JoinLocalSession {
   readonly ownerKey: object; readonly sessionId: string; readonly authorityEpoch: number; readonly hostHere: boolean; readonly fleetOrigin?: string;
+  /** #6243: a verified admin's session over the fixed public link. It never carries on an attempt that returns to another address. */
+  readonly overLink?: true;
   current(): boolean;
 }
 export interface JoinLocalAuthority { session: JoinLocalSession; confirmedCurrent(): boolean }

@@ -696,8 +696,12 @@ export class CompanyJoinController {
     }
     await this.advance(op); return this.view(op.record);
   }
+  /** #6243: over the fixed public link, only an attempt that returns to that link's own address goes on. */
+  private sameReturn(r: LocalJoinJournal, session: JoinLocalSession): void {
+    if (session.overLink && session.fleetOrigin !== r.binding.fleetOrigin) throw new HubProtocolError("denied");
+  }
   bridge(id: string, session: JoinLocalSession) {
-    const op = this.restore(id, session);
+    const op = this.restore(id, session); this.sameReturn(op.record, session);
     if (!this.live(op) || op.record.stage !== "pending") throw new HubProtocolError("expired");
     return { action: op.record.binding.hub.webOrigin + "/hub/join/open", requestId: op.record.binding.requestId, state: op.record.browserState };
   }
@@ -721,6 +725,7 @@ export class CompanyJoinController {
     const recoverable = late.sessionId === session.sessionId && late.authorityEpoch === session.authorityEpoch ? !["cancelled", "ended", "active"].includes(late.stage)
       : currentLocalJoinId(this.options.home) === id && late.stage === "held";
     if (recoverable && late.reason !== "authority" && this.now() >= late.deadline) throw new HubProtocolError("expired");
+    this.sameReturn(late, session);
     this.adopt(id, authority.session, authority.session.hostHere);
     const r = readLocalJoin(this.options.home, id); this.own(r, authority.session);
     if (!authority.confirmedCurrent() || r.reason === "authority"

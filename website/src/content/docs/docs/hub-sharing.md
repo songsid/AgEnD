@@ -62,7 +62,7 @@ While it answers a Hub question, a shared agent can give a task to agents on its
 
 ## Recognize the connecting account
 
-On your Fleet's local dashboard under **Settings → Hub**, **Let agents recognize the account that connected this Fleet** is off by default. It displays **Hub**, **Hub address**, **Account** and **Account ID** (Fleets connected on an earlier version show **Account** after reconnecting). Turning it on requires confirmation; turning it off applies at once, and disconnecting or reconnecting turns it off.
+On your Fleet's dashboard under **Settings → Hub** (over a public link: only the fixed one, for a verified administrator), **Let agents recognize the account that connected this Fleet** is off by default. It displays **Hub**, **Hub address**, **Account** and **Account ID** (Fleets connected on an earlier version show **Account** after reconnecting). Turning it on requires confirmation; turning it off applies at once, and disconnecting or reconnecting turns it off.
 
 While it is on (and both Hub and Fleet run 2.5.1 or newer), one-to-one questions on the Hub web page from that connecting account tell the agent that the questioner matches the account that connected this Fleet. It does not apply to group rooms or connected AI apps, and it never changes permissions, sharing policies, or what needs your go-ahead.
 

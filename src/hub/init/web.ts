@@ -265,13 +265,13 @@ export function createHubWebInitializer(deps: HubWebInitDeps) {
         }
       });
     },
-    /** M-5075: this computer's addresses, for its own sign-in only: never over the fixed link. */
+    /** M-5075: this computer's addresses, for whoever sets up the Hub: on the AgEnD computer or, for a verified admin, over the fixed link (#6243). */
     addresses(owner: Owner): string[] {
-      return owner.overLink ? [] : hubListenAddresses(deps.interfaces?.());
+      if (!owner.current()) fail("denied");
+      return hubListenAddresses(deps.interfaces?.());
     },
     /** M-5075: where one entered host name leads, seen from this computer. One lookup, in the same bounded work as every other step. */
     async place(host: string, owner: Owner): Promise<HubAddressPlace> {
-      if (owner.overLink) fail("denied");
       if (!isIP(host) && !HOSTNAME.test(host)) fail("invalid");
       const j = newJob(owner);
       return run(j, async () => {

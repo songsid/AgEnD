@@ -169,7 +169,9 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 - 管理員等級的 cookie session；聊天帳號仍是自己 connection 的管理員，也是變更涉及的每個 connection 的管理員（帳號 id 以平台區分）；
 - 擁有者自己的開關仍然有效：網頁授權總開關（`web.verified_authority.enabled`）、**只有 AgEnD 電腦可以授權**（`loopback_only`：只有 AgEnD 電腦自己的瀏覽器能確認，有沒有驗證碼都一樣），以及經由臨時或固定連結時該連結的選項（`quick_link`、`named_link`）。web-only fleet 的 session 經由連結時，必須是用驗證器從外面登入的擁有者（#3008）。
 
-**透過公開連結時需要已驗證管理員的變更（#6243）。** 校正 AgEnD 電腦的時鐘就是其中一項：透過固定公開連結時，提出變更的瀏覽器，以及透過連結套用變更的瀏覽器，都必須屬於已驗證的管理員。也就是這個工作階段的帳號確認過這個瀏覽器、帳號仍是管理員、固定連結的選項已開啟，而且「只有 AgEnD 電腦可以授權」已關閉。變更執行時會再檢查一次。臨時連結不能提出這項變更。
+**透過公開連結時需要已驗證管理員的變更（#6243）。** 這些變更包括校正 AgEnD 電腦的時鐘、把這個 Fleet 連接或重新連接到 Hub，以及讓 Agent 辨認連接的 Hub 帳號。透過固定公開連結時，提出變更的瀏覽器，以及透過連結套用變更的瀏覽器，都必須屬於已驗證的管理員。也就是這個工作階段的帳號確認過這個瀏覽器、帳號仍是管理員、固定連結的選項已開啟，而且「只有 AgEnD 電腦可以授權」已關閉。變更執行時會再檢查一次。臨時連結不能提出這些變更，只有用配對碼連接例外，而且同樣需要已驗證的管理員。透過固定公開連結設定 Hub、變更它的目錄或位址時，也用同一項檢查，但不會先列為等待確認的變更。透過連結用組織帳號登入時，會回到開啟連結時的位址。連結關閉或瀏覽器不再是已驗證狀態時，這次登入就會結束。透過公開連結確認連接 Hub 或開啟帳號辨認時，會發出通知。移除連接和在 AgEnD 電腦上一樣，任何管理員都能操作。
+
+在 AgEnD 電腦上，可以用 `agend web` 的登入設定 Hub，已驗證的管理員也可以在那裡用聊天帳號登入後設定。
 
 **絕不能確認的。** agent 絕不能確認自己的請求，包含被 prompt injection 牽著走的 agent。擋住它的是它沒有真人的瀏覽器 cookie session，不是它的位置：在主機上的 agent 同樣在 loopback。`agend settings confirm` 拒絕 agent 環境，agent token 也不是 session。訪客、唯讀 session、非管理員、header token（CLI 用的）、已配對的 Windows 電腦，都不能確認 Settings。聊天型 fleet 的 General 卡片仍是另一個確認管道；主機上的 `agend settings confirm <id>` 仍是主機與 setup 頁（fleet 尚未存在時）的做法。
 
