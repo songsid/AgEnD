@@ -3005,14 +3005,14 @@ describe.skipIf(process.platform === "win32")("M-5864: the audit recorder beside
   }, 60_000);
   // S-1535: what the notice in Administration goes by.
   it.each([[false, 1], [true, 0]])("a Hub that is new with its record (%s) has %s notices that there is one now", async (fresh, count) => {
-    const hub = await initializedHub(), http = fakeHttp(), run = async (auditRecorder: boolean, until: () => boolean = () => true) => {
+    const hub = await initializedHub(), http = fakeHttp(), run = async (auditRecorder: boolean, look?: () => void) => {
       const service = await factory(hub.home, http.entry, { auditRecorder }).create(hub.config.hub, () => true);
-      try { await service.start(); await vi.waitFor(() => expect(until()).toBe(true), { timeout: 30_000, interval: 100 }); } finally { await service.close(); }
+      try { look?.(); } finally { await service.close(); }   // before it answers anybody, and closed before any cleaning up
     };
     const file = join(hub.home, "hub/audit/people.sqlite"), read = (sql: string): number => { const db = new Database(file, { readonly: true }); try { return db.prepare(sql).pluck().get() as number; } finally { db.close(); } };
-    const asked = () => { try { return read("SELECT COUNT(*) FROM audit_keep_state") === 1; } catch { return false; } }, told = () => read("SELECT COUNT(*) FROM audit_keep_notices WHERE kind='started'");
+    const told = () => read("SELECT COUNT(*) FROM audit_keep_notices WHERE kind='started'");
     if (!fresh) await run(false);
-    await run(true, asked); expect(told()).toBe(count);
-    await run(true, asked); expect(told(), "not again at the next start").toBe(count);
-  }, 90_000);
+    await run(true, () => expect(told()).toBe(count));
+    await run(true, () => expect(told(), "the same at the next start").toBe(count));
+  }, 60_000);
 });

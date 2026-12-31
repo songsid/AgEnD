@@ -191,17 +191,17 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 }
 
 /* S-1535: under the tabs, once after the update: the audit log has a record of its own now. */
-.hub-audit-started-col { padding-bottom: 0; }
+.hub-audit-started-col { margin-bottom: var(--s-4); }   /* as much as the tab row leaves above it */
 .hub-audit-started { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); }
 .hub-audit-started-text { flex: 1; min-width: 0; }
 .hub-audit-started h2 { margin: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
 .hub-audit-started p { margin: var(--s-1) 0 0; color: var(--text-2); font-size: var(--fs-sm); text-wrap: pretty; }
 .hub-audit-started code { overflow-wrap: anywhere; }
 .hub-audit-started-go { flex: none; display: flex; flex-direction: column; gap: var(--s-2); }
-.hub-audit-started-go > .btn { width: auto; white-space: nowrap; }
+.hub-audit-started .hub-audit-started-go > .btn { width: 100%; white-space: nowrap; }   /* both as wide as the longer one */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .hub-audit-started { flex-direction: column; align-items: stretch; gap: var(--s-3); }
-  .hub-audit-started-go > .btn { width: 100%; min-height: var(--tap); }
+  .hub-audit-started-go > .btn { min-height: var(--tap); }
 }
 
 /* M-3162: Administration → Overview — counts in cards. Numbers in tabular figures; the bars and the split drawn in the

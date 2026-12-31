@@ -182,15 +182,18 @@ describe("what administrators are told", () => {
     clock.now += 401 * DAY; notices.prune(); expect(notices.open("corp/ben")).toEqual([]); expect(db.prepare("SELECT COUNT(*) FROM audit_keep_seen").pluck().get()).toBe(0);
   });
   it("that a Hub that was there before has a record now: once, apart from the others, until each has put it away", () => {
-    const db = new Database(":memory:"), open = (updated?: boolean) => new HubAuditNotices(db, () => START, updated); undo.push(() => db.close());
-    let notices = open(true); expect(notices.started("corp/anna")).toBeNull();
-    notices.setting(30); const told = notices.started("corp/anna")!; expect(told).toEqual({ id: 1 });
+    const db = new Database(":memory:"), clock = { now: START }, open = (updated?: boolean) => new HubAuditNotices(db, () => clock.now, updated); undo.push(() => db.close());
+    let notices = open(true); const told = notices.started("corp/anna")!; expect(told, "at once, before any cleaning up").toEqual({ id: 1 });
+    notices.setting(30);
     expect(notices.open("corp/anna").map(n => n.kind)).toEqual(["longer"]);          // an older page has no words for "started"
     notices = open(true); notices.setting(200); expect(notices.started("corp/anna")).toEqual(told);   // every later start: not again
     expect(notices.seen(told.id, "corp/anna")).toBe(true); expect(notices.started("corp/anna")).toBeNull(); expect(notices.started("corp/ben")).toEqual(told);
+    clock.now += 500 * DAY; notices.prune(); expect(notices.started("corp/ben"), "still there for who hasn't put it away").toEqual(told); expect(notices.started("corp/anna"), "and not back for who has").toBeNull();
     const fresh = new Database(":memory:"); undo.push(() => fresh.close());
-    new HubAuditNotices(fresh, () => START, false).setting(200); const later = new HubAuditNotices(fresh, () => START, true); later.setting(200);
+    new HubAuditNotices(fresh, () => START, false); const later = new HubAuditNotices(fresh, () => START, true); later.setting(200);   // restarted before any cleaning up
     expect(later.started("corp/anna"), "a Hub that was new with its record").toBeNull();
+    const old = new Database(":memory:"); undo.push(() => old.close()); new HubAuditNotices(old, () => START).setting(200); old.exec("DROP TABLE audit_keep_first");
+    expect(new HubAuditNotices(old, () => START, true).started("corp/anna"), "a Hub that had a record already").toBeNull();
   });
   it("old ones go 500 rows at a time, with who had read them", () => {
     const db = new Database(":memory:"), clock = { now: START }, notices = new HubAuditNotices(db, () => clock.now); undo.push(() => db.close()); db.pragma("foreign_keys = ON");

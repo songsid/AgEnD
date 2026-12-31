@@ -2237,7 +2237,7 @@ function HubAdmin({ admin }) {
       features: { rooms: roomsLive(), apps: !!s?.features?.includes("mcp-apps-v1"), roles: !!rolesOn(s, hubClient()) } })}
       ${roleTab && listTab ? summary("PermissionSubTabs", { current: onList ? "allowed-list" : "roles" }) : null}</div></div>` : null;
     if (onList) return html`${bar}${top}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:roleTab,directory,ownTitle:false}} />`;
-    return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient(),start:view==="audit"?`audit:${auditAsked}`:null}} /></div></div>`;
+    return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient(),start:view==="audit"?`audit:${auditAsked}`:null}} />${view === "audit" ? html`<${ScrollToCard} key=${auditAsked} selector=".hub-role-top" />` : null}</div></div>`;
   }
   if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.
