@@ -49,7 +49,7 @@ account.
 - **Terminal:** `agend hub init` on the computer that will run the Hub (it needs an interactive terminal). It asks for
   the Hub name, the address members will open, the directory, and the first administrator's directory sign-in name,
   then for the word `initialize` to write the settings. `agend hub handoff` prints the hand-off notes again.
-- **Browser:** on that computer's own dashboard, **Settings → Hub**, card **Set up a Hub** → **Set up on this
+- **Browser:** on that computer's own dashboard, or over the fixed public link, **Settings → Hub**, card **Set up a Hub** → **Set up on this
   computer**. Step 1 asks **Where will people open the Hub?** (大家要用哪個位址開啟 Hub？): a name such as
   `hub.example.com` is enough. The Hub then uses port 19443 for browsers and 19444 for Fleets; another port can be added
   to the name. The page says so if the name doesn't lead to this computer yet, and setup can still go on. Every address
@@ -57,8 +57,9 @@ account.
   the other steps, **Test connection and review**, then **Create Hub**. The page then checks startup by
   itself ("Checking whether the Hub is ready…") and offers **Open Hub sign-in** once "The Hub is ready. You can open
   sign-in."
-  - Only the AgEnD computer's own sign-in gets the button. Anyone else reads: "To set up a Hub, go to the AgEnD computer,
-    run agend web in a terminal there, and set it up on the page it opens."
+  - Who gets the button: the sign-in from `agend web` on the AgEnD computer, a verified admin signed in on that computer
+    with their chat account, or a verified admin over the fixed public link. Over that link, an admin who isn't verified
+    sees why, with **Authorize this browser**. Never over the temporary link.
 - **First administrator:** no personal password is asked during setup. The named person becomes administrator the
   first time they sign in to the Hub in a browser.
 - The Hub and a Fleet's dashboard must have **different host names**; a different port is not enough.
@@ -67,8 +68,8 @@ account.
 
 ## Changing the Hub's address
 
-On the computer that runs the Hub, its own dashboard: **Settings → Hub**, card **Hub address** (Hub 位址), below **Run
-this Hub**. Only that computer's own sign-in sees it, as with **Set up a Hub**.
+On the dashboard of the computer that runs the Hub: **Settings → Hub**, card **Hub address** (Hub 位址), below **Run
+this Hub**. The same people see it as **Set up a Hub**.
 
 - It shows the address, where the Hub listens and its certificate's fingerprint. **Change address** (變更位址) → **New
   address** (`hub.example.com` is enough, without `https://`; a name without a port keeps the port the Hub uses now, and
@@ -467,7 +468,8 @@ The Hub and membership keys both default off. Prefer the pages above to editing 
 
 ## Troubleshooting
 
-- **The Set up a Hub card has no button.** Only the AgEnD computer's own sign-in can set up a Hub: run `agend web` there.
+- **The Set up a Hub card has no button.** Run `agend web` on the AgEnD computer and use the page it opens, or
+  authorize this browser as an admin there or over the fixed public link.
 - **After the Hub was restored from a backup, Fleets show "Connection needs attention" / On hold.** The backup is
   older than what those Fleets already saw (an upgrade's own changes or a later permission change). From this version a
   Fleet and its Hub settle it themselves: the Fleet reconnects within about a minute with its shares and grants. With an

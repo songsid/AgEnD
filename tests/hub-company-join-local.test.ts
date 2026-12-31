@@ -246,6 +246,27 @@ describe("Fleet local company join", () => {
     expect(await next.resume(pending.operationId, w.authority)).toMatchObject({ state: "saved" });
     expect(w.calls.filter(x => x === "push")).toHaveLength(1);
   });
+  it("#6243: over the fixed link, after a restart the attempt waits for a new confirmation and goes on only for that link's own address", async () => {
+    const w = await world(), LINK = "https://agend.example.com", session = { ...w.session, hostHere: false, overLink: true as const, fleetOrigin: LINK }, authority = { ...w.authority, session };
+    const pending = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "My Fleet", fleetOrigin: LINK }, authority); w.ready(); w.controller.close();
+    const next = new CompanyJoinController(w.options);
+    expect(await next.status(pending.operationId, session)).toMatchObject({ state: "held", reason: "confirmation-required" }); expect(w.calls).not.toContain("redeem");
+    const moved = { ...session, fleetOrigin: "https://other.example.com" };
+    await expect(next.resume(pending.operationId, { ...authority, session: moved })).rejects.toThrow(); expect(w.calls).not.toContain("redeem");
+    expect(await next.resume(pending.operationId, authority)).toMatchObject({ state: "saved" }); expect(w.calls.filter(x => x === "push")).toHaveLength(1);
+  });
+  it("#6243: a link session doesn't take over an attempt that returns to the AgEnD computer, and opens no Hub page for it; it may cancel it", async () => {
+    const w = await world(), pending = await w.start(), session = { ...w.session, hostHere: false, overLink: true as const, fleetOrigin: "https://agend.example.com" };
+    expect(() => w.controller.bridge(pending.operationId, session)).toThrow(); expect(w.controller.bridge(pending.operationId, w.session)).toMatchObject({ requestId: expect.any(String) });
+    w.controller.close(); const next = new CompanyJoinController(w.options), held = { ...session, sessionId: "c".repeat(64) }; expect(await next.status(pending.operationId, { ...w.session, hostHere: false })).toMatchObject({ state: "held" });
+    await expect(next.resume(pending.operationId, { ...w.authority, session: held })).rejects.toThrow(); expect(readLocalJoin(w.directory, pending.operationId).sessionId).toBe(w.session.sessionId);
+    expect(await next.cancel(pending.operationId, held)).toMatchObject({ state: "cancelled" });
+  });
+  it("#6243: the link closes, or its browser is no longer verified, during the sign-in: the attempt ends and can't be resumed", async () => {
+    const w = await world(), LINK = "https://agend.example.com"; let live = true; const session = { ...w.session, hostHere: false, overLink: true as const, fleetOrigin: LINK, current: () => live }, authority = { ...w.authority, session };
+    const pending = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "My Fleet", fleetOrigin: LINK }, authority); w.ready(); live = false;
+    await expect(w.controller.status(pending.operationId, session)).rejects.toThrow(); await expect(w.controller.resume(pending.operationId, authority)).rejects.toThrow(); expect(w.calls).not.toContain("redeem");
+  });
   it("a lost issuance reply and lost cancellation retain an unknown outcome until the exact tombstone is read", async () => {
     const w = await world(), pending = await w.start(); w.ready();
     const original = w.client.command.getMockImplementation()!;

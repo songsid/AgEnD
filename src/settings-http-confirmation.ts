@@ -3,8 +3,8 @@ import { ServerResponse as Response } from "node:http";
 import { readBoundedWebBody } from "./web-body.js";
 import { requestSessionBinding } from "./connection-secrets.js";
 import { cacheSettingsBody, createSettingsReplay, settingsRequestExecution } from "./settings-request-capability.js";
-import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, linkVerifiedChange, LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH, HUB_ACCOUNT_RECOGNITION_PATH, type SettingsEffectContext } from "./settings-effect.js";
-import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView } from "./settings-confirmation.js";
+import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, linkNoticeOf, linkVerifiedChange, LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH, HUB_ACCOUNT_RECOGNITION_PATH, type SettingsEffectContext } from "./settings-effect.js";
+import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView, type VerifiedLinkScope } from "./settings-confirmation.js";
 import { SettingsExecution, settingsFingerprint } from "./settings-transaction.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { isConnectorMutation } from "./connector-settings.js";
@@ -18,7 +18,10 @@ export interface SettingsPrincipal {
   /** Only an authenticated local web administrator supplies this; setup/header/public principals do not. */
   localAdmin?(): boolean;
   requester?: import("./settings-request-capability.js").SettingsRequester;
+  /** The session that owns an organization sign-in: on this Fleet's own dashboard or, for a verified admin, over the fixed public link (#6243). */
   localSession?: import("./hub/join/local-journal.js").JoinLocalSession;
+  /** #6243: Remove over the fixed public link, for any of its admins, as on the AgEnD computer. It starts no sign-in. */
+  removeSession?: import("./hub/join/local-journal.js").JoinLocalSession;
 }
 export interface SettingsBaseline extends SettingsEffectContext { fingerprint: string }
 /**
@@ -69,8 +72,10 @@ export class SettingsHttpConfirmation {
     remote?(req: IncomingMessage): boolean;
     /** M-4291: a public-link request may propose an AgEnD connectors change (the fixed link, a verified admin). */
     connectorsOverLink?(req: IncomingMessage): boolean;
-    /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
-    verifiedLinkAdmin?(req: IncomingMessage): boolean;
+    /** #6243: this request is a verified admin's over the fixed public link, or over either with "any" (FleetManager.verifiedLinkAdmin). */
+    verifiedLinkAdmin?(req: IncomingMessage, scope?: VerifiedLinkScope): boolean;
+    /** #6243: the Notice of a change its own request confirms at once (organization sign-in); asked before it runs. Null: none is owed. */
+    directNotice?(req: IncomingMessage, id: string): ((view: SettingsPendingView) => void) | null;
     /** A running Fleet may admit an ordinary New Agent request from its current local-dashboard admin.
      * Still uses the store's exact request claim, replay and execution fences; never grants this to agent requests. */
     directAgentCreation?: boolean;
@@ -201,17 +206,21 @@ export class SettingsHttpConfirmation {
     // handler asks the same; a stdio connector is a command run as the Fleet's account). Locally, as before.
     if (isConnectorMutation(method, url.pathname) && gatewayRequestContext(req) && this.options.connectorsOverLink?.(req) !== true)
       throw new SettingsConfirmationError(403, "connectors_local_only");
-    // M-5947: whose Hub account agents recognize — an administrator on this Fleet's own dashboard only.
-    if ((url.pathname === LOCAL_PANE_ROOT_PATH || url.pathname === HUB_ACCOUNT_RECOGNITION_PATH) && (gatewayRequestContext(req) || principal?.source !== "web_session" || localAdmin?.() !== true))
+    if (url.pathname === LOCAL_PANE_ROOT_PATH && (gatewayRequestContext(req) || principal?.source !== "web_session" || localAdmin?.() !== true))
+      throw new SettingsConfirmationError(403, "admin_required");
+    // M-5947: whose Hub account agents recognize — an administrator's; over the fixed public link a verified one's (below).
+    if (url.pathname === HUB_ACCOUNT_RECOGNITION_PATH && (principal?.source !== "web_session" && principal?.source !== "public_link" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
     // M-4267: Sync time now sets this computer's clock — an administrator's, from the dashboard.
     if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" && principal?.source !== "public_link" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
-    // #6243: over the fixed public link, some changes are a verified admin's only — asked here, when it is applied, and at every step between.
+    // #6243: over a public link, some changes are a verified admin's only — asked here, when it is applied, and at every step between.
     const verifiedLink = linkVerifiedChange(method, url.pathname);
-    const linkVerified = () => !verifiedLink || !gatewayRequestContext(req) || this.options.verifiedLinkAdmin?.(req) === true;
+    const linkVerified = () => !verifiedLink || !gatewayRequestContext(req) || this.options.verifiedLinkAdmin?.(req, verifiedLink) === true;
     if (!linkVerified()) throw new SettingsConfirmationError(403, "verified_admin_required");
-    if (companyStart && (principal?.source !== "web_session" || localAdmin?.() !== true || !principal.localSession?.current()))
+    // Over the fixed public link too (#6243): its session is a verified admin's, bound to the link's own address.
+    const privateSource = principal?.source === "web_session" || principal?.source === "public_link";
+    if (companyStart && (!privateSource || localAdmin?.() !== true || !principal!.localSession?.current()))
       throw new SettingsConfirmationError(403, "private_session_required");
     const key = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"]
       : body && typeof body === "object" && typeof (body as any).idempotency_key === "string" ? (body as any).idempotency_key : undefined;
@@ -249,14 +258,16 @@ export class SettingsHttpConfirmation {
     const classifiedSnapshot = settingsFingerprint(this.options.snapshot());
     const effect = prepareSettingsEffect(method, url.pathname, body, baseline, requestSessionBinding(req), key);
     if (!effect.diff) {
-      const execution = new SettingsExecution({ current: () => principal ? principal.current() : true,
+      const execution = new SettingsExecution({ current: () => (principal ? principal.current() : true) && stillAllowed(),
         snapshot: () => this.options.snapshot(), expectedFingerprint: classifiedSnapshot });
       res.once?.("finish", () => execution.close()); res.once?.("close", () => execution.cancel());
       this.passed.add(req); cacheSettingsBody(req, raw, execution, requestSessionBinding(req), localAdmin); next(req, res, url); return;
     }
     if (!principal?.current()) throw new SettingsConfirmationError(401, "session_required");
     const binding = requestSessionBinding(req), snapshot = settingsFingerprint(this.options.snapshot());
-    const payload = { method, url: url.pathname + url.search, key, body: Buffer.from(raw), binding, localAdmin, requester: principal.requester, localSession: principal.localSession };
+    const linkNotice = link ? linkNoticeOf(method, url.pathname, body) : null;
+    const payload = { method, url: url.pathname + url.search, key, body: Buffer.from(raw), binding, localAdmin, requester: principal.requester,
+      localSession: principal.localSession ?? (url.pathname === "/api/hub/member/company-join/remove" ? principal.removeSession : undefined) };
     const result = this.store.propose({ session: principal.id, key: key ?? `operation:${requestFingerprint}`,
       requestFingerprint, fingerprint: effect.diff.fingerprint, section: effect.diff.section, requestedBy: principal.label,
       source: principal.source, summary: effect.diff.summary, summary_i18n: effect.diff.summary_i18n, ...(companyStart ? { presentation: "hub-join" as const, hubJoin: { handoffId: typeof (body as any).handoffId === "string" ? (body as any).handoffId : null, target: new URL((body as any).address).origin } } : {}), affectedConnections: effect.diff.affectedConnections, authority: effect.diff.authority,
@@ -264,7 +275,8 @@ export class SettingsHttpConfirmation {
         && principal.current() && localAdmin?.() === true && principal.localSession?.current() === true } } : {}),
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
       ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
-      ...(verifiedLink ? { verifiedLink: true as const } : {}),
+      ...(verifiedLink ? { verifiedLink } : {}),
+      ...(linkNotice ? { linkNotice } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
       current: () => principal.current() && stillAllowed(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,
@@ -321,12 +333,14 @@ export class SettingsHttpConfirmation {
     const direct = (this.options.directAgentCreation === true && ordinaryCreate || ordinaryInstall) && principal.source === "web_session"
       && localAdmin?.() === true && policy();
     const companyPolicy = (): boolean => this.options.companyJoinPolicy?.(req) === true;
-    // M-3278: no public-link term here either; a company join still needs the local company session (principal.localSession),
-    // which is bound to this Fleet's own browser origin (authority/company-join.ts) and so is never held over the link.
-    const companyDirect = companyStart && principal.source === "web_session"
+    // A company join needs the session that owns it (principal.localSession): on this Fleet's own dashboard, or a verified
+    // admin's over the fixed public link (#6243), bound to that page's own address (authority/company-join.ts).
+    const companyDirect = companyStart && privateSource
       && localAdmin?.() === true && principal.localSession?.current() === true && companyPolicy();
-    const self = result.reused ? null : direct || companyDirect
-      ? { label: principal.label, current: () => localAdmin?.() === true && (!direct || policy()) && (!companyDirect || companyPolicy() && principal.localSession?.current() === true) }
+    const notice = companyDirect && !result.reused ? this.options.directNotice?.(req, result.view.id) ?? null : null;
+    const self: SettingsSelfConfirmation | null = result.reused ? null : direct || companyDirect
+      ? { label: principal.label, current: () => localAdmin?.() === true && (!direct || policy()) && (!companyDirect || companyPolicy() && principal.localSession?.current() === true),
+          ...(notice ? { done: notice } : {}) }
       : companyStart ? null : this.options.selfConfirm?.(req, result.view.id) ?? null;
     if (self) {
       const decided = this.store.decide(result.view.id, "confirm", { ...self, via: "web" });

@@ -84,9 +84,11 @@ Refused over any public link, for an admin too: **Personal assistant** tokens, p
 credential, **Test Room**, and downloading the Windows Runtime package or copying its
 install command. Fixed link only, for an admin: **Finish setup** and the Hub's **Group permissions** row.
 **Identity card upload limits**: the page offers it on the fixed link. Fixed link only, for a verified admin: **Get a token for me** (it can
-replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, **The AgEnD computer's clock**
+replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, connecting this Fleet to a Hub with an
+organization account, **Reconnect**, letting agents recognize the connected account, **The AgEnD computer's clock**
 (**Sync time now** too), **Recent failed sign-ins** and **Revoke other devices' authorization**. An admin whose browser isn't
-verified sees why there, with **Authorize this browser**.
+verified sees why there, with **Authorize this browser**. Connecting to a Hub with a pairing code needs a verified admin over any
+public link.
 HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`) puts them on a second route of the same tunnel instead: Cloudflare → the

@@ -72,22 +72,25 @@ describe("M-4292: the gateway passes the Hub host surfaces on the fixed link onl
 });
 
 /** FleetManager.hubLinkHostSession on a stub `this`: a real session store and request, the settings role stubbed. */
-function linkGate(o: { tier?: "admin" | "read"; named?: boolean | null; method?: string; origin?: string | null; header?: Record<string, string>; role?: () => boolean; account?: boolean } = {}) {
+function linkGate(o: { tier?: "admin" | "read"; named?: boolean | null; method?: string; origin?: string | null; header?: Record<string, string>; role?: () => boolean; verified?: () => boolean; account?: boolean } = {}) {
   const sessions = new WebSessionStore();
   const s = sessions.create({ tier: o.tier ?? "admin", surface: "gateway", exposureId: EXPOSURE, label: "t", tokenEpoch: tokenEpoch(TOKEN) });
-  let ok = o.role ?? (() => true), live = true, handle = s.record.handle;
+  let ok = o.role ?? (() => true), verified = o.verified ?? (() => true), live = true, handle = s.record.handle;
   const self: any = {
     webToken: TOKEN, webSessions: sessions, shuttingDown: false, webAuthorityState: () => ({ epoch: 3 }),
     settingsRole: () => ({ role: ok() ? { ok: true, actor: { adapter_id: "discord", user_id: "u1" }, account: o.account ?? true, onHost: false, outsideSession: false } : { ok: false, reason: "no" },
       handle }),
     webPerson: () => ({ name: "Alex" }),
+    webAuthority: ({ session }: any) => ({ authority: { kind: verified() ? "web-verified" : "none", session: { handle: session.handle } } }),
   };
+  for (const name of ["hubLinkSession", "verifiedLinkAdmin"]) self[name] = (FleetManager.prototype as any)[name];
   const req = Object.assign(new EventEmitter(), { method: o.method ?? "GET", url: "/api/settings/hub/setup",
     headers: { host: HOST, cookie: `__Host-agend_session=${s.sessionId}`, "x-agend-csrf": csrfTokenFor(s.sessionId), "sec-fetch-site": "same-origin",
       ...(o.origin === null ? {} : { origin: o.origin ?? ORIGIN }), ...(o.header ?? {}) } });
   if (o.named !== null) bindGatewayRequest(req as never, { surface: "gateway", named: o.named ?? true, exposureId: EXPOSURE, expectedOrigin: ORIGIN, isCurrent: () => live });
   const owner = () => (FleetManager.prototype as any).hubLinkHostSession.call(self, req);
-  return { owner, self, setRole: (f: () => boolean) => { ok = f; }, endLink: () => { live = false; }, setHandle: (h: string) => { handle = h; } };
+  const card = () => (FleetManager.prototype as any).hubLinkCardSession.call(self, req);
+  return { owner, card, self, setRole: (f: () => boolean) => { ok = f; }, setVerified: (f: () => boolean) => { verified = f; }, endLink: () => { live = false; }, setHandle: (h: string) => { handle = h; } };
 }
 
 describe("M-4292: the host gate admits the fixed link's verified admin, and no one else over a link", () => {
@@ -108,6 +111,13 @@ describe("M-4292: the host gate admits the fixed link's verified admin, and no o
     expect(linkGate({ method: "POST", origin: null }).owner()).toBeNull();   // a write names its Origin (a read needs none)
     expect(linkGate({ origin: null }).owner()).not.toBeNull();
     expect(linkGate({ method: "POST" }).owner()).not.toBeNull();
+  });
+  it("#6243: an admin whose browser isn't verified: no owner of the host surfaces; the connection card's reading session is there", () => {
+    const g = linkGate({ verified: () => false });
+    expect(g.owner()).toBeNull(); expect(g.card()?.current()).toBe(true);
+    for (const o of [{ named: false }, { named: null }, { role: () => false }, { header: { "x-agend-token": TOKEN } }]) expect(linkGate(o).card()).toBeNull();
+    const h = linkGate(), owner = h.owner(), card = h.card(); h.setVerified(() => false);
+    expect([owner.current(), card.current()]).toEqual([false, true]);
   });
   it("current() turns false when the link ends, or the role answers for another session", () => {
     const a = linkGate(), first = a.owner();

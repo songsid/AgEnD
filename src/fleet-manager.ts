@@ -188,7 +188,7 @@ import { hubMembershipSettings } from "./hub-membership-settings.js";
 import { hubRoomHistorySettings } from "./hub-room-history-settings.js";
 import { prepareSettingsEffect } from "./settings-effect.js";
 import { settingsDisplay } from "./settings-change.js";
-import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
+import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason, type LinkNoticeKind, type VerifiedLinkScope } from "./settings-confirmation.js";
 import { SettingsHttpConfirmation, type SettingsSelfConfirmation } from "./settings-http-confirmation.js";
 import { SettingsControlServer } from "./settings-control.js";
 import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
@@ -3869,7 +3869,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubSetupSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
     const token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
     return hubInitializationSession(req,{token,sessions,config:this.fleetConfig,epoch,current:()=>!this.shuttingDown
-      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch})??this.hubLinkHostSession(req);
+      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch,
+      verifiedAdmin:session=>this.verifiedAdminHere(req,session)})??this.hubLinkHostSession(req);
+  }
+  /** #6243: this session is a verified admin's (web-verified, still an admin) on the AgEnD computer itself: it may set up a Hub there. */
+  private verifiedAdminHere(req:IncomingMessage,session:SessionRecord):boolean {
+    try {
+      if(gatewayRequestContext(req)||webPeerOf(req)!=="loopback")return false;
+      const {role,handle}=this.settingsRole(req);
+      if(!role.ok||handle!==session.handle)return false;
+      const {authority}=this.webAuthority({session,gateway:false,peer:"loopback"});
+      return authority.kind==="web-verified"&&authority.session?.handle===session.handle;
+    } catch { return false; }
   }
   /**
    * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
@@ -3877,12 +3888,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who),{tone:"info"}));
   /**
-   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin — the same rule as
-   * connectors (M-4291): the named link only (never the temporary one), `settingsRole` ok (admin tier, current token epoch,
-   * web authority and the link option on, an admin account or the web-only owner), no header token; the session's own
-   * authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it again each time.
+   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin (#6243:
+   * verifiedLinkAdmin, the one check for such items): the named link only (never the temporary one), no header token; the
+   * session's own authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it
+   * again each time.
    */
-  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
+  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null { return this.hubLinkSession(req,()=>this.verifiedLinkAdmin(req)); }
+  /** The Hub connection card over the fixed link, to read it and to remove a connection: any of its admins with the settings role. It starts nothing. */
+  hubLinkCardSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null { return this.hubLinkSession(req,()=>true); }
+  private hubLinkSession(req:IncomingMessage,allowed:()=>boolean):import("./hub/init/types.js").HubInitHostOwner|null {
     try {
       const link=gatewayRequestContext(req);
       // The named link itself is asked by current(), below, as at every later step.
@@ -3898,7 +3912,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           if(this.shuttingDown||token!==this.webToken||sessions!==this.webSessions||epoch!==this.webAuthorityState().epoch)return false;
           if(gatewayRequestContext(req)?.named!==true||!link.isCurrent())return false;
           const now=this.settingsRole(req);
-          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id;
+          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id&&allowed();
         }catch{return false;}
       };
       if(!current())return null;
@@ -3982,7 +3996,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubCompanySession(req: IncomingMessage): import("./hub/join/local-journal.js").JoinLocalSession | null {
     const epoch = this.webAuthorityState().epoch, token = this.webToken, sessions = this.webSessions, generation = this.settingsGeneration;
     return companyJoinSession(req, { token, sessions, config: this.fleetConfig, epoch, current: () => !this.shuttingDown
-      && generation === this.settingsGeneration && token === this.webToken && sessions === this.webSessions && epoch === this.webAuthorityState().epoch });
+      && generation === this.settingsGeneration && token === this.webToken && sessions === this.webSessions && epoch === this.webAuthorityState().epoch, verifiedLink: () => this.verifiedLinkAdmin(req) });
   }
   async hubCompanyJoin(): Promise<import("./hub/join/local.js").CompanyJoinController> {
     const incarnation = this.settingsGeneration;
@@ -4023,6 +4037,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     })();
     try { return await initialization; }
     catch (error) { if (this.companyJoinInit === initialization) this.companyJoinInit = null; throw error; }
+  }
+  /** #6243: Remove over the fixed public link: any of its admins, as on the AgEnD computer. */
+  private hubLinkRemoveSession(req: IncomingMessage): import("./hub/join/local-journal.js").JoinLocalSession | null {
+    const owner = this.hubLinkCardSession(req), generation = this.settingsGeneration;
+    return owner && Object.freeze({ ownerKey: owner.ownerKey, sessionId: owner.sessionId, authorityEpoch: owner.authorityEpoch, hostHere: false, overLink: true as const,
+      current: () => generation === this.settingsGeneration && owner.current() });
   }
   invalidateHubCompanyJoin(): void { this.companyJoinController?.invalidate(); }
   private hubMemberPairingApi: ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null = null;
@@ -7325,7 +7345,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
         if (auth.kind !== "ok" || !current()) return null;
         const record = auth.session, sessions = this.webSessions, exposure = gatewayRequestContext(req);
-        return { requester: { handle: record.handle, label: record.label, ...(exposure ? { overLink: true as const } : {}) }, localSession: this.hubCompanySession(req) ?? undefined, id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
+        return { requester: { handle: record.handle, label: record.label, ...(exposure ? { overLink: true as const } : {}) }, localSession: this.hubCompanySession(req) ?? undefined, ...(exposure ? { removeSession: this.hubLinkRemoveSession(req) ?? undefined } : {}), id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
           // M-3278 (decision 7933bf90): an admin session on any listener, the public link's too (its exposure still
           // current: `current` below; a closed link's sessions are revoked with it).
           localAdmin: () => record.tier === "admin" && (!exposure || exposure.isCurrent()),
@@ -7343,7 +7363,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
       connectorsOverLink: req => this.connectorsOverLink(req),
-      verifiedLinkAdmin: req => this.verifiedLinkAdmin(req),
+      verifiedLinkAdmin: (req, scope) => this.verifiedLinkAdmin(req, scope),
+      directNotice: (req, id) => this.settingsDirectNotice(store, req, id),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -7394,7 +7415,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const needsVerified = store.needsVerifiedLink(id);
     const current = (): boolean => {
       const now = this.settingsRole(req);
-      return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
+      return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req, needsVerified)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
         && (!now.role.account || this.settingsAccountMayConfirm(store, id, actor));
     };
     const notice = this.settingsRemoteNoticeKind(store, id, first.role.onHost);
@@ -7448,22 +7469,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #6243: a verified admin over the fixed public link — the one check behind every Settings item that asks for one there:
    * its route, the held change it makes, applying that change, and the page's mark. It is the settings role (an admin of the
    * current token epoch, web authority and the fixed-link option on, not "Only the AgEnD computer can authorize") and this
-   * browser's own confirmation, not run out or revoked. Asked afresh at each call. Never over the temporary link, and false
-   * for a request that came over no link. Never throws: a failed check is a refusal.
+   * browser's own confirmation, not run out or revoked. Asked afresh at each call. Never over the temporary link — but for
+   * `"any"`, the actions that were open there and now ask for a verified admin over either link (a Hub connected with a
+   * code) — and false for a request that came over no link. Never throws: a failed check is a refusal.
    */
-  verifiedLinkAdmin(req: IncomingMessage): boolean {
+  verifiedLinkAdmin(req: IncomingMessage, scope: VerifiedLinkScope = "fixed"): boolean {
     try {
       const link = gatewayRequestContext(req);
-      if (link?.named !== true || !link.isCurrent()) return false;
+      if (!link || link.named !== true && scope !== "any" || !link.isCurrent()) return false;
       const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
       if (auth.kind !== "ok" || !this.settingsRole(req).role.ok) return false;
-      const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: "named_link" });
+      const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: link.named === true ? "named_link" : "quick_link" });
       return authority.kind === "web-verified" && authority.session?.handle === auth.session.handle;
     } catch { return false; }
   }
   /** #6243: this held change needs a verified admin over a link, and this request over one is not: it neither applies nor takes a code. */
   private settingsLinkUnverified(store: SettingsConfirmationStore, req: IncomingMessage, id: string): boolean {
-    return !!gatewayRequestContext(req) && store.needsVerifiedLink(id) && !this.verifiedLinkAdmin(req);
+    const scope = store.needsVerifiedLink(id);
+    return !!gatewayRequestContext(req) && scope !== null && !this.verifiedLinkAdmin(req, scope);
   }
   /** AGEND-122: this request's role over a held change — its cookie session asked afresh each time (settings-role.ts). */
   private settingsRole(req: IncomingMessage, opts: { ignoreSwitch?: boolean } = {}): { role: SettingsRole; handle: string | null } {
@@ -7482,20 +7505,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | LinkNoticeKind | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
     // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
     // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
     if (store.runsCommand(id)) return "command";
+    // #6243: over a public link, connecting this Fleet to a Hub or turning on account recognition is never silent either.
+    const linkNotice = store.linkNotice(id);
+    if (linkNotice) return linkNotice;
     return store.inspect(id)?.section === "secret" ? "secret" : null;
+  }
+  /** #6243: that Notice for a change its own request confirms at once (an organization sign-in over the fixed link); null: none is owed. */
+  private settingsDirectNotice(store: SettingsConfirmationStore, req: IncomingMessage, id: string): ((view: SettingsPendingView) => void) | null {
+    const { role } = this.settingsRole(req, { ignoreSwitch: true });
+    const kind = role.ok ? this.settingsRemoteNoticeKind(store, id, role.onHost) : null;
+    if (!role.ok || !kind) return null;
+    const who = role.account ? this.webPerson({ adapterId: role.actor.adapter_id, userId: role.actor.user_id }).name : t("settings_confirm.host_operator_label");
+    return view => this.postSettingsRemoteNotice(view, kind, who);
   }
   /**
    * Where that Notice goes: a web-only fleet's dashboard Notices; a chat fleet's General, else its primary connection's notice
    * target (notifyFleetError) — and when nothing could be posted there, the web Notices, which a chat fleet's dashboard then
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
-  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
+  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command" | LinkNoticeKind, who: string): void {
     const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, { id: view.id, tone: "info" });
@@ -7589,7 +7623,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private settingsCodeRole(req: IncomingMessage, proof: ReturnType<SettingsConfirmationStore["codePolicy"]>): { role: SettingsRole; handle: string | null } {
     if (proof?.kind !== "company-start") return this.settingsRole(req);
     const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
-    if (auth.kind !== "ok" || gatewayRequestContext(req) || !proof.current(auth.session.idHash))
+    if (auth.kind !== "ok" || gatewayRequestContext(req) && !this.verifiedLinkAdmin(req) || !proof.current(auth.session.idHash))
       return { role: { ok: false, reason: "not_session" }, handle: null };
     return this.settingsRole(req, { ignoreSwitch: true });
   }
@@ -7601,7 +7635,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!role.ok || !handle || role.onHost) return null;
       if (asking && !this.strictFor(role.actor)) return null;
       if (role.account && !this.settingsAccountMayConfirm(store, id, role.actor)) return null;
-      if (needsVerified && gatewayRequestContext(req) && !this.verifiedLinkAdmin(req)) return null;
+      if (needsVerified && gatewayRequestContext(req) && !this.verifiedLinkAdmin(req, needsVerified)) return null;
       // M-3278 (decision 7933bf90, the leader's (a)): a verified admin over a link confirms a change that opens a link too, as
       // by Apply now; the role decides (its link option, Only this computer, the strict switch), and a Notice is posted.
       return { handle, actor: role.actor, account: role.account };

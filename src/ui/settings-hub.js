@@ -57,7 +57,7 @@ function Fingerprint({ label, fp }) {
 }
 
 export const hubConnectEmbedV1 = true;
-export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefill = null, restarting = false } = {}) {
+export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefill = null, restarting = false, verifyFirst = false } = {}) {
   const client = hubClient();
   const [pairing, setPairing] = useState(null);
   const [readError, setReadError] = useState(false);
@@ -140,6 +140,7 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
   const p = pairing;
   let body = null;
   if (!p) body = readError ? html`<${ErrorState} message=${hw("errFailed")} onRetry=${readPairing} />` : html`<${Skeleton} variant="form" lines=${4} />`;
+  else if (p.state === "unpaired" && verifyFirst) body = null;   // #6243: the card above says who may connect, and how
   else if (p.state === "unpaired") {
     // #3840: the code's real shape (the server's 12 hex) before any confirmation; a join code is pointed up to the one box.
     const codeState = pairingCodeState(form.code), addressOk = ADDRESS_HINT.test(form.address.trim()), codeOk = codeState === "ok" && CODE_HINT.test(form.code.trim());
@@ -158,7 +159,7 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
       <p class="hub-origin"><code>${p.memberOrigin}</code></p>
       <${Fingerprint} label=${hw("pairingFp")} fp=${p.fingerprint} />
       <p class="note">${hw("pendingCompare")}</p>
-      ${p.localConfirmed === false && client.confirmFingerprint ? html`<div class="field-row"><button type="button" class="btn btn-primary hub-local-confirm" disabled=${busy}
+      ${p.localConfirmed === false && client.confirmFingerprint && !verifyFirst ? html`<div class="field-row"><button type="button" class="btn btn-primary hub-local-confirm" disabled=${busy}
           onClick=${() => act(async token => { const r = await client.confirmFingerprint(p.fingerprint.digest); if (!live.current) return;
             if (r.ok) { setPairing(r.pairing); if (r.pendingConfirmation) pendingMessage("confirm", p, r, token); }
             else setMsg({ error: true, text: hw(r.error === "expired" ? "hold_expired" : r.error === "conflict" ? "errConflict" : "errUnsaved") }); })}>${hw("localMatch")}</button></div>`

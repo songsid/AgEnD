@@ -192,7 +192,7 @@ describe("Settings → Web → Web authority, as rendered", () => {
   it("AGEND-138: a session that is not the verified owner sees the button disabled with the reason; nothing is sent", async () => {
     const w = await open({ enabled: true }, { you: { handle: "c".repeat(16), canRevoke: false } });
     expect(w.$("#vaRevoke").disabled).toBe(true);
-    expect(w.$("#vaRevokeWhy").textContent).toBe("Only a verified owner can revoke.");
+    expect(w.$("#vaRevokeWhy").textContent).toBe("Only a verified administrator can revoke.");
     (globalThis as any).confirm = () => true;
     await w.click(w.$("#vaRevoke")); await settle(6);
     expect(sent.filter((s) => s.path === "/api/settings/web-authority/revoke")).toEqual([]);

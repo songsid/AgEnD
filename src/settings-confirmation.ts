@@ -90,6 +90,10 @@ export interface SettingsPendingView {
   remote?: true;
   outcome: SettingsChangeOutcome | null;
 }
+/** #6243: over which public links a change may come from a verified admin: the fixed one only, or either. The other admins, and the other link, are refused. */
+export type VerifiedLinkScope = "fixed" | "any";
+/** #6243: a change over a public link that is never silent: it connects the Fleet to a Hub, or lets agents recognize a Hub account. */
+export type LinkNoticeKind = "hub" | "recognition";
 export interface SettingsChangeProposal {
   session: string;
   key: string;
@@ -119,7 +123,9 @@ export interface SettingsChangeProposal {
   /** M-4291 (Fable): it adds or changes a stdio command, wherever proposed: a confirmation off the AgEnD computer posts a Notice. */
   stdioCommand?: true;
   /** #6243: over a public link only a verified admin applies it (settings-effect.ts, linkVerifiedChange), wherever it was proposed. */
-  verifiedLink?: true;
+  verifiedLink?: VerifiedLinkScope;
+  /** #6243: proposed over a public link and always told in a Notice once confirmed (settings-effect.ts, linkNoticeOf). */
+  linkNotice?: LinkNoticeKind;
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -257,7 +263,9 @@ export class SettingsConfirmationStore {
   /** M-4291: the change adds or changes a stdio command (see SettingsChangeDiff.stdioCommand). */
   runsCommand(id: string): boolean { return this.records.get(id)?.proposal?.stdioCommand === true; }
   /** #6243: over a public link this change needs a verified admin (see SettingsChangeProposal.verifiedLink). */
-  needsVerifiedLink(id: string): boolean { return this.records.get(id)?.proposal?.verifiedLink === true; }
+  needsVerifiedLink(id: string): VerifiedLinkScope | null { return this.records.get(id)?.proposal?.verifiedLink ?? null; }
+  /** #6243: what its Notice says it does, for a change that is never silent over a public link; null: not one of those. */
+  linkNotice(id: string): LinkNoticeKind | null { return this.records.get(id)?.proposal?.linkNotice ?? null; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;

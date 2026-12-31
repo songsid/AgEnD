@@ -234,9 +234,10 @@ export function isPublicMuseDoorSettingsRoute(method: string, path: string): boo
 /**
  * #6243: Settings items an admin has over the fixed link as on the AgEnD computer, and nobody over the temporary one (404
  * before dispatch). The handlers decide who: an admin session for the first-use guide, a verified admin for the failed
- * sign-ins and the clock (FleetManager.verifiedLinkAdmin).
+ * sign-ins, the clock and whose Hub account agents recognize (FleetManager.verifiedLinkAdmin).
  */
 export function isFixedLinkRoute(method: string, path: string): boolean {
+  if (path === "/api/settings/hub/account-recognition") return method === "GET" || method === "PUT";
   if (method === "GET") return path === "/auth/signin-failures" || path === "/api/settings/host-clock" || path === "/ui/setup-check";
   return method === "POST" && (path === "/api/settings/host-clock/sync" || /^\/ui\/setup-check(?:\/(?:later|dismiss))?$/.test(path));
 }
@@ -259,7 +260,7 @@ export function isPublicHubHostRoute(method: string, path: string): boolean {
   const [, card, action] = m;
   if (action === undefined) return method === "GET";
   if (card === "setup" || card === "directory")
-    return method === "POST" && ["prepare", "test", "cancel", "ca/inspect", "ca/fetch", card === "setup" ? "commit" : "save"].includes(action);
+    return method === "POST" && ["prepare", "test", "cancel", "ca/inspect", "ca/fetch", ...(card === "setup" ? ["commit", "address"] : ["save"])].includes(action);
   if (card === "web-address" || card === "web-aliases") return method === "POST" && (action === "prepare" || action === "commit");
   if (card === "member-address") return action === "notices" ? method === "GET"
     : method === "POST" && (action === "prepare" || action === "commit" || /^notices\/[0-9a-f-]{36}\/ack$/.test(action));
