@@ -4,12 +4,17 @@
  * and no new GET or passive path. Real handlers, fake request/response, no server, no fleet.
  */
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { WebSessionStore, tokenEpoch, csrfTokenFor } from "../src/web-session.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleWebRequest } from "../src/web-api.js";
 import { isPassiveWebRead } from "../src/web-auth.js";
+import { HubRoomHistoryNotice } from "../src/hub-room-history-notice.js";
+import { deriveNeedsYou, HUB_ROOM_HISTORY_ITEM } from "../src/needs-you.js";
 
 const token = "c".repeat(48), local = "http://127.0.0.1:19280", pub = "https://sample.trycloudflare.com", exposureId = "a".repeat(32);
 const ITEMS = [{ id: "delivery:d1", type: "delivery", instance: "alpha", reason: "delivery_failed", detail: "", since: 1, deliveryId: "d1" }];
@@ -113,6 +118,26 @@ describe("POST /ui/needs/ack", () => {
     h.feed({ id: "delivery:d1" });
     await flush();
     expect(c.acknowledgeNeedsItem).toHaveBeenCalledWith("delivery:d1", "cli");
+  });
+
+  it("S-1554: only an administrator's session sees the Hub room history notice or puts it away; a refused press leaves it waiting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "room-history-web-")), config = { hub_member: { enabled: true } };
+    try {
+      const notice = new HubRoomHistoryNotice(dir, () => 5); notice.settle(config, true, false);
+      const store = new WebSessionStore(), session = (tier: "admin" | "read") => store.create({ tier, surface: "local", label: tier, tokenEpoch: tokenEpoch(token) }).sessionId;
+      const c = ctx(store, {
+        needsYouItems: () => deriveNeedsYou({ prompts: [], instances: [], deliveries: [], ownerOf: () => undefined, hubRoomHistory: notice.item(config) && { ...notice.item(config)!, detail: "" } }),
+        acknowledgeNeedsItem: vi.fn(() => ({ status: notice.gotIt() ? 200 : 409, message: "" })),
+      });
+      const as = { admin: { cookie: `agend_session=${session("admin")}` }, read: { cookie: `agend_session=${session("read")}` }, cli: { "x-agend-token": token } };
+      const sees = (headers: Record<string, string>) => { const h = request("/ui/poll?after=", "GET", headers); handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, local), c); return h.json().needs.map((item: { id: string }) => item.id); };
+      const press = async (headers: Record<string, string>) => {
+        const id = headers.cookie?.split("=")[1], h = request("/ui/needs/ack", "POST", { ...headers, ...(id ? { origin: local, "x-agend-csrf": csrfTokenFor(id) } : {}) });
+        handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, local), c); h.feed({ id: HUB_ROOM_HISTORY_ITEM }); await flush(); return h.status();
+      };
+      for (const who of [as.read, as.cli]) { expect(sees(who)).toEqual([]); expect(await press(who)).toBe(403); expect(c.acknowledgeNeedsItem).not.toHaveBeenCalled(); expect(sees(as.admin)).toEqual([HUB_ROOM_HISTORY_ITEM]); }
+      expect(await press(as.admin)).toBe(200); expect(sees(as.admin)).toEqual([]); expect(new HubRoomHistoryNotice(dir).item(config)).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("M-5856: hub-external-spike dismissal requires an admin web session (refuses read-only and CLI token)", async () => {
