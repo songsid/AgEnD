@@ -262,6 +262,57 @@ describe("a guest's /web: its private code signs it in verified as its account (
     expect(confirmAfterBody({ authority: saved, refusal: null }, h.fm.webAuthority(request)).authority.kind).toBe("none");
   });
 
+  const other = { id: "owner", type: "telegram", group_id: "G", bot_token_env: "NONE", access: { mode: "allowlist", allowed_users: ["admin"] } };
+  it.each([["removed while it still runs", []], ["given to the other chat app", [other]]])(
+    "M-5982: a confirmed grant, its receipt and the sign-in's own identity end once the bot is %s", async (_why, channels) => {
+      const { h, rec, request, press } = await guestCard();
+      await press(0);
+      const saved = h.fm.webAuthority(request).authority;
+      expect(saved.kind).toBe("web-guest-authorized");
+      h.s.fleetConfig = { ...h.s.fleetConfig, channel: channels[0], channels };
+      vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);        // the guest list alone would not end it
+      vi.spyOn(h.s, "guestScope").mockReturnValue(new Set(["worker"]));
+      for (const instance of [undefined, "worker"]) expect(h.fm.webAuthority({ ...request, instance }).refusal).toBe("not_authorized");
+      expect(h.kind(rec)).toBe("none");
+      expect(h.fm.receiptAuthorityNow(saved, undefined, "worker").kind).toBe("none");
+    });
+  it("M-5982: a code or a card sent before the bot's id went to the other chat app verifies nobody there", async () => {
+    const { h, rec, press } = await guestCard();
+    h.s.fleetConfig = { ...h.s.fleetConfig, channel: other, channels: [other] };
+    vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+    await press(0);
+    expect(h.s.guestGrants.get(rec)).toBeUndefined();
+    expect(h.adapter.editMessageRemoveButtons.mock.calls.at(-1)!.at(-1)).toContain("it belongs to another bot or chat app.");
+
+    const late = rig(), code = await late.web();
+    late.s.fleetConfig = { ...late.s.fleetConfig, channel: other, channels: [other] };
+    vi.spyOn(late.s, "guestSignInAllowed").mockReturnValue(true);
+    expect((await late.signIn(code)).status).toBe(401);
+    expect([late.s.webSessions.list(undefined, () => true).length, late.notices().length]).toEqual([0, 0]);
+  });
+  it("M-5982: the code a guest's returning browser asks for: verified as before; refused once the bot's id went to the other chat app", async () => {
+    for (const moved of [false, true]) {
+      const h = rig();
+      const device = h.s.verifyReturningDevice(h.s.rememberGuestDevice(ALICE, { surface: "local", label: "Firefox" }));
+      expect(await h.s.requestReturningCode(device, { surface: "local", label: "Firefox" })).toEqual({ kind: "sent" });
+      const code = CODE.exec(h.adapter.sendDirect.mock.calls.map(c => String(c[1])).find(x => CODE.test(x))!)![0];
+      if (moved) h.s.fleetConfig = { ...h.s.fleetConfig, channel: other, channels: [other] };
+      vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+      const signed = await h.signIn(code);
+      expect([signed.status, signed.rec ? h.kind(signed.rec) : null]).toEqual(moved ? [401, null] : [200, "web-guest"]);
+    }
+  });
+  it("M-5982: a card sent before the bot left fleet.yaml gives no grant, and no new card is sent", async () => {
+    const { h, rec, request, press } = await guestCard();
+    h.s.fleetConfig = { ...h.s.fleetConfig, channel: undefined, channels: [] };
+    vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+    await press(0);
+    expect(h.s.guestGrants.get(rec)).toBeUndefined();
+    expect(h.kind(rec)).toBe("none");
+    expect(await h.fm.requestSessionAuthorization(request)).toMatchObject({ ok: false, refusal: "not_guest_session" });
+    expect(h.s.authorizeGuestSession(rec, "loopback", false)).toEqual({ ok: false, refusal: "not_guest_session" });
+  });
+
   it("Not me before confirmation signs out and invalidates the challenge", async () => {
     const { h, rec, press } = await guestCard();
     await press(1);

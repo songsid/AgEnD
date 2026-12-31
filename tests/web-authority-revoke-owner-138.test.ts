@@ -29,7 +29,7 @@ function raw(port: number, method: string, path: string, headers: Record<string,
     r.on("error", reject); if (body !== undefined) r.write(body); r.end();
   });
 }
-const CHAT = { channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } };
+const CHAT = { channel: { id: "tg", type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } };
 async function startFleet(config: Record<string, unknown> = {}) {
   const dir = temp("agend-138-");
   const fm = new FleetManager(dir), any = fm as any;

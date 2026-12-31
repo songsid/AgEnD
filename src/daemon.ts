@@ -19,9 +19,10 @@ import { ReplyDraft } from "./reply-draft.js";
 import {assertSharingPolicyAnswer,requireRequestContextPolicy,requestContextInstructionMode,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { RequestContextReferenceMap } from "./request-context-fence.js";
 import type { ClaudeRequestObservation } from "./claude-request-observation.js";
-import { managedClaudeBinding } from "./claude-credential-launch.js";
+import { managedClaudeBinding, SOURCE_CHECK_MS } from "./claude-credential-launch.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { CODEX_SHOWN_FILE } from "./cli-switch-handover.js";
 import { hasIdleSessionCheckpoint } from "./cli-registry.js";
 import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-conversation.js";
 import { queueCheckpoint, queueReader, queueRestartProof } from "./queue-transcript.js";
@@ -101,7 +102,7 @@ import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
 import type { CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RemoteCard, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
-import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError } from "./backend/types.js";
+import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError, ResumeHeldError } from "./backend/types.js";
 import type { ChannelAdapter, InboundMessage } from "./channel/types.js";
 import { getTmuxSession } from "./config.js";
 import { routeToolCall } from "./channel/tool-router.js";
@@ -122,7 +123,7 @@ import {
   type AgentMode,
 } from "./cross-instance-envelope.js";
 import type { SpawnGate } from "./spawn-gate.js";
-import { agendMessageInInput, bottomRowIsReady, inputAreaText, inputShowsPastedText, lastNonBlankRow, pastedTextSignature, pasteLeftInInput, strandedAgendMessageInInput } from "./pane-input-residue.js";
+import { agendMessageInInput, bottomRowIsReady, inputAreaText, inputShowsPastedText, lastNonBlankRow, pastedTextEnd, pastedTextSignature, pasteLeftInInput, strandedAgendMessageInInput } from "./pane-input-residue.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageView } from "./backend-outage.js";
 import { TurnReplyGuard, formatReplyDropDetection, turnExpectsPersonReply, type TurnReplySnapshot, type TurnReplyTarget } from "./turn-reply-guard.js";
@@ -147,6 +148,8 @@ import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitch
 import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
 import { SNAPSHOT_END } from "./session-openings.js";
+import { MAX_UNPROVEN_RESUME_FAILURES, RESUME_FAILURES_FILE, noteConversationGone, takeConversationGone } from "./resume-held.js";
+import { maskSecrets } from "./log-steps.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -661,6 +664,8 @@ interface PaneEvidence {
   queued: number;
   /** Occurrences of this message's identifying signature. */
   payload: number;
+  /** The same for the end of the text (SubmissionSignature.end). */
+  endings?: number;
   /** Whether the input area ALREADY showed that signature. */
   strandedInput: boolean;
   /**
@@ -687,9 +692,9 @@ interface PaneEvidence {
   busyInputReachesTurn: boolean;
 }
 
-/** S-1723: how often a message's `value` is shown outside the box, and its lead marker as taken (readTakenMarkers). */
-interface MarkerCopies { payload: number; taken: number }
-const NO_COPIES: MarkerCopies = { payload: 0, taken: 0 }, UNCOUNTED: MarkerCopies = { payload: Infinity, taken: Infinity };
+/** S-1723: how often a message's `value` and its `end` are shown outside the box, and its lead marker as taken (readTakenMarkers). */
+interface MarkerCopies { payload: number; endings: number; taken: number }
+const NO_COPIES: MarkerCopies = { payload: 0, endings: 0, taken: 0 }, UNCOUNTED: MarkerCopies = { payload: Infinity, endings: Infinity, taken: Infinity };
 /** Scrollback lines a look for a repeated message reads, and the more that are read before its paste: a taller window shows older lines. */
 const COPY_LOOK_LINES = 300, COPY_BASELINE_LINES = 400;
 
@@ -700,6 +705,8 @@ const COPY_LOOK_LINES = 300, COPY_BASELINE_LINES = 400;
  */
 interface SubmissionSignature {
   value: string;
+  /** S-1613: the end of a system text of several lines, which stays on screen when the text is taller than the pane. Counts as `value` does. */
+  end?: string;
   unique: boolean;
   /**
    * M-3098: this delivery's own `[agend-delivery-id:…]` lead marker. Positive where the backend shows it as taken
@@ -870,6 +877,14 @@ const STOP_ATTRIBUTION_WINDOW_MS = 90_000;
 const DEATH_OUTPUT_LINES = 20;
 
 /** The last `lines` non-empty lines of a captured pane, escape codes already stripped. */
+/**
+ * The whole time a start has, 60% of it for the first output. M-5996: AgEnD's launcher prints nothing while Claude's sign-in check
+ * runs, so with a managed sign-in the first output is waited for longer than that check may take, on a new conversation too.
+ */
+export function startupTotalMs(asked: number | undefined, managedClaude: boolean): number {
+  return Math.max(asked ?? 25_000, managedClaude ? 2 * SOURCE_CHECK_MS : 0);
+}
+
 function paneTail(output: string | undefined, lines = DEATH_OUTPUT_LINES): string | undefined {
   if (!output) return undefined;
   const tail = output.split("\n").filter(line => line.trim()).slice(-lines).join("\n");
@@ -915,8 +930,6 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
-/** #1217: unproven resume failures, kept across Daemon instances, keyed by session id. */
-const RESUME_FAILURES_FILE = "resume-failures.json";
 /** #1217: the backend that owns the stored session id. */
 const SESSION_OWNER_FILE = "session-id.backend";
 /** #829: most clearing rounds for a restored draft (one row each), and how long one round may take to show. */
@@ -3740,10 +3753,12 @@ export class Daemon extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void; lapse?(): void } | null = null;
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean, id?: string | null): void } | null = null;
   /** This start tried and the CLI didn't take it (its sign-in screen, say): the next launch of this CLI tries again. */
   private handoverMissed = false;
-  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void }): void { this.switchHandover = handover; }
+  /** Whether the CLI a change moved to really came up: a start also ends well when the CLI is gone or asks for a sign-in. */
+  switchedCliUp = true;
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean, id?: string | null): void }): void { this.switchHandover = handover; }
 
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
   private thinkingSummaries: (() => boolean) | undefined;
@@ -5635,7 +5650,7 @@ export class Daemon extends EventEmitter {
           // and skip resume so the next spawn starts fresh. (skipResume also stops
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
-            this.setSessionAside("cli_reported_no_conversation");
+            if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
             this.skipResume = true; this.claudeKnowsNoConversation = true;
           }
 
@@ -5834,6 +5849,7 @@ export class Daemon extends EventEmitter {
   private stopOnUnsupportedCliRespawn(err: unknown): boolean {
     if (!(err instanceof UnsupportedCliError)) return false;
     this.healthCheckPaused = true;
+    if (err instanceof ResumeHeldError) { this.emitSupervisionEnded(err.message, err.remedy, undefined, "resume_held"); return true; }
     if (err instanceof ResumeBlockedError) {
       this.logger.error({ reason: err.message }, "Not respawning: retained session needs store repair");
       this.emitSupervisionEnded(err.message, err.remedy, undefined, "resume_blocked");
@@ -5857,7 +5873,7 @@ export class Daemon extends EventEmitter {
    * `crash_loop` already had this treatment; this is the same bridge for the other
    * four, carrying a human-readable cause and the operator's next step.
    */
-  private emitSupervisionEnded(reason: string, remedy: string, exitCode?: number, cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked"): void {
+  private emitSupervisionEnded(reason: string, remedy: string, exitCode?: number, cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked" | "resume_held"): void {
     this.publishWorkingState("supervision_ended");
     this.emit("supervision_ended", {
       name: this.name,
@@ -10349,19 +10365,32 @@ export class Daemon extends EventEmitter {
     }, delay);
   }
 
+  /**
+   * S-1613: which conversation Codex is in, on file, so that an agent whose change to another CLI fails can go on with it. Not
+   * `ownedWorkingSession`: the recovery after a restart tells one piece of work from another by that.
+   */
+  private shownCodexThread: string | null = null;
+  private noteCodexThread(id: string | null): void {
+    if (this.config.backend !== "codex" || this.nativePaneLifecycle || id !== null && id === this.shownCodexThread) return;
+    const file = join(this.instanceDir, CODEX_SHOWN_FILE);
+    try { if (id === null) rmSync(file, { force: true }); else atomicWriteFileSync(file, id, { mode: 0o600 }); this.shownCodexThread = id; }
+    catch (err) { this.logger.debug({ err }, "Could not note which conversation Codex is in"); }
+  }
+
   private async observeCodexPaneThread(pane: string, current: () => boolean): Promise<void> {
     const monitor = this.roomModelMonitor ?? this.transcriptMonitor;
     const pinned = monitor?.pinnedCodexThread?.();
     const tmux = this.tmux, backend = this.backend;
-    if (!monitor || !pinned || !tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
-    const session = backend.readRawPasteSession(pane);
-    if (!session || session.sessionId === pinned) return;
-    // Check copy mode and re-read this pane only for a possible switch.
+    if (!tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
+    const session = backend.readRawPasteSession(pane), moved = !!monitor && !!pinned && session?.sessionId !== pinned;
+    if (!session || !moved && session.sessionId === this.shownCodexThread) return;
+    // Check copy mode and re-read this pane only for a possible switch, or a conversation not on file yet.
     // History, a stale capture, and an unverified footer cannot move the monitor.
     if (await tmux.paneInMode?.() !== false || !current()) return;
     const confirmed = backend.readRawPasteSession(await tmux.capturePane());
-    if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
-        && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+    if (confirmed?.sessionId !== session.sessionId || confirmed.sessionsDir !== session.sessionsDir || !current() || this.ownSwitch) return;
+    this.noteCodexThread(session.sessionId);
+    if (moved && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
       this.recordWorkingSession(session.sessionId);
       monitor.observeCodexPaneThread(session.sessionId);
     }
@@ -15755,7 +15784,7 @@ export class Daemon extends EventEmitter {
     if (!this.readsInput() && !(signature.requireTakenMarker && this.backend?.busyQueueInput)) {
       const seen = this.paneEvidence(pane, signature);
       if (signature.unique && seen.payload > 0) return "unverifiable";
-      return seen.payload > (baseline?.payload ?? Infinity) || seen.queued > (baseline?.queued ?? Infinity)
+      return this.textGrew(seen, baseline) || seen.queued > (baseline?.queued ?? Infinity)
         ? "unverifiable"
         : "unproven";
     }
@@ -15767,12 +15796,12 @@ export class Daemon extends EventEmitter {
     if (this.backend?.isDeliveryInputReadyPane
       && !this.backend.isDeliveryInputReadyPane(pane)
       && !this.backend.getBusyPattern?.()?.test(pane)) {
-      return after.payload > 0 ? "unverifiable" : "unproven";
+      return after.payload > 0 || after.endings ? "unverifiable" : "unproven";
     }
     // A structural reader (claude-code) that finds no input box on this screen — a dialog in front of it, a layout it
     // does not know — cannot place our text on either side of the box: the same verdicts as a readerless backend.
     if (this.backend?.readInputRow && !after.inputReadable) {
-      return after.payload > 0 ? "unverifiable" : "unproven";
+      return after.payload > 0 || after.endings ? "unverifiable" : "unproven";
     }
 
     // 1. Disqualifying evidence, checked FIRST and never overridden by the
@@ -15832,7 +15861,7 @@ export class Daemon extends EventEmitter {
       // A queue is new only against a box that was read before the paste (a reader backend): an unreadable baseline
       // says nothing about whether the queue was already there.
       if (after.queued > baseline.queued && (!this.backend?.readInputRow || baseline.inputReadable) && this.queueGrowthIsOurs(baseline, after, signature)) return this.submittedProof();
-      if (after.payload > Math.max(baseline.payload, earlier.payload)) return this.submittedProof();
+      if (this.textGrew(after, { ...baseline, payload: Math.max(baseline.payload, earlier.payload), endings: Math.max(baseline.endings ?? 0, earlier.endings) })) return this.submittedProof();
       // 4. Nothing new of ours anywhere: the paste was swallowed by a redraw.
       return "unproven";
     }
@@ -15847,8 +15876,8 @@ export class Daemon extends EventEmitter {
 
   /** S-1723: this message's markers on one capture. */
   private copiesShown(pane: string, signature: SubmissionSignature): MarkerCopies {
-    const evidence = this.backend?.submissionEvidencePane?.(pane) ?? pane;
-    return { payload: countOccurrences(evidence.replace(/\s+/g, ""), signature.value),
+    const { payload, endings = 0 } = this.paneEvidence(pane, signature);
+    return { payload, endings,
       taken: signature.takenMarker ? this.backend?.readTakenMarkers?.(pane).filter(m => m === signature.takenMarker).length ?? 0 : 0 };
   }
 
@@ -15958,7 +15987,13 @@ export class Daemon extends EventEmitter {
       && after.queueTail !== null && signature.queueEntryIsOurs?.(after.queueTail) === true;
   }
 
+  /** Whether the pane shows more of this text than before: its beginning, or its end. */
+  private textGrew(after: PaneEvidence, before: PaneEvidence | null): boolean {
+    return after.payload > (before?.payload ?? Infinity) || (after.endings ?? 0) > (before ? before.endings ?? 0 : Infinity);
+  }
+
   private paneEvidence(pane: string, signature: SubmissionSignature): PaneEvidence {
+    const shown = (this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, "");
     const input = signature.requireTakenMarker && this.backend?.busyQueueInput ? this.backend.busyQueueInput(pane) : this.inputRegion(pane);
     // A structural box reader vouches for the queue itself (InputBox.queued): a marker's words elsewhere on the pane —
     // a reply quoting it, an old block — are not a queue (#1169 review). Other backends count their marker rows.
@@ -15967,8 +16002,9 @@ export class Daemon extends EventEmitter {
       queued: this.backend?.readInputRow
         ? (input?.queued ? input.queuedEntries ?? 1 : 0)
         : marker ? pane.split(/\r?\n/).filter(row => marker.test(row)).length : 0,
-      payload: countOccurrences((this.backend?.submissionEvidencePane?.(pane) ?? pane).replace(/\s+/g, ""), signature.value),
-      strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
+      payload: countOccurrences(shown, signature.value),
+      endings: signature.end ? countOccurrences(shown, signature.end) : 0,
+      strandedInput: input != null && (inputShowsPastedText(input.text, signature.value) || inputShowsPastedText(input.text, signature.end ?? "")),
       collapsedPastes: input?.collapsedPastes ?? 0,
       working: this.tracksWorkingSubmit() && this.backend?.getBusyPattern?.()?.test(pane),
       inputReadable: input != null,
@@ -16024,7 +16060,7 @@ export class Daemon extends EventEmitter {
     // the handoff metadata identifies THIS delivery.
     const id = trustedId?.trim();
     if (id) return { value: verification ? humanReceiptMarker(id, dialect).slice(1, -1) : "message_id:" + id, unique: true };
-    return { value: pastedTextSignature(formatted), unique: false };
+    return { value: pastedTextSignature(formatted), end: pastedTextEnd(formatted), unique: false };
   }
 
   /**
@@ -16113,9 +16149,10 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     // A structural box reader sees the paste in the box until the CLI digests the Enter (claude-code repaints a moment
     // later): give that a bounded window before calling it stranded or lost, as the delivery ladder does.
-    if (this.backend?.readInputRow) {
+    // Codex's box can't be read at all until it is painted again under the submitted text: the same window, for that alone.
+    if (this.backend?.readInputRow || this.backend?.isDeliveryInputReadyPane) {
       const deadline = Date.now() + POST_ENTER_PROOF_WINDOW_MS;
-      while (proof !== "submitted" && Date.now() < deadline) {
+      while ((this.backend.readInputRow ? proof !== "submitted" : proof === "unverifiable") && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
         if (current && !current()) return false;
         proof = await this.confirmSubmitted(signature, baseline);
@@ -17026,10 +17063,15 @@ export class Daemon extends EventEmitter {
     return sent;
   }
 
+  private async atSignInScreen(): Promise<boolean> {
+    try { return this.backend?.signInScreenActive?.(await this.tmux!.capturePane()) === true; } catch { return true; }   // unreadable: not known to be up
+  }
+
   /** S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again. */
   private async giveSwitchHandover(): Promise<void> {
     const handover = this.switchHandover, admission = this.startupAdmission;
     if (!handover) return;
+    handover.launched?.(this.launchConversation !== "fresh", this.backend?.workingSessionId?.());
     let taken = false;
     try {
       await new Promise(r => setTimeout(r, 1_000));   // as for a snapshot: the CLI finishes painting its prompt
@@ -17040,7 +17082,11 @@ export class Daemon extends EventEmitter {
       }, admission); });
       admission?.();
     } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
-    if (!taken) { this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again"); return; }
+    if (!taken) {
+      this.switchedCliUp = await this.paneLiveness() === "alive" && !await this.atSignInScreen();
+      this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again");
+      return;
+    }
     if (this.switchHandover !== handover) return;
     this.handoverMissed = false;
     handover.accept();
@@ -17097,6 +17143,7 @@ export class Daemon extends EventEmitter {
     this.recoveryContinuationId = null;
     this.workingBackgroundObservation = null;
     this.ownedWorkingSession = null;
+    this.noteCodexThread(null);
     this.recoveryBootSettled = false;
     this.recoveryNativeWork = false;
     this.recoveryCancelled = false;
@@ -17222,8 +17269,8 @@ export class Daemon extends EventEmitter {
     return pattern.test(paneText);
   }
 
-  /** After this many, start fresh anyway — loudly — so a truly broken session still recovers. */
-  private static readonly MAX_UNPROVEN_RESUME_FAILURES = 3;
+  /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */
+  private static readonly MAX_UNPROVEN_RESUME_FAILURES = MAX_UNPROVEN_RESUME_FAILURES;
 
   /**
    * #1217: the unproven-failure count lives in the instance directory, keyed by
@@ -17279,20 +17326,19 @@ export class Daemon extends EventEmitter {
    * conversation. Renaming costs nothing and turns a wrong call into something
    * recoverable: the id is still on disk under a dated name.
    */
-  private setSessionAside(reason: string): void {
+  private setSessionAside(reason: string): boolean {
     const sidFile = join(this.instanceDir, "session-id");
     try {
-      if (!existsSync(sidFile)) return;
+      if (!existsSync(sidFile)) return false;
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       renameSync(sidFile, join(this.instanceDir, `session-id.abandoned-${stamp}`));
       this.logger.warn({ reason }, "Session set aside (kept on disk as session-id.abandoned-*), starting fresh");
       this.clearUnprovenResumeFailures();
       this.pruneAbandonedSessions();
+      return true;
     } catch (err) {
-      // Never let bookkeeping block a spawn; falling back to the old behaviour
-      // is still better than not starting.
-      this.logger.warn({ err: (err as Error).message }, "Could not set session aside");
-      try { unlinkSync(sidFile); } catch { /* may not exist */ }
+      // M-5996: without its id nobody finds the earlier conversation again, so this start stops instead of dropping it.
+      throw new Error(`The earlier conversation's id could not be set aside: ${(err as Error).message}`);
     }
   }
 
@@ -17306,6 +17352,18 @@ export class Daemon extends EventEmitter {
         try { unlinkSync(join(this.instanceDir, f)); } catch { /* best effort */ }
       }
     } catch { /* best effort */ }
+  }
+
+  /**
+   * M-5996: why a start failed, before its pane is cleared away. A CLI that ended by itself leaves its exit code and its last words
+   * only there: two switches failed ten times, and nothing said why. For the log only; never fails a start.
+   */
+  private async logFailedStart(kind: "resume" | "fresh", attempt: number): Promise<void> {
+    try {
+      const status = await this.tmux?.getPaneStatus?.(), output = await this.capturePaneOutput();
+      const lastOutput = paneTail(output)?.replace(/[^\s()<>"']+@[^\s()<>"']+/g, "<mail>");
+      this.logger.warn({ kind, attempt, ended: status ? !status.alive : null, exitCode: status?.exitCode ?? null, lastOutput: lastOutput ? maskSecrets(lastOutput) : null }, "The CLI did not come up — its exit code and last output");
+    } catch (err) { this.logger.debug({ err: (err as Error).message }, "The failed start could not be looked at"); }
   }
 
   private async spawnClaudeWindow(): Promise<boolean> {
@@ -17348,6 +17406,7 @@ export class Daemon extends EventEmitter {
       await this.failStartupIfBackendUnreachable();
       this.startupAdmission?.();
       if (this.backend.retriesResumeOnStartupFailure?.() !== false) {
+        await this.logFailedStart("resume", 1); this.startupAdmission?.();
         this.logger.warn("Resume startup failed — retrying resume once before abandoning the session");
         await this.killProcessTree("SIGTERM", "spawn: clearing the previous CLI process");
       this.startupAdmission?.();
@@ -17365,6 +17424,7 @@ export class Daemon extends EventEmitter {
     }
 
     if (!alive) {
+      await this.logFailedStart(attemptedResume ? "resume" : "fresh", attemptedResume && this.backend.retriesResumeOnStartupFailure?.() !== false ? 2 : 1); this.startupAdmission?.();
       // The session may only be abandoned on positive proof that there is
       // nothing to resume. Running out of budget is not proof: on a loaded host
       // a healthy cold start misses the same deadline as a broken session, and
@@ -17402,17 +17462,15 @@ export class Daemon extends EventEmitter {
             + "— session kept, will retry",
           );
         }
-        // Escape hatch: a genuinely broken session must still recover. Say so
-        // out loud — this start does NOT continue the previous conversation.
-        this.logger.error(
-          { attempts: failures },
-          "Giving up on resuming after repeated startup failures — starting fresh. "
-          + "The previous conversation is NOT continued; its context is lost to this session.",
-        );
-        this.emit("context_lost", this.name, "resume_repeatedly_failed", failures);
+        // M-5996: never a new conversation without a person's word: running out of tries proves nothing about it.
+        await this.killProcessTree("SIGTERM", "spawn: the conversation could not be resumed");
+        this.startupAdmission?.(); await this.tmux!.killWindow(); this.startupAdmission?.();
+        this.logger.error({ attempts: failures }, "The conversation could not be resumed after repeated startup failures — stopped, the conversation is kept, a person is asked");
+        this.emit("resume_held", this.name, failures);
+        throw new ResumeHeldError(t("inst.resume_held_hint"), failures);
       }
-      this.setSessionAside(proven ? "cli_reported_no_conversation" : "resume_failed_repeatedly");
-      this.skipResume = true; this.claudeKnowsNoConversation = proven;
+      if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
+      this.skipResume = true; this.claudeKnowsNoConversation = true;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.
@@ -17438,6 +17496,7 @@ export class Daemon extends EventEmitter {
       const retryAlive = await this.trySpawn(false, this.startupBudgetFor(false));
       this.startupAdmission?.();
       if (!retryAlive) {
+        await this.logFailedStart("fresh", 2); this.startupAdmission?.();
         await this.killProcessTree("SIGTERM", "spawn: clearing the previous CLI process");
       this.startupAdmission?.();
         await this.tmux!.killWindow();
@@ -17996,6 +18055,8 @@ export class Daemon extends EventEmitter {
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
     if (ready && this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, after every launch: a start, a wake, a respawn, a CLI repair
+    // M-5996: and for every CLI, that a new conversation runs because the stored one does not exist. Claude's chat hears it from the record above.
+    if (ready && takeConversationGone(this.instanceDir)) this.emit("context_lost", this.name, "cli_reported_no_conversation", !this.claudePlace());
     if (ready && this.config.conversion_reference) await this.confirmReferenceStart();
     if (ready && this.config.workspace_read_only) {
       if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {
@@ -18011,7 +18072,10 @@ export class Daemon extends EventEmitter {
     if (ready && !this.nativePaneLifecycle) {
       // Record the exact successful launch, never the requested command of a
       // failed attempt. getSessionId() may instead be a stale or cwd-wide hint.
-      if (this.backend?.workingSessionId) this.recordWorkingSession(this.backend.workingSessionId());
+      if (this.backend?.workingSessionId) {
+        const id = this.backend.workingSessionId(); this.recordWorkingSession(id);
+        if (id) this.noteCodexThread(id);
+      }
       await this.ensureKiroSessionProof();
       // S-1599: the start itself gives it once; missed there, this launch (a wake after the sign-in, a recovery) does.
       if (this.handoverMissed) await this.giveSwitchHandover();
@@ -18558,7 +18622,7 @@ export class Daemon extends EventEmitter {
     await (createdPane ? this.controlClient?.registerWindow(windowId, createdPane) : this.controlClient?.registerWindow(windowId));
     this.bindInstanceStateOutputListener(windowId);
     if (this.controlClient) {
-      const total = startupTimeoutMs ?? this.config.startup_timeout_ms ?? 25_000;
+      const total = startupTotalMs(startupTimeoutMs ?? this.config.startup_timeout_ms, !!backendConfig.managedClaudeCredential);
       const outputTimeout = Math.round(total * 0.6);
       const idleTimeout = total - outputTimeout;
       const hasOutput = await this.controlClient.waitForOutput(windowId, outputTimeout);

@@ -41,7 +41,9 @@ The Hub is covered by three skills. This one is `hub-share-agents`; load another
 
 ## Connecting a Fleet
 
-For everyone. On your own dashboard: **Settings → Hub**. There is one box, **Hub address** (Hub 位址), and no switch to
+For everyone. On your own dashboard: **Settings → Hub**. Over the Fleet's fixed public link, connecting (also with a pairing
+code), **Reconnect** and account recognition need a verified admin; anyone else sees why, with **Authorize this browser**. The
+sign-in then returns to that link's address, and ends if the link closes. There is one box, **Hub address** (Hub 位址), and no switch to
 turn on first.
 
 1. Type the address the administrator gave you; `hub.example.com` is enough, without `https://`.
@@ -189,7 +191,7 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 
 ### Recognizing the connecting account
 
-Settings → Hub on the Fleet's own dashboard has **Let agents recognize the account that connected this Fleet** (讓 Agent
+Settings → Hub, on the Fleet's own dashboard or for a verified admin over the fixed public link, has **Let agents recognize the account that connected this Fleet** (讓 Agent
 辨認連接這個 Fleet 的帳號). Off by default. When it is on, a one-to-one question on the Hub's web page from the account that
 connected this Fleet reaches the agent as "Hub question. … matches the Hub account that connected this Fleet."
 
@@ -201,7 +203,8 @@ connected this Fleet reaches the agent as "Hub question. … matches the Hub acc
   the name, and also turns this switch off, as every new connection does.
 - Turning it on waits for the usual confirmation; turning it off applies at once, also while the Hub can't be reached.
   Disconnecting, or connecting with another account, turns it off.
-- No switch: the Hub's version doesn't support it, the Fleet isn't connected now, or the page is open over a public link.
+- No switch: the Hub's version doesn't support it, the Fleet isn't connected now, or the page is open over a public link
+  by an admin who isn't verified there, or over the temporary link.
 
 ### The test question
 

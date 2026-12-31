@@ -276,7 +276,8 @@ export interface SettingsApiContext extends AppShellContext {
   hubLocalNotice?(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
-  hubLinkHostSession?(req: IncomingMessage): import("./hub/init/types.js").HubInitHostOwner | null;
+  /** The Hub connection card over the fixed link: read it, or remove a connection (FleetManager.hubLinkCardSession). */
+  hubLinkCardSession?(req: IncomingMessage): import("./hub/init/types.js").HubInitHostOwner | null;
   hubSetup?():Promise<import("./hub/init/web.js").HubWebInitializer>;
   hubDirectoryNotices?(): Promise<import("./hub/settings-directory-host-notices.js").HubDirectoryHostNotices>;
   hubDirectorySettings?(): Promise<import("./hub/settings-directory-control.js").HubDirectorySettingsControl>;
@@ -816,10 +817,11 @@ export function handleSettingsRequest(
   const validateFleet = (config: unknown) => validateFleetConfig(config, { rooms: ctx.classicRoomNames?.() ?? [] });
   const method = req.method ?? "GET";
 
-  // M-5947: whose Hub account agents recognize. This Fleet's own dashboard only (never a public link); on waits for the
-  // confirmation gate, off applies at once and needs no Hub.
+  // M-5947: whose Hub account agents recognize. This Fleet's own dashboard or, for a verified admin, the fixed public link
+  // (#6243); on waits for the confirmation gate, off applies at once and needs no Hub.
   if (path === "/api/settings/hub/account-recognition") {
-    if (gatewayRequestContext(req)) { json(res, 403, { error: "local_only" }, true); return true; }
+    const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.verifiedLinkAdmin?.(req) !== true;
+    if (linkRefused()) { json(res, 403, { error: "verified_admin_required" }, true); return true; }
     const consent = ctx.hubAccountRecognition?.() ?? null;
     if (method === "GET") {
       const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
@@ -838,7 +840,7 @@ export function handleSettingsRequest(
       try {
         execution.assert();
         const view = settingsWrite(req, () => {
-          if (!settingsRequestLocalAdmin(req) || ctx.hubAccountRecognition?.() !== consent) throw Error("unavailable");
+          if (linkRefused() || !settingsRequestLocalAdmin(req) || ctx.hubAccountRecognition?.() !== consent) throw Error("unavailable");
           return consent.set(input.enabled, input.binding);
         });
         json(res, 200, { ok: true, ...view }, true);
@@ -1443,11 +1445,12 @@ export function handleSettingsRequest(
     // M-3278 (decision 7933bf90): the public link's admin session too (each method asks for an admin below).
     if (method === "GET") {
       if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
-      // v2 reads pairing for the direct owner or the fixed link's admin with the settings role. Company join keeps its own session.
+      // v2 reads pairing for the direct owner or the fixed link's admin with the settings role. Signing in from it there is a
+      // verified admin's (#6243): `companySignInOnHost` says this browser isn't one yet.
       if (!pilot && !roomHistory && url.searchParams.has("v")) {
         if (url.searchParams.get("v") !== "2" || [...url.searchParams.keys()].length !== 1) { json(res, 400, { ok: false, error: invalid }); return true; }
         const link = gatewayRequestContext(req);
-        const owner = link ? (link.named === true ? ctx.hubLinkHostSession?.(req) : null) : ctx.hubCompanySession?.(req);
+        const owner = link ? (link.named === true ? ctx.hubLinkCardSession?.(req) : null) : ctx.hubCompanySession?.(req);
         if (!owner?.current()) { json(res, 403, { ok: false, error: "admin_required" }); return true; }
         const read = ctx.hubMemberPairingView?.bind(ctx), raw = ctx.getRawFleetConfig(), configPath = ctx.configPath;
         if (!read) { json(res, 404, { ok: false, error: "unavailable" }); return true; }
@@ -1456,7 +1459,7 @@ export function handleSettingsRequest(
           if (!owner.current() || !guestSettingsCaller(req, url, ctx) || ctx.fleetConfig !== cfg || ctx.configPath !== configPath || hubMembershipSettings(ctx.getRawFleetConfig()).enabled !== hubMembershipSettings(raw).enabled) {
             json(res, 409, { ok: false, error: "unavailable" }); return;
           }
-          json(res, 200, { ok: true, connectionCardV1: true, ...hubMembershipSettings(raw), pairing, ...(link ? { companySignInOnHost: true } : {}) });
+          json(res, 200, { ok: true, connectionCardV1: true, ...hubMembershipSettings(raw), pairing, ...(link && ctx.verifiedLinkAdmin?.(req) !== true ? { companySignInOnHost: true } : {}) });
         })().catch(() => json(res, 503, { ok: false, error: "unavailable" }));
         return true;
       }
@@ -1695,6 +1698,7 @@ export function handleSettingsRequest(
   if (path === "/api/hub/member/agents" || path.startsWith("/api/hub/member/agents/")) return hubMemberOwnerRoute(req, res, url, ctx, method, path);
 
   // #3423: an original private cookie session owns each company-join operation. No header token or Hub identity is Fleet authority.
+  // #6243: over the fixed public link that session is a verified admin's; reading the saved connection and removing it are any of its admins'.
   const companyRoute = path.match(/^\/api\/hub\/member\/company-join(?:\/(start|resume|cancel|bridge|repair-trust|probe|reconnect|remove))?$/);
   if (companyRoute) {
     const route = companyRoute[1] ?? "read";
@@ -1705,7 +1709,15 @@ export function handleSettingsRequest(
     const authority = settingsRequestJoinAuthority(req);
     const confirmed = step === "start" || step === "resume" || step === "repair-trust" || step === "reconnect" || step === "remove";
     const session = confirmed ? authority?.session : ctx.hubCompanySession(req);
-    if (!session?.current()) return refuse(403, "private_session_required");
+    if (!step && method === "GET" && !url.searchParams.has("operationId") && !session?.current()) {
+      const reader = ctx.hubLinkCardSession?.(req);
+      if (reader?.current()) {
+        void ctx.hubCompanyJoin().then(api => reader.current() ? json(res, 200, { ok: true, bound: api.bound(), operation: null, display: api.display() }) : refuse(403, "private_session_required"))
+          .catch(() => refuse(409, "unavailable"));
+        return true;
+      }
+    }
+    if (!session?.current()) return refuse(403, gatewayRequestContext(req) ? "verified_admin_required" : "private_session_required");
     if (confirmed && (!isSettingsReplay(req) || !execution || !authority?.confirmedCurrent())) return refuse(403, "admin_confirmation_required");
     if ((!step || step === "bridge") ? method !== "GET" : method !== "POST") return refuse(405, "method_not_allowed");
     void (async () => {

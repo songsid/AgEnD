@@ -70,6 +70,53 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     await h.daemon.giveSwitchHandover();
     expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
   }, 15_000);
+  // S-1613, seen in a real round: Codex had the handover, but its box wasn't painted again yet when AgEnD looked, once.
+  const BOX = "› Ask Codex to do anything\n  Context 100% left";
+  it.each([[600, 1], [60_000, 0]])("Codex's box is painted again %i ms after Enter: taken %i times, never pasted or entered twice", async (after, taken) => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.setSwitchHandover(note);
+    let entered = 0;
+    h.paste.mockImplementation(async (text: string) => { h.setPane(`› ${text}\n  Context 100% left`); return true; });
+    const enter = vi.fn(async () => {
+      entered = Date.now();
+      return true;
+    });
+    h.daemon.tmux.sendSpecialKey = enter;
+    const drawn = h.daemon.tmux.capturePane;
+    h.daemon.tmux.capturePane = async () => !entered ? drawn() : Date.now() - entered < after
+      ? `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n${BOX}`;
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
+  }, 20_000);
+  // S-1613, a real round: with a few messages in it the note is taller than the pane, and its beginning is gone at the first look.
+  it.each([["taken", 1], ["still in the box: its Enter was dropped", 0], ["gone, and an older text on screen ends the same way", 0]])("a handover taller than the pane: %s", async (what, taken) => {
+    const h = makeDaemon(), end = "Do NOT reply to this message: wait for the next one.", note = handover();
+    note.text = ["[system:handover]", "You now run on Codex instead of Claude Code.", ...Array.from({ length: 40 }, (_, i) => `web-user: message ${i}`), "", end].join("\n");
+    h.daemon.setSwitchHandover(note);
+    const view = (screen: string) => screen.split("\n").slice(-36).join("\n"), before = what.startsWith("gone") ? `› an older text\n  ${end}\n\n• Noted.\n\n${BOX}` : BOX;
+    h.setPane(before);
+    h.paste.mockImplementation(async (text: string) => { h.setPane(view(what.startsWith("gone") ? before : `› ${text}\n\n  Context 100% left`)); return true; });
+    const enter = vi.fn(async () => { if (taken) h.setPane(view(`› ${note.text}\n\n• Noted.\n\n${BOX}`)); return true; });
+    h.daemon.tmux.sendSpecialKey = enter;
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
+  }, 20_000);
+  it.each([["own", true], ["folder", true], [null, true], ["fresh", false]])("S-1613: before it is given it hears what the CLI came up in (%s)", async (conversation, resumed) => {
+    const h = makeDaemon(), note = { text: "whole", accept() {}, launched(on: boolean) { note.text = `resumed ${on}`; } };
+    h.daemon.launchConversation = conversation;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect(h.paste.mock.calls[0]![0]).toBe(`resumed ${resumed}`);
+  }, 15_000);
+  it.each([["it runs, and only the note was missed", { alive: true }, false, true], ["it has ended", { alive: false }, false, false], ["its window is gone", null, false, false], ["it asks for a sign-in", { alive: true }, true, false]])("S-1613: whether the CLI came up at all: %s", async (_what, status, signIn, up) => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.tmux.getPaneStatus = async () => status;
+    h.daemon.backend.signInScreenActive = () => signIn;
+    h.daemon.tmux.pasteBuffer = async () => false;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.switchedCliUp]).toEqual([0, up]);
+  }, 15_000);
   it("missed at the sign-in screen, it goes at the CLI's next launch, before any message", async () => {
     const h = makeDaemon(), note = handover();
     let signedIn = false;

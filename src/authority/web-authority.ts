@@ -18,6 +18,8 @@ import { gatewayRequestContext } from "../web-request-context.js";
  * request over the public gateway (the temporary quick-tunnel link), likewise from provenance only.
  */
 export type WebPeer = "loopback" | "lan" | "named_link" | "quick_link";
+/** A chat app whose accounts are the same for every bot there. */
+export type WebChatApp = "discord" | "telegram";
 
 /** The account behind a human receipt, written by AgEnD at admission — nothing in a message can set it (§4). */
 export interface HumanAuthority {
@@ -58,7 +60,7 @@ export type WebAuthorityRefusal =
   | "host_sign_in"         // #2910 D1 (web-only fleet): no host operator's authorization now (none, revoked, run out): sign in again on this computer
   | "outside_sign_in"      // #3008: signed in from outside, but connections from outside are off now, or its authorization ended: sign in again with a new code
   | "not_admin"            // §3.3: no longer in its adapter's access.allowed_users
-  | "other_namespace"      // §3.3: the target instance belongs to another adapter
+  | "other_namespace"      // §3.3 / M-5982: the target instance belongs to a connection of another chat app (a guest's: to any other connection)
   | "loopback_only"        // §3.4: "Only the AgEnD computer can authorize" is on and this request is not loopback
   | "not_authorized"       // §0: its account has not authorized this session (or not under the current epoch)
   | "authorization_expired" // §0: authorized longer ago than max_session_hours
@@ -168,6 +170,8 @@ export interface WebAuthorityInput {
   tokenEpoch: string | null;
   /** The adapter that owns the target instance. Absent on arrival, before the body names the instance. */
   target?: { adapterId: string | undefined };
+  /** M-5982: the chat app of a connection as fleet.yaml has it now; undefined for one it does not have, even one still running. */
+  appOf?: (adapterId: string) => WebChatApp | undefined;
   /** adminGate(userId, adapterId) === "ok": in that adapter's access.allowed_users, now. */
   isAdmin: (userId: string, adapterId: string) => boolean;
   /** §0: this session's authorization (session-authorizations.ts), or null when its account has not given one. */
@@ -197,6 +201,12 @@ export const noAuthority = (epoch: number): HumanAuthority => ({ kind: "none", a
  */
 export const HOST_OPERATOR: { readonly adapterId: string; readonly userId: string } = Object.freeze({ adapterId: "host", userId: "operator" });
 
+/**
+ * M-5982: the sign-in connection is still the one its account confirmed through — in fleet.yaml, and of the chat app recorded
+ * then. An id removed, or given to the other app, ends the authorization, whoever that number is there.
+ */
+const connectionKept = (i: WebAuthorityInput, a: SessionAuthorization): boolean => a.app === undefined || i.appOf?.(a.owner.adapterId) === a.app;
+
 /** §3: every check, in order, for one request. The first that fails is the refusal; all passing is `web-verified`. */
 export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
   const refuse = (refusal: WebAuthorityRefusal): WebAuthorityResult => ({ authority: noAuthority(i.epoch), refusal });
@@ -224,6 +234,7 @@ export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
   // of or a namespace in (a web-only fleet has none): it is this computer's admin, so only from this computer.
   const host = s.host === true && !s.owner && i.hostOperator === true;
   const owner = host || remote ? HOST_OPERATOR : s.owner;
+  let sibling = false;
   // #2910 D1: on a web-only fleet a session with no account (one from before, or another `agend web` sign-in) is told
   // the one way there: a new sign-in with the host's code on this computer.
   if (!owner?.adapterId || !owner.userId) return refuse(i.hostOperator === true ? "host_sign_in" : "no_account");
@@ -232,13 +243,21 @@ export function evaluateWebAuthority(i: WebAuthorityInput): WebAuthorityResult {
   } else if (remote) {
     // Checked above: the link connections from outside opened, the switch on, "Only this computer…" off.
   } else {
+    // M-5982: the sign-in connection's own list decides who is an administrator, for the agents of every connection of its
+    // chat app: a Discord or Telegram account is the same person for each of the fleet's bots there (M-5956).
     if (!i.isAdmin(owner.userId, owner.adapterId)) return refuse("not_admin");
-    if (i.target && i.target.adapterId !== owner.adapterId) return refuse("other_namespace");
+    if (i.target && i.target.adapterId !== owner.adapterId) {
+      const app = i.appOf?.(owner.adapterId);
+      if (!app || !i.target.adapterId || i.appOf?.(i.target.adapterId) !== app) return refuse("other_namespace");
+      sibling = true;
+    }
     if (i.policy.loopbackOnly && i.peer !== "loopback") return refuse("loopback_only");
   }
   // §0: authorized once, by this account, for this session, under the current epoch, and not longer ago than allowed.
   const a = i.authorization;
   if (!a || a.handle !== s.handle || a.owner.adapterId !== owner.adapterId || a.owner.userId !== owner.userId || a.epoch !== i.epoch) return refuse(host ? "host_sign_in" : remote ? "outside_sign_in" : "not_authorized");
+  // M-5982: verifying again records the chat app, which an authorization from before does not name.
+  if (!connectionKept(i, a) || (sibling && a.app === undefined)) return refuse("not_authorized");
   // §0.1: the end it was given with, or sooner if the hours were lowered since — never later.
   if (!(i.now <= Math.min(a.until, a.authorizedAt + i.policy.maxSessionMs))) return refuse(host ? "host_sign_in" : remote ? "outside_sign_in" : "authorization_expired");
   return {
@@ -277,7 +296,7 @@ export function evaluateGuestIdentity(i: WebAuthorityInput): WebAuthorityResult 
   if (i.target && i.target.adapterId !== owner.adapterId) return refuse("other_namespace");
   if (i.policy.loopbackOnly && i.peer !== "loopback") return refuse("loopback_only");
   const a = i.authorization;
-  if (!a || a.handle !== s.handle || a.owner.adapterId !== owner.adapterId || a.owner.userId !== owner.userId || a.epoch !== i.epoch) return refuse("not_authorized");
+  if (!a || a.handle !== s.handle || a.owner.adapterId !== owner.adapterId || a.owner.userId !== owner.userId || a.epoch !== i.epoch || !connectionKept(i, a)) return refuse("not_authorized");
   if (!(i.now <= Math.min(a.until, a.authorizedAt + i.policy.maxSessionMs))) return refuse("authorization_expired");
   return {
     authority: {

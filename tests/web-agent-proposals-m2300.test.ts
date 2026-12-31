@@ -327,6 +327,12 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
     c.any.adapter = adapter;
     c.any.adapterState.set(platform, { status: "connected" });
     vi.spyOn(c.fm, "adminGate").mockImplementation(id => id === "1" ? "ok" : "denied");
+    /** Another connection of this fleet: in fleet.yaml, and running. */
+    const connect = (id: string, type: "discord" | "telegram") => {
+      const config = c.fm.fleetConfig as any;
+      config.channels = [...(config.channels ?? [config.channel]), { ...CHAT.channel, id, type }];
+      c.fm.adapters.set(id, { id, type } as never);
+    };
     const signInVerified = async (adapterId: string, userId: string) => {
       const session = await c.signIn({}, { adapterId, userId });
       expect(c.fm.authorizeWebSession(session.record, "loopback", false).ok).toBe(true);
@@ -348,7 +354,7 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
       const prompt = [...c.any.pendingNonceButtons.values()].find((entry: any) => entry.pendingChangeId === proposal.view.id) as { nonce: string };
       return { ...proposal, nonce: prompt.nonce };
     };
-    return { ...c, adapter, session, unverified, headers, signInVerified, post, chatPress, poll, propose };
+    return { ...c, adapter, session, unverified, headers, connect, signInVerified, post, chatPress, poll, propose };
   }
 
   it.each(["discord", "telegram"] as const)("shares the %s card with a verified admin and shows only its place to an unverified session", async platform => {
@@ -416,8 +422,8 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
   it("keeps another platform and an admin outside the request's scope on the status view", async () => {
     const h = await connected("telegram");
     try {
-      h.fm.adapters.set("other-telegram", { id: "other-telegram", type: "telegram" } as never);
-      h.fm.adapters.set("discord", { id: "discord", type: "discord" } as never);
+      h.connect("other-telegram", "telegram");
+      h.connect("discord", "discord");
       vi.mocked(h.fm.adminGate).mockImplementation((id, adapterId) =>
         id === "1" || (id === "2" && adapterId === "other-telegram") ? "ok" : "denied");
       const request = await h.propose();
@@ -454,7 +460,7 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
   it("fences a Web decision when the actor loses administration of the target connection", async () => {
     const h = await connected("telegram");
     try {
-      h.fm.adapters.set("other-telegram", { id: "other-telegram", type: "telegram" } as never);
+      h.connect("other-telegram", "telegram");
       let targetAdmin = true;
       vi.mocked(h.fm.adminGate).mockImplementation((id, adapterId) =>
         id === "1" || (id === "2" && (adapterId === "other-telegram" || targetAdmin)) ? "ok" : "denied");

@@ -168,4 +168,17 @@ describe("S-1723: a message AgEnD delivers again carries the same marker as its 
     const taken = await send(cli, { again: true, idle, old: "above the screen", taken: true, halfDrawn: 1 });   // only for a moment: the next look counts
     expect(taken.confirmed).toHaveBeenCalledTimes(1); once(taken);
   });
+  it.each(CLIS)("%s: a repeated text without an ID, known by its first and last words: the old last words, back on the screen, are not new", async cli => {
+    await send(cli);
+    const daemon = open.at(-1)!.daemon, idle = SCREENS[cli].idle, text = `The first words of a text without an ID\n${BODY}\nand its very last words, still to be seen`;
+    let pane = idle, history = `${text}\n${idle}`;
+    daemon.tmux = { getWindowId: () => "@private", capturePane: async () => pane, capturePaneWithHistory: async () => history };
+    const signature = daemon.submissionSignature(text), baseline = await daemon.capturePaneEvidence(signature);
+    expect(signature).toMatchObject({ unique: false, end: expect.any(String) });
+    signature.earlier = await daemon.earlierCopies(signature);
+    pane = `${text.split("\n").slice(-12).join("\n")}\n${idle}`;                 // a redraw brings the end of the first copy back
+    expect(await daemon.confirmSubmitted(signature, baseline)).not.toBe("submitted");
+    history = `${text}\n${text}\n${idle}`;                                       // the second copy arrived
+    expect(await daemon.confirmSubmitted(signature, baseline)).toBe("submitted");
+  });
 });

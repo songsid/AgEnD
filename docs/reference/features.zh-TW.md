@@ -39,7 +39,7 @@ CLI 程序當掉時，daemon 的健康檢查會發現 tmux 視窗已經不在，
 1. **快照** — 把最近的使用者訊息、工具活動和狀態列資料收集到 `rotation-state.json`
 2. **清理程序** — 用 process group 訊號結束整棵程序樹（CLI 加上 MCP server），並依 PID 檔結束任何殘留的 MCP server
 3. **嘗試 resume** — 用 `--resume` 恢復完整的對話歷史
-4. **退而求其次** — resume 失敗時，開一個全新的 session，並把快照當作 context 注入。多次 resume 失敗後，先前的對話會移到 instance 資料夾保留（不會刪除），AgEnD 會在該 instance 的 topic 和 General 說明它的 context 已遺失，計畫內的重啟也一樣。ClassicBot 的通知只送到 General。這個事件會出現在紀錄分頁，webhook 也會收到 `context_lost`（#749）。
+4. **resume 失敗** — 無法 resume 的啟動會再試一次。如果 CLI 自己說對話不存在，就開一個全新的 session，並把快照當作 context 注入（webhook 事件 `context_lost`）。沒有這個證明而連續三次啟動失敗時，instance 會停止並保留對話：AgEnD 會在 General 詢問（只有網頁的 Fleet 則在「等你處理」），可選「再試一次」或「開新對話」。這個事件會出現在紀錄分頁，webhook 也會收到 `resume_held`。
 5. **退避** — 反覆當機時採指數退避；5 分鐘滑動視窗內當機 3 次以上就暫停重啟
 
 同一工作階段的 CLI 兩次確認為記憶體不足的主要來源時，才會停止自動恢復。單純被核心選為終止對象並不足夠：未受限的全域 OOM 紀錄必須顯示，其匿名記憶體至少佔 RAM 的 50%，且至少為下一個最大程序 RSS 的兩倍。共用 cgroup 或證據不完整時不會累計。被其他程序波及時，會保留工作階段、重設自身 OOM 次數，等記憶體壓力解除後經共用啟動閘門恢復，也不消耗快速當機的重試預算。歸因不明時仍受一般當機重試上限約束；達到上限時會說明「記憶體不足，原因不明」，提供「繼續」與「新的工作階段」，不會寫入自身 OOM 停止紀錄。General 與「需要你」會顯示證據，提供「繼續」或「新的工作階段」；兩者都保留舊對話紀錄。停止紀錄會跨重啟保留，但升級時會解除舊有僅能證明受害者身分的紀錄並寫入日誌。非本人擁有、符號連結或無法安全讀取的紀錄仍會拒絕。目前歸因需要 Linux 上可確認工作階段的 Claude Code 與可讀的核心日誌；此變更不新增個別 Agent 的記憶體上限。
@@ -562,7 +562,7 @@ Agent 用 `list_instances` 和 `describe_instance` 也看得到，每一列都�
 - **`/doctor`**（fleet 管理員）— 健康診斷，分成六個區塊：Prerequisites、Service、Fleet、Channel gateways、MCP IPC 和 Resources，每項檢查的結果是 `ok`、`warn` 或 `error`。
 - **`/sysinfo`**（所有人）— fleet 的運行時間和記憶體、instance 數量、系統記憶體，以及每個後端 CLI 的版本。
 - **`/model`**（頻道管理員）— 從選單切換 instance 的模型（Telegram 上也可以用 `/model <name>`）。2.2.5 起，選單列的是 instance 所用帳號的模型清單（Claude Code 的[憑證 profile](#憑證-profile-與第二份訂閱-credential-profiles-and-a-second-subscription) 各有自己的一份），而 instance 正在用的模型一定在選項裡：CLI 清單裡沒有的會排在最前面，標示「目前使用中 — 不在這個 CLI 的清單裡」。詳見[後端可用性與模型清單](#後端可用性與模型清單-backend-availability-and-model-lists-225)。
-- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上 AgEnD 電腦對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。ClassicBot 房間也能用，限該房間的管理員。
+- **`/backend`**（頻道管理員，和 `/model` 相同）— 把 instance 換到另一個 CLI backend：先選 backend，再選模型（`/model` 的清單，或預設），再選推理強度（`/effort` 的等級；backend 沒有推理強度就跳過），最後確認。instance 只在最後**重新啟動一次**，並開**全新的 session**：對話不會跨 backend 延續。如果新的 CLI 無法啟動，而你把 Agent 換回來，只要 AgEnD 能確定是哪一段對話，Agent 就會接續原本的對話。`/backend <backend> [模型] [推理強度]` 會直接跳到確認。2.2.5 起，每個 backend 都會列出，並附上 AgEnD 電腦對它的判斷（[後端可用性](#後端可用性與模型清單-backend-availability-and-model-lists-225)）：未安裝、未登入或版本太舊的會停用並寫出原因，直接打出來也會被拒絕並說明原因；尚未檢查的仍可選；目前使用中的 backend 永遠不會停用。Discord 的選單無法停用單一選項，所以原因寫在選項文字裡，選了就會告訴你為什麼。ClassicBot 房間也能用，限該房間的管理員。
 - **`/effort`**（頻道管理員）— 設定推理強度（`low` / `medium` / `high` / `xhigh` / `max`，會限制在後端接受的範圍內）。Claude Code、Grok、Antigravity 和 Muse 可以在執行中直接更改；Kiro CLI 和 Codex 要重啟 instance 才會生效；OpenCode 沒有推理強度設定。agent 可以用 `get_effort` 讀取。
 
 ## 每日摘要 (Daily summary)
@@ -668,7 +668,7 @@ defaults:
       events: ["*"]
 ```
 
-名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
+名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`resume_held`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
 
 ## Discord adapter
 

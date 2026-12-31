@@ -27,7 +27,7 @@ import type { FleetConfig } from "./types.js";
 import { channelWithDefaults } from "./config.js";
 import { settingsChangeDiff, settingsDisplay, type SettingsChangeDiff } from "./settings-change.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
-import { SettingsConfirmationError } from "./settings-confirmation.js";
+import { SettingsConfirmationError, type LinkNoticeKind, type VerifiedLinkScope } from "./settings-confirmation.js";
 import { validateFleetConfig, validateClassicBotConfig } from "./config-validator.js";
 import { settingsEffectAuthority, settingsSecretAuthority, type SettingsChangeAuthority } from "./settings-authority.js";
 import { namedLinkEffective, quickLinkEffective } from "./authority/web-authority.js";
@@ -85,15 +85,26 @@ export interface SettingsEffectContext {
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
 /** M-4267: Settings' Sync time now (src/host-clock.ts). */
 export const LOCAL_PANE_ROOT_PATH = "/api/settings/local-pane-root";
-/** M-5947: only an administrator on this Fleet's own dashboard proposes it (settings-http-confirmation.ts). */
+/** M-5947: only an administrator proposes it (settings-http-confirmation.ts); over the fixed public link, a verified one (#6243). */
 export const HUB_ACCOUNT_RECOGNITION_PATH = "/api/settings/hub/account-recognition";
 export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
 /**
- * #6243: the held changes that need a verified admin when they come over the fixed public link — to propose one and to
- * apply it (settings-http-confirmation.ts, FleetManager.verifiedLinkAdmin). On the AgEnD computer and its network they are
- * as they were, and the temporary link refuses them.
+ * #6243: the held changes that need a verified admin when they come over a public link — to propose one and to apply it
+ * (settings-http-confirmation.ts, FleetManager.verifiedLinkAdmin). On the AgEnD computer and its network they are as they
+ * were. "fixed": the temporary link refuses them. "any": connecting to a Hub with a code, from a verified admin over
+ * either link (disconnecting and cancelling stay any admin's, as removing an organization connection is).
  */
-export const linkVerifiedChange = (method: string, path: string): boolean => method === "POST" && path === HOST_CLOCK_SYNC_PATH;
+export const linkVerifiedChange = (method: string, path: string): VerifiedLinkScope | null =>
+  method === "POST" && (path === HOST_CLOCK_SYNC_PATH || /^\/api\/hub\/member\/company-join\/(?:start|resume|repair-trust|reconnect)$/.test(path))
+    || method === "PUT" && path === HUB_ACCOUNT_RECOGNITION_PATH ? "fixed"
+    : method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm)$/.test(path) ? "any" : null;
+/**
+ * #6243: the changes over a public link that always post a Notice, since they outlast the browser that made them: the Fleet
+ * starts connecting to a Hub (organization sign-in, Reconnect, or a code's last step), or account recognition is turned on.
+ */
+export const linkNoticeOf = (method: string, path: string, body: unknown): LinkNoticeKind | null =>
+  method === "POST" && /^\/api\/hub\/member\/(?:company-join\/(?:start|reconnect)|pairing\/confirm)$/.test(path) ? "hub"
+    : method === "PUT" && path === HUB_ACCOUNT_RECOGNITION_PATH && (body as { enabled?: unknown } | null)?.enabled === true ? "recognition" : null;
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
 /**
  * AGEND-148 (Prism R3 on #3539): installing — and so Updating — an AI CLI on a paired Windows computer from the dashboard (runtime-api.ts). The Update button reuses this route, and Install

@@ -137,7 +137,7 @@ describe("Discord forwarded message images", () => {
       reference: { type: MessageReferenceType.Forward, messageId: "our-text" },
       fetchReference: vi.fn(async () => { throw Error("inaccessible original channel"); }),
       messageSnapshots: new FakeCollection<any>().set("s", { content: "<@self-bot> original words", embeds: [], attachments: new FakeCollection<any>() }) }));
-    expect(got.text).toContain("<@self-bot>");
+    expect(got.forwarded[0].text).toContain("<@self-bot>");
     expect((await classic(got, true)).forwardToClassicInstance).not.toHaveBeenCalled();
   });
 
@@ -209,7 +209,8 @@ describe("Discord forwarded message images", () => {
     expect(got.attachments).toEqual([
       expect.objectContaining({ kind: "photo", fileId: "1500000000000000007" }),
     ]);
-    expect(got.text).toContain("original text");
+    expect(got.text).toBe("look at this");
+    expect(got.forwarded).toEqual([{ text: "original text", sentAt: expect.any(Date) }]);   // M-5992: discord.js' own time for it
     expect((adapter as any).attachmentUrls.get("1500000000000000007"))
       .toBe("https://cdn.example/photo.png");
   });
@@ -229,9 +230,8 @@ describe("Discord forwarded message images", () => {
     const got = await inbound(msg);
 
     expect(got.attachments).toEqual([expect.objectContaining({ kind: "photo", fileId: "att-9" })]);
-    expect(got.text).toContain("look at this");
-    expect(got.text).toContain("[Forwarded]");
-    expect(got.text).toContain("original text");
+    expect([got.text, got.humanOriginalBody]).toEqual(["look at this", "look at this"]);   // M-5992: only what was typed
+    expect(got.forwarded).toEqual([{ text: "original text" }]);
   });
 
   it("turns a forwarded image EMBED into a downloadable photo attachment", async () => {
@@ -319,7 +319,7 @@ describe("Discord forwarded message images", () => {
 
     expect(got.attachments).toEqual([expect.objectContaining({ kind: "photo", fileId: "att-1" })]);
     expect(got.text).toBe("here");
-    expect(got.text).not.toContain("[Forwarded]");
+    expect(got.forwarded).toBeUndefined();
   });
 
   it("delivers image attachments from the replied-to message", async () => {
@@ -404,16 +404,17 @@ describe("Discord forwarded message images", () => {
     expect(got.attachments).toBeUndefined();
   });
 
-  it("a bare forward still reads as the forwarded text itself (no label)", async () => {
+  it("a bare forward: the words come beside the text, which is what was typed, nothing (M-5992)", async () => {
     const snapshots = new FakeCollection<any>();
     snapshots.set("snap-1", {
-      message: { content: "forwarded words", embeds: [], attachments: new FakeCollection<any>() },
+      message: { content: "forwarded words", embeds: [{ title: "A title", description: "and more" }], timestamp: "2026-12-31T09:14:00.000Z", attachments: new FakeCollection<any>() },
     });
     const msg = fakeMessage({ messageSnapshots: snapshots });
 
     const got = await inbound(msg);
 
-    expect(got.text).toBe("forwarded words");
+    expect([got.text, got.humanOriginalBody]).toEqual(["", ""]);
+    expect(got.forwarded).toEqual([{ text: "forwarded words\nA title\nand more", sentAt: new Date("2026-12-31T09:14:00.000Z") }]);
   });
 
   // #2646: a reply to a FORWARD — the forward's own content/embeds are empty; its body is in messageSnapshots.

@@ -393,8 +393,9 @@ defaults:
 
 Emitted events are `hang`, `mcp_died`, `pty_error`, `pty_recovered`,
 `cost_warning`, `cost_limit`, `schedule_deferred`, `model_failover`,
-`model_recovered` and `context_lost` (an instance gave up resuming after
-repeated failed starts and began a fresh conversation). Use `events: ["*"]` to subscribe to all emitted events.
+`model_recovered`, `context_lost` (a new conversation began because the old one no
+longer exists) and `resume_held` (an instance stopped because repeated starts could
+not resume its conversation, which is kept). Use `events: ["*"]` to subscribe to all emitted events.
 `instance.started`, `instance.stopped`, `rotation` and `crash_loop` are not emitted.
 
 ---

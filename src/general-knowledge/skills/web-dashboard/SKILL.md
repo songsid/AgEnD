@@ -84,9 +84,11 @@ Refused over any public link, for an admin too: **Personal assistant** tokens, p
 credential, **Test Room**, and downloading the Windows Runtime package or copying its
 install command. Fixed link only, for an admin: **Finish setup** and the Hub's **Group permissions** row.
 **Identity card upload limits**: the page offers it on the fixed link. Fixed link only, for a verified admin: **Get a token for me** (it can
-replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, **The AgEnD computer's clock**
+replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, connecting this Fleet to a Hub with an
+organization account, **Reconnect**, letting agents recognize the connected account, **The AgEnD computer's clock**
 (**Sync time now** too), **Recent failed sign-ins** and **Revoke other devices' authorization**. An admin whose browser isn't
-verified sees why there, with **Authorize this browser**.
+verified sees why there, with **Authorize this browser**. Connecting to a Hub with a pairing code needs a verified admin over any
+public link.
 HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`) puts them on a second route of the same tunnel instead: Cloudflare → the
@@ -170,6 +172,8 @@ account.
   DMs are closed, or Telegram's `/start web` DM) makes the browser **Verified** at once, with no card. The same DM gets
   "*browser* signed in with the code sent to you, and is verified until …" with **Not me**, which signs that browser
   out. With no DM, General gets one line with no details: `/web revoke` if it wasn't you.
+- **Which agents it counts for.** Those of every bot on the same chat app, whichever bot the admin signed in through; never for what the admin sends to agents on the other one. A receipt that an agent forwards keeps its authority wherever it is read.
+  A browser verified before this update counts only for its sign-in bot's agents until the admin signs in with `/web` again.
 - **A guest's private /web code** makes the guest's browser verified as that account, for identity only. The
   same DM gets "*browser* signed in as a guest … verified as you until …" with **Not me**, and the session menu says
   **Guest · Verified until …**. Agents still see `@web:g`; the receipt says `authority.kind: web-guest` naming the

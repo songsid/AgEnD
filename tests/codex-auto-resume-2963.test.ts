@@ -196,6 +196,17 @@ describe("#2963 the one-shot resume id (restart_instance resume_session_id)", ()
     expect(resumes(cmd, TODAY)).toBe(true);
     expect(warning).toBe(`The Codex conversation asked for (${OLD}) cannot be resumed for ${ws} (not-found), so this launch resumes as usual.`);
   });
+
+  it("S-1613: that conversation or a new one: gone at launch, never another one of the folder", () => {
+    stateDb([{ id: TODAY, cwd: ws }]); rollout(TODAY, ws);
+    writeFileSync(join(instanceDir, CODEX_RESUME_NEXT_FILE), JSON.stringify({ id: OLD, only: true }));
+    const { cmd, warning } = launch();
+    expect(fresh(cmd)).toBe(true);
+    expect(warning).toContain(`Codex could not resume the earlier conversation for ${ws} (${OLD}), so this launch started a NEW one.`);
+    expect(existsSync(join(instanceDir, CODEX_RESUME_NEXT_FILE)), "consumed").toBe(false);
+    rollout(OLD, ws); writeFileSync(join(instanceDir, CODEX_RESUME_NEXT_FILE), JSON.stringify({ id: OLD, only: true }));
+    expect(resumes(launch().cmd, OLD)).toBe(true);
+  });
 });
 
 describe("#2963 restart_instance { resume_session_id }", () => {

@@ -9,7 +9,7 @@ import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { hubRig } from "./helpers/hub-rig.js";
 const deferred = () => { let release!: (v: unknown) => void; const promise = new Promise<unknown>(r => { release = r; }); return { promise, release }; };
-function request(options: { query?: string; owner?: boolean; admin?: boolean; gateway?: boolean; named?: boolean; guest?: boolean; verified?: boolean; read?: () => Promise<unknown> } = {}) {
+function request(options: { query?: string; owner?: boolean; admin?: boolean; gateway?: boolean; named?: boolean; guest?: boolean; verified?: boolean; authorized?: boolean; read?: () => Promise<unknown> } = {}) {
   let live = true, raw: unknown = { hub_member: { enabled: false } };
   const token = "fixture-token", exposureId = "fixture", host = "fixture.invalid";
   const sessions = options.named === undefined ? null : new WebSessionStore();
@@ -24,7 +24,8 @@ function request(options: { query?: string; owner?: boolean; admin?: boolean; ga
     shuttingDown: false, webAuthorityState: () => ({ epoch: 1 }), settingsRole: () => ({
       role: options.verified === false ? { ok: false, reason: "link_off" } : { ok: true, actor: { user_id: "admin", adapter_id: "discord" }, account: true },
       handle: session?.record.handle,
-    }), webPerson: () => ({ name: "Admin" }), hubLinkHostSession: FleetManager.prototype.hubLinkHostSession };
+    }), webPerson: () => ({ name: "Admin" }), hubLinkCardSession: FleetManager.prototype.hubLinkCardSession, hubLinkSession: (FleetManager.prototype as any).hubLinkSession,
+    verifiedLinkAdmin: () => options.authorized === true };
   const answer = new Promise<{ status: number; body: any }>(resolve => {
     let status = 0;
     const res: any = { writeHead(n: number) { status = n; }, setHeader() {}, end(text: string) { resolve({ status, body: JSON.parse(text) }); } };
@@ -42,7 +43,10 @@ describe("connection card's passive Settings projection", () => {
   it.each([{ owner: false }, { admin: false }, { gateway: true }])("refuses before private-file access %j", async options => {
     const r = request(options); expect((await r.answer).status).toBe(403); expect(r.read).not.toHaveBeenCalled();
   });
-  it("reads the same passive projection for a verified fixed-link admin without a company session", async () => {
+  it("a verified admin over the fixed link gets the same answer as on the AgEnD computer (#6243)", async () => {
+    expect(await request({ named: true, authorized: true }).answer).toEqual({ status: 200, body: { ok: true, enabled: false, connectionCardV1: true, pairing: { state: "unpaired" } } });
+  });
+  it("another admin of the fixed link reads the same passive projection, told that signing in needs a verified one", async () => {
     const pairing = { state: "held", hold: "revoked", memberOrigin: "https://hub.invalid" };
     const r = request({ named: true, read: async () => pairing });
     expect(await r.answer).toEqual({ status: 200, body: { ok: true, enabled: false, connectionCardV1: true, pairing, companySignInOnHost: true } });

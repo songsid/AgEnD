@@ -57,8 +57,7 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
   catch {
     source = null;
   }
-  // M-5075: what this computer's network looks like is for its own sign-in; the fixed link's administrator types the addresses.
-  if (!source || action === "/address" && source.overLink) {
+  if (!source) {
     send(res, 403, { error: "host_session_required" });
     return true;
   }
@@ -85,7 +84,9 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
     let result: unknown;
     if (!action) {
       const view = await control.inspect(owner);
-      result = view.initialized || owner.overLink ? view : { ...view, addresses: control.addresses(owner) };
+      if (!owner.current())
+        throw new HubWebInitError("denied");
+      result = view.initialized ? view : { ...view, addresses: control.addresses(owner) };
     }
     else if (action === "/address")
       result = await control.place(z.strictObject({ host: z.string().min(1).max(253) }).parse(input).host, owner);

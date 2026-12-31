@@ -97,6 +97,8 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 
 這是共用的操作員憑證，不是個別使用者帳號或角色系統。`/web` 需要 fleet 管理員。管理員可以透過這個 Fleet 在同一平台的任何 bot 使用 `/web`；裝置登入碼由列有該管理員的 bot 傳送，而且只傳給本人的帳號。`/web revoke` 會登出所有人，仍然必須透過列有該管理員的 bot 使用。但任何持有登入碼、session 或 header token 的人都能使用；本機 HTTP 操作不會逐次重查聊天允許名單。公開請求還必須確認發碼者的權限／綁定與入口仍有效。登入碼在用掉之前請視同密碼；選單的碼只會私送。
 
+**透過一個 bot 驗證的瀏覽器，對同一平台的所有 bot 都有效。** 管理員透過這個 Fleet 的一個 bot 驗證瀏覽器後，對同一平台其他 bot 的 Agent，訊息、按鈕和指令也帶有本人的授權，也可以使用這些 Agent 的密鑰頁面。是否為管理員，看登入時那個 bot 的管理員名單。除了子主題的權限卡片，不會再查另一個 bot 自己的名單和存取設定。對另一個聊天平台的 Agent 不能直接使用：訊息、按鈕、指令和密鑰頁面都不行。由 Agent 轉傳的收據，不論在哪裡查看，都保有原本的授權。把這個人從名單移除，或移除那個 bot，下次檢查時就失效，已送出的網頁訊息也一樣。在 Discord 或 Telegram 上給的確認，只要本人仍是該平台的管理員，就仍然有效。訪客的瀏覽器只對登入時的那個 bot 有效。
+
 ## 臨時公開 gateway 與本機讀取
 
 所屬 adapter 的 General 管理員明確點選後，才開受管理的公開連結，預設兩小時（可設 1–480 分鐘，從同意起固定期限；固定 named tunnel 網域時最多 10080 分鐘或不到期，並可選擇 `auto_open`，在重啟後替上次開啟的管理員重開，但不送出任何登入碼）。只用固定版本／checksum 驗證的 cloudflared，與 `/login` 共用單一 tunnel 名額。獨立 listener 使用程式指定的來源脈絡，不信任 proxy header。只接受當前完整 HTTPS Host 與核准面板路由，不在本機 Host 清單加 wildcard。即使本機讀取開放，公開 `/view` 與用量仍要登入；不暴露 health、agent、發碼、preview 或舊 restart API。即時串流（`/ui/events`）只在固定的 named tunnel 網址上提供，而且只給管理員工作階段。
@@ -169,7 +171,9 @@ Daemon 透過 `~/.agend/instances/<name>/channel.sock` 與 AgEnD MCP bridge 通�
 - 管理員等級的 cookie session；聊天帳號仍是自己 connection 的管理員，也是變更涉及的每個 connection 的管理員（帳號 id 以平台區分）；
 - 擁有者自己的開關仍然有效：網頁授權總開關（`web.verified_authority.enabled`）、**只有 AgEnD 電腦可以授權**（`loopback_only`：只有 AgEnD 電腦自己的瀏覽器能確認，有沒有驗證碼都一樣），以及經由臨時或固定連結時該連結的選項（`quick_link`、`named_link`）。web-only fleet 的 session 經由連結時，必須是用驗證器從外面登入的擁有者（#3008）。
 
-**透過公開連結時需要已驗證管理員的變更（#6243）。** 校正 AgEnD 電腦的時鐘就是其中一項：透過固定公開連結時，提出變更的瀏覽器，以及透過連結套用變更的瀏覽器，都必須屬於已驗證的管理員。也就是這個工作階段的帳號確認過這個瀏覽器、帳號仍是管理員、固定連結的選項已開啟，而且「只有 AgEnD 電腦可以授權」已關閉。變更執行時會再檢查一次。臨時連結不能提出這項變更。
+**透過公開連結時需要已驗證管理員的變更（#6243）。** 這些變更包括校正 AgEnD 電腦的時鐘、把這個 Fleet 連接或重新連接到 Hub，以及讓 Agent 辨認連接的 Hub 帳號。透過固定公開連結時，提出變更的瀏覽器，以及透過連結套用變更的瀏覽器，都必須屬於已驗證的管理員。也就是這個工作階段的帳號確認過這個瀏覽器、帳號仍是管理員、固定連結的選項已開啟，而且「只有 AgEnD 電腦可以授權」已關閉。變更執行時會再檢查一次。臨時連結不能提出這些變更，只有用配對碼連接例外，而且同樣需要已驗證的管理員。透過固定公開連結設定 Hub、變更它的目錄或位址時，也用同一項檢查，但不會先列為等待確認的變更。透過連結用組織帳號登入時，會回到開啟連結時的位址。連結關閉或瀏覽器不再是已驗證狀態時，這次登入就會結束。透過公開連結確認連接 Hub 或開啟帳號辨認時，會發出通知。移除連接和在 AgEnD 電腦上一樣，任何管理員都能操作。
+
+在 AgEnD 電腦上，可以用 `agend web` 的登入設定 Hub，已驗證的管理員也可以在那裡用聊天帳號登入後設定。
 
 **絕不能確認的。** agent 絕不能確認自己的請求，包含被 prompt injection 牽著走的 agent。擋住它的是它沒有真人的瀏覽器 cookie session，不是它的位置：在主機上的 agent 同樣在 loopback。`agend settings confirm` 拒絕 agent 環境，agent token 也不是 session。訪客、唯讀 session、非管理員、header token（CLI 用的）、已配對的 Windows 電腦，都不能確認 Settings。聊天型 fleet 的 General 卡片仍是另一個確認管道；主機上的 `agend settings confirm <id>` 仍是主機與 setup 頁（fleet 尚未存在時）的做法。
 

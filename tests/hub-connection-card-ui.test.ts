@@ -18,10 +18,11 @@ afterEach(async () => {
   for (const p of pages.splice(0)) { await p.unmount(); p.restore(); }
   confirmations.resetConfirmations(); clientModule.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
-async function fixture(options: { enabled?: boolean; pairing?: any; language?: string; legacy?: boolean; public?: boolean; fixed?: boolean; bad?: any; heldRead?: Promise<any>; write?: Promise<any>; pending?: boolean; operation?: any; failedAfterWrite?: number; display?: any; probe?: (address: string) => any; start?: (body: any) => any } = {}) {
+async function fixture(options: { enabled?: boolean; pairing?: any; language?: string; legacy?: boolean; public?: boolean; fixed?: boolean; verified?: boolean; bad?: any; heldRead?: Promise<any>; write?: Promise<any>; pending?: boolean; operation?: any; failedAfterWrite?: number; display?: any; probe?: (address: string) => any; start?: (body: any) => any } = {}) {
   const p = page({ url: "http://127.0.0.1:19290/settings/hub", storage: { agend_lang: options.language ?? "en" } }); pages.push(p);
   vi.stubGlobal("crypto", webcrypto); if (options.public || options.fixed) p.document.body.dataset.publicLink = "1";
-  words.setLang(options.language ?? "en");
+  if (options.fixed) p.document.body.dataset.fixedLink = options.verified ? "verified" : "admin";
+  words.setLang(options.language ?? "en"); (await import("/assets/web-authorize.js" as string)).resetWebAuthorization();
   let enabled = options.enabled ?? false, pairing = options.pairing ?? { state: "unpaired" }, changed = false, failures = options.failedAfterWrite ?? 0;
   const calls: any[] = [], listeners = new Set<(p: any) => void>(), off = vi.fn();
   let rows = [{ agent: "atlas", display: "Atlas", revision: 0, state: "private", exposureId: null, enforceable: true }];
@@ -40,8 +41,9 @@ async function fixture(options: { enabled?: boolean; pairing?: any; language?: s
       }
       if (changed && failures-- > 0) return response({ error: "unavailable" }, 503);
       if (options.heldRead) return options.heldRead;
-      return response(options.bad ?? { ok: true, enabled, ...(!options.legacy && path.includes("?v=2") ? { connectionCardV1: true, pairing, ...(options.fixed ? { companySignInOnHost: true } : {}) } : {}) });
+      return response(options.bad ?? { ok: true, enabled, ...(!options.legacy && path.includes("?v=2") ? { connectionCardV1: true, pairing, ...(options.fixed && p.document.body.dataset.fixedLink !== "verified" ? { companySignInOnHost: true } : {}) } : {}) });
     }
+    if (path === "/ui/authorization") return response(p.document.body.dataset.fixedLink === "verified" ? { state: "verified", until: Date.now() + 60_000, fixedLink: "verified" } : { state: "none", reason: "not_authorized", canRequest: true, fixedLink: "admin" });
     if (path.endsWith("/company-join/probe") && options.probe) return response(options.probe(JSON.parse(init.body).address));
     if (path.endsWith("/company-join/cancel") && options.start) return response({ ok: true, operation: { operationId: id, state: "cancelled", issued: false, outcomeKnown: true } });
     if (path.endsWith("/company-join/start") && options.start) { const r = options.start(JSON.parse(init.body)); if (r === "throw") throw new TypeError("network"); return response(r.body, r.status); }
@@ -57,21 +59,36 @@ const button = (p: AppPage, label: string) => [...p.root.querySelectorAll("butto
 async function click(p: AppPage, label: string) { const b = button(p, label); expect(b, label).toBeTruthy(); fire(b, "click"); await settle(20); }
 describe("one Hub connection card", () => {
   it.each([
-    ["en", "To sign in with your organization account, open Settings › Hub on the AgEnD computer."],
-    ["zh-TW", "要用組織帳號登入，請到 AgEnD 電腦上開啟「設定 › Hub」。"],
-  ])("a fixed link shows the local sign-in note and keeps pairing-code entry available (%s)", async (language, note) => {
+    ["en", "Over the fixed public link, only a verified administrator can connect this Fleet to a Hub or let agents recognize its account.", "Authorize this browser"],
+    ["zh-TW", "透過固定連結時，只有已驗證的管理員能把這個 Fleet 連接到 Hub，或讓 Agent 辨認它的帳號。", "授權這個瀏覽器"],
+  ])("#6243: over the fixed link a browser that isn't verified sees why and how to authorize it, and no way to connect (%s)", async (language, note, authorize) => {
     const f = await fixture({ fixed: true, enabled: true, language });
-    await until(() => f.p.root.querySelector("#hubAddress"));
-    expect(f.p.root.querySelector("#hubCompanyAddress")).toBeNull();
-    expect(f.p.root.textContent).toContain(note);
-    expect(f.calls.some(c => c.path.includes("/company-join"))).toBe(false);
+    await until(() => f.p.root.querySelector("[data-link-gate]"));
+    expect(f.p.root.textContent).toContain(note); expect(f.p.root.textContent).toContain(authorize);
+    expect([f.p.root.querySelector("#hubCompanyAddress"), f.p.root.querySelector("#hubAddress")]).toEqual([null, null]);
+    expect(f.p.root.querySelector("#hubMemberEnabled")).toBeTruthy();   // what any of its admins may still do
+    expect(f.calls.some(c => c.path.includes("/company-join/"))).toBe(false);
   });
-  it("a connected fixed link shows the Hub address and can share an agent without a company session", async () => {
+  it("#6243: a verified administrator over the fixed link has the same card as on the AgEnD computer", async () => {
+    const f = await fixture({ fixed: true, verified: true, enabled: true });
+    await until(() => f.p.root.querySelector("#hubCompanyAddress"));
+    expect(f.p.root.querySelector("[data-link-gate]")).toBeNull(); expect(f.p.root.querySelector("#hubAddress")).toBeTruthy();
+  });
+  it.each([false, true])("#6243: Reconnect waits for a verified browser; Remove doesn't (verified: %s)", async verified => {
+    const pairing = { state: "held", hold: "revoked", hubId: id, binding: "b".repeat(64), memberOrigin: "https://member.example.test" }, display = { webOrigin: "https://hub.example.test", label: "My Fleet", hubName: "Example Hub", ownerLabel: null };
+    const f = await fixture({ fixed: true, verified, enabled: true, pairing, display }); await until(() => button(f.p, "Remove this connection")); expect(!!button(f.p, "Reconnect")).toBe(verified);
+  });
+  it("#6243: over the temporary link the card says it needs the fixed link or the AgEnD computer, not that reading failed", async () => {
+    const f = await fixture({ public: true, bad: { ok: false, error: "admin_required" } });
+    await until(() => f.p.root.textContent.includes("This can't be done over a temporary public link."));
+    expect(f.p.root.textContent).not.toContain("Connection settings could not be read");
+  });
+  it("a connected fixed link shows the Hub and can share an agent without a company session", async () => {
     const f = await fixture({ fixed: true, enabled: true, pairing: paired() });
     await until(() => f.p.root.querySelector(".hub-exposure-main input"));
     expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("connected");
-    expect(f.p.root.textContent).toContain("https://hub.example.test");
-    expect(f.calls.some(c => c.path.includes("/company-join"))).toBe(false);
+    expect(f.p.root.textContent).toContain("Example Hub");
+    expect(f.calls.some(c => c.path.includes("/company-join/"))).toBe(false);
     const input = f.p.root.querySelector(".hub-exposure-main input");
     input.checked = true; fire(input, "change");
     await until(() => f.c.setExposed.mock.calls.length);

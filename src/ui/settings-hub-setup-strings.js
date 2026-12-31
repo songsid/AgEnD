@@ -1,9 +1,10 @@
 // Owned by the lazy setup module: retained tabs never need newer global strings.
 import { register, t } from "/assets/app-i18n.js";
+import { atAgendComputer } from "./settings-link-words.js";
 register("hubSetup", {
   en: {
     provided: "Provided (not shown)", title: "Set up a Hub", hint: "Run a team Hub on this computer. Your directory checks sign-ins; the administrator you choose claims administration when they first sign in.",
-    start: "Set up on this computer", local: "To set up a Hub, go to the AgEnD computer, run agend web in a terminal there, and set it up on the page it opens.",
+    start: "Set up on this computer", local: "To set up a Hub on the AgEnD computer, run agend web in a terminal there and use the page it opens, or sign in there as a verified administrator. A verified administrator can also do it over the fixed public link.",
     unsupported: "This page and server don't support the same setup flow. Reload to continue.",
     initialized: "A Hub is already set up. Reload Settings to see its controls.", incomplete: "An earlier setup did not finish. Keep its existing files and finish it with the CLI fallback before starting another setup.",
     hub: "Hub and addresses", directory: "Directory connection", administrator: "Administrator and retention", review: "Review and create",
@@ -39,13 +40,13 @@ register("hubSetup", {
     directoryError: "The directory connection or administrator could not be verified. Check the service account, CA and sign-in name, then try again.",
     administratorNotFound: "The directory has no account named “{0}”. Check the sign-in name.",
     network: "A listener address is unavailable or a port is in use. Choose addresses on this computer and free, distinct ports.", trust: "Check and confirm every CA fingerprint before continuing.",
-    expired: "This review expired. Go back and test again.", stale: "Settings changed during setup. Reload and start again.", denied: "Only the AgEnD computer's own sign-in can set up a Hub. On that computer, run agend web in a terminal and set it up on the page it opens.",
+    expired: "This review expired. Go back and test again.", stale: "Settings changed during setup. Reload and start again.", denied: "This sign-in can't set up a Hub. On the AgEnD computer, run agend web in a terminal and use the page it opens, or authorize this browser as an administrator and reload.",
     busy: "Another setup check is still running. Wait a moment and try again.", unavailable: "Setup could not finish. Check Settings before trying again.",
     uncertain: "The result could not be confirmed. Reload Settings to check whether the Hub was created before trying again.", caInvalid: "Use one to four PEM CA certificates, with no other text.",
   },
   "zh-TW": {
     provided: "已提供（不顯示）", title: "設定 Hub", hint: "在這台電腦執行團隊 Hub。目錄會驗證登入；你指定的管理員第一次登入時，才會取得管理權限。",
-    start: "在這台電腦設定", local: "要設定 Hub，請到 AgEnD 電腦，在終端機執行 agend web，再用它開啟的頁面設定。",
+    start: "在這台電腦設定", local: "要在 AgEnD 電腦上設定 Hub，請在終端機執行 agend web，再用它開啟的頁面設定，或在那裡以已驗證的管理員登入。已驗證的管理員也可以透過固定連結設定。",
     unsupported: "這個網頁和伺服器的設定流程版本不同。請重新整理後繼續。",
     initialized: "Hub 已設定。請重新整理設定頁以查看控制項。", incomplete: "先前的設定尚未完成。請保留現有檔案，用 CLI 備援流程完成後，再開始新的設定。",
     hub: "Hub 與成員傳輸位址", directory: "目錄連線", administrator: "管理員與保留天數", review: "檢查並建立",
@@ -81,11 +82,11 @@ register("hubSetup", {
     directoryError: "無法驗證目錄連線或管理員。請檢查服務帳號、CA 與登入名稱後再試。",
     administratorNotFound: "組織目錄裡找不到「{0}」這個帳號。請確認登入名稱。",
     network: "監聽位址無法使用，或連接埠已被佔用。請使用這台電腦上的位址及可用、不同的連接埠。", trust: "請核對並確認每一張 CA 憑證的指紋後繼續。",
-    expired: "這次檢查已到期。請返回並重新測試。", stale: "設定過程中其他設定已變更。請重新整理後再開始。", denied: "只有 AgEnD 電腦自己的登入能設定 Hub。請在那台電腦的終端機執行 agend web，再用它開啟的頁面設定。",
+    expired: "這次檢查已到期。請返回並重新測試。", stale: "設定過程中其他設定已變更。請重新整理後再開始。", denied: "這個登入不能設定 Hub。請在 AgEnD 電腦的終端機執行 agend web，再用它開啟的頁面設定，或以管理員身分授權這個瀏覽器後重新整理。",
     busy: "另一項設定檢查仍在執行。請稍候再試。", unavailable: "設定未能完成。再次嘗試前，請先檢查設定頁。",
     uncertain: "無法確認結果。請先重新整理設定頁，確認 Hub 是否已建立，再嘗試一次。", caInvalid: "請使用一到四張 PEM CA 憑證，不要包含其他文字。",
   },
 });
-export const hs = (key, ...args) => t(`hubSetup.${key}`, ...args);
+export const hs = (key, ...args) => atAgendComputer(`hubSetup.${key}`, ...args);
 /** `name`: the administrator sign-in name the person typed (M-5073: "administrator" names it). */
 export const setupError = (code, name = "") => ["addressInvalid", "needListen"].includes(code) ? hs(code) : code === "sameHost" ? hs(code, typeof location !== "undefined" ? location.hostname : "") : code === "administrator" ? t("hubSetup.administratorNotFound", name) : hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");

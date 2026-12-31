@@ -12,6 +12,7 @@ import {
   promptCallbackPattern,
 } from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
+import type { ForwardedMessage } from "../../forwarded-message.js";
 import { EventEmitter } from "node:events";
 import { CPU_PROFILE_MAX_SECONDS } from "../../cpu-profile.js";
 import { slashLock } from "../../command-table.js";
@@ -687,7 +688,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // block entirely, silently dropping the forwarded text and images. The
       // forwarded payload matters regardless of whether the forwarder added
       // their own words.
-      const forwardedParts: string[] = [];
+      const forwarded: ForwardedMessage[] = [];
       // Images that arrive as embeds rather than attachments — a forwarded
       // image is often re-materialized by Discord as an embed of type "image".
       // Only that type: "rich"/"link" (link previews) and "video"/"gifv" are
@@ -727,15 +728,18 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           // but discord.js unwraps that layer while constructing Message and
           // stores MessageSnapshot values directly in messageSnapshots. Accept
           // the raw wrapper too for compatibility with hand-built integrations.
-          const snapshot = value?.message ?? value;
-          if (snapshot?.content) forwardedParts.push(snapshot.content);
+          const snapshot = value?.message ?? value, parts: string[] = [];
+          if (snapshot?.content) parts.push(snapshot.content);
           if (snapshot?.embeds?.length) {
             collectImageEmbeds(snapshot.embeds);
             for (const e of snapshot.embeds) {
-              if (e.title) forwardedParts.push(e.title);
-              if (e.description) forwardedParts.push(e.description);
+              if (e.title) parts.push(e.title);
+              if (e.description) parts.push(e.description);
             }
           }
+          // Discord says when it was written, never by whom.
+          const at = Number(snapshot?.createdTimestamp ?? Date.parse(snapshot?.timestamp ?? ""));
+          forwarded.push({ text: parts.join("\n"), ...(Number.isFinite(at) && at > 0 ? { sentAt: new Date(at) } : {}) });
           // Forward attachments (images, files) into the main message
           if (snapshot?.attachments?.size > 0) {
             for (const [, att] of snapshot.attachments) {
@@ -749,12 +753,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       // attachments would download content the user only linked. Forwarded
       // images are collected exclusively from messageSnapshots above.
 
-      if (forwardedParts.length > 0) {
-        const forwarded = forwardedParts.join("\n");
-        // A bare forward reads as the forwarded text itself (unchanged
-        // behaviour); a forward with a comment keeps both, labelled.
-        text = text ? `${text}\n[Forwarded]\n${forwarded}` : forwarded;
-      } else if (!text && msg.embeds.length > 0) {
+      // M-5992: what was forwarded goes beside the typed text, never into it: the Fleet shows it to the agent as a quote.
+      if (!forwarded.length && !text && msg.embeds.length > 0) {
         // Rich embeds (links, bot messages, etc.)
         const parts: string[] = [];
         for (const e of msg.embeds) {
@@ -873,6 +873,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         timestamp: msg.createdAt,
         isBotMessage,
         humanOriginalBody,
+        ...(forwarded.length ? { forwarded } : {}),
         ...(humanOrigin && !msg.webhookId && !messageSnapshots?.size && !msg.reference?.type && msg.channel?.type === ChannelType.PublicThread
           ? { discordThreadText: true } : {}),
         humanOrigin,

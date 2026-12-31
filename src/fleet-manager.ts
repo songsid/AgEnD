@@ -1,4 +1,5 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
+import { resumeHeldFor } from "./resume-held.js";
 import { cleared, closeLaunch, decideStart, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
@@ -155,6 +156,7 @@ import type { RoomContactContext } from "./room-contact-flow.js";
 import type { RoomFence, RoomLaunch } from "./room-contact-turns.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
+import type { WebPromptViewer } from "./prompts/web.js";
 import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
@@ -174,7 +176,7 @@ import { setUsageAttemptLogger } from "./usage/vendor-attempts.js";
 import { setRunningUsageProviders, setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { codexLocation, codexProcessHeld, reserveCodexProcess } from "./codex-holders.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
-import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
+import { kiroOwnedConversation, listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
 import { sharedKiroV2StoreLane } from "./backend/kiro-v2-store.js";
 import { SEPARATE_FEATURE_KEYS, hasLegacyOffice, normalizeOfficeStorage } from "./dashboard-permissions.js";
@@ -183,14 +185,15 @@ import { loginNoticeMode, normalizeNoticeDelivery, setNoticeMode } from "./notic
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
-import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
+import { FORWARD_ONLY_TEXT, forwardedInbound, inSenderWords } from "./forwarded-message.js";
+import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, receiptApp, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
 import { hubRoomHistorySettings } from "./hub-room-history-settings.js";
 import { prepareSettingsEffect } from "./settings-effect.js";
 import { settingsDisplay } from "./settings-change.js";
-import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
+import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason, type LinkNoticeKind, type VerifiedLinkScope } from "./settings-confirmation.js";
 import { SettingsHttpConfirmation, type SettingsSelfConfirmation } from "./settings-http-confirmation.js";
 import { SettingsControlServer } from "./settings-control.js";
 import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
@@ -347,9 +350,11 @@ import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
 import { effortOfferedUnasked, readEffortMetadata, readGrokEffortLevels } from "./backend/effort-metadata.js";
 import { codexEffort, flagEffort } from "./backend/launch-effort.js";
+import { codexSessionsDirOf, CODEX_RESUME_NEXT_FILE } from "./backend/codex.js";
+import { checkResumeId } from "./backend/codex-session-lookup.js";
 import { codexMetadataHomes, readCodexModelEffortLevels, resolveCodexLaunchModel } from "./backend/codex-metadata.js";
 import { readGrokModelCache } from "./backend/grok-model-cache.js";
-import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, type BackendCliVersionSnapshot } from "./backend/types.js";
+import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, ResumeHeldError, type BackendCliVersionSnapshot } from "./backend/types.js";
 import { createLogger, rotateLogIfNeeded, type Logger } from "./logger.js";
 import { processAttachments } from "./channel/attachment-handler.js";
 import { routeToolCall } from "./channel/tool-router.js";
@@ -642,7 +647,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
-import { dueHandover, recordLaunch, rememberBeforeRuntimeChange, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
+import { backFromFailedChange, beginMove, dueHandover, goBack, launchUp, rememberBeforeRuntimeChange, type Kept, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
 import { oldTranscript } from "./cli-transcripts.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -683,7 +688,7 @@ import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
 import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-role.js";
-import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
+import { guestGrantMs, authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, receiptAuthority, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebChatApp, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
@@ -946,6 +951,10 @@ export function selectLruEvictions(
  * fleet.yaml. Keep in sync with `uniqueInstanceName` — every name it emits
  * must match here, or a deleted instance's CLI is left running (#1305 P2-3).
  */
+/** The chat app a running bot is on. */
+const chatAppOf = (adapter: Pick<ChannelAdapter, "type"> | undefined): WebChatApp | undefined =>
+  adapter?.type === "discord" || adapter?.type === "telegram" ? adapter.type : undefined;
+
 /**
  * #2163: where `p` really is — symlinks resolved. A path that does not exist yet is resolved through its deepest
  * existing ancestor (a missing child of a link elsewhere is elsewhere too).
@@ -3427,7 +3436,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const before=this.fleetConfig?.instances[name];
         try{
           // S-1599: the next start compares with this, and gives the handover.
-          if(before)rememberBeforeRuntimeChange(dir,this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code"));
+          if(before){const was=this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code");rememberBeforeRuntimeChange(dir,was);}
           for(const file of ["session-id","session-id.backend"]){const source=join(dir,file),saved=join(dir,`${file}.runtime-${requestId}`);if(existsSync(source)){if(existsSync(saved))throw Error("Session backup already exists");renameSync(source,saved);moved.push([source,saved]);}}
           return restore;
         }catch(error){restore();throw error;}
@@ -3874,7 +3883,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubSetupSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
     const token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
     return hubInitializationSession(req,{token,sessions,config:this.fleetConfig,epoch,current:()=>!this.shuttingDown
-      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch})??this.hubLinkHostSession(req);
+      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch,
+      verifiedAdmin:session=>this.verifiedAdminHere(req,session)})??this.hubLinkHostSession(req);
+  }
+  /** #6243: this session is a verified admin's (web-verified, still an admin) on the AgEnD computer itself: it may set up a Hub there. */
+  private verifiedAdminHere(req:IncomingMessage,session:SessionRecord):boolean {
+    try {
+      if(gatewayRequestContext(req)||webPeerOf(req)!=="loopback")return false;
+      const {role,handle}=this.settingsRole(req);
+      if(!role.ok||handle!==session.handle)return false;
+      const {authority}=this.webAuthority({session,gateway:false,peer:"loopback"});
+      return authority.kind==="web-verified"&&authority.session?.handle===session.handle;
+    } catch { return false; }
   }
   /**
    * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
@@ -3882,12 +3902,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who),{tone:"info"}));
   /**
-   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin — the same rule as
-   * connectors (M-4291): the named link only (never the temporary one), `settingsRole` ok (admin tier, current token epoch,
-   * web authority and the link option on, an admin account or the web-only owner), no header token; the session's own
-   * authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it again each time.
+   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin (#6243:
+   * verifiedLinkAdmin, the one check for such items): the named link only (never the temporary one), no header token; the
+   * session's own authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it
+   * again each time.
    */
-  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
+  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null { return this.hubLinkSession(req,()=>this.verifiedLinkAdmin(req)); }
+  /** The Hub connection card over the fixed link, to read it and to remove a connection: any of its admins with the settings role. It starts nothing. */
+  hubLinkCardSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null { return this.hubLinkSession(req,()=>true); }
+  private hubLinkSession(req:IncomingMessage,allowed:()=>boolean):import("./hub/init/types.js").HubInitHostOwner|null {
     try {
       const link=gatewayRequestContext(req);
       // The named link itself is asked by current(), below, as at every later step.
@@ -3903,7 +3926,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           if(this.shuttingDown||token!==this.webToken||sessions!==this.webSessions||epoch!==this.webAuthorityState().epoch)return false;
           if(gatewayRequestContext(req)?.named!==true||!link.isCurrent())return false;
           const now=this.settingsRole(req);
-          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id;
+          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id&&allowed();
         }catch{return false;}
       };
       if(!current())return null;
@@ -3987,7 +4010,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   hubCompanySession(req: IncomingMessage): import("./hub/join/local-journal.js").JoinLocalSession | null {
     const epoch = this.webAuthorityState().epoch, token = this.webToken, sessions = this.webSessions, generation = this.settingsGeneration;
     return companyJoinSession(req, { token, sessions, config: this.fleetConfig, epoch, current: () => !this.shuttingDown
-      && generation === this.settingsGeneration && token === this.webToken && sessions === this.webSessions && epoch === this.webAuthorityState().epoch });
+      && generation === this.settingsGeneration && token === this.webToken && sessions === this.webSessions && epoch === this.webAuthorityState().epoch, verifiedLink: () => this.verifiedLinkAdmin(req) });
   }
   async hubCompanyJoin(): Promise<import("./hub/join/local.js").CompanyJoinController> {
     const incarnation = this.settingsGeneration;
@@ -4028,6 +4051,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     })();
     try { return await initialization; }
     catch (error) { if (this.companyJoinInit === initialization) this.companyJoinInit = null; throw error; }
+  }
+  /** #6243: Remove over the fixed public link: any of its admins, as on the AgEnD computer. */
+  private hubLinkRemoveSession(req: IncomingMessage): import("./hub/join/local-journal.js").JoinLocalSession | null {
+    const owner = this.hubLinkCardSession(req), generation = this.settingsGeneration;
+    return owner && Object.freeze({ ownerKey: owner.ownerKey, sessionId: owner.sessionId, authorityEpoch: owner.authorityEpoch, hostHere: false, overLink: true as const,
+      current: () => generation === this.settingsGeneration && owner.current() });
   }
   invalidateHubCompanyJoin(): void { this.companyJoinController?.invalidate(); }
   private hubMemberPairingApi: ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null = null;
@@ -7320,7 +7349,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
         if (auth.kind !== "ok" || !current()) return null;
         const record = auth.session, sessions = this.webSessions, exposure = gatewayRequestContext(req);
-        return { requester: { handle: record.handle, label: record.label, ...(exposure ? { overLink: true as const } : {}) }, localSession: this.hubCompanySession(req) ?? undefined, id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
+        return { requester: { handle: record.handle, label: record.label, ...(exposure ? { overLink: true as const } : {}) }, localSession: this.hubCompanySession(req) ?? undefined, ...(exposure ? { removeSession: this.hubLinkRemoveSession(req) ?? undefined } : {}), id: record.idHash, label: record.label, source: exposure ? "public_link" : "web_session",
           // M-3278 (decision 7933bf90): an admin session on any listener, the public link's too (its exposure still
           // current: `current` below; a closed link's sessions are revoked with it).
           localAdmin: () => record.tier === "admin" && (!exposure || exposure.isCurrent()),
@@ -7338,7 +7367,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
       connectorsOverLink: req => this.connectorsOverLink(req),
-      verifiedLinkAdmin: req => this.verifiedLinkAdmin(req),
+      verifiedLinkAdmin: (req, scope) => this.verifiedLinkAdmin(req, scope),
+      directNotice: (req, id) => this.settingsDirectNotice(store, req, id),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -7389,7 +7419,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const needsVerified = store.needsVerifiedLink(id);
     const current = (): boolean => {
       const now = this.settingsRole(req);
-      return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
+      return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req, needsVerified)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
         && (!now.role.account || this.settingsAccountMayConfirm(store, id, actor));
     };
     const notice = this.settingsRemoteNoticeKind(store, id, first.role.onHost);
@@ -7443,22 +7473,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * #6243: a verified admin over the fixed public link — the one check behind every Settings item that asks for one there:
    * its route, the held change it makes, applying that change, and the page's mark. It is the settings role (an admin of the
    * current token epoch, web authority and the fixed-link option on, not "Only the AgEnD computer can authorize") and this
-   * browser's own confirmation, not run out or revoked. Asked afresh at each call. Never over the temporary link, and false
-   * for a request that came over no link. Never throws: a failed check is a refusal.
+   * browser's own confirmation, not run out or revoked. Asked afresh at each call. Never over the temporary link — but for
+   * `"any"`, the actions that were open there and now ask for a verified admin over either link (a Hub connected with a
+   * code) — and false for a request that came over no link. Never throws: a failed check is a refusal.
    */
-  verifiedLinkAdmin(req: IncomingMessage): boolean {
+  verifiedLinkAdmin(req: IncomingMessage, scope: VerifiedLinkScope = "fixed"): boolean {
     try {
       const link = gatewayRequestContext(req);
-      if (link?.named !== true || !link.isCurrent()) return false;
+      if (!link || link.named !== true && scope !== "any" || !link.isCurrent()) return false;
       const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
       if (auth.kind !== "ok" || !this.settingsRole(req).role.ok) return false;
-      const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: "named_link" });
+      const { authority } = this.webAuthority({ session: auth.session, gateway: true, peer: link.named === true ? "named_link" : "quick_link" });
       return authority.kind === "web-verified" && authority.session?.handle === auth.session.handle;
     } catch { return false; }
   }
   /** #6243: this held change needs a verified admin over a link, and this request over one is not: it neither applies nor takes a code. */
   private settingsLinkUnverified(store: SettingsConfirmationStore, req: IncomingMessage, id: string): boolean {
-    return !!gatewayRequestContext(req) && store.needsVerifiedLink(id) && !this.verifiedLinkAdmin(req);
+    const scope = store.needsVerifiedLink(id);
+    return !!gatewayRequestContext(req) && scope !== null && !this.verifiedLinkAdmin(req, scope);
   }
   /** AGEND-122: this request's role over a held change — its cookie session asked afresh each time (settings-role.ts). */
   private settingsRole(req: IncomingMessage, opts: { ignoreSwitch?: boolean } = {}): { role: SettingsRole; handle: string | null } {
@@ -7477,20 +7509,31 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | LinkNoticeKind | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
     // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
     // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
     if (store.runsCommand(id)) return "command";
+    // #6243: over a public link, connecting this Fleet to a Hub or turning on account recognition is never silent either.
+    const linkNotice = store.linkNotice(id);
+    if (linkNotice) return linkNotice;
     return store.inspect(id)?.section === "secret" ? "secret" : null;
+  }
+  /** #6243: that Notice for a change its own request confirms at once (an organization sign-in over the fixed link); null: none is owed. */
+  private settingsDirectNotice(store: SettingsConfirmationStore, req: IncomingMessage, id: string): ((view: SettingsPendingView) => void) | null {
+    const { role } = this.settingsRole(req, { ignoreSwitch: true });
+    const kind = role.ok ? this.settingsRemoteNoticeKind(store, id, role.onHost) : null;
+    if (!role.ok || !kind) return null;
+    const who = role.account ? this.webPerson({ adapterId: role.actor.adapter_id, userId: role.actor.user_id }).name : t("settings_confirm.host_operator_label");
+    return view => this.postSettingsRemoteNotice(view, kind, who);
   }
   /**
    * Where that Notice goes: a web-only fleet's dashboard Notices; a chat fleet's General, else its primary connection's notice
    * target (notifyFleetError) — and when nothing could be posted there, the web Notices, which a chat fleet's dashboard then
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
-  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
+  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command" | LinkNoticeKind, who: string): void {
     const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, { id: view.id, tone: "info" });
@@ -7584,7 +7627,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private settingsCodeRole(req: IncomingMessage, proof: ReturnType<SettingsConfirmationStore["codePolicy"]>): { role: SettingsRole; handle: string | null } {
     if (proof?.kind !== "company-start") return this.settingsRole(req);
     const auth = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
-    if (auth.kind !== "ok" || gatewayRequestContext(req) || !proof.current(auth.session.idHash))
+    if (auth.kind !== "ok" || gatewayRequestContext(req) && !this.verifiedLinkAdmin(req) || !proof.current(auth.session.idHash))
       return { role: { ok: false, reason: "not_session" }, handle: null };
     return this.settingsRole(req, { ignoreSwitch: true });
   }
@@ -7596,7 +7639,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!role.ok || !handle || role.onHost) return null;
       if (asking && !this.strictFor(role.actor)) return null;
       if (role.account && !this.settingsAccountMayConfirm(store, id, role.actor)) return null;
-      if (needsVerified && gatewayRequestContext(req) && !this.verifiedLinkAdmin(req)) return null;
+      if (needsVerified && gatewayRequestContext(req) && !this.verifiedLinkAdmin(req, needsVerified)) return null;
       // M-3278 (decision 7933bf90, the leader's (a)): a verified admin over a link confirms a change that opens a link too, as
       // by Apply now; the role decides (its link option, Only this computer, the strict switch), and a Notice is posted.
       return { handle, actor: role.actor, account: role.account };
@@ -9405,22 +9448,96 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** S-1599: what a start of `config` runs on, as the next start will compare it. */
   private launchOf(config: InstanceConfig, backend: string): Launch {
     return { backend, cwd: config.working_directory, profile: credentialHomeSpec(backend) ? instanceCredentialProfile(config, this.fleetConfig?.defaults, backend) : null,
-      ...(isWindowsInstance(config) ? { windows: true } : {}) };
+      ...(isWindowsInstance(config) ? { windows: true } : {}),
+      ...((config.cli_adapter ?? this.fleetConfig?.defaults?.cli_adapter) === "acp" ? { acp: true } : {}) };
+  }
+
+  /** General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says. */
+  private generalMoves(name: string, config: InstanceConfig): boolean {
+    return config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
+  }
+
+  /** Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's. */
+  private cliFolderShared(name: string, launch: Launch): boolean {
+    return this.cacheInstances().some(i => i.name !== name && i.backend === launch.backend && i.workingDirectory === launch.cwd);
+  }
+
+  /**
+   * S-1613: what makes a start back on `from` go on with exactly the conversation it had. Null: that can't be told, or isn't safe
+   * (another folder, another way to run, an account it isn't under, a folder it shares with another agent of a CLI that saves
+   * its conversations by folder), so it begins a new one.
+   */
+  private conversationToRestore(name: string, from: Launch, now: Launch, kept: Kept): Array<[file: string, content: string]> | null {
+    if (now.windows || from.cwd !== now.cwd || !!from.acp !== !!now.acp) return null;
+    const saved: Array<[string, string]> = kept.session ? [["session-id", kept.session], ["session-id.backend", now.backend]] : [];
+    if (now.backend === "claude-code" && !now.acp) {   // under any account: the start copies it along (prepareClaudeConversation)
+      // As the start will settle it: a change that failed early never closed Claude's last launch (closeClaudeLaunch).
+      const dir = this.getInstanceDir(name), record = readConversationRecord(dir);
+      return (record ? closeLaunch({ dataDir: this.dataDir }, record, readStatusLine(dir), peekInFlightTurnMarker(dir)).own : kept.session) ? saved : null;
+    }
+    if (from.profile !== now.profile && credentialSwitchStartsFresh(now.backend)) return null;
+    if (now.acp) return kept.acp ? [["acp-session-id", kept.acp]] : null;
+    if (now.backend === "codex") {   // that conversation, if it is still there: without it Codex would open another one of the folder
+      const sessions = kept.shown ? codexSessionsDirOf(this.getInstanceDir(name)) : undefined;
+      return sessions && checkResumeId(sessions, now.cwd, kept.shown!).ok ? [[CODEX_RESUME_NEXT_FILE, JSON.stringify({ id: kept.shown, only: true, at: new Date().toISOString() })]] : null;
+    }
+    if (now.backend === "kiro-cli") {
+      const own = { agendHome: this.dataDir, instance: name, workingDirectory: now.cwd, credentialProfile: now.profile ?? null };
+      return kiroOwnedConversation({ ...own, engine: "v2" }) || kiroOwnedConversation({ ...own, engine: "v1" }) ? [] : null;   // it finds its own by this record
+    }
+    // OpenCode 2 is started under an id AgEnD chose. The others' saved id is the newest one of the folder.
+    return saved.length && (now.backend === "opencode2" || !this.cliFolderShared(name, now)) ? saved : null;
+  }
+
+  /** What an agent or a room's agent would start with now. */
+  private configForLaunch(name: string): InstanceConfig | undefined {
+    const instances = this.fleetConfig?.instances, room = this.classicChannels?.getAll?.().find(r => r.instanceName === name);
+    return instances && Object.hasOwn(instances, name) ? instances[name] : room && { ...this.fleetConfig?.defaults, working_directory: this.classicWorkspaceDir(name),
+      backend: this.classicChannels!.getBackendByInstance?.(name, this.fleetConfig?.defaults?.backend),
+      backend_options: mergeBackendOptions(this.fleetConfig?.defaults?.backend_options, room.backendOptions) } as InstanceConfig;   // as startClassicInstance builds it
+  }
+
+  /** S-1613: a fresh start is being asked for. If that is for a change of CLI or computer, the change is on record from here on, whatever stops the start. */
+  private noteMove(name: string, config = this.configForLaunch(name)): void {
+    if (!config || this.generalMoves(name, config)) return;
+    const now = this.launchOf(config, config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code");
+    beginMove(this.getInstanceDir(name), now);
+  }
+
+  /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. */
+  private backendGoesOn(name: string, backend: string): boolean {
+    const config = this.configForLaunch(name);
+    if (!config) return false;
+    const now = this.launchOf(config, backend), left = backFromFailedChange(this.getInstanceDir(name), now);
+    return !!left && this.conversationToRestore(name, left.from, now, left.kept) !== null;
+  }
+
+  /** S-1613: a change to another CLI or computer that never came up is no change. Back on the old one, the agent goes on with its conversation. */
+  private returnFromFailedChange(name: string, config: InstanceConfig, now: Launch): void {
+    const dir = this.getInstanceDir(name), left = backFromFailedChange(dir, now);
+    if (!left || this.generalMoves(name, config)) return;
+    try {
+      const restore = this.conversationToRestore(name, left.from, now, left.kept);
+      if (restore) goBack(dir, left, restore);
+      this.logger.info({ name, backend: now.backend, tried: left.tried.backend, goesOn: !!restore }, "Back after a change that was not completed");
+    } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "The earlier conversation could not be put back after a change that was not completed"); }
   }
 
   /**
    * S-1599 (#6237): asked at every start, before the CLI is launched. The handover an agent is owed when it starts without
    * its earlier conversation (another CLI, another computer, an account it can't follow), whichever way that was changed.
    */
-  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }> {
+  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(running?: boolean): void; current(config: InstanceConfig): boolean }> {
     const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
     // M-5961: a save changed the account while this start waited: what was decided for the one before doesn't hold for this one.
     const decided = this.claudeStarts.get(name);
     if (decided && backend === "claude-code" && !now.windows && !samePlace(decided.place, placeOf(now.profile ?? null, now.cwd))) await this.prepareClaudeConversation(name, config);
-    // General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says.
-    const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
+    const moving = this.generalMoves(name, config);
     // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
     const limited = this.classicContactRestricted(name);
+    this.returnFromFailedChange(name, config, now);
+    // Once another CLI is up: only then is a Claude conversation given up (S-1613), and after the record that says so.
+    const forget = () => { if (backend !== "claude-code") this.forgetClaudeConversation(name); };
     const handover = moving ? null : await dueHandover(name, dir, now, {
       history: () => this.webChatHistory.list(name)
         // A message still waiting is delivered after the note; one that was dropped was never for this agent.
@@ -9434,18 +9551,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .map(m => row(m.card.status === "claimed" ? "in progress" : m.card.status === "review" ? "in review" : "blocked")(m.card));
         return [...work.doing.map(row("in progress")), ...work.blocked.map(row("blocked")), ...work.review.map(row("in review")), ...active];
       },
-      // Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's.
       transcript: async from => {
-        if (limited || from.backend !== "claude-code" && this.cacheInstances().some(i => i.name !== name && i.backend === from.backend && i.workingDirectory === from.cwd)) return null;
+        if (limited || from.backend !== "claude-code" && this.cliFolderShared(name, from)) return null;
         const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;
         return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
       },
       // M-5961: what this start has just decided for a Claude agent (prepareClaudeConversation).
       conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? { left: start.left } : null; },
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
+      up: forget,
     });
-    if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
-    return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now),
+    if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, handover.wentOn ? "Going on with the conversation after a change that was not completed" : "Starting without the earlier conversation — a handover goes first");
+    const up = (running?: boolean) => { if (handover) return handover.up(running); launchUp(dir, now); forget(); };
+    return { handover, up,
       current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
 
@@ -11330,7 +11448,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const human = (item: DeliveryStatusItem): DeliveryStatusItem => {
       if(selector.messageId){const projection=this.requestDeliveryView(item.delivery_id);if(projection)item={...item,request_provenance:projection.view};}
       if (!item.authority || !state) return item;
-      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance, item.origin?.platform);
+      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance, receiptApp(item.origin));
       return { ...item, authority, ...(authority.downgraded && item.authority.kind !== "platform" && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
     };
     // #1641: a sender that sees only `queued` cannot tell "next in line" from "the target is stuck": say which.
@@ -11358,6 +11476,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (this.sessionOomStopped(target)) return this.sessionOomStopReason(target);
     const signIn = this.signInLostHold(target);
     if (signIn) return signIn;
+    if (!this.daemons.has(target) && resumeHeldFor(this.getInstanceDir(target))) return t("inst.resume_held_hint");
     if (this.lifecycle.isPaused(target)) return t("delivery.hold_state", "paused");
     return this.daemons.get(target)?.notAcceptingReason?.() ?? null;
   }
@@ -14824,7 +14943,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * The go-ahead behind an agent's Hub room post. A chat one is judged by its person (platformReceiptAdmin), whichever
-   * bot serves the agent (M-5987). A web one still needs the agent's bot to be the one its browser signed in through.
+   * bot serves the agent (M-5987). A web one needs the agent's bot to be of the chat app its browser signed in through (M-5982).
    */
   private roomReceiptOptions(): import("./hub/member/room-post-receipt.js").RoomReceiptOptions {
     return {
@@ -14836,8 +14955,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       admin: (agent, actor, platform) => platform !== "web" ? this.platformReceiptAdmin(platform, actor.user_id)
         : actor.adapter_id === HOST_OPERATOR.adapterId && actor.user_id === HOST_OPERATOR.userId ? this.isWebOnlyFleet()
-        : this.getInstanceAdapterId(agent) === actor.adapter_id && this.isFleetAdmin(actor.user_id, actor.adapter_id),
+        : this.sameChatApp(actor.adapter_id, this.getInstanceAdapterId(agent)) && this.isFleetAdmin(actor.user_id, actor.adapter_id),
     };
+  }
+
+  /** M-5982: the chat app of a connection as fleet.yaml has it now; undefined for one it does not have, even one still running. */
+  private configuredApp(id: string): WebChatApp | undefined {
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    const type = channels.find(ch => (ch.id ?? ch.type) === id)?.type;
+    return type === "discord" || type === "telegram" ? type : undefined;
+  }
+
+  /**
+   * M-5982: a private code or a card proves the account on the chat app that delivered it. The connection must still be of that
+   * app in fleet.yaml: its id may have been given to the other one meanwhile, where the same number is another account.
+   */
+  proofStillOf(adapterId: string, app: WebChatApp | undefined): boolean {
+    return app !== undefined && this.configuredApp(adapterId) === app;
+  }
+
+  /** M-5982: a browser signed in through one connection counts for the agents of the other: the same one, or two of one chat app. */
+  private sameChatApp(signedIn: string, agentsOwn: string | undefined): boolean {
+    if (!agentsOwn || signedIn === agentsOwn) return !!agentsOwn;
+    const app = this.configuredApp(signedIn);
+    return !!app && this.configuredApp(agentsOwn) === app;
   }
 
   /** The chat app of a connection: from fleet.yaml, so a bot that is stopped now still has one; else the running one's. */
@@ -16154,11 +16295,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) {
         throw new SupersededStartError(name);
       }
+      this.returnFromFailedChange(name, config, this.launchOf(config, backend));   // before anything reads what it puts back
       // M-5961: the one place that decides which Claude conversation this agent goes on with, and the only one that copies it.
       if (backend === "claude-code" && !windows && config.cli_adapter !== "acp") {
         await this.prepareClaudeConversation(name, config); execution?.assert();
         if (this.lifecycle.epochOf(name) !== epoch || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) throw new SupersededStartError(name);
-      } else { this.claudeStarts.delete(name); if (backend !== "claude-code") this.forgetClaudeConversation(name); }
+      } else { this.claudeStarts.delete(name); if (backend !== "claude-code") this.closeClaudeLaunch(name); }
       if(this.prepareRequestContextOwnerRegistration){
         await this.prepareRequestContextOwnerRegistration(name,config);execution?.assert();
         if(this.lifecycle.epochOf(name)!==epoch||(this.explicitStopGeneration.get(name)??0)!==stopGen)throw new SupersededStartError(name);
@@ -16775,6 +16917,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private stopOnUnsupportedCli(name: string, err: unknown, what: string): boolean {
     if (!(err instanceof UnsupportedCliError)) return false;
+    if (err instanceof ResumeHeldError) { this.logger.error({ name, attempts: err.attempts }, `Not starting ${what}: its conversation could not be resumed, a person is asked`); return true; }
     if (err instanceof ResumeBlockedError) {
       this.logger.error({ name, reason: err.message }, `Not starting ${what}: retained session needs store repair`);
       void this.notifyFleetError(t("fleet.resume_blocked", name, err.message, err.remedy));
@@ -17342,7 +17485,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * it — reuses the crash-state → resumeDisabled path from crash-loop recovery.
    * One-shot: the daemon deletes it on startup.
    */
-  private writeFreshStartMarker(name: string): void {
+  private writeFreshStartMarker(name: string, config?: InstanceConfig): void {
+    try { this.noteMove(name, config); }
+    catch (err) { this.logger.warn({ err: (err as Error).message, name }, "The change could not be noted before its start; a start that gets further notes it"); }
     try {
       writeFileSync(join(this.getInstanceDir(name), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
     } catch (err) {
@@ -17486,6 +17631,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (kept || record.own || record.due.length || record.line) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { place, left, copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
+  }
+
+  /**
+   * Before a start on another CLI: what Claude's last launch left is settled on Claude's own traces, before that CLI touches
+   * them (the marker of a message in progress is one). The conversation stays until that CLI is up.
+   */
+  private closeClaudeLaunch(name: string): void {
+    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir);
+    if (record?.launch) writeConversationRecord(instanceDir, closeLaunch({ dataDir: this.dataDir }, record, readStatusLine(instanceDir), peekInFlightTurnMarker(instanceDir)));
   }
 
   /** On another CLI the agent works on without it: back on Claude later, it begins a new one, as its other CLIs do. */
@@ -18038,7 +18192,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1827: the code goes privately to this account (a DM, or else this slash command's ephemeral answer): whoever
     // redeems it is recognised as that account. Recognition only — no owner (this is not an owning General's code).
     // M-3277: private — a DM, else this slash command's ephemeral answer, else withdrawn (below): the session starts verified.
-    const login = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), recipient: { adapterId, userId: data.userId, ...(data.username ? { username: data.username } : {}) }, private: true });
+    const login = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), recipient: { adapterId, userId: data.userId, ...(data.username ? { username: data.username } : {}) }, private: true, app: chatAppOf(adapter) });
     const current = (): boolean => !this.shuttingDown && this.adapters.get(adapterId) === adapter
       && this.webToken === token && this.hasFleetAdmins(adapterId) && this.isFleetAdmin(data.userId, adapterId);
     const privateText = `${text}\n${t("dashboard.code", login.display, Math.round(LOGIN_CODE_TTL_MS / 60_000))}`;
@@ -18237,7 +18391,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!token || !current()) return false;
       this.initializeWebSessions();
       // M-3277: private — the owner's DM, else (Discord) the click's ephemeral answer, else withdrawn below; never the menu itself.
-      const issued = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), audience: exposureId, owner, private: true });
+      const issued = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), audience: exposureId, owner, private: true, app: chatAppOf(owner.binding as ChannelAdapter) });
       // Only a public link has a link expiry (null: none — a named tunnel's ttl_minutes 0); the code's five-minute
       // lifetime applies to either packet.
       const minutes = Math.round(LOGIN_CODE_TTL_MS / 60_000);
@@ -18824,7 +18978,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const open = this.publicWebLink?.openSignin() ?? null;
     // One code per account (a new one replaces only its own); at the cap, refused — never another guest's evicted.
     // M-3651: private — the account's DM, else this slash command's ephemeral answer, else withdrawn (below): verified at sign-in.
-    const login = codes.issue({ epoch: tokenEpoch(token), audiences: ["local", ...(open ? [open.exposureId] : [])], private: true,
+    const login = codes.issue({ epoch: tokenEpoch(token), audiences: ["local", ...(open ? [open.exposureId] : [])], private: true, app: chatAppOf(adapter),
       recipient: { adapterId: owner.adapterId, userId: owner.userId, ...(ask.username ? { username: ask.username } : {}) } });
     if (!login) { await say(t("web.guest_busy")); report({ kind: "busy" }); return; }
     this.guestCodeAskedAt.delete(key); this.guestCodeAskedAt.set(key, performance.now());
@@ -18913,7 +19067,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!link || !input.exposureId || link.exposureId !== input.exposureId || link.status().state !== "open") return { kind: "refused" };
     } else if (input.exposureId !== undefined) return { kind: "refused" };
     // M-3277: private — by DM only (withdrawn when that is not confirmed).
-    const issued = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), audience: input.exposureId ?? "local", owner, private: true });
+    const issued = this.webLoginCodes!.issue({ epoch: tokenEpoch(token), audience: input.exposureId ?? "local", owner, private: true, app: chatAppOf(adapter) });
     const text = t("web.resend_code", issued.display, Math.round(LOGIN_CODE_TTL_MS / 60_000), input.label || t("web.resend_unknown_browser"),
       t(input.surface === "gateway" ? "web.resend_public" : "web.resend_local")) + "\n" + t("dashboard.code_next");
     try {
@@ -18965,7 +19119,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const current = (): boolean => !this.shuttingDown && this.webToken === token && this.adapters.get(account.adapterId) === adapter
       && this.guestRevokes === revokes && (this.guestAccountRevokes.get(key) ?? 0) === accountRevokes && this.guestSignInAllowed(account)
       && (!viaLink || linkOpen()) && this.returningDevices!.current(device, tokenEpoch(token));
-    const issued = codes.issue({ epoch: tokenEpoch(token), recipient: account, audiences: [viaLink ? input.exposureId! : "local"], private: true });   // M-3651: by DM only (withdrawn otherwise)
+    const issued = codes.issue({ epoch: tokenEpoch(token), recipient: account, audiences: [viaLink ? input.exposureId! : "local"], private: true, app: chatAppOf(adapter) });   // M-3651: by DM only (withdrawn otherwise)
     if (!issued) return { kind: "limited", retryAfterMs: 60_000 };            // the guests' cap: never someone's evicted
     this.guestCodeInFlight.add(key);
     this.guestCodeAskedAt.delete(key); this.guestCodeAskedAt.set(key, performance.now());
@@ -22426,6 +22580,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private async handleInboundMessage(msg: InboundMessage): Promise<void> {
     msg = { ...msg, humanOriginalBody: msg.humanOriginalBody ?? msg.text, humanOrigin: msg.isBotMessage ? undefined : msg.humanOrigin && { ...msg.humanOrigin } };
+    // M-5992: what the sender forwarded reaches the agent as a marked quote, and the receipt covers only what they typed.
+    // Here, before anything reads the text: a forwarded "/stop" is no command, and a forwarded @mention addresses nobody.
+    if (msg.forwarded?.length) {
+      const inbound = forwardedInbound(msg.humanOriginalBody ?? "", msg.forwarded, msg.username);
+      msg = { ...msg, text: inbound.text, humanOriginalBody: inbound.receiptBody, forwardQuote: inbound.quote,
+        ...(msg.humanOrigin ? { humanOrigin: { ...msg.humanOrigin, forward: inbound.kind } } : {}) };
+    }
     // #4145: this fleet's sign-in access token pasted into a chat is hidden before anything logs, indexes, keeps or
     // delivers the message — then taken back and replaced, and the chat told where it goes.
     const pasted = this.screenPastedLoginToken(msg);
@@ -22658,7 +22819,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           text = rawText.replace(/^(\/\w+)@\S+/, "$1");
         }
 
-        const isBotMentioned = !!(botUser && text.toLowerCase().includes(`@${botUser.toLowerCase()}`));
+        const isBotMentioned = !!(botUser && (msg.forwarded?.length ? msg.humanOriginalBody ?? "" : text).toLowerCase().includes(`@${botUser.toLowerCase()}`));   // M-5992: never by a forwarded mention
         const isPrivateChat = !chatId.startsWith("-"); // Telegram: positive = private, negative = group
         const msgAdapter = this.worlds.get(msg.adapterId ?? "")?.adapter ?? this.adapter;
 
@@ -22959,8 +23120,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // instead of stripping it (#498). Telegram never delivers a bot its
           // own messages, so the marker cannot echo back into a loop.
           const tgSelfMentionRe = botUser ? new RegExp(`@${botUser}`, "gi") : null;
-          const strippedText = tgSelfMentionRe ? text.replace(tgSelfMentionRe, "").trim() : text;
-          const cleanText = tgSelfMentionRe ? text.replace(tgSelfMentionRe, `@${botUser} (you)`).trim() : text;
+          const strippedText = tgSelfMentionRe ? inSenderWords(text, msg.forwardQuote, own => own.replace(tgSelfMentionRe, "")).trim() : text;
+          const cleanText = tgSelfMentionRe ? inSenderWords(text, msg.forwardQuote, own => own.replace(tgSelfMentionRe, `@${botUser} (you)`)).trim() : text;
           if (strippedText.startsWith("/raw") && !this.classicChannels.isAdmin(msg.userId)) {
             await msgAdapter?.sendText(chatId, t("cmd.admin_required", "/raw"));
             return;
@@ -23160,12 +23321,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * A person's platform message as the web chat shows it — the user's own words, as a user (#1306), in the instance's
    * history (#1565). #1920 §5.2: said in the instance's topic, General or room, so it is that channel's, by that account.
    */
-  private emitPlatformInbound(instance: string, msg: { username: string; adapterId?: string; userId?: string; chatId?: string; threadId?: string; transportThreadId?: string; messageId?: string }, text: string): void {
+  private emitPlatformInbound(instance: string, msg: { forwarded?: InboundMessage["forwarded"]; forwardQuote?: string; humanOriginalBody?: string; username: string; adapterId?: string; userId?: string; chatId?: string; threadId?: string; transportThreadId?: string; messageId?: string }, text: string): void {
     // #2281: where it is on the platform — a web reply to it is then a native reply there. The platform thread it came
     // from (#1085: a ClassicBot's `threadId` may be its registry key).
     const thread = msg.transportThreadId ?? msg.threadId;
     const posts = msg.adapterId && msg.chatId && msg.messageId
       ? [{ adapterId: msg.adapterId, chatId: msg.chatId, ...(thread && thread !== msg.chatId ? { threadId: thread } : {}), messageId: msg.messageId }] : undefined;
+    // M-5992: the web chat shows a forward in the person's own way (whose it is, then its words), not the agent's quote.
+    if (msg.forwarded?.length && msg.forwardQuote && text.includes(msg.forwardQuote)) {
+      const bare = `${FORWARD_ONLY_TEXT}\n\n${msg.forwardQuote}`;
+      const shown = msg.forwarded.map(f => `${f.from ? t("web.forwarded_from", f.from) : t("web.forwarded")}${f.text.trim() ? `\n${f.text.trim()}` : ""}`);
+      text = text.split(text.includes(bare) ? bare : msg.forwardQuote).join(shown.join("\n\n"));
+    }
     this.emitSseEvent("message", {
       instance, sender: msg.username, role: "user", text: text.slice(0, WEB_CHAT_TEXT_MAX), ts: new Date().toISOString(),
       channel: true, from: webChatFrom(msg.adapterId, msg.userId), ...(posts ? { posts } : {}),
@@ -29529,6 +29696,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       session: input.session, gateway: input.gateway, peer: input.peer,
       tokenEpoch: this.webToken ? tokenEpoch(this.webToken) : null,
       ...(input.instance !== undefined ? { target: { adapterId: this.getInstanceAdapterId(input.instance) } } : {}),
+      appOf: adapterId => this.configuredApp(adapterId),
       isAdmin: (userId, adapterId) => this.adminGate(userId, adapterId) === "ok",
       authorization: input.authorization !== undefined ? input.authorization : input.session ? this.sessionAuthorizationStore()?.get(input.session.handle) ?? null : null,
       policy: { ...webAuthorityPolicy(this.fleetConfig?.web),
@@ -29583,13 +29751,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       policy: { ...policy, enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now,
     });
     if (check.refusal) return { ok: false, refusal: check.refusal };
+    // M-5982: every new authorization names its chat app; one without it would read as one from before AgEnD kept it.
+    const app = this.configuredApp(session.owner.adapterId);
+    if (!app) return { ok: false, refusal: "not_admin" };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer);
+    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, app);
     // M-3710: Needs you is projected per session — this one now sees the contact requests it may decide, not just their count.
     try { this.emitSseEvent("needs", { items: this.needsYouItems() }); } catch (err) { this.logger.warn({ err: (err as Error)?.message }, "Needs you refresh after a web authorization failed"); }
     return { ok: true, ...authorized };
   }
+
+  /** M-5982 (web-api): the chat app this session's account confirmed through; undefined for an authorization that names none. */
+  webSignInApp(handle: string): WebChatApp | undefined { return this.sessionAuthorizationStore()?.get(handle)?.app; }
 
   /** M-3651 (auth-api's /auth/session): until when this guest session is verified as its account now; null when it is not. */
   guestVerifiedUntil(req: IncomingMessage, session: SessionRecord): number | null {
@@ -29614,9 +29788,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       policy: { ...policy, enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now,
     });
     if (check.refusal) return { ok: false, refusal: check.refusal };
+    const app = this.configuredApp(session.owner.adapterId);
+    if (!app) return { ok: false, refusal: "not_guest_session" };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer) };
+    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, app) };
   }
 
   /**
@@ -29626,8 +29802,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * still an admin, the namespace); a refusal leaves the session signed in and unverified, as before. The account is told
    * at once, with Not me (noteAuthorized). Re-verifying once that authorization has run out still takes the card.
    */
-  authorizeSignedInSession(session: SessionRecord, peer: WebPeer, gateway: boolean): void {
+  authorizeSignedInSession(session: SessionRecord, peer: WebPeer, gateway: boolean, app: WebChatApp | undefined): void {
     if ((session.tier !== "admin" && session.tier !== "guest") || !session.owner || session.host) return;
+    if (!this.proofStillOf(session.owner.adapterId, app)) { this.logger.info({ handle: session.handle }, "Web session signed in with a private code, not verified: its connection is no longer of the chat app that sent the code"); return; }
     // M-3651: a guest's private code verifies who it is (web-guest), never an admin's authority.
     const r = session.tier === "guest" ? this.authorizeGuestSession(session, peer, gateway) : this.authorizeWebSession(session, peer, gateway);
     if (!r.ok) { this.logger.info({ handle: session.handle, refusal: r.refusal }, "Web session signed in with a private code, not verified"); return; }
@@ -29715,15 +29892,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * #1939 §10 / #3008: a stored receipt's authority as it reads now — the web authority state, and for this computer's
-   * admin from outside the switch and the last revocation of remote authority (Prism P2 2). `platform` is the stored
-   * origin's: a chat receipt's administrator is judged by it (platformReceiptAdmin), and without it reads as none.
+   * admin from outside the switch and the last revocation of remote authority (Prism P2 2). `app` is the chat app the
+   * stored record names (receiptApp): a chat receipt's administrator is judged by it (platformReceiptAdmin), and without it
+   * reads as none. A web one reads as none once its sign-in connection is gone, or is of another app (M-5982); one from
+   * before the record named the app is judged by that connection's list alone.
    */
-  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, platform?: string): HumanAuthority {
+  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, app?: string): HumanAuthority {
     const revoked = (): HumanAuthority => ({ kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" });
     if (stored.kind === "platform") {
-      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(platform, stored.actor.user_id))) return revoked();
+      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(app, stored.actor.user_id))) return revoked();
     } else if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
-        && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok") return revoked();
+        && (this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok"
+          || ((app === "discord" || app === "telegram") && this.configuredApp(stored.actor.adapter_id) !== app))) return revoked();
     return authorityNow(stored, { ...state, guestCurrent: a => {
       const session = a.session && this.webSessions?.findByHandle(a.session.handle);
       if (!session || !a.session || !instance) return false;
@@ -30240,6 +30420,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const sent = await adapter.sendDirect(owner.userId, text, { choices, allowedMentions: { parse: [] } });
         return sent?.messageId ? { chatId: sent.chatId, messageId: sent.messageId } : null;
       },
+      sendingApp: owner => chatAppOf(adapterOf(owner.adapterId)),
       sendGeneralHint: async (owner, text) => {
         const adapter = adapterOf(owner.adapterId), general = this.findGeneralInstance(owner.adapterId);
         const topic = general ? this.fleetConfig?.instances[general]?.topic_id : undefined;
@@ -30257,6 +30438,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const record = this.webSessions?.findByHandle(handle);
         // M-4333 (Fable): a card authorizes only the session of the account it was sent to (a stored card names both).
         if (!record || record.owner?.adapterId !== owner.adapterId || record.owner?.userId !== owner.userId) return { ok: false, refusal: "session_gone" };
+        if (!this.proofStillOf(owner.adapterId, owner.app)) return { ok: false, refusal: "other_namespace" };
         // §0.2 / §0.3: a session over a link is judged as the gateway request it is (its exposure still the current one).
         if (challenge) {
           const gate = this.webAuthorityQualifies({ session: record, gateway: record.surface === "gateway", peer });
@@ -30264,7 +30446,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const until = Math.min(challenge.until, now + guestGrantMs(this.fleetConfig?.web), record.absoluteExpiry);
           if (gate || record.tier !== "guest" || challenge.epoch !== epoch || challenge.exposure !== record.exposureId
               || challenge.generation !== this.guestGrantGeneration[peer] || now >= until) return { ok: false, refusal: gate ?? "session_gone" };
-          this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now,
+          this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now, app: this.configuredApp(owner.adapterId),
             exposure: record.exposureId, generation: challenge.generation, id: randomBytes(16).toString("hex") });
           return { ok: true, until };
         }
@@ -30329,6 +30511,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2910 D1: a host operator's session is never asked about (no account to ask): only a sign-in authorizes it.
       hostOperator: this.isWebOnlyFleet(), outside: this.outsideLink(),
     });
+    // M-5982: an account whose connection fleet.yaml no longer has is never offered, sent or given a confirmation.
+    if (!r.refusal && s?.owner && !this.configuredApp(s.owner.adapterId)) return s.tier === "guest" ? "not_guest_session" : "not_admin";
     return r.refusal;
   }
 
@@ -30376,7 +30560,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!this.webAuthority({ session: keep.session, gateway: keep.gateway, peer: keep.peer, authorization: again }).refusal) {
         const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
         store.prune(a => a.handle === prev.handle && live.has(a.handle));      // every other authorization ends with the old epoch
-        store.authorize(prev.handle, prev.owner, prev.authorizedAt, epoch, prev.until, prev.peer);
+        store.authorize(prev.handle, prev.owner, prev.authorizedAt, epoch, prev.until, prev.peer, prev.app);
         kept = true;
         this.logger.info({ handle: prev.handle, at: now }, "Web authority revoked: the owner's own session kept");
       }
@@ -30656,7 +30840,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.notifyNormalExit(instanceName, unclear ? "unclear" : true);
   }
 
-  async notifyNormalExit(instanceName: string, oom: boolean | "unclear" = false): Promise<void> {
+  /** M-5996: the conversation could not be resumed after repeated starts. It is kept: the same card and rights as an out-of-memory stop. */
+  async notifyResumeHeld(instanceName: string, attempts: number): Promise<void> {
+    for (const [nonce, p] of [...this.pendingNonceButtons]) if (p.resumeHeld && p.instanceName === instanceName) {   // one card: the newest
+      this.pendingNonceButtons.delete(nonce);
+      if (p.messageId) await this.retireNonceButtons(p, p.messageId, { text: t("restart.superseded", this.shownInstanceName(instanceName)), web: "stale" });
+    }
+    await this.notifyNormalExit(instanceName, false, attempts);
+  }
+
+  async notifyNormalExit(instanceName: string, oom: boolean | "unclear" = false, resumeHeld?: number): Promise<void> {
     if(this.classicHubPrivateBlocked(instanceName))return;
     const daemon = oom === "unclear" ? this.daemons.get(instanceName) : undefined;
     const owner = daemon ? { ...daemon.getInteractionSnapshot().owner } : undefined;
@@ -30671,17 +30864,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (oom && [...this.pendingNonceButtons.values()].some(p => p.prefix === OOM_RETRY_CALLBACK_PREFIX
       && p.instanceName === instanceName && p.sessionOomRetry?.revision === sessionOomRetry?.revision
       && (oom !== "unclear" || p.confirmationCurrent?.() === true))) return;
-    const prefix = oom ? OOM_RETRY_CALLBACK_PREFIX : EXIT_RESTART_CALLBACK_PREFIX;
-    const message = oom === "unclear" ? t("inst.oom_unclear_choice", instanceName) : oom && proof
+    const prefix = oom || resumeHeld ? OOM_RETRY_CALLBACK_PREFIX : EXIT_RESTART_CALLBACK_PREFIX;
+    const message = resumeHeld ? t("inst.resume_held", this.shownInstanceName(instanceName), String(resumeHeld)) : oom === "unclear" ? t("inst.oom_unclear_choice", instanceName) : oom && proof
       ? t("inst.session_oom_choice", instanceName, describeSelfOom(proof))
       : t("exit.general_notice", placeRef({ kind: "instance", name: instanceName }, instanceName));
-    const choices = oom
-      ? [{ action: "resume", label: t("inst.session_oom_resume") }, { action: "fresh", label: t("inst.session_oom_fresh") }]
+    const choices = resumeHeld
+      ? [{ action: "resume", label: t("inst.resume_held_retry") }, { action: "fresh", label: t("inst.resume_held_fresh") }]
+      : oom ? [{ action: "resume", label: t("inst.session_oom_resume") }, { action: "fresh", label: t("inst.session_oom_fresh") }]
       : [{ action: "restart", label: t("exit.restart") }, { action: "ignore", label: t("exit.ignore") }];
-    const extra = sessionOomRetry ? { sessionOomRetry, ...(current ? { confirmationCurrent: current } : {}) } : undefined;
+    const extra = resumeHeld ? { resumeHeld: true as const } : sessionOomRetry ? { sessionOomRetry, ...(current ? { confirmationCurrent: current } : {}) } : undefined;
     const web = this.webOnlyPromptPlace();
     // A pointer to General's controls; on a web-only fleet (#2910 D2) the controls are in Needs you and nothing points there.
-    if (!web) this.notifyInstanceTopic(instanceName, (oom ? message : t("exit.instance_notice", instanceName)) + placeSuffix({ kind: "general" }, "General"));
+    if (!web && !(resumeHeld && this.isClassicInstance(instanceName))) this.notifyInstanceTopic(instanceName, (oom || resumeHeld ? message : t("exit.instance_notice", instanceName)) + placeSuffix({ kind: "general" }, "General"));
 
     if (web) {
       await this.postNonceButtonPrompt({
@@ -30743,7 +30937,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1490 row 27: the lifecycle the button was offered for — a replacement since (removal does not clear prompts) is stale.
     const current = pending.lifecycleCurrent ?? this.lifecyclePin(pending.instanceName);
 
-    this.eventLog?.insert(pending.instanceName, oom ? "session_oom_action" : "normal_exit_action", { action, userId: data.userId });
+    this.eventLog?.insert(pending.instanceName, pending.resumeHeld ? "resume_held_action" : oom ? "session_oom_action" : "normal_exit_action", { action, userId: data.userId });
     if (action === "ignore") {
       await this.retireNonceButtons(
         pending,
@@ -31074,7 +31268,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A session folder is private, including its path. Only a verified administrator on
     // the dashboard can answer. Nothing is posted to a room or accepted as a typed reply.
     const reference = card.kind === "question" && card.identity.startsWith("claude-reference:");
-    const referenceAudience = (actor: ContactPerson | null) => {
+    const referenceAudience = ({ actor }: WebPromptViewer) => {
       if (!actor) return false;
       // contactActor supplies the verified host operator on a web-only Fleet. There is no chat adapter to look up.
       if (actor.platform === "host") return this.isWebOnlyFleet()
@@ -31091,13 +31285,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // loadConfig replaces every config object. Pin the child generation and parent, not object identity.
     const parentName = child?.parent, childNonce = child?.agent_nonce;
     const childKey = subTopicKeyOf(subTopicOf(child));
-    const dashboardAudience = (actor: ContactPerson | null) => {
+    const dashboardAudience = ({ actor, signInApp }: WebPromptViewer) => {
       const live = this.fleetConfig?.instances[instanceName];
       if (!live || live.parent !== parentName || live.agent_nonce !== childNonce || !childKey
           || subTopicKeyOf(subTopicOf(live)) !== childKey) return false;
       const world = this.subTopicCardWorld(instanceName);
       return !!actor && !!world && world.id === ownerId && (!owner || world === owner)
-        && actor.adapterId === world.id && actor.platform === world.adapter.type
+        && (actor.adapterId === world.id || (signInApp === actor.platform && this.sameChatApp(actor.adapterId, world.id)))
+        && actor.platform === world.adapter.type
         && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
     };
     const place = ownPlace ?? (reference || privateDashboard || acp || sub
@@ -31245,7 +31440,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const action = remoteCardAction(claimed.action.replace(/^yes-/, "opt-"), this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
     const verified = () => this.webPromptClicks.has(data)
-      && claimed.entry.remoteCard?.dashboardAudience?.(this.verifiedPromptActor(data)) === true;
+      && claimed.entry.remoteCard?.dashboardAudience?.(this.verifiedPromptViewer(data)) === true;
     const outcome = await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked, verified });
     if (claimed.entry.remoteCard?.identity.startsWith("claude-reference:") && outcome.outcome !== "answered") {
       this.webPromptClaims.delete(data);
@@ -36009,7 +36204,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const replyTriggers = this.classicChannels?.getReplyTriggers(channelId, msg.adapterId, this.fleetConfig?.defaults?.reply_triggers) ?? DEFAULT_REPLY_TRIGGERS;
       const repliesToUs = replyTriggers && !!adapterBotUserId && msg.replyToAuthorId === adapterBotUserId && msg.replyToChain !== true;
       // Snapshot/quoted content is context, never the forwarder's own mention.
-      const addressText = msg.source === "discord" ? (msg.humanOriginalBody ?? text) : text;
+      const addressText = msg.source === "discord" || msg.forwarded?.length ? (msg.humanOriginalBody ?? text) : text;
       const isMentioned = (mentionTag && addressText.includes(mentionTag)) || repliesToUs;
       if (!isMentioned) {
         // Bare attachment (no @mention) — already saved above; just acknowledge.
@@ -36032,14 +36227,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // reply containing the marker (or even a raw self-mention) never
       // re-enters this path.
       const selfMentionRe = new RegExp(`<@${adapterBotUserId}>`, "g");
-      const strippedText = text.replace(selfMentionRe, "").trim();
+      const strippedText = inSenderWords(text, msg.forwardQuote, own => own.replace(selfMentionRe, "")).trim();
       // A bare @mention says nothing by itself, so it is dropped (unchanged)... unless it is a REPLY that carries the mention: then the
       // replied-to message is what is being asked about, and it travels as reply_to_text (#3340). Telegram already forwards this shape
       // ("/chat @bot (you)"). Only with the mention in the text: an empty reply to one of our own messages (addressed through #2551, a
       // sticker or embed only) stays dropped, never an empty turn quoting our own answer (Fable #3342 F1).
       if (!strippedText && !msg.attachments?.length && !(msg.replyToText && mentionTag && addressText.includes(mentionTag))) return;
       const selfMarker = mentionWorld?.botUsername ? `@${mentionWorld.botUsername} (you)` : `${mentionTag} (you)`;
-      const cleanText = text.replace(selfMentionRe, selfMarker).trim();
+      const cleanText = inSenderWords(text, msg.forwardQuote, own => own.replace(selfMentionRe, selfMarker)).trim();
 
       const classicAdapter = this.worlds.get(msg.adapterId ?? "")?.adapter ?? this.adapter;
       const collabReactChatId = msg.threadId ?? msg.chatId;
@@ -36200,7 +36395,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async forwardToClassicInstance(
     instanceName: string,
     text: string,
-    msg: { chatId: string; threadId?: string; transportThreadId?: string; messageId: string; userId: string; username: string; source: string; timestamp: Date; replyToText?: string; adapterId?: string; humanOrigin?: HumanOrigin; humanOriginalBody?: string; isBotMessage?: boolean; attachments?: InboundMessage["attachments"] },
+    msg: { chatId: string; threadId?: string; transportThreadId?: string; messageId: string; userId: string; username: string; source: string; timestamp: Date; replyToText?: string; adapterId?: string; humanOrigin?: HumanOrigin; humanOriginalBody?: string; forwarded?: InboundMessage["forwarded"]; forwardQuote?: string; isBotMessage?: boolean; attachments?: InboundMessage["attachments"] },
     extraMeta?: Record<string, string>,
   ): Promise<void> {
     // #1085: a Telegram forum ClassicBot is keyed by chat id (threadId), but the
@@ -38030,6 +38225,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const status = this.getInstanceStatus(name);
         return { running: status === "running", busy: status === "running" && !this.getInstanceIdle(name), status };
       },
+      goesOn: (name, backend) => this.backendGoesOn(name, backend),
       confirmationNotice: () => classic?.restrictedMode === true ? t("classic.restricted_backend_notice") : undefined,
       t: (key, ...args) => t(classic && key === "backend.default_inherited" ? "backend.default_classic_inherited" : key, ...args),
     };
@@ -38342,14 +38538,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!stillCurrent()) return t("menu.click_stale");
     const { plan } = step;
     const shown = planDisplay(deps, plan);
-    const room = this.contactRoom(instanceName);
+    const room = this.contactRoom(instanceName), goesOn = this.backendGoesOn(instanceName, plan.backend);
     if (room && !Object.hasOwn(this.fleetConfig?.instances ?? {}, instanceName)) {
       const saved = await switchClassicRoomBackend(this as unknown as import("./settings-api.js").SettingsApiContext,
         room, plan, from, stillCurrent);
       if (!saved.ok) return t("backend.failed", instanceName, plan.backend, saved.error);
       return this.withHubShareLapse(instanceName, this.getInstanceStatus(instanceName) === "running"
-        ? t("backend.switched", instanceName, plan.backend, shown.model, shown.effort)
-        : t("backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+        ? t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort)
+        : t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, t(`state.${this.getInstanceStatus(instanceName)}`)));
     }
     const { value, error } = await new Promise<{ value: unknown; error?: string }>(resolve => {
       applyInstanceConfigPatch(this, instanceName, { backend: plan.backend, model: plan.model, effort: plan.effort }, (value, error) => resolve({ value, error }));
@@ -38357,8 +38553,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (error) return t("backend.refused", instanceName, error);
     const result = (value ?? {}) as { restarted?: boolean; warning?: string };
     if (result.warning) return t("backend.restart_failed", instanceName, plan.backend, result.warning);
-    if (result.restarted) return this.withHubShareLapse(instanceName, t("backend.switched", instanceName, plan.backend, shown.model, shown.effort));
-    return this.withHubShareLapse(instanceName, t("backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+    if (result.restarted) return this.withHubShareLapse(instanceName, t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort));
+    return this.withHubShareLapse(instanceName, t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, t(`state.${this.getInstanceStatus(instanceName)}`)));
   }
 
   /** M-3543: a switched agent that is shared on the Hub needs sharing again (#3147: consent never carries over) — say so. */
@@ -39643,7 +39839,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           await this.stopInstance(name).catch(() => {});
           if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
           // S-1588: another CLI starts fresh, as confirmed: Codex, Kiro and Antigravity would resume an old conversation of this folder.
-          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name);
+          if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name, adoption.config);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
           observe?.(name, "restart", "done");
         } else if (change === "hot") {

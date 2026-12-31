@@ -218,13 +218,13 @@ describe("#1 / #6 / #11 / #13 / #17: the words", () => {
       expect(bare).toContain("LDAPS"); expect(bare).toMatch(lang === "en" ? /individual invitations/ : /個別邀請/);
     }
   });
-  it("#13: a setup the server refuses to a session that is not the host's says how to get to the host's own page", async () => {
+  it("#13: a setup the server refuses to a sign-in that may not do it says how to get one that may", async () => {
     const { setupError } = await import("/ui/js/settings-hub-setup-strings.js");
     for (const code of ["denied", "host_session_required"]) {
       i18n.setLang("en", { store: false });
-      expect(setupError(code)).toBe("Only the AgEnD computer's own sign-in can set up a Hub. On that computer, run agend web in a terminal and set it up on the page it opens.");
+      expect(setupError(code)).toBe("This sign-in can't set up a Hub. On the AgEnD computer, run agend web in a terminal and use the page it opens, or authorize this browser as an administrator and reload.");
       i18n.setLang("zh-TW", { store: false });
-      expect(setupError(code)).toBe("只有 AgEnD 電腦自己的登入能設定 Hub。請在那台電腦的終端機執行 agend web，再用它開啟的頁面設定。");
+      expect(setupError(code)).toBe("這個登入不能設定 Hub。請在 AgEnD 電腦的終端機執行 agend web，再用它開啟的頁面設定，或以管理員身分授權這個瀏覽器後重新整理。");
     }
   });
   it("#17: the ask page says the owner sees who asked and the agent answers within the owner's allowance", () => {
