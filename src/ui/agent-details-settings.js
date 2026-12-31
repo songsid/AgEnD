@@ -27,7 +27,7 @@ import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
 import { batchImpact, impactOf, shortName } from "./settings-model.js";
 import { askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
-import { askRoomCli, roomCli } from "./room-cli-confirm.js";
+import { askRoomCli, isRoomCliConfirm, roomCli, roomCliConfirms } from "./room-cli-confirm.js";
 import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 import { stagedChangeCount } from "./settings-change-count.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
@@ -244,14 +244,11 @@ export function useAgentSettings({ name, lease, enabled, navKey }) {
     applying.current = true;
     try {
       for (const c of [...stagedRef.current.values()]) {
-        for (const k of c.confirms || []) {
-          const yes = isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
+        for (const k of [...(c.confirms || []), ...roomCliConfirms(c)]) {
+          const yes = isRoomCliConfirm(k) ? await askRoomCli(k) : isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
           if (!lease.current()) return;
           if (!yes) { toast(tn("accessChangeCancelled"), false); return; }
         }
-        const switched = await askRoomCli(c);
-        if (!lease.current()) return;
-        if (!switched) { toast(tn("accessChangeCancelled"), false); return; }
       }
     } finally { applying.current = false; }
     if (!lease.current() || operationActive()) return;

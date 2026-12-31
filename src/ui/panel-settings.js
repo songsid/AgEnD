@@ -61,7 +61,7 @@ import { CreateInstanceDialog } from "./panel-fleet.js";
 import { RuntimesPanel } from "./panel-runtimes.js";
 import { NativeInstanceSettings } from "./native-instance-settings.js";
 import { ModeBadge, askModeConfirm, isModeConfirm, modeConfirms } from "./adapter-mode.js";
-import { askRoomCli, roomCli } from "./room-cli-confirm.js";
+import { askRoomCli, isRoomCliConfirm, roomCli, roomCliConfirms } from "./room-cli-confirm.js";
 import { FirstRunCard, takeWizardRequest } from "./first-run.js";
 import { SetupFinishCard } from "./setup-finish-card.js";
 import { takeAgentRequest } from "./settings-request.js";
@@ -407,6 +407,20 @@ export function SettingsPanel({ route, navKey }) {
     applying.current = true;
     let confirmedRestartTargets = [];
     const confirmedDefaultRequests = new Map();
+    // Every question the staged changes owe that this Save hasn't had a yes to, as they are now. False: a no, or the panel
+    // went while a question was open (it asks nothing more, and says nothing).
+    const agreed = new Set();
+    const confirmStaged = async () => {
+      for (;;) {
+        const next = [...stagedRef.current.values()].flatMap((c) => [...(c.confirms || []), ...roomCliConfirms(c)].map((k) => ({ k, id: JSON.stringify([c.stageKey, k]) }))).find((q) => !agreed.has(q.id));
+        if (!next) return true;
+        const { k } = next;
+        const yes = isRoomCliConfirm(k) ? await askRoomCli(k) : isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
+        if (!mount.current()) return false;
+        if (!yes) { toast(tn("accessChangeCancelled"), false); return false; }
+        agreed.add(next.id);
+      }
+    };
     try {
       if ([...stagedRef.current.values()].some(c => c.sharedDefaults === "restart")) {
         const shown = new Map([...stagedRef.current.values()].filter(c => c.sharedDefaults === "restart")
@@ -418,17 +432,7 @@ export function SettingsPanel({ route, navKey }) {
           { title: tn("defaultIdentityWhen"), confirmLabel: tn("defaultIdentityRestartButton"), danger: true }))) return;
         if (!mount.current()) return;
       }
-      // A panel that went while a question was open asks nothing more, and says nothing.
-      for (const c of [...stagedRef.current.values()]) {
-        for (const k of c.confirms || []) {
-          const yes = isModeConfirm(k) ? await askModeConfirm(k) : await ask(k.includes(".") ? t(k) : tn(k));
-          if (!mount.current()) return;
-          if (!yes) { toast(tn("accessChangeCancelled"), false); return; }
-        }
-        const switched = await askRoomCli(c);
-        if (!mount.current()) return;
-        if (!switched) { toast(tn("accessChangeCancelled"), false); return; }
-      }
+      if (!(await confirmStaged())) return;
     } finally { applying.current = false; }
     if (!mount.current() || operationActive()) return;
     // #2347: this person's and this device's own choices are saved here, first (no apply job: nothing in fleet.yaml).
@@ -442,6 +446,11 @@ export function SettingsPanel({ route, navKey }) {
       // #2380 review: a refusal is said whatever else this Save carries (the host's values are back on the page).
       if (failed) toast(tn("youSaveFailed"), false);
       if (!stagedRef.current.size) { if (!failed) toast(tn("youSaved")); setDraftEpoch((n) => n + 1); return; }
+      // The page stayed usable while those were saved: a change made meanwhile is asked about too, before it is sent.
+      if (applying.current) return;
+      applying.current = true;
+      try { if (!(await confirmStaged())) return; } finally { applying.current = false; }
+      if (operationActive()) return;
     }
     const list = [...stagedRef.current.values()].map(({ label, impact, request, connectionSecret, stageKey, key, sharedDefaults, notes }) => ({ label, impact, request, connectionSecret, stageKey, key, sharedDefaults, notes,
       sharedDefaultsTargets: sharedDefaults === "restart" ? confirmedRestartTargets : [],

@@ -13,9 +13,12 @@ register("roomCli", {
 /** The CLI a room is saved with: its own, else what rooms and agents inherit. */
 export const roomCli = (room, classicDefaults, fleetDefaults) => room?.backend || classicDefaults?.backend || fleetDefaults?.backend || "claude-code";
 
-/** Resolves true to go ahead: at once when the change leaves the room's CLI alone. */
-export async function askRoomCli(change) {
+/** The question a staged change owes, like its `confirms`: none when it leaves the room's CLI alone. */
+export function roomCliConfirms(change) {
   const to = change.cli && change.request?.body?.backend;
-  if (!to || to === change.cli.from) return true;
-  return confirmDialog({ title: t("roomCli.title"), message: t("roomCli.text", change.cli.name, cliLabel(change.cli.from), cliLabel(to)), confirmLabel: t("roomCli.confirm") });
+  return !to || to === change.cli.from ? [] : [{ roomCli: true, ...change.cli, to }];
 }
+export const isRoomCliConfirm = (entry) => entry?.roomCli === true;
+/** Resolves true to go ahead. */
+export const askRoomCli = ({ name, from, to }) =>
+  confirmDialog({ title: t("roomCli.title"), message: t("roomCli.text", name, cliLabel(from), cliLabel(to)), confirmLabel: t("roomCli.confirm") });
