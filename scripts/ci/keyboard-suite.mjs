@@ -283,7 +283,7 @@ export const CASES = [
   { id: "hub-back-keeps-old-composition", refs: ["S-1616", "M-5152"], what: "The Hub's page kept the keyboard's height and an open composition from before the app was left: the Fleet page's way back (M-5152) was never given to the Hub's shell.",
     tests: { [T3111]: [
       "the Hub: the field lost while away with no focusout, the view unchanged: pageshow gives the screen back",
-      "the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen, at once",
+      "the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen",
     ] },
     smokes: [],
     revert: { file: HUBSHELL, from: "      if (!visible()) return;\n", to: "      return;\n" } },
@@ -295,10 +295,10 @@ export const CASES = [
     tests: { [T3111]: ["the Hub: back in the app and composing again: a pan mid-composition is undone only once the IME is done"] },
     smokes: [],
     revert: { file: HUBSHELL, from: "{ composing = e.target; implicitComposing = true; }", to: "{ /* not seen */ }" } },
-  { id: "hub-status-line-tick-composing", refs: ["S-1616", "M-5944"], what: "The Hub's working line above the box was redrawn every second while an IME was composing in the box.",
-    tests: { [T5944]: ["S-1616: the Hub's working line above the box waits while an IME composes in it, and goes on after"] },
+  { id: "hub-left-with-box-focused", refs: ["S-1616"], what: "Hub home-screen app, 注音: left for another app with its message box focused, it came back with no candidates above the keyboard, in any chat, until it was closed and opened again.",
+    tests: { [T3111]: ["the Hub, a home-screen app: left with the box focused (%s), the box is let go and its text stays", "the Hub, a home-screen app: focused again before it came back: let go on the way back"] },
     smokes: [],
-    revert: { file: "src/ui/hub-room-thread.js", from: "everyShown(() => { if (!imeRef?.current?.()) tick((n) => n + 1); }, 1000);", to: "everyShown(() => tick((n) => n + 1), 1000);" } },
+    revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el)) el.blur?.();", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

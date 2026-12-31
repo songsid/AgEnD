@@ -87,7 +87,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `hub-back-keeps-old-composition` | S-1616, M-5152 | The Hub's page kept the keyboard's height and an open composition from before the app was left. The Fleet page had dropped both on the way back since M-5152; the Hub's shell had no such step. |
 | `hub-unpan-composing-guard` | S-1616, M-5944 | The Hub's shell called `window.scrollTo(0, 0)` while an IME was composing. |
 | `hub-implicit-composition` | S-1616, M-5944 | The Hub's shell didn't see a composition that iOS went on with after an app switch, with no new `compositionstart`, and scrolled the page in the middle of it. |
-| `hub-status-line-tick-composing` | S-1616, M-5944 | The working line above the Hub's message box was redrawn every second while an IME was composing in the box. |
+| `hub-left-with-box-focused` | S-1616 | Hub home-screen app, 注音: left for another app with its message box focused, it came back with no candidates above the keyboard, in any chat, until it was closed and opened again. The box is now let go as the app is left. Only a real iPhone can confirm that the candidates stay. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

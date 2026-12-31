@@ -683,19 +683,44 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
     expect([up, t.kb()]).toEqual([[true, "490px"], false]);
   });
-  it("the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen, at once", async () => {
+  // What iOS keeps for a home-screen app left with a text field focused is lost for as long as it runs (its candidates): the
+  // field is let go. Not in Safari's own tabs, nor on Android, which bring the keyboard back.
+  it.each([["its keyboard up", 490], ["no keyboard raised", 844]] as const)("the Hub, a home-screen app: left with the box focused (%s), the box is let go and its text stays", async (_name, height) => {
     const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any; box.value = "a draft";
+    await t.focus(); t.vv.height = height; t.vv.emit("resize"); await wait(400); await settle();
+    const had = t.pg.document.activeElement === box;
+    await setVisible(t.pg, false);
+    expect([had, t.pg.document.activeElement === box, box.value]).toEqual([true, false, "a draft"]);
+    t.vv.height = 844; await setVisible(t.pg, true); await wait(1100); await settle();
+    expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
+    await t.focus();                                         // a tap takes it again
+    expect(t.pg.document.activeElement === box).toBe(true);
+  });
+  it("the Hub, a home-screen app: focused again before it came back: let go on the way back", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await setVisible(t.pg, false); box.focus(); await setVisible(t.pg, true);
+    expect(t.pg.document.activeElement === box).toBe(false);
+  });
+  it.each([["Safari's own tab", IPHONE_UA], ["Android", undefined]] as const)("the Hub in %s: left and back, the box keeps the focus", async (_name, ua) => {
+    const t = await phone({ hub: true, ua });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); await setVisible(t.pg, false); await setVisible(t.pg, true);
+    expect(t.pg.document.activeElement === box).toBe(true);
+  });
+  it("the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {
+    const t = await phone({ hub: true });
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
     fire(box, "compositionstart"); await wait(1000); await settle();
     const up = [t.kb(), t.vars()[0]];
     await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true);
-    const back = t.kb();
-    await wait(400); await settle();
-    expect([up, back, t.kb(), t.vars()[0]]).toEqual([[true, "490px"], false, false, "844px"]);
+    await wait(1100); await settle();
+    expect([up, t.kb(), t.vars()[0]]).toEqual([[true, "490px"], false, "844px"]);
   });
   it("the Hub: back in the app and composing again: a pan mid-composition is undone only once the IME is done", async () => {
-    const t = await phone({ standalone: true, hub: true });
+    const t = await phone({ hub: true });
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
     fire(box, "compositionstart"); await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true); await wait(400); await settle();

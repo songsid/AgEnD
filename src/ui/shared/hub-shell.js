@@ -295,7 +295,13 @@ function useKeyboardFit(root) {
     // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
     // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
     // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
+    // S-1616: a home-screen app on iOS left with a text field focused (its keyboard up, or never raised: a chat opened gives
+    // its box the focus) came back with no candidates above the keyboard, in any chat, until it was closed and opened again.
+    // The field is let go as the page is left, or on the way back if that came too late; what is typed stays, and iOS shows
+    // no keyboard on the way back anyway.
+    const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el)) el.blur?.(); };
     const resync = () => {
+      letGo();
       if (!visible()) return;
       turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0; roomSince = 0;
@@ -317,7 +323,7 @@ function useKeyboardFit(root) {
     const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); check(); };
     check();
     document.addEventListener("visibilitychange", resync);
-    window.addEventListener("pageshow", resync); window.addEventListener("focus", refocused); window.addEventListener("resize", sized);
+    window.addEventListener("pagehide", letGo); window.addEventListener("pageshow", resync); window.addEventListener("focus", refocused); window.addEventListener("resize", sized);
     vv.addEventListener("resize", check); vv.addEventListener("scroll", fit);
     document.addEventListener("focusin", focusChanged); document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true); document.addEventListener("pointerup", tapped, true);
@@ -327,7 +333,7 @@ function useKeyboardFit(root) {
     document.addEventListener("compositionupdate", beat, true); document.addEventListener("input", beat, true);
     return () => {
       document.removeEventListener("visibilitychange", resync);
-      window.removeEventListener("pageshow", resync); window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
+      window.removeEventListener("pagehide", letGo); window.removeEventListener("pageshow", resync); window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true);
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit);
       document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
