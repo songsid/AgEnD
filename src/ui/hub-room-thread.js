@@ -2498,8 +2498,8 @@ export function DirectStatusBar({ statusOf, withdraw = () => null, imeRef = null
   const kind = status ? status.kind : null;
   useEffect(() => {
     if (kind !== "working") return undefined;
-    // S-1616: not while an IME composes in the box under it (M-5944, as the Fleet chat's bar): iOS drops its candidates when
-    // the dock is redrawn. The next second after it shows the time as it is then.
+    // S-1616: not while an IME composes in the box under it (M-5944, as the Fleet chat's bar): a redraw of the
+    // dock can cost iOS its candidates. The next second after it shows the time as it is then.
     return everyShown(() => { if (!imeRef?.current?.()) tick((n) => n + 1); }, 1000);
   }, [kind]);
   if (!status) return null;

@@ -84,11 +84,8 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `settle-pan-composing-guard` | M-5944 | `settlePan` and `pressed()` ran `window.scrollTo(0, 0)` and `blur()`/`focus()` while an IME composed in `box`/`chat` modes. |
 | `push-ime-open-and-unpan-guard` | M-5944 | In `push` mode, `unpan` called `window.scrollTo(0, 0)` while composing and a transient full-height viewport reading during active `compositionupdate` cleared composing and `.kb-open`. |
 | `holds-tap-composer-padding` | M-5944 | `holdsTap` bypassed `tapQueue` for `[data-composer-focus]` composer padding taps in `box`/`chat` modes, dropping the lift before `click` could refocus. |
-| `hub-back-keeps-old-composition` | S-1616, M-5152 | The Hub's page kept the keyboard's height and an open composition from before the app was left. The Fleet page had dropped both on the way back since M-5152; the Hub's shell had no such step. |
 | `hub-unpan-composing-guard` | S-1616, M-5944 | The Hub's shell called `window.scrollTo(0, 0)` while an IME was composing. |
-| `hub-implicit-composition` | S-1616, M-5944 | The Hub's shell didn't see a composition that iOS went on with after an app switch, with no new `compositionstart`, and scrolled the page in the middle of it. |
-| `hub-left-with-box-focused` | S-1616 | Two home-screen apps, 注音: the Hub was left with its message box focused, and opened again while the other app's keyboard was up. It showed no candidates above the keyboard, in any chat, until it was closed and opened again. A focused text field is now let go as the app is left, unless it saves on losing the focus (`data-saves-on-blur`). Only a real iPhone can confirm that the candidates stay. |
-| `fleet-left-with-box-focused` | S-1616 | The same in the Fleet, with the two apps the other way round. |
+| `hub-implicit-composition` | S-1616, M-5944 | The Hub's shell took a composition for over when the view read tall for a moment, and scrolled the page at its next keys. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

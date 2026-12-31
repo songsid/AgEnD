@@ -139,11 +139,10 @@ function useKeyboardFit(root) {
       const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
       return Math.max(tallest - kb, Math.round(tallest / 4));
     };
-    // S-1616 (iPhone, 注音, the Hub's one-to-one chat): as app-shell.js (M-5944): a scroll while an IME composes makes iOS drop
-    // its candidates. What it would have undone is done once the composition is over.
+    // S-1616: as app-shell.js (M-5944): no scroll while an IME composes, which can cost iOS its candidates. What it would have
+    // undone is done once the composition is over.
     let deferredFit = false;
     const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
-    const visible = () => document.visibilityState !== "hidden";
     const unpan = (top) => { if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
@@ -197,8 +196,8 @@ function useKeyboardFit(root) {
       raf = frame(step);
     };
     // M-5877: as app-shell.js: a composition iOS dropped without its end stops holding once the keyboard has gone.
-    let roomSince = 0, roomTimer = 0, roomBack = false, composingAt = -Infinity, implicitComposing = false;
-    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
+    let roomSince = 0, roomTimer = 0, roomBack = false, implicitComposing = false;
+    const composingInput = (e) => !!e.isComposing && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
     const imeOpen = () => {
       roomBack = false;
       if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; implicitComposing = false; return false; }
@@ -206,13 +205,6 @@ function useKeyboardFit(root) {
       // reading at all the stand-in is what the shell shows, and that is no room back.
       if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
       if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
-      // M-5944, as app-shell.js: an IME that still sends its keys is still there, whatever the view says for a moment.
-      const grace = composingAt + DOWN_HOLD_MS - now();
-      if (grace > 0) {
-        roomSince = 0;
-        if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, grace + 20);
-        return true;
-      }
       if (!roomSince) roomSince = now();
       if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
       if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
@@ -292,45 +284,17 @@ function useKeyboardFit(root) {
       }
       focusTaken(e);
     };
-    // S-1616 (the user, iPhone, both home-screen apps, 注音): left with a chat's message box focused (its keyboard up, or never
-    // raised: a chat opened gives its box the focus) and back while the other app's keyboard was up, the app showed no
-    // candidates above the keyboard, in any chat, until it was closed and opened again. The box is let go as the page is left,
-    // or on the way back if that came too late; the draft stays, and iOS shows no keyboard on the way back anyway. Any
-    // text field alike, but not one that saves what is typed when it loses the focus (data-saves-on-blur).
-    const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el) && !el.hasAttribute?.("data-saves-on-blur")) el.blur?.(); };
-    // The first reading on the way back can still be short by the keyboard of the app that was left: measured again once that
-    // has gone, as iOS may report nothing then.
-    let backTimers = [];
-    const stopBack = () => { if (typeof clearTimeout === "function") backTimers.forEach((h) => clearTimeout(h)); backTimers = []; };
-    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
-    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
-    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
-    const resync = (e) => {
-      stopBack();
-      if (e?.type !== "pageshow" || e.persisted) letGo();   // a first load's pageshow can come late, with someone typing already
-      if (!visible()) return;
-      turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
-      composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0; roomSince = 0;
-      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
-      staleTimer = 0; width = -1; facing = "";
-      check();
-      if (typeof setTimeout === "function") backTimers = [DOWN_HOLD_MS + 20, FOLLOW_MS + 20].map((ms) => setTimeout(check, ms));
-    };
-    const sized = () => check();
-    // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
-    const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
-    // M-5944: each key of the IME; and a composition iOS went on with, with no new compositionstart, counts from its first key.
+    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; };
+    // S-1616, as app-shell.js (M-5944): a composition taken for over (imeOpen: the view read tall for a moment) whose keys still
+    // come goes on, with no new compositionstart; and an IME that sends its keys is no room back.
     const beat = (e) => {
       if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
         if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; }
-        if (composing) { composingAt = now(); roomSince = 0; }
+        if (composing) roomSince = 0;
       } else if (e.type === "input" && implicitComposing && e.target === composing) end();
     };
-    const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); check(); };
+    const end = () => { composing = null; implicitComposing = false; composedAt = now(); check(); };
     check();
-    document.addEventListener("visibilitychange", resync);
-    window.addEventListener("pagehide", letGo); window.addEventListener("pageshow", resync); window.addEventListener("focus", refocused); window.addEventListener("resize", sized);
     vv.addEventListener("resize", check); vv.addEventListener("scroll", fit);
     document.addEventListener("focusin", focusChanged); document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true); document.addEventListener("pointerup", tapped, true);
@@ -339,9 +303,6 @@ function useKeyboardFit(root) {
     document.addEventListener("compositionstart", start, true); document.addEventListener("compositionend", end, true);
     document.addEventListener("compositionupdate", beat, true); document.addEventListener("input", beat, true);
     return () => {
-      document.removeEventListener("visibilitychange", resync);
-      stopBack();
-      window.removeEventListener("pagehide", letGo); window.removeEventListener("pageshow", resync); window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true);
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit);
       document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);

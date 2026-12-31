@@ -8,9 +8,9 @@
 // stand-in installed before the app loads (as smoke-phone-kb-steady), and document.visibilityState too, so the real
 // Shell's keyboard detector and fit run on their readings. Per case, in an agent's chat:
 //   1-turned  — a keyboard seen (the view 480 px), put away; turned to landscape and back; the box focused again: the
-//               stand-in's gap (no keyboard reported). Away and back: the box was let go (S-1616), the whole screen.
+//               stand-in's gap (no keyboard reported). Away and back with the box still focused: the whole screen.
 //   2-silent  — the box focused, the keyboard up (480 px); away; the view grows back with no event reaching the page; back
-//               with the box let go: the whole screen, no kb-open.
+//               with the box still focused: the whole screen, no kb-open.
 // Run it on the base too (REPO=<base checkout> SMOKE_NAME=…-before): both cases FAIL there (the gap stays).
 // PW_ENGINE=webkit runs it in WebKit (Safari's engine), as CI's keyboard-suite job does.
 //   PW_DIR=<dir with playwright-core> REPO=<checkout> OUT=<dir> [MATRIX=…] [PW_ENGINE=webkit] scripts/manual/smoke/run.sh smoke-phone-kb-gap-back-m5152.mts
@@ -78,10 +78,10 @@ try {
       need(stood.kb && stood.shellH === "480px", `1-turned: the stand-in's gap before leaving (as M-4054) (${JSON.stringify(stood)})`);
       await call("__away", true); await page.waitForTimeout(200); await call("__away", false); await page.waitForTimeout(600);
       const back1 = await read();
-      need(back1.focused !== "msgIn" && full(back1), `1-turned: back, the box let go (S-1616) — the whole screen, no kb-open (${JSON.stringify(back1)})`);
+      need(back1.focused === "msgIn" && full(back1), `1-turned: back with the box still focused — the whole screen, no kb-open (${JSON.stringify(back1)})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "1-turned") });
       await page.evaluate(() => (document.activeElement as HTMLElement)?.blur()); await page.waitForTimeout(600);
-      // 2-silent: the keyboard up; away; the view grows back with no event; back with the box let go.
+      // 2-silent: the keyboard up; away; the view grows back with no event; back with the box still focused.
       await page.locator("#msgIn").tap(); await page.waitForTimeout(200);
       await call("__vv", 480); await page.waitForTimeout(1000);
       const up = await read();
@@ -89,7 +89,7 @@ try {
       await call("__away", true); await call("__vvQuiet", 844); await page.waitForTimeout(200);
       await call("__away", false); await page.waitForTimeout(600);
       const back2 = await read();
-      need(back2.focused !== "msgIn" && full(back2), `2-silent: back, the box let go (S-1616) — the whole screen, no kb-open (${JSON.stringify(back2)})`);
+      need(back2.focused === "msgIn" && full(back2), `2-silent: back — the whole screen, no kb-open (${JSON.stringify(back2)})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-silent") });
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) {

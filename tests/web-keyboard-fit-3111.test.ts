@@ -7,7 +7,7 @@
  * shell (inline) only then; the rest of the time it has its stylesheet height and no transform.
  * The real Shell (tests/helpers/app-harness.ts), a fake visualViewport with offsetTop/scale and its scroll event.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
@@ -27,7 +27,7 @@ function fakeViewport(width: number, height: number) {
   };
 }
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
-const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" }), h("input", { id: "box3", "data-saves-on-blur": "" }), h("button", { id: "tab", type: "button" }, "Teams"),
+const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" }), h("button", { id: "tab", type: "button" }, "Teams"),
   h("button", { id: "send", type: "button", onMouseDown: (e: any) => e.preventDefault() }, "Send")) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
@@ -643,7 +643,7 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   const fireWin = async (pg: any, type: string) => { pg.window.dispatchEvent(new (pg.window.Event ?? Event)(type)); await settle(); };
   const diag = () => JSON.parse((globalThis as any).localStorage.getItem("agend_kb_diag") || "[]");
 
-  it("home-screen app, turned, field focused (the stand-in's gap), then away and back: the whole screen", async () => {
+  it("home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen", async () => {
     const t = await phone({ standalone: true });
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();   // a keyboard seen and learned
     await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(400); await settle();
@@ -651,9 +651,9 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await t.focus(); await wait(800); await settle();
     const stood = t.vars()[0];                               // M-4054's stand-in: the keyboard iOS did not report
     await setVisible(t.pg, false);                           // the app switcher / another app: iOS takes the keyboard away
-    await setVisible(t.pg, true);                            // back: no keyboard, the view unchanged; the box was let go (S-1616)
+    await setVisible(t.pg, true);                            // back: no keyboard, the field still focused, the view unchanged
     await wait(400); await settle();
-    expect([stood, t.kb(), t.vars()[0]]).toEqual(["490px", false, null]);
+    expect([stood, t.kb(), t.vars()[0]]).toEqual(["490px", false, "844px"]);
   });
 
   it("the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text", async () => {
@@ -671,166 +671,10 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect(JSON.stringify(notes)).not.toContain("private");
   });
 
-  // S-1616 (the user, iPhone, the AgEnD and Hub home-screen apps: 注音's candidates vanished in the Hub after a switch): the
-  // Hub's shell has the same way back.
-  it("the Hub: the field lost while away with no focusout, the view unchanged: pageshow gives the screen back", async () => {
-    const t = await phone({ standalone: true, hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
-    const up = [t.kb(), t.vars()[0]];
-    box.blur(); t.vv.height = 844;
-    await fireWin(t.pg, "pageshow");
-    await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
-    expect([up, t.kb()]).toEqual([[true, "490px"], false]);
-  });
-  // What iOS keeps for a home-screen app left with a text field focused is lost for as long as it runs (its candidates): the
-  // field is let go. Not in Safari's own tabs, nor on Android, which bring the keyboard back.
-  const leftFocused = async (hub: boolean, height: number) => {
-    const t = await phone({ standalone: true, hub });
-    const box = t.pg.root.querySelector("#box") as any; box.value = "a draft";
-    await t.focus(); t.vv.height = height; t.vv.emit("resize"); await wait(400); await settle();
-    const had = t.pg.document.activeElement === box;
-    await setVisible(t.pg, false);
-    expect([had, t.pg.document.activeElement === box, box.value]).toEqual([true, false, "a draft"]);
-    t.vv.height = 844; await setVisible(t.pg, true); await wait(1100); await settle();
-    expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
-    await t.focus();                                         // a tap takes it again
-    expect(t.pg.document.activeElement === box).toBe(true);
-  };
-  it("the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(true, 490));
-  it("the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(true, 844));
-  it("the Fleet, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(false, 490));
-  it("the Fleet, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(false, 844));
-  it.each([["the Hub", true], ["the Fleet", false]] as const)("%s, a home-screen app: any text field is let go, but one that saves when it loses the focus keeps it", async (_name, hub) => {
-    const t = await phone({ standalone: true, hub });
-    const kept: boolean[] = [];
-    for (const id of ["#box2", "#box3"]) {
-      const el = t.pg.root.querySelector(id) as any; el.focus(); fire(el, "focusin"); await settle();
-      await setVisible(t.pg, false); await setVisible(t.pg, true);
-      kept.push(t.pg.document.activeElement === el);
-    }
-    expect(kept).toEqual([false, true]);
-  });
-  // A text field with a blur or change handler either saves there (then it says so, and is not let go) or does something
-  // harmless, and is on this list. A new one: mark it data-saves-on-blur, or add it here.
-  it("every text field that acts when it loses the focus is marked or known to be harmless", () => {
-    const HARMLESS: Record<string, number> = {
-      "settings-dialogs.js": 1,                              // a new channel's id: looks up what it would do
-      "settings-hub-company-join.js": 1,                     // a Hub's address: asks whether it answers
-      "shared/chat-composer.js": 1,                          // the message box: its draft, on this device
-      "workspace-panel.js": 3,                               // notes the focus only
-    };
-    const files = readdirSync(join("src", "ui"), { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith(".js") && !f.includes("vendor/"));
-    const unmarked: Record<string, number> = {}; let marked = 0;
-    for (const f of files) {
-      const s = readFileSync(join("src", "ui", f), "utf8");
-      for (const m of s.matchAll(/<(input|textarea)\b/g)) {
-        let i = m.index + m[0].length, depth = 0;            // to the tag's own ">", past what stands in ${…}
-        for (; i < s.length; i++) {
-          if (depth === 0 && s[i] === ">") break;
-          if (s[i] === "{") depth++; else if (s[i] === "}") depth--;
-        }
-        const tag = s.slice(m.index, i);
-        if (/type="?(checkbox|radio|file|range|color)/.test(tag) || !/\bon(Change|Blur|FocusOut)=/i.test(tag)) continue;
-        if (/\bdata-saves-on-blur\b/.test(tag)) marked++; else unmarked[f] = (unmarked[f] ?? 0) + 1;
-      }
-    }
-    expect([unmarked, marked]).toEqual([HARMLESS, 6]);
-  });
-  // The user's steps: a chat opened (its box has the focus, no keyboard), AgEnD's box tapped, and back to the Hub with
-  // AgEnD's keyboard still up: the view is read a keyboard short at first, and iOS tells nothing when it has grown.
-  const backUnderKeyboard = async (hub: boolean) => {
-    const t = await phone({ standalone: true, hub });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); await wait(900); await settle();
-    await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
-    expect([t.pg.document.activeElement === box, t.kb(), t.vars()[0]]).toEqual([false, false, null]);
-    t.vv.height = 844; await wait(1000); await settle();
-    expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
-    await t.focus(); t.vv.height = 500; t.vv.emit("resize"); await settle();
-    expect([t.kb(), t.vars()[0]]).toEqual([true, "500px"]);
-  };
-  it("the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", () => backUnderKeyboard(true));
-  it("the Fleet, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", () => backUnderKeyboard(false));
-  it.each([["the Hub", true], ["the Fleet", false]] as const)("%s in a tab, the box still focused: a first reading short by the other app's keyboard is measured again", async (_name, hub) => {
-    const t = await phone({ hub });
-    await t.focus(); await wait(900); await settle();
-    await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
-    t.vv.height = 844;                                       // grown, with no event
-    await wait(1300); await settle();
-    expect([t.kb(), t.vars()[0]]).toEqual([false, "844px"]);
-  });
-  it("the Hub, a home-screen app: focused again before it came back: let go on the way back", async () => {
-    const t = await phone({ standalone: true, hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await setVisible(t.pg, false); box.focus(); await setVisible(t.pg, true);
-    expect(t.pg.document.activeElement === box).toBe(false);
-  });
-  it("the Hub, a home-screen app: a first load's late pageshow leaves the box to who types in it; a restored page's lets it go", async () => {
-    const t = await phone({ standalone: true, hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); await fireWin(t.pg, "pageshow");
-    expect(t.pg.document.activeElement === box).toBe(true);
-    const back = new (t.pg.window.Event ?? Event)("pageshow"); Object.defineProperty(back, "persisted", { value: true });
-    t.pg.window.dispatchEvent(back); await settle();
-    expect(t.pg.document.activeElement === box).toBe(false);
-  });
-  it.each([["Safari's own tab", IPHONE_UA], ["Android", undefined]] as const)("the Hub in %s: left and back, the box keeps the focus", async (_name, ua) => {
-    const t = await phone({ hub: true, ua });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); await setVisible(t.pg, false); await setVisible(t.pg, true);
-    expect(t.pg.document.activeElement === box).toBe(true);
-  });
-  it("the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {
-    const t = await phone({ hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
-    fire(box, "compositionstart"); await wait(1000); await settle();
-    const up = [t.kb(), t.vars()[0]];
-    await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true);
-    await wait(1100); await settle();
-    expect([up, t.kb(), t.vars()[0]]).toEqual([[true, "490px"], false, "844px"]);
-  });
-  it("the Hub: back in the app and composing again: a pan mid-composition is undone only once the IME is done", async () => {
-    const t = await phone({ hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
-    fire(box, "compositionstart"); await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true); await wait(400); await settle();
-    t.vv.height = 490; t.vv.emit("resize"); await settle();                 // a tap brings the keyboard; the box had the focus all along
-    const before = t.scrolls.length;
-    // iOS goes on with the composition: its keys come, with no new compositionstart.
-    fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄐ" });
-    t.vv.offsetTop = 40; t.vv.emit("scroll"); await wait(400); await settle();
-    fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄐㄧ" }); await wait(400); await settle();
-    expect(t.scrolls.length - before, "no scroll while the IME composes").toBe(0);
-    fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: "機" }); await wait(400); await settle();
-    expect([t.scrolls.length - before, t.vv.offsetTop, t.vars()[0]]).toEqual([1, 0, "490px"]);
-  });
-  it("the Hub: a pan right after the focus, composing (compositionstart to its end): no scroll until the end", async () => {
-    const t = await phone({ standalone: true, hub: true });
-    const box = t.pg.root.querySelector("#box") as any;
-    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
-    fire(box, "compositionstart");
-    const before = t.scrolls.length;
-    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(1000); await settle();
-    expect([t.scrolls.length - before, t.kb()]).toEqual([0, true]);
-    fire(box, "compositionend"); await wait(400); await settle();
-    expect([t.scrolls.length - before, t.vv.offsetTop]).toEqual([1, 0]);
-  });
-  it("the Hub: the listeners of the way back go with the shell", async () => {
-    const t = await phone({ standalone: true, hub: true });
-    await t.pg.unmount(); mounted.splice(mounted.indexOf(t.pg), 1);
-    t.vv.height = 490;
-    await expect((async () => { await setVisible(t.pg, true); await fireWin(t.pg, "pageshow"); await fireWin(t.pg, "focus"); })()).resolves.toBeUndefined();
-    const { shellStore } = await import("/assets/hub-shell.js");
-    expect(shellStore.get().keyboard).toBe(false);
-    t.pg.restore();
-  });
-
   // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
   // with the box still focused and the view grown back silently, the composition holds nothing: the whole screen.
   it("a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {
-    const t = await phone();                                 // a tab: a home-screen app's box is let go (S-1616)
+    const t = await phone({ standalone: true });
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
     fire(box, "compositionstart"); await wait(1000); await settle();
@@ -927,5 +771,35 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     const t = await phone({ standalone: true });
     await t.focus(); t.vv.height = 490; await fireWin(t.pg, "resize"); await wait(50); await settle();
     expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
+  });
+});
+
+describe("S-1616: the Hub's page holds still while an IME composes in its box", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  it("the Hub: a pan while composing: no scroll until the composition ends", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(1000); await settle();
+    expect([t.scrolls.length - before, t.kb()]).toEqual([0, true]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop]).toEqual([1, 0]);
+  });
+  it("the Hub: a view read tall for a moment mid-composition: its next keys still hold the page, until the IME is done", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    const key = (data: string, inputType = "insertCompositionText") => fire(box, "input", { isComposing: inputType === "insertCompositionText", inputType, data });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart");
+    t.vv.height = 844; t.vv.emit("resize"); await wait(800); await settle();   // long enough for the composition to be taken for over
+    t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    const before = t.scrolls.length;
+    key("ㄐ"); t.vv.offsetTop = 40; t.vv.emit("scroll"); await wait(400); await settle();
+    key("ㄐㄧ"); await wait(400); await settle();
+    expect(t.scrolls.length - before, "no scroll while the IME composes").toBe(0);
+    key("機", "insertFromComposition"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop, t.vars()[0]]).toEqual([1, 0, "490px"]);
   });
 });
