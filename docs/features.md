@@ -113,7 +113,7 @@ If the tmux server itself dies, every instance loses its window at once. The fle
 On Claude Code, Codex and OpenCode 2 with the shell guard active, run directory changes separately from deletions. Use literal paths for deletion. The guard blocks `find -delete`, `find -exec rm` and `cd "$DIR"` when the variable could be empty.
 
 - `/model` and `/effort` change an instance's model and reasoning effort from a menu.
-- `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends.
+- `/backend` moves an instance to another CLI backend installed on the host: backend → model → effort → confirm. The instance restarts once, in a fresh session — a conversation does not carry across backends. If the new CLI doesn't start and you change back, the agent goes on with its earlier conversation where AgEnD can tell which one it was.
 - `/login` signs a backend CLI in (and installs it if missing) without SSH: the provider's authorization code in the chat for Codex and Grok, a one-time browser terminal for Claude Code and Kiro CLI.
 - **Credential profiles** give an instance its own login — a second subscription — for Kiro CLI, Codex, Claude Code and Antigravity (`backend_options.<backend>.credential_profile`). `/usage` and the dashboard show one row per subscription.
 

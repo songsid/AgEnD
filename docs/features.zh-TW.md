@@ -113,7 +113,7 @@ Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動�
 Claude Code、Codex 與 OpenCode 2 啟用指令防護時，請分開執行切換目錄和刪除指令，並直接寫出要刪除的路徑。防護會擋下 `find -delete`、`find -exec rm`，以及變數可能為空的 `cd "$DIR"`。
 
 - `/model` 和 `/effort` 用選單切換 instance 的模型和推理強度。
-- `/backend` 把 instance 換到主機上已安裝的另一個 CLI 後端：後端 → 模型 → 推理強度 → 確認。Instance 只重啟一次，而且是新的 session — 對話不會跨後端延續。
+- `/backend` 把 instance 換到主機上已安裝的另一個 CLI 後端：後端 → 模型 → 推理強度 → 確認。Instance 只重啟一次，而且是新的 session — 對話不會跨後端延續。如果新的 CLI 無法啟動，而你把 Agent 換回來，只要 AgEnD 能確定是哪一段對話，Agent 就會接續原本的對話。
 - `/login` 不用 SSH 就能登入後端 CLI（沒裝的話先安裝）：Codex 和 Grok 會在聊天裡給供應商的授權碼，Claude Code 和 Kiro CLI 會開一個一次性的瀏覽器終端機。
 - **Credential profile** 讓 instance 有自己的登入 — 也就是第二個訂閱 — 支援 Kiro CLI、Codex、Claude Code 和 Antigravity（`backend_options.<backend>.credential_profile`）。`/usage` 和儀表板每個訂閱各一列。
 
