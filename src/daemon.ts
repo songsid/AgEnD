@@ -11464,7 +11464,7 @@ export class Daemon extends EventEmitter {
           verdict,
           durableAttempt: durableAttempt || undefined,
         })) {
-          delivered = true;
+          delivered = this.messageTaken(true, true);   // a /btw is no part of the conversation; a steer is
           this.finishDurableSubmission(durableAttempt, verdict);
           this.markTurnStarted(meta, formatted, deliveryEpoch, false, verdict);
         } else if (durableAttempt && verdict.paneWriteStarted) {

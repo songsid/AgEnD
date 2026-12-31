@@ -633,9 +633,9 @@ of conversations. AgEnD skips resume for that fresh launch and gives the new
 session a handover from its own records (the last 30 messages, task cards and
 where to find more), rather than copying the CLI store. A successful restart
 reports `conversation_carried_over: false` and `handover_chars`, the size of that
-handover; 0 means the CLI didn't take it, and the next start gives it again. An
-inactive instance gets the handover when it next starts, so its update doesn't
-return those fields.
+handover. 0 means the CLI didn't take it. The next start gives it again, unless
+the CLI has taken a message by then. An inactive instance gets the handover when
+it next starts, so its update doesn't return those fields.
 
 ### Codex
 

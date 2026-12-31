@@ -637,8 +637,8 @@ instance 覆寫並繼承 fleet 預設；未繼承具名 profile 時才使用共�
 換 profile 就換了一整份對話集合。AgEnD 該次啟動會跳過 resume，並用自己的紀錄交接
 給新對話（最近 30 則訊息、任務卡，以及到哪裡找更多內容），不搬移 CLI 對話庫。重啟成功後
 回傳 `conversation_carried_over: false` 與 `handover_chars`（這份交接的長度）。0 表示 CLI
-沒有收下，下次啟動會再給一次。未執行的 instance 會在下次啟動時收到交接，所以更新時不回傳
-這些欄位。
+沒有收下。下次啟動會再給一次，除非 CLI 在那之前已經收下其他訊息。未執行的 instance 會在
+下次啟動時收到交接，所以更新時不回傳這些欄位。
 
 ### Codex
 
