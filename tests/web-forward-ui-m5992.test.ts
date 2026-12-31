@@ -11,7 +11,8 @@ import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 
 let dom: MiniPage | null = null;
 const offs: Array<() => void> = [], mounted: AppPage[] = [];
-afterEach(async () => { for (const f of offs.splice(0)) f(); (dom as MiniPage | null)?.restore(); dom = null; for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const shut = async () => { for (const f of offs.splice(0)) f(); (dom as MiniPage | null)?.restore(); dom = null; for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } vi.restoreAllMocks(); vi.unstubAllGlobals(); };
+afterEach(shut);
 async function i18n(lang: "en" | "zh-TW" = "en") { const { t, setLang } = await import("/assets/app-i18n.js") as any; await import("/ui/js/chat-strings.js"); setLang(lang, { store: false }); return t; }
 const row = (over: Record<string, unknown> = {}) => ({ boot: "ab12", id: 1, instance: "a", role: "agent", sender: "a", text: "the plan", ts: "2026-12-31T09:00:00Z", ...over });
 const agent = (name: string, over: Record<string, unknown> = {}) => ({ name, status: "running", backend: "claude-code", ...over });
@@ -53,8 +54,8 @@ describe("the chooser", () => {
   it("the message is gone; a note that is a command; files that didn't go", async () => {
     const gone = await open({ answer: () => ({ status: 409, body: { error: "x", reason: "forward_gone" } }) }); await gone.pick("c"); await gone.press(); expect(gone.q(".feedback.error").textContent).toBe("That message is no longer here.");
     await gone.type(".fwd-note textarea", " /stop"); expect([gone.q(".fwd-send").disabled, gone.q(".feedback.error").textContent]).toEqual([true, "A note can't start with /."]);
-    offs.splice(0).forEach((f) => f()); const left = await open({ answer: () => ({ status: 200, body: { sent: true, files_left: ["a.png", "b.md"] } }) }); await left.pick("c"); await left.press(); expect(left.toasts()).toContain("Not sent along: a.png, b.md");
-    offs.splice(0).forEach((f) => f()); const text = await open({ answer: () => ({ status: 200, body: { sent: true, files_left: ["a.png"], text_only: true } }) }); await text.pick("c"); await text.press(); expect(text.toasts()).toContain("This agent can only take text. The files weren't sent.");
+    await shut(); const left = await open({ answer: () => ({ status: 200, body: { sent: true, files_left: ["a.png", "b.md"] } }) }); await left.pick("c"); await left.press(); expect(left.toasts()).toContain("Not sent along: a.png, b.md");
+    await shut(); const text = await open({ answer: () => ({ status: 200, body: { sent: true, files_left: ["a.png"], text_only: true } }) }); await text.pick("c"); await text.press(); expect(text.toasts()).toContain("This agent can only take text. The files weren't sent.");
   });
   it("says that guests read there, only for an agent they may use", async () => {
     const d = await open(); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("b"); expect(d.q(".fwd-guests")).toBeNull(); await d.pick("c"); expect(d.q(".fwd-guests").textContent).toBe("Guests of this agent can read it too.");
