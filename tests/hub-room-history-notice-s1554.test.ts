@@ -54,22 +54,26 @@ describe("the Fleet's start", () => {
   const fleet = (raw: object, over: Record<string, unknown> = {}) => {
     const dir = scratch(), fm = new FleetManager(dir) as any, quiet = () => {}, order: string[] = [];
     fm.logger = { info: quiet, warn: vi.fn(), error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
-    Object.assign(fm, { rawFleetConfig: raw, hubEffectsReady: true, hubRuntimeCreated: async () => { order.push(existsSync(join(dir, HUB_ROOM_HISTORY_NOTICE_FILE)) ? "settled" : "not yet"); throw Error("no Hub in this test"); }, ...over });
+    Object.assign(fm, { rawFleetConfig: raw, hubEffectsReady: true, hubRuntimeCreated: async () => { order.push("runtime"); return {}; }, observeHubMemberPairing: async () => { order.push(existsSync(join(dir, HUB_ROOM_HISTORY_NOTICE_FILE)) ? "settled" : "not yet"); throw Error("no Hub in this test"); }, ...over });
     return { fm, dir, order, item: () => fm.hubRoomHistoryNotice().item(fm.rawFleetConfig) };
   };
-  it("a connected Fleet is told, settled before anything of the Hub starts", async () => {
-    binding.mockReturnValue({ hubId: "h" }); const f = fleet(ON); await f.fm.applyHubSwitches(); expect(f.item()).toEqual({ since: expect.any(Number) }); expect(f.order).toEqual(["settled"]);
+  it("a connected Fleet is told, settled before anything can connect it", async () => {
+    binding.mockReturnValue({ hubId: "h" }); const f = fleet(ON); await f.fm.applyHubSwitches(); expect(f.item()).toEqual({ since: expect.any(Number) }); expect(f.order).toEqual(["runtime", "settled"]);
   });
   it("a new Fleet is settled without looking for a Hub, and connecting afterwards says nothing", async () => {
     const f = fleet({}); await f.fm.applyHubSwitches(); expect(binding).not.toHaveBeenCalled(); expect(f.order).toEqual([]);
-    f.fm.rawFleetConfig = ON; binding.mockReturnValue({ hubId: "h" }); await f.fm.applyHubSwitches(); expect(f.item()).toBeNull(); expect(f.order).toEqual(["settled"]);
+    f.fm.rawFleetConfig = ON; binding.mockReturnValue({ hubId: "h" }); await f.fm.applyHubSwitches(); expect(f.item()).toBeNull(); expect(f.order).toEqual(["runtime", "settled"]);
   });
   it("request-based contact approvals: its agents could read before", async () => {
     binding.mockReturnValue({ hubId: "h" }); const f = fleet(ON, { requestContextPolicy: { instructionMode: () => "active", installedMode: () => "active", mode: () => "active" } }); await f.fm.applyHubSwitches(); expect(f.item()).toBeNull();
   });
   it("an update's trial settles nothing; a failure to settle never keeps the Hub from starting", async () => {
     const trial = fleet(ON, { updateTrial: { detail: "x" } }); await trial.fm.applyHubSwitches(); expect(existsSync(join(trial.dir, HUB_ROOM_HISTORY_NOTICE_FILE))).toBe(false);
-    binding.mockImplementation(() => { throw Error("broken"); }); const f = fleet(ON); await f.fm.applyHubSwitches(); expect(f.order).toEqual(["not yet"]); expect(f.item()).toBeNull();
+    binding.mockImplementation(() => { throw Error("broken"); }); const f = fleet(ON); await f.fm.applyHubSwitches(); expect(f.order).toEqual(["runtime", "not yet"]); expect(f.item()).toBeNull();
+  });
+  it("changes nothing about when the Hub's runtime starts: at once, so that a Stop right after waits for it and closes it", async () => {
+    binding.mockReturnValue({ hubId: "h" }); const f = fleet(ON), started = f.fm.applyHubSwitches(); expect(f.order).toEqual(["runtime"]);
+    f.fm.shuttingDown = true; await started; expect(f.order).toEqual(["runtime"]); expect(existsSync(join(f.dir, HUB_ROOM_HISTORY_NOTICE_FILE))).toBe(false);
   });
 });
 

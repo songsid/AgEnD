@@ -3922,9 +3922,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5838: what Needs you says about the addresses of the Hub this computer runs. */
   private hubAddressBook: HubAddressAttention | null = null;
   private hubAddressAttention(): HubAddressAttention { return this.hubAddressBook ??= new HubAddressAttention(this.dataDir); }
-  /** M-5856: Needs-you dismissal state for external-address spikes on this Hub host. */
+  /** S-1554: whether to say once that agents can read Hub room history. */
   private hubRoomHistoryBook: HubRoomHistoryNotice | null = null;
   private hubRoomHistoryNotice(): HubRoomHistoryNotice { return this.hubRoomHistoryBook ??= new HubRoomHistoryNotice(this.dataDir); }
+  /** M-5856: Needs-you dismissal state for external-address spikes on this Hub host. */
   private hubExternalSpikeBook: HubExternalSpikeAttention | null = null;
   private hubExternalSpikeAttention(): HubExternalSpikeAttention { return this.hubExternalSpikeBook ??= new HubExternalSpikeAttention(this.dataDir); }
   /** M-5856: rolling 1h/24h external-address usage counts on the Hub's own computer (for get_fleet_status & Needs you). */
@@ -5033,14 +5034,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     queueMicrotask(() => { this.hubEffectsScheduled = false; void this.applyHubSwitches(); });
   }
 
-  /** S-1554: at the first start that knows the notice, before anything can connect this Fleet to a Hub. A failure only means no notice yet. */
-  private async settleHubRoomHistoryNotice(): Promise<void> {
+  /**
+   * S-1554: at the first start that knows the notice, before anything can connect this Fleet to a Hub. `connected`: whether it
+   * has a saved connection. A failure only means no notice yet.
+   */
+  private settleHubRoomHistoryNotice(connected: () => boolean): void {
     try {
-      const notice = this.hubRoomHistoryNotice();
-      if (notice.settled) return;
-      const member = (this.rawFleetConfig as { hub_member?: { enabled?: unknown } } | undefined)?.hub_member?.enabled === true;
-      const connected = member && (await import("./hub/member/pairing-api.js")).currentBinding(this.dataDir) !== null;
-      notice.settle(this.rawFleetConfig, connected, requestContextInstalledMode(this.requestContextPolicy) === "active");
+      if (this.hubRoomHistoryNotice().settled) return;
+      this.hubRoomHistoryNotice().settle(this.rawFleetConfig, connected(), requestContextInstalledMode(this.requestContextPolicy) === "active");
       this.needsYou?.poke();
     } catch (err) { this.logger.warn({ err: String((err as Error)?.message ?? err) }, "Hub room history notice: could not settle whether to show it"); }
   }
@@ -5051,14 +5052,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // M-3770 part 3 (Fable (a)): nothing of the Hub starts in an update's trial — the Hub keeps its deliveries and
     // retries after the commit opens it (leaveTrial), so a rollback loses nothing the Hub was told was accepted.
     if (this.updateTrial) return;
-    await this.settleHubRoomHistoryNotice();
-    if (this.shuttingDown || !this.hubEffectsReady) return;
     const raw = this.rawFleetConfig as { hub?: { enabled?: unknown }; hub_member?: { enabled?: unknown } };
+    if (raw?.hub_member?.enabled !== true) this.settleHubRoomHistoryNotice(() => false);
     const on = raw?.hub?.enabled === true || raw?.hub_member?.enabled === true;
     if (!on && !this.hubRuntime && !this.hubRuntimeInit) return;
     try {
       const runtime = this.hubRuntime ?? (await this.hubRuntimeCreated());
       if (this.shuttingDown || !this.hubEffectsReady) return; // Stop owns it now (fenced in stopAll, closed in doStopAll)
+      // After the runtime, not before it: a Stop meanwhile waits for the runtime and closes it.
+      if (!this.hubRoomHistoryNotice().settled) {
+        const { currentBinding } = await import("./hub/member/pairing-api.js");
+        if (this.shuttingDown || !this.hubEffectsReady) return;
+        this.settleHubRoomHistoryNotice(() => currentBinding(this.dataDir) !== null);
+      }
       await this.observeHubMemberPairing(raw?.hub_member?.enabled === true);
       // Finish an interrupted sealed-settings operation before mounting. Refusal overwrites nothing, fences the runtime,
       // and never falls through to normal state creation/migration.
