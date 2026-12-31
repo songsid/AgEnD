@@ -15199,7 +15199,14 @@ export class Daemon extends EventEmitter {
         // itself — paste-buffer writes at the cursor — and the next Enter then
         // submits the message twice over. That is the trap this fix would walk
         // into if it treated "not confirmed" as one state.
-        const settled = await this.confirmSubmitted(signature, pasteBaseline);
+        // M-5995: the turn had just ended, so the CLI took the text at once, with no queue to see, and a text taller than the
+        // screen has pushed its own marker off it. That is an idle submission, so it gets the same second look: the scrollback,
+        // for this marker, under the same judge, with an empty box. Only this window and this start of the CLI count. Never for
+        // a message AgEnD delivers again: its first copy carries the same marker and may still be up there.
+        const deliveredAgain = !!verdict.trackHandoff?.id || (durableAttempt?.attemptNo ?? 1) > 1;
+        const settled = signature.unique && this.structuredInputEvidence() && !deliveredAgain
+          ? await this.lateCodexSubmissionProof(signature, pasteBaseline, false, () => this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite, true)
+          : await this.confirmSubmitted(signature, pasteBaseline);
         if (settled === "submitted") {
           this.logger.info("Native-queue message submitted itself while we waited for idle");
           if (status) this.emit("message_confirmed", status); // ✅
@@ -15840,7 +15847,7 @@ export class Daemon extends EventEmitter {
 
   /** Only positive echo/queue evidence may turn an ambiguous Codex write into ✅. */
   private async lateCodexSubmissionProof(
-    signature: SubmissionSignature, baseline: PaneEvidence | null, waitThroughStranded = false, owned?: () => boolean,
+    signature: SubmissionSignature, baseline: PaneEvidence | null, waitThroughStranded = false, owned?: () => boolean, boxMustBeFree = false,
   ): Promise<SubmitProof> {
     const deadline = Date.now() + CODEX_LATE_PROOF_MS;
     let proof: SubmitProof = "unproven";
@@ -15858,7 +15865,9 @@ export class Daemon extends EventEmitter {
           // cannot be read, or that still holds our text, is never upgraded by an echo further up.
           const history = await this.tmux.capturePaneWithHistory(300);
           if (owned && !owned()) return "unproven";
-          if (this.judgeSubmission(history, signature, baseline) === "submitted") return this.submittedProof();
+          // `boxMustBeFree` (M-5995): a tall text can stand in the box with only its end showing, while an older frame further
+          // up still has its first line. With the box of this same snapshot positively empty, the text can't be in it.
+          if ((!boxMustBeFree || this.continuationBoxFree(history)) && this.judgeSubmission(history, signature, baseline) === "submitted") return this.submittedProof();
         } catch { /* a failed history read proves neither delivery nor loss */ }
       }
       if (Date.now() >= deadline) return proof;
