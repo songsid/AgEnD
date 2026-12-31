@@ -42,6 +42,8 @@ export interface BackendCommandDeps {
   modelCompatible(backend: string, model: string): boolean;
   /** Whether the instance runs now, and is in a turn. */
   state(instance: string): { running: boolean; busy: boolean; status: string };
+  /** Whether it goes on with its conversation there: it is the CLI it never really left, because the change to another one failed. */
+  goesOn?(instance: string, backend: string): boolean;
   /** A target-specific disclosure that must be visible before its switch is confirmed. */
   confirmationNotice?(instance: string, plan: BackendPlan): string | undefined;
   t(key: string, ...args: string[]): string;
@@ -198,12 +200,12 @@ export async function backendStep(deps: BackendCommandDeps, instance: string, ar
     ...(effectiveModel && !deps.modelCompatible(backend, effectiveModel) ? [t("model.pattern_warning", effectiveModel, backend).trim()] : []),
     "",
   ];
-  const state = deps.state(instance);
+  const state = deps.state(instance), goesOn = deps.goesOn?.(instance, backend) === true;
   if (state.running) {
-    lines.push(t("backend.confirm_restart", instance), t("backend.confirm_fresh", backend));
+    lines.push(t("backend.confirm_restart", instance), goesOn ? t("backend.confirm_goes_on", instance) : t("backend.confirm_fresh", backend));
     lines.push(state.busy ? t("backend.confirm_busy", instance) : t("backend.confirm_turn"));
   } else {
-    lines.push(t("backend.confirm_not_running", instance, state.status, backend));
+    lines.push(t(goesOn ? "backend.confirm_not_running_goes_on" : "backend.confirm_not_running", instance, state.status, backend));
   }
   const notice = deps.confirmationNotice?.(instance, plan);
   if (notice) lines.push("", notice);

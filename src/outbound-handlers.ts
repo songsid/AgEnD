@@ -2040,7 +2040,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
         name,
         applied: patch,
         restarted: true,
-        ...(backendSwitched ? { backend_switched: true, ...(profileSwitched ? { credential_profile_switched: true } : {}), conversation_carried_over: false, handover_chars: handoverChars } : {}),
+        ...(backendSwitched ? { backend_switched: true, ...(profileSwitched ? { credential_profile_switched: true } : {}), conversation_carried_over: ctx.lifecycle.wentOn?.(name) === true, handover_chars: handoverChars } : {}),
         ...(profileSwitched && !backendSwitched
           ? {
               credential_profile_switched: true,

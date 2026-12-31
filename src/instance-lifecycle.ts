@@ -2878,8 +2878,10 @@ export class InstanceLifecycle {
   private readonly handovers = new Map<string, { handover: SwitchHandover; waitMs: number }>();
   async handoverChars(name: string): Promise<number> {
     const given = this.daemons.has(name) ? this.handovers.get(name) : undefined;
-    return given && await given.handover.taken(given.waitMs) ? given.handover.text.length : 0;
+    return given && await given.handover.taken(given.waitMs) && !given.handover.wentOn ? given.handover.text.length : 0;
   }
+  /** S-1613: back on its CLI after a change that failed, the agent went on with its conversation. */
+  wentOn(name: string): boolean { return this.daemons.has(name) && this.handovers.get(name)?.handover.wentOn === true; }
 
   async wake(
     name: string,

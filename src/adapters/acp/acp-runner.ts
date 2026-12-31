@@ -1135,10 +1135,11 @@ export class AcpRunner extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void; lapse?(): void } | null = null;
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void } | null = null;
   private handoverRefusals = 0;
-  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void }): void { this.switchHandover = handover; }
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void }): void { this.switchHandover = handover; }
   private handoverItem(): InboundItem | null {
+    this.switchHandover?.launched?.(!this.isNewSession);
     return this.switchHandover && { content: this.switchHandover.text, raw: true, kind: "fleet_inbound", handover: true, epoch: this.deliveryEpoch, turnId: `${this.bootId.slice(0, 8)}-${++this.turnSeq}`,
       meta: { from_instance: "system", source: "handover", user: "system", ts: new Date(this.now()).toISOString(), chat_id: "", thread_id: "" } };
   }

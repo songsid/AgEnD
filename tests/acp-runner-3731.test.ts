@@ -141,6 +141,16 @@ describe("a turn through the IPC socket", () => {
     expect([prompts[0]!.includes("HANDOVER-FIRST"), prompts[1]!.includes("wake up"), taken]).toEqual([true, true, 1]);
   });
 
+  it("S-1613: before the handover is given it hears whether the stored session was opened again", async () => {
+    const h = await boot();
+    await h.runner.pause("operator");
+    const heard: boolean[] = [];
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => {}, launched: resumed => { heard.push(resumed); } });
+    h.fleet.send(person("wake up"));
+    await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 8000, "both turns");
+    expect([heard.at(-1), h.runner.isNewSession]).toEqual([!h.runner.isNewSession, h.runner.isNewSession]);
+  });
+
   it("S-1599: a message never goes ahead of a handover the agent refused: it is told failed, and the next one tries both again", async () => {
     const h = await boot();
     await h.runner.pause("operator");

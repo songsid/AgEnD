@@ -140,6 +140,13 @@ describe("the steps", () => {
     expect(paused.kind === "confirm" && paused.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running|w|paused|codex"]);
   });
 
+  it("S-1613: back on the CLI it never really left, it goes on with its conversation, and says so", async () => {
+    const goesOn = (_i: string, b: string) => b === "codex", args = ["codex", "default", "default"];
+    const runs = await backendStep(deps({ goesOn }), "w", args), stopped = await backendStep(deps({ goesOn, state: () => ({ running: false, busy: false, status: "stopped" }) }), "w", args);
+    expect(runs.kind === "confirm" && runs.text.split("\n").slice(-3)).toEqual(["backend.confirm_restart|w", "backend.confirm_goes_on|w", "backend.confirm_turn"]);
+    expect(stopped.kind === "confirm" && stopped.text.split("\n").slice(-1)).toEqual(["backend.confirm_not_running_goes_on|w|stopped|codex"]);
+  });
+
   it("an inherited model that does not look like the new backend's is warned about, as /model warns", async () => {
     const step = await backendStep(deps({ inherited: k => k === "model" ? "opus" : undefined, modelCompatible: (_b, m) => m !== "opus" }), "w", ["codex", "default", "default"]);
     expect(step.kind === "confirm" && step.text).toContain("model.pattern_warning|opus|codex");
@@ -533,6 +540,13 @@ describe("applying it: update_instance_config's write, whole or not at all", () 
     expect(f.saves).toHaveLength(1);
     expect(f.saves[0]).not.toHaveProperty("model");
     expect(f.saves[0]).toMatchObject({ backend: "kiro-cli", effort: "high" });
+  });
+
+  it("S-1613: the answer after a change back says that the conversation goes on, running or not", async () => {
+    const f = fleet(); f.any.lifecycle.wentOn = () => true;
+    expect(await f.fm.applyBackendSwitch("worker", ["codex", "gpt-5.5"], "claude-code", () => true)).toBe(t("backend.switched_goes_on", "worker", "codex", "gpt-5.5", "—"));
+    const s = fleet({}, { status: "stopped" }); s.any.backendGoesOn = () => true;
+    expect(await s.fm.applyBackendSwitch("worker", ["codex", "gpt-5.5"], "claude-code", () => true)).toBe(t("backend.switched_not_running_goes_on", "worker", "codex", "gpt-5.5", "—", "stopped"));
   });
 
   it("a stopped instance is saved and not started", async () => {

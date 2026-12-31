@@ -3723,10 +3723,10 @@ export class Daemon extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void; lapse?(): void } | null = null;
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void } | null = null;
   /** This start tried and the CLI didn't take it (its sign-in screen, say): the next launch of this CLI tries again. */
   private handoverMissed = false;
-  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void }): void { this.switchHandover = handover; }
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void }): void { this.switchHandover = handover; }
 
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
   private thinkingSummaries: (() => boolean) | undefined;
@@ -16960,6 +16960,7 @@ export class Daemon extends EventEmitter {
   private async giveSwitchHandover(): Promise<void> {
     const handover = this.switchHandover, admission = this.startupAdmission;
     if (!handover) return;
+    handover.launched?.(this.launchConversation !== "fresh");
     let taken = false;
     try {
       await new Promise(r => setTimeout(r, 1_000));   // as for a snapshot: the CLI finishes painting its prompt

@@ -87,6 +87,13 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     await h.daemon.giveSwitchHandover();
     expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
   }, 20_000);
+  it.each([["own", true], ["folder", true], [null, true], ["fresh", false]])("S-1613: before it is given it hears what the CLI came up in (%s)", async (conversation, resumed) => {
+    const h = makeDaemon(), note = { text: "whole", accept() {}, launched(on: boolean) { note.text = `resumed ${on}`; } };
+    h.daemon.launchConversation = conversation;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect(h.paste.mock.calls[0]![0]).toBe(`resumed ${resumed}`);
+  }, 15_000);
   it("missed at the sign-in screen, it goes at the CLI's next launch, before any message", async () => {
     const h = makeDaemon(), note = handover();
     let signedIn = false;

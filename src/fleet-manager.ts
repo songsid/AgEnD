@@ -172,7 +172,7 @@ import { setUsageAttemptLogger } from "./usage/vendor-attempts.js";
 import { setRunningUsageProviders, setUsageWaitLogger, usageRefreshContext, onUsageSnapshot, tokenRefusedUsageProviderIds, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { codexLocation, codexProcessHeld, reserveCodexProcess } from "./codex-holders.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
-import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
+import { kiroOwnedConversation, listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
 import { sharedKiroV2StoreLane } from "./backend/kiro-v2-store.js";
 import { SEPARATE_FEATURE_KEYS, hasLegacyOffice, normalizeOfficeStorage } from "./dashboard-permissions.js";
@@ -345,6 +345,7 @@ import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
 import { effortOfferedUnasked, readEffortMetadata, readGrokEffortLevels } from "./backend/effort-metadata.js";
 import { codexEffort, flagEffort } from "./backend/launch-effort.js";
+import { CODEX_RESUME_NEXT_FILE } from "./backend/codex.js";
 import { codexMetadataHomes, readCodexModelEffortLevels, resolveCodexLaunchModel } from "./backend/codex-metadata.js";
 import { readGrokModelCache } from "./backend/grok-model-cache.js";
 import { CLI_ENV_TTL_MS, isModelCompatible, noteResolvedBinary, resolveBinary, SYSINFO_BACKEND_IDS, UnsupportedCliError, ResumeBlockedError, type BackendCliVersionSnapshot } from "./backend/types.js";
@@ -640,7 +641,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
-import { dueHandover, launchUp, rememberBeforeRuntimeChange, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
+import { backFromFailedChange, dueHandover, goBack, launchUp, rememberBeforeRuntimeChange, type Kept, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
 import { oldTranscript } from "./cli-transcripts.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -3420,7 +3421,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const before=this.fleetConfig?.instances[name];
         try{
           // S-1599: the next start compares with this, and gives the handover.
-          if(before)rememberBeforeRuntimeChange(dir,this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code"));
+          if(before){const was=this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code");rememberBeforeRuntimeChange(dir,was,this.shownConversation(name,was));}
           for(const file of ["session-id","session-id.backend"]){const source=join(dir,file),saved=join(dir,`${file}.runtime-${requestId}`);if(existsSync(source)){if(existsSync(saved))throw Error("Session backup already exists");renameSync(source,saved);moved.push([source,saved]);}}
           return restore;
         }catch(error){restore();throw error;}
@@ -9388,7 +9389,56 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** S-1599: what a start of `config` runs on, as the next start will compare it. */
   private launchOf(config: InstanceConfig, backend: string): Launch {
     return { backend, cwd: config.working_directory, profile: credentialHomeSpec(backend) ? instanceCredentialProfile(config, this.fleetConfig?.defaults, backend) : null,
-      ...(isWindowsInstance(config) ? { windows: true } : {}) };
+      ...(isWindowsInstance(config) ? { windows: true } : {}),
+      ...((config.cli_adapter ?? this.fleetConfig?.defaults?.cli_adapter) === "acp" ? { acp: true } : {}) };
+  }
+
+  /** Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's. */
+  private cliFolderShared(name: string, launch: Launch): boolean {
+    return this.cacheInstances().some(i => i.name !== name && i.backend === launch.backend && i.workingDirectory === launch.cwd);
+  }
+
+  /** The conversation a Codex agent was last seen in: AgEnD saves no id for Codex. */
+  private shownConversation(name: string, from: Launch): string | null {
+    const seen = from.backend === "codex" && !from.windows ? this.deliveryOutbox?.getWorkingState?.(name)?.current.observation : undefined;
+    return seen?.backend === "codex" ? seen.sessionId : null;
+  }
+
+  /**
+   * S-1613: what makes a start back on `from` go on with exactly the conversation it had. Null: that can't be told, or isn't safe
+   * (another folder, another way to run, an account it isn't under, a folder it shares with another agent of a CLI that saves
+   * its conversations by folder), so it begins a new one.
+   */
+  private conversationToRestore(name: string, from: Launch, now: Launch, kept: Kept): Array<[file: string, content: string]> | null {
+    if (now.windows || from.cwd !== now.cwd || !!from.acp !== !!now.acp) return null;
+    if (from.profile !== now.profile && credentialSwitchStartsFresh(now.backend)) return null;
+    if (now.acp) return kept.acp ? [["acp-session-id", kept.acp]] : null;
+    if (now.backend === "codex") return kept.shown ? [[CODEX_RESUME_NEXT_FILE, JSON.stringify({ id: kept.shown, at: new Date().toISOString() })]] : null;
+    if (now.backend === "kiro-cli") {
+      const own = { agendHome: this.dataDir, instance: name, workingDirectory: now.cwd, credentialProfile: now.profile ?? null };
+      return kiroOwnedConversation({ ...own, engine: "v2" }) || kiroOwnedConversation({ ...own, engine: "v1" }) ? [] : null;   // it finds its own by this record
+    }
+    if (!kept.session || !["claude-code", "opencode2"].includes(now.backend) && this.cliFolderShared(name, now)) return null;
+    return [["session-id", kept.session], ["session-id.backend", now.backend]];
+  }
+
+  /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. A fleet agent only; a room's switch says it once it is up. */
+  private backendGoesOn(name: string, backend: string): boolean {
+    const instances = this.fleetConfig?.instances, config = instances && Object.hasOwn(instances, name) ? instances[name] : undefined;
+    if (!config) return false;
+    const now = this.launchOf(config, backend), left = backFromFailedChange(this.getInstanceDir(name), now);
+    return !!left && this.conversationToRestore(name, left.from, now, left.kept) !== null;
+  }
+
+  /** S-1613: a change to another CLI or computer that never came up is no change. Back on the old one, the agent goes on with its conversation. */
+  private returnFromFailedChange(name: string, now: Launch): void {
+    const dir = this.getInstanceDir(name), left = backFromFailedChange(dir, now);
+    if (!left) return;
+    try {
+      const restore = this.conversationToRestore(name, left.from, now, left.kept);
+      if (restore) goBack(dir, left, restore);
+      this.logger.info({ name, backend: now.backend, tried: left.tried.backend, goesOn: !!restore }, "Back after a change that was not completed");
+    } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "The earlier conversation could not be put back after a change that was not completed"); }
   }
 
   /**
@@ -9401,6 +9451,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
     // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
     const limited = this.classicContactRestricted(name);
+    if (!moving) this.returnFromFailedChange(name, now);
     const handover = moving ? null : await dueHandover(name, dir, now, {
       history: () => this.webChatHistory.list(name)
         // A message still waiting is delivered after the note; one that was dropped was never for this agent.
@@ -9414,15 +9465,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .map(m => row(m.card.status === "claimed" ? "in progress" : m.card.status === "review" ? "in review" : "blocked")(m.card));
         return [...work.doing.map(row("in progress")), ...work.blocked.map(row("blocked")), ...work.review.map(row("in review")), ...active];
       },
-      // Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's.
+      shown: from => this.shownConversation(name, from),
       transcript: async from => {
-        if (limited || from.backend !== "claude-code" && this.cacheInstances().some(i => i.name !== name && i.backend === from.backend && i.workingDirectory === from.cwd)) return null;
+        if (limited || from.backend !== "claude-code" && this.cliFolderShared(name, from)) return null;
         const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;
         return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
       },
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
     });
-    if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
+    if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, handover.wentOn ? "Going on with the conversation after a change that was not completed" : "Starting without the earlier conversation — a handover goes first");
     return { handover, up: () => handover ? handover.up() : launchUp(dir, now),
       current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
@@ -37823,6 +37874,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const status = this.getInstanceStatus(name);
         return { running: status === "running", busy: status === "running" && !this.getInstanceIdle(name), status };
       },
+      goesOn: (name, backend) => this.backendGoesOn(name, backend),
       confirmationNotice: () => classic?.restrictedMode === true ? t("classic.restricted_backend_notice") : undefined,
       t: (key, ...args) => t(classic && key === "backend.default_inherited" ? "backend.default_classic_inherited" : key, ...args),
     };
@@ -38141,17 +38193,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         room, plan, from, stillCurrent);
       if (!saved.ok) return t("backend.failed", instanceName, plan.backend, saved.error);
       return this.withHubShareLapse(instanceName, this.getInstanceStatus(instanceName) === "running"
-        ? t("backend.switched", instanceName, plan.backend, shown.model, shown.effort)
+        ? t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort)
         : t("backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
     }
+    const goesOn = this.backendGoesOn(instanceName, plan.backend);
     const { value, error } = await new Promise<{ value: unknown; error?: string }>(resolve => {
       applyInstanceConfigPatch(this, instanceName, { backend: plan.backend, model: plan.model, effort: plan.effort }, (value, error) => resolve({ value, error }));
     });
     if (error) return t("backend.refused", instanceName, error);
     const result = (value ?? {}) as { restarted?: boolean; warning?: string };
     if (result.warning) return t("backend.restart_failed", instanceName, plan.backend, result.warning);
-    if (result.restarted) return this.withHubShareLapse(instanceName, t("backend.switched", instanceName, plan.backend, shown.model, shown.effort));
-    return this.withHubShareLapse(instanceName, t("backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
+    if (result.restarted) return this.withHubShareLapse(instanceName, t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort));
+    return this.withHubShareLapse(instanceName, t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, this.getInstanceStatus(instanceName)));
   }
 
   /** M-3543: a switched agent that is shared on the Hub needs sharing again (#3147: consent never carries over) — say so. */
