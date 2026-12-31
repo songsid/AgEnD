@@ -89,6 +89,15 @@ describe("Telegram", () => {
     expect(got.forwarded).toEqual([{ text: "yes, publish it", sentAt, ...who }]);
     expect(got.humanOrigin).toMatchObject({ platform: "telegram", user_id: "42" });
   });
+  it.each([
+    ["a person", { forward_from: { id: 5, is_bot: false, first_name: "Mia", username: "mia" } }, { from: "Mia (mia)" }],
+    ["a person who hides their account", { forward_sender_name: "Someone" }, { from: "Someone" }],
+    ["a channel", { forward_from_chat: { id: -6, type: "channel", title: "News" }, forward_signature: "Editor" }, { from: "Editor", chat: "News" }],
+    ["a group", { forward_from_chat: { id: -5, type: "supergroup", title: "Team" } }, { from: "Team", chat: "Team" }],
+  ])("an older Bot API server's forward from %s is one too", async (_what, fields, who) => {
+    const got = await receive({ text: "yes, publish it", forward_date: date, ...fields });
+    expect([got.text, got.humanOriginalBody, got.forwarded]).toEqual(["", "", [{ text: "yes, publish it", sentAt, ...who }]]);
+  });
   it("a picture's caption and a rich message's words are the forward's too", async () => {
     const origin = { type: "hidden_user", date, sender_user_name: "Someone" };
     const photo = await receive({ caption: "publish", photo: [{ file_id: "p", file_unique_id: "u", width: 1, height: 1, file_size: 1 }], forward_origin: origin });
@@ -101,12 +110,13 @@ describe("Telegram", () => {
     const bot: any = adapter.getBot(), seen: any[] = [], started: string[] = []; adapter.on("message", m => seen.push(m)); bot.catch((e: unknown) => { throw e; });
     adapter.on("secret_request_click" as never, (() => started.push("secret")) as never); adapter.on("guest_invite_start" as never, (() => started.push("invite")) as never); const out = vi.fn(async () => ({ ok: true, result: true })); bot.api.config.use(out);
     bot.botInfo = { id: 99, is_bot: true, first_name: "fixture", username: "fixture_bot", can_join_groups: true, can_read_all_group_messages: true, supports_inline_queries: false };
-    const said = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "info"), vi.spyOn(console, "debug")]; let n = 0;
+    const said = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "info"), vi.spyOn(console, "debug")]; let n = 0;   // the older form of a forward has its own ids, 50 and up
     const dm = (text: string, forward = false) => bot.handleUpdate({ update_id: ++n, message: { message_id: n, date: 1, from: { id: 42, is_bot: false, first_name: "Alex" }, chat: { id: 42, type: "private", first_name: "Alex" }, text, ...(forward ? { forward_origin: { type: "hidden_user", date, sender_user_name: "Someone" } } : {}) } });
     const links = [`/start sr_${"a".repeat(32)}`, `/start gi_${"b".repeat(32)}`, `/start@fixture_bot gi_${"c".repeat(32)}`, `/start@another_bot gi_${"d".repeat(32)}`];
     for (const link of links) await dm(link, true);
+    for (const [k, link] of links.entries()) await bot.handleUpdate({ update_id: 50 + k, message: { message_id: 50 + k, date: 1, from: { id: 42, is_bot: false, first_name: "Alex" }, chat: { id: 42, type: "private", first_name: "Alex" }, text: link, forward_date: date } });
     expect([started, seen, out.mock.calls]).toEqual([[], [], []]); expect(JSON.stringify(said.flatMap(s => s.mock.calls))).not.toMatch(/[abcd]{32}/);
-    for (const link of links.slice(0, 3)) await dm(link); expect(started).toEqual(["secret", "invite", "invite"]); expect(seen).toEqual([]);
+    n = 100; for (const link of links.slice(0, 3)) await dm(link); expect(started).toEqual(["secret", "invite", "invite"]); expect(seen).toEqual([]);
     await dm("/start", true); expect(seen).toHaveLength(1); expect([seen[0].text, seen[0].forwarded[0].text]).toEqual(["", "/start"]);   // no secret in it: an ordinary forward
   });
   it("missed while AgEnD was off: a forwarded mention isn't the sender's", () => {

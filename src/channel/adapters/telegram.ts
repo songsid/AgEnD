@@ -266,14 +266,23 @@ function isReplyRefusal(err: unknown): boolean {
 }
 
 /** Extract plain text from Rich Message blocks (Bot API 10.1) */
+/** How Telegram marks a forward: `forward_origin`, or the older fields a Bot API server before 7.0 (behind telegram_api_root) still sends. */
+interface TelegramForward {
+  forward_origin?: unknown; forward_date?: number; forward_from?: { first_name?: string; last_name?: string; username?: string };
+  forward_sender_name?: string; forward_from_chat?: { title?: string; type?: string }; forward_signature?: string;
+}
+const isForward = (msg: object): boolean => (msg as TelegramForward).forward_origin != null || (msg as TelegramForward).forward_date != null;
+
 /**
- * M-5992: a message Telegram marks as forwarded (`forward_origin`), with the words it carries. Telegram sends a forward
- * without anything typed beside it: a comment is a message of its own. Undefined: not a forward.
+ * M-5992: a message Telegram marks as forwarded, with the words it carries. Telegram sends a forward without anything typed
+ * beside it: a comment is a message of its own. Undefined: not a forward.
  */
-function forwardedOf(msg: { forward_origin?: unknown }, text: string): ForwardedMessage[] | undefined {
-  const o = msg.forward_origin as { type?: string; date?: number; sender_user?: { first_name?: string; last_name?: string; username?: string };
-    sender_user_name?: string; sender_chat?: { title?: string }; chat?: { title?: string }; author_signature?: string } | undefined;
-  if (!o || typeof o !== "object") return undefined;
+function forwardedOf(msg: object, text: string): ForwardedMessage[] | undefined {
+  if (!isForward(msg)) return undefined;
+  const m = msg as TelegramForward, place = m.forward_from_chat;
+  const o = (m.forward_origin ?? { type: m.forward_from ? "user" : place ? place.type === "channel" ? "channel" : "chat" : "hidden_user", date: m.forward_date,
+    sender_user: m.forward_from, sender_user_name: m.forward_sender_name, sender_chat: place, chat: place, author_signature: m.forward_signature }) as { type?: string; date?: number;
+    sender_user?: { first_name?: string; last_name?: string; username?: string }; sender_user_name?: string; sender_chat?: { title?: string }; chat?: { title?: string }; author_signature?: string };
   const user = o.sender_user, name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
   const from = o.type === "user" ? (name && user?.username ? `${name} (${user.username})` : name || user?.username)
     : o.type === "hidden_user" ? o.sender_user_name : o.author_signature ?? o.sender_chat?.title ?? o.chat?.title;
@@ -526,21 +535,21 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
   private emitSecretStart(id: string, userId: string, notice: (text: string) => void): void {
     if (!this.emit("secret_request_click", { id, userId, notice })) notice(t("secret.ask_gone"));
   }
-  private takeSecretUpdate(m: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; text?: string; forward_origin?: unknown }): boolean {
+  private takeSecretUpdate(m: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; text?: string }): boolean {
     const from = m.from?.id;
     if (from == null || m.chat?.type !== "private" || m.chat.id !== from) return false;
     const userId = String(from);
     const text = typeof m.text === "string" ? m.text : undefined;
     const start = text !== undefined ? TELEGRAM_SECRET_DEEP_LINK.exec(text) : null;
     if (start) {
-      if (m.forward_origin !== undefined) return true;   // M-5992: a forward runs nothing; the link still goes no further (log, agent)
+      if (isForward(m)) return true;   // M-5992: a forward runs nothing; the link still goes no further (log, agent)
       this.emitSecretStart(start[1]!, userId, notice => { void this.bot.api.sendMessage(from, notice).catch(() => {}); });
       return true;
     }
     return false;
   }
   /** #5582: consume `/start gi_<token>` in a private chat before any raw-text logging or ClassicBot /start handling. */
-  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string; forward_origin?: unknown }): boolean {
+  private takeGuestInviteUpdate(m: { from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string; last_name?: string }; chat?: { id?: number; type?: string }; text?: string }): boolean {
     const from = m.from?.id;
     if (from == null || m.from?.is_bot === true || m.chat?.type !== "private" || m.chat.id !== from) return false;
     const text = typeof m.text === "string" ? m.text : undefined;
@@ -548,7 +557,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     if (!match) return false;
     const mention = match[1];
     const botUsername = this.bot.botInfo?.username;
-    if (m.forward_origin !== undefined) return true;   // M-5992: a forwarded invite redeems nothing, whichever bot it names; its token goes no further
+    if (isForward(m)) return true;   // M-5992: a forwarded invite redeems nothing, whichever bot it names; its token goes no further
     if (mention && botUsername && mention.toLowerCase() !== botUsername.toLowerCase()) return false;
     const token = match[2]!;
     const userId = String(from);
@@ -1109,13 +1118,12 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     message_thread_id?: number;
     text?: string;
     caption?: string;
-    forward_origin?: unknown;
   }): void {
     const userId = msg.from?.id;
     if (userId == null || msg.chat?.id == null) return;
     const text = String(msg.text ?? msg.caption ?? "").replace(/\s+/g, " ").trim();
     const botUser = this.bot.botInfo?.username;
-    const mentionsBot = !!botUser && msg.forward_origin === undefined && text.toLowerCase().includes(`@${botUser.toLowerCase()}`);
+    const mentionsBot = !!botUser && !isForward(msg) && text.toLowerCase().includes(`@${botUser.toLowerCase()}`);
     const preview = text.length > 160 ? `${text.slice(0, 159)}…` : text;
     const threadId = msg.message_thread_id != null ? String(msg.message_thread_id) : undefined;
     const payload: MissedOfflineInbound = {
