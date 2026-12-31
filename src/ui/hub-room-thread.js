@@ -1899,7 +1899,7 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
     };
   }, [filesRef, collapse, roomId]);
   const wide = useRailWide() && !pane?.split;
-  const input = useRef(null), threadRef = useRef(null), insert = useRef(null), editDraft = useRef(null);
+  const input = useRef(null), threadRef = useRef(null), insert = useRef(null), editDraft = useRef(null), imeRef = useRef(null);
   const Panel = useMembersPanel();
   // M-3591: the room's side panel for its HTML pages — the one-to-one chat's (panel-hub.js HubRoomView): the previews set
   // up for this page, the panel's "Reply about this page" / Point at it lines into this room's box. Leaving the room
@@ -2441,14 +2441,14 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
          M-3533 R1: the office shows none (design §2.1: no message box under it; to ask, back to Chat). It stays mounted, hidden,
          so a draft and the mentions picked into it are still there when Chat comes back. */ ""}
       ${html`<div class="dock hub-dock" data-trust="composer" hidden=${inOffice}><div class="dock-col">
-        ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf}
+        ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} imeRef=${imeRef} statusOf=${statusOf}
             withdraw=${(q) => (store.openQuestions?.() || []).includes(q) || (store.othersWithdrawable?.() || []).includes(q) ? { busy: withdrawing, onClick: () => { void withdrawQuestion(q); } } : null} />` : null)
-          : group ? html`<${RoomWorkingBar} store=${store} lineOf=${(now) => (store.pendingAnswers().length ? workingOfRoom(now) : null)} restingOf=${(now) => waitingLine(store.pendingAnswers(), store.detail()?.members, now)} unansweredOf=${unansweredOfRoom}
+          : group ? html`<${RoomWorkingBar} imeRef=${imeRef} store=${store} lineOf=${(now) => (store.pendingAnswers().length ? workingOfRoom(now) : null)} restingOf=${(now) => waitingLine(store.pendingAnswers(), store.detail()?.members, now)} unansweredOf=${unansweredOfRoom}
             silentOf=${() => (closed || sharePaused ? null : silentInfo(store.detail()?.members, named))} onOffer=${setRowQuestion} withdraw=${(q) => ({ busy: withdrawing, onClick: () => { void withdrawQuestion(q); } })} />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} imeRef=${imeRef} hidden=${inOffice} pane=${pane} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${ready && !gone ? reply : null} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready" || f.state === "failed")}
           onNamed=${setNamed}
           withdraw=${!files.length && !rowOfOther && store.myOpenQuestion?.() ? { busy: withdrawing, inRow, onClick: () => { void withdrawQuestion(inRow ? rowQuestion : undefined); } } : null} />
@@ -2473,10 +2473,10 @@ export function HubRoomPage({ pane = null, openWindow = null, roomId, draftKey =
  * how long, with Withdraw for that question when the viewer may. M-5893: and an agent's silence, all in one row (statusRow).
  * `onOffer`: told the question that Withdraw is offered for, or null.
  */
-export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unansweredOf = () => null, silentOf = () => null, withdraw = () => null, onOffer = null }) {
+export function RoomWorkingBar({ imeRef = null, store, lineOf, restingOf = () => null, unansweredOf = () => null, silentOf = () => null, withdraw = () => null, onOffer = null }) {
   const [, tick] = useState(0);
   useEffect(() => {
-    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), stop = everyShown(bump, 10_000);
+    const bump = () => tick((n) => n + 1), off = store.subscribePresence?.(bump) ?? (() => {}), stop = everyShown(() => { if (!imeRef?.current?.()) bump(); }, 10_000);   // S-1616: see DirectStatusBar
     return () => { off(); stop(); };
   }, [store]);
   const now = Date.now(), late = unansweredOf(now), line = late ? null : lineOf(now);
@@ -2491,14 +2491,16 @@ export function RoomWorkingBar({ store, lineOf, restingOf = () => null, unanswer
 }
 
 /** M-3596: a 1:1 room's status line — the Fleet chat's work bar (working, its elapsed time ticking; or waiting, and why). */
-export function DirectStatusBar({ statusOf, withdraw = () => null }) {
+export function DirectStatusBar({ statusOf, withdraw = () => null, imeRef = null }) {
   // Worked out again on every tick (its elapsed time; a hand-off the agent never took turns back to waiting after the grace).
   const [, tick] = useState(0);
   const status = statusOf(Date.now());
   const kind = status ? status.kind : null;
   useEffect(() => {
     if (kind !== "working") return undefined;
-    return everyShown(() => tick((n) => n + 1), 1000);
+    // S-1616: not while an IME composes in the box under it (M-5944, as the Fleet chat's bar): iOS drops its candidates when
+    // the dock is redrawn. The next second after it shows the time as it is then.
+    return everyShown(() => { if (!imeRef?.current?.()) tick((n) => n + 1); }, 1000);
   }, [kind]);
   if (!status) return null;
   // M-4522: 「撤回」 at the end of the line, in words — it takes back the question this line is about.

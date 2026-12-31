@@ -139,24 +139,29 @@ function useKeyboardFit(root) {
       const kb = seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
       return Math.max(tallest - kb, Math.round(tallest / 4));
     };
-    const unpan = (top) => { if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
+    // S-1616 (iPhone, 注音, the Hub's one-to-one chat): as app-shell.js (M-5944): a scroll while an IME composes makes iOS drop
+    // its candidates. What it would have undone is done once the composition is over.
+    let deferredFit = false;
+    const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
+    const visible = () => document.visibilityState !== "hidden";
+    const unpan = (top) => { if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; deferredFit = false; };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
       const typingNow = coarse() && isTextEntry(document.activeElement);
       const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && unzoomed();
       if (!on) { unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return; }
-      const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
+      const composingNow = isComposingNow();
       const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
-      if (settled && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }
+      if (settled && !(deferredFit && !composingNow) && Math.abs(h - fitH) <= NUDGE_PX && Math.abs(top - fitTop) <= NUDGE_PX) { moveSince = 0; return; }
       if (settled && (h !== fitH || top !== fitTop) && !(fitH - h > KEYBOARD_MIN_PX) && !(top - fitTop > KEYBOARD_MIN_PX)) {
         if (!moveSince || Math.abs(h - pendH) > NUDGE_PX || Math.abs(top - pendTop) > NUDGE_PX) { moveSince = now(); pendH = h; pendTop = top; }
         const holdLeft = DOWN_HOLD_MS - (now() - moveSince);
@@ -169,6 +174,7 @@ function useKeyboardFit(root) {
         }
       }
       moveSince = 0;
+      if (!composingNow) deferredFit = false;
       const pending = downSince && now() - downSince < DOWN_HOLD_MS && fitH;
       const left = leaving && !typingNow && !composingNow;
       const gone = left && tallest > h;
@@ -191,14 +197,22 @@ function useKeyboardFit(root) {
       raf = frame(step);
     };
     // M-5877: as app-shell.js: a composition iOS dropped without its end stops holding once the keyboard has gone.
-    let roomSince = 0, roomTimer = 0, roomBack = false;
+    let roomSince = 0, roomTimer = 0, roomBack = false, composingAt = -Infinity, implicitComposing = false;
+    const composingInput = (e) => !!e.isComposing && e.inputType !== "insertFromComposition" && /^(insertCompositionText|deleteCompositionText|deleteContentBackward|deleteContentForward)$/.test(e.inputType || "");
     const imeOpen = () => {
       roomBack = false;
-      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; return false; }
+      if (!composing || composing.isConnected === false || document.activeElement !== composing) { roomSince = 0; implicitComposing = false; return false; }
       // A real reading ends the stand-in (M-4054) here too: left on, it stood where the keyboard had been (Prism #6142). With no
       // reading at all the stand-in is what the shell shows, and that is no room back.
       if (Math.round(vv.width) === width && tallest - vv.height > KEYBOARD_MIN_PX) turned = false;
       if (!fitH || Math.round(vv.width) !== fitW || !(viewHeight(true) - fitH > KEYBOARD_MIN_PX)) { roomSince = 0; return true; }
+      // M-5944, as app-shell.js: an IME that still sends its keys is still there, whatever the view says for a moment.
+      const grace = composingAt + DOWN_HOLD_MS - now();
+      if (grace > 0) {
+        roomSince = 0;
+        if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, grace + 20);
+        return true;
+      }
       if (!roomSince) roomSince = now();
       if (now() - roomSince >= DOWN_HOLD_MS) { roomSince = 0; roomBack = true; upLowest = fitH; return false; }
       if (!roomTimer && typeof setTimeout === "function") roomTimer = setTimeout(() => { roomTimer = 0; check(); }, DOWN_HOLD_MS + 20);
@@ -207,7 +221,7 @@ function useKeyboardFit(root) {
     const check = () => {
       if (tapHeld()) return;
       if (imeOpen()) { fit(); return; }
-      composing = null;
+      composing = null; implicitComposing = false;
       const typing = coarse() && isTextEntry(document.activeElement);
       const w = Math.round(vv.width), h = vv.height;
       if (w !== width) {
@@ -278,16 +292,43 @@ function useKeyboardFit(root) {
       }
       focusTaken(e);
     };
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; };
-    const end = () => { composing = null; composedAt = now(); check(); };
+    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
+    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
+    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
+    const resync = () => {
+      if (!visible()) return;
+      turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0; roomSince = 0;
+      if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
+      staleTimer = 0; width = -1; facing = "";
+      check();
+    };
+    const sized = () => check();
+    // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
+    const refocused = () => (isTextEntry(document.activeElement) ? check() : resync());
+    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
+    // M-5944: each key of the IME; and a composition iOS went on with, with no new compositionstart, counts from its first key.
+    const beat = (e) => {
+      if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
+        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; }
+        if (composing) { composingAt = now(); roomSince = 0; }
+      } else if (e.type === "input" && implicitComposing && e.target === composing) end();
+    };
+    const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); check(); };
     check();
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("pageshow", resync); window.addEventListener("focus", refocused); window.addEventListener("resize", sized);
     vv.addEventListener("resize", check); vv.addEventListener("scroll", fit);
     document.addEventListener("focusin", focusChanged); document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true); document.addEventListener("pointerup", tapped, true);
     document.addEventListener("pointercancel", untapped, true); document.addEventListener("keydown", untapped, true);
     document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true); document.addEventListener("compositionend", end, true);
+    document.addEventListener("compositionupdate", beat, true); document.addEventListener("input", beat, true);
     return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("pageshow", resync); window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
+      document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true);
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit);
       document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true);

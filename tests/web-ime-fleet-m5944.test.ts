@@ -392,6 +392,30 @@ describe("M-5944: Hub room composer never reads selectionStart/End inside compos
     expect(send, "RoomComposer Enter submits after implicit commit without compositionend").toHaveBeenCalledTimes(1);
   });
 
+  it("S-1616: the Hub's working line above the box waits while an IME composes in it, and goes on after", async () => {
+    vi.resetModules();
+    const harness = await import("./helpers/app-harness.js");
+    const pg = harness.page({ url: "http://127.0.0.1:19280/ui/hub", storage: { agend_tour_done: "1" }, matchNarrow: false });
+    pages.push(pg);
+    (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
+    const { DirectStatusBar } = await import("/ui/js/hub-room-thread.js" as string);
+    const imeRef: { current: null | (() => boolean) } = { current: null };
+    let drawn = 0;
+    const statusOf = () => { drawn += 1; return { kind: "working", text: "Working", since: Date.now() - 5000 }; };
+    const detail = { room: { id: "r1", kind: "direct", name: "Room" }, me: { id: "me" }, settings: {}, members: [] };
+    await pg.mount(harness.h("div", null, harness.h(DirectStatusBar, { imeRef, statusOf }), harness.h(RoomComposer, { imeRef, store: { send: async () => ({ ok: true }) }, detail })));
+    await settle(4);
+    const box = pg.root.querySelector("textarea") as any;
+    box.focus(); fire(box, "focusin");
+    fire(box, "compositionstart", { data: "" });
+    const before = drawn;
+    await new Promise((r) => setTimeout(r, 1300)); await settle();
+    expect(drawn - before, "nothing drawn above the box mid-composition").toBe(0);
+    fire(box, "compositionend", { data: "機" });
+    await vi.waitFor(() => expect(drawn).toBeGreaterThan(before), { timeout: 3000, interval: 50 });
+  });
+
   it("RoomComposer keeps mid-text caret after click + 229 keydown so composing before an @mention shifts bindings cleanly", async () => {
     vi.resetModules();
     const harness = await import("./helpers/app-harness.js");

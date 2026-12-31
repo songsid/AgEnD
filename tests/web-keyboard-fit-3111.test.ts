@@ -671,6 +671,65 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect(JSON.stringify(notes)).not.toContain("private");
   });
 
+  // S-1616 (the user, iPhone, the AgEnD and Hub home-screen apps: 注音's candidates vanished in the Hub after a switch): the
+  // Hub's shell has the same way back.
+  it("the Hub: the field lost while away with no focusout, the view unchanged: pageshow gives the screen back", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(1100); await settle();
+    const up = [t.kb(), t.vars()[0]];
+    box.blur(); t.vv.height = 844;
+    await fireWin(t.pg, "pageshow");
+    await vi.waitFor(() => expect(t.vars()[0]).toBeNull(), { timeout: 3000, interval: 20 });
+    expect([up, t.kb()]).toEqual([[true, "490px"], false]);
+  });
+  it("the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen, at once", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
+    fire(box, "compositionstart"); await wait(1000); await settle();
+    const up = [t.kb(), t.vars()[0]];
+    await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true);
+    const back = t.kb();
+    await wait(400); await settle();
+    expect([up, back, t.kb(), t.vars()[0]]).toEqual([[true, "490px"], false, false, "844px"]);
+  });
+  it("the Hub: back in the app and composing again: a pan mid-composition is undone only once the IME is done", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart"); await setVisible(t.pg, false); t.vv.height = 844; await setVisible(t.pg, true); await wait(400); await settle();
+    t.vv.height = 490; t.vv.emit("resize"); await settle();                 // a tap brings the keyboard; the box had the focus all along
+    const before = t.scrolls.length;
+    // iOS goes on with the composition: its keys come, with no new compositionstart.
+    fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄐ" });
+    t.vv.offsetTop = 40; t.vv.emit("scroll"); await wait(400); await settle();
+    fire(box, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄐㄧ" }); await wait(400); await settle();
+    expect(t.scrolls.length - before, "no scroll while the IME composes").toBe(0);
+    fire(box, "input", { isComposing: false, inputType: "insertFromComposition", data: "機" }); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop, t.vars()[0]]).toEqual([1, 0, "490px"]);
+  });
+  it("the Hub: a pan right after the focus, composing (compositionstart to its end): no scroll until the end", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(1000); await settle();
+    expect([t.scrolls.length - before, t.kb()]).toEqual([0, true]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop]).toEqual([1, 0]);
+  });
+  it("the Hub: the listeners of the way back go with the shell", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    await t.pg.unmount(); mounted.splice(mounted.indexOf(t.pg), 1);
+    t.vv.height = 490;
+    await expect((async () => { await setVisible(t.pg, true); await fireWin(t.pg, "pageshow"); await fireWin(t.pg, "focus"); })()).resolves.toBeUndefined();
+    const { shellStore } = await import("/assets/hub-shell.js");
+    expect(shellStore.get().keyboard).toBe(false);
+    t.pg.restore();
+  });
+
   // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
   // with the box still focused and the view grown back silently, the composition holds nothing: the whole screen.
   it("a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {

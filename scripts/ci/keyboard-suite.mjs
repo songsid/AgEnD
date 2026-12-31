@@ -52,7 +52,7 @@ export const KEYBOARD_PATHS = [
   /^\.github\/workflows\/ci\.yml$/,
 ];
 
-const SHELL = "src/ui/shared/app-shell.js", COMPOSER = "src/ui/shared/chat-composer.js";
+const SHELL = "src/ui/shared/app-shell.js", HUBSHELL = "src/ui/shared/hub-shell.js", COMPOSER = "src/ui/shared/chat-composer.js";
 const T2478 = "tests/web-keyboard-2478.test.ts", T3111 = "tests/web-keyboard-fit-3111.test.ts";
 const T3265 = "tests/web-typing-steady-m3265.test.ts", TCOMP = "tests/web-composer-2478.test.ts";
 const T3356 = "tests/web-ime-composition-m3356.test.ts";
@@ -280,6 +280,25 @@ export const CASES = [
     tests: { [T5944]: ["holdsTap keeps [data-composer-focus] padding taps in tapQueue so a grazed padding tap does not drop lift before click"] },
     smokes: [],
     revert: { file: SHELL, from: "      const hit = tapOn?.closest?.(CLICK_CONTROL) || (tapOn?.matches?.(\"[data-composer-focus]\") ? tapOn : null);", to: "      const hit = tapOn?.closest?.(CLICK_CONTROL);" } },
+  { id: "hub-back-keeps-old-composition", refs: ["S-1616", "M-5152"], what: "The Hub's page kept the keyboard's height and an open composition from before the app was left: the Fleet page's way back (M-5152) was never given to the Hub's shell.",
+    tests: { [T3111]: [
+      "the Hub: the field lost while away with no focusout, the view unchanged: pageshow gives the screen back",
+      "the Hub: a composition open when the app was left, never ended: back with the box focused, the whole screen, at once",
+    ] },
+    smokes: [],
+    revert: { file: HUBSHELL, from: "      if (!visible()) return;\n", to: "      return;\n" } },
+  { id: "hub-unpan-composing-guard", refs: ["S-1616", "M-5944"], what: "The Hub's shell called window.scrollTo(0, 0) while an IME was composing (the Fleet's stopped in M-5944).",
+    tests: { [T3111]: ["the Hub: a pan right after the focus, composing (compositionstart to its end): no scroll until the end"] },
+    smokes: [],
+    revert: { file: HUBSHELL, from: "if (isComposingNow()) { if (top > 0) deferredFit = true; return; } ", to: "" } },
+  { id: "hub-implicit-composition", refs: ["S-1616", "M-5944"], what: "The Hub's shell didn't see a composition iOS went on with after an app switch, with no new compositionstart, and scrolled the page in the middle of it.",
+    tests: { [T3111]: ["the Hub: back in the app and composing again: a pan mid-composition is undone only once the IME is done"] },
+    smokes: [],
+    revert: { file: HUBSHELL, from: "{ composing = e.target; implicitComposing = true; }", to: "{ /* not seen */ }" } },
+  { id: "hub-status-line-tick-composing", refs: ["S-1616", "M-5944"], what: "The Hub's working line above the box was redrawn every second while an IME was composing in the box.",
+    tests: { [T5944]: ["S-1616: the Hub's working line above the box waits while an IME composes in it, and goes on after"] },
+    smokes: [],
+    revert: { file: "src/ui/hub-room-thread.js", from: "everyShown(() => { if (!imeRef?.current?.()) tick((n) => n + 1); }, 1000);", to: "everyShown(() => tick((n) => n + 1), 1000);" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */
