@@ -371,7 +371,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", sw);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched the default login, not profile "team"' }, false, ["stop", "start-resume"]]);
+      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched the default login, not profile "team"', elsewhere: true }, false, ["stop", "start-resume"]]);
     } finally { r.done(); }
   });
 
@@ -385,7 +385,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", sw);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched profile "other", not profile "team"' }, false, ["stop", "start-resume"]]);
+      expect([sw.carry.result, r.copied(), r.order]).toEqual([{ carried: false, reason: 'the restart launched profile "other", not profile "team"', elsewhere: true }, false, ["stop", "start-resume"]]);
     } finally { r.done(); }
   });
 
@@ -416,7 +416,7 @@ describe("a switch whose restart joins one already in flight (Fable P3, #1758)",
       const joined = r.fm.restartSingleInstance("worker", second);
       r.stop.open(); r.start.open();
       await Promise.all([first, joined]);
-      expect([firstSw.carry.result?.carried, second.carry.result]).toEqual([true, { carried: false, reason: 'the restart launched profile "team", not profile "other"' }]);
+      expect([firstSw.carry.result?.carried, second.carry.result]).toEqual([true, { carried: false, reason: 'the restart launched profile "team", not profile "other"', elsewhere: true }]);
     } finally { r.done(); }
   });
 });

@@ -2049,7 +2049,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   ).then(
     async () => {
       const carried = carry?.result?.carried === true;
-      const handoverChars = carried ? 0 : await deliverProfileHandover(ctx, name, profileBefore, profileAfter, handover);
+      const handoverChars = carried || carry?.result?.carried === false && carry.result.elsewhere ? 0 : await deliverProfileHandover(ctx, name, profileBefore, profileAfter, handover);
       respond({
         success: true,
         name,

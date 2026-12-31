@@ -1,6 +1,7 @@
 /** M-5961: the record of an agent's own Claude conversation, rule by rule, on real files with invented conversations. No CLI. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as m from "../src/claude-conversation.js";
@@ -56,6 +57,10 @@ describe("what the last launch left", () => {
   it("an end or a checkpoint of another launch, or another launch's status line, is not used", () => {
     put(A, 1); put(A, 2); const r = own(A, 1, ran(A, 1, false)); expect(m.settle(a, r, L(9), status(2, 9))).toBe(r); expect(S(r, status(2, 9)).own).toEqual(r.own); expect(m.settle(a, own(A, 1), L(1), status(2)).own).toEqual(r.own);
   });
+  it("what was selected stays selected when the status line is missing later: a /clear, with and without a message, and a /resume", () => {
+    put(A, 1); const r = own(A, 1, ran(A, 1, false)), retired = S(r, status(2)); expect(retired).toMatchObject({ own: null, launch: { id: id(2), began: true } }); expect(S(retired, null)).toMatchObject({ own: null, next: "new" }); expect(m.closeLaunch(a, S(retired, null), null)).toMatchObject({ own: null, launch: null });
+    expect(S(retired, null, true)).toMatchObject({ own: null, due: "gone" }); put(A, 2); expect(S(retired, null)).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); put(A, 3); const moved = S(r, status(3)); expect(S(moved, null)).toMatchObject({ own: { ...A, id: id(3) }, launch: { began: false } });
+  });
   it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared; after a /clear through AgEnD that shows nothing, too", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
     expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "gone" }); expect(S(own(A, 1, ran(A, 1, false, { switched: true })), null, true)).toMatchObject({ own: null, due: "gone" });
@@ -67,10 +72,12 @@ describe("what the last launch left", () => {
   it("a message is lost when nothing of it is in the conversation the launch was in", async () => {
     const T = Date.parse("2026-12-31T10:00:00.000Z"), said = (n: number, ms: number) => JSON.stringify({ type: "user", sessionId: id(n), timestamp: new Date(ms).toISOString(), message: { role: "user", content: "invented" } }) + "\n";
     const sent = (before: object | null) => ({ version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: T, before: before && { sessionId: id(1), storeMtimeMs: 0, tailTimestampMs: T - 1000, tailKind: "user", ...before } }) as never, due = async (r: m.ConversationRecord, x: never) => (await m.closeLaunch(a, r, status(1), x)).due;
-    put(A, 1, said(1, T - 1000)); const r = own(A, 1, ran(A, 1, false)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBeUndefined(); expect(await m.closeLaunch(a, r, status(1))).not.toHaveProperty("due");
-    put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); put(A, 1, said(1, T - 60_000)); expect(await due(r, sent(null))).toBe("may-be-missing"); expect(await due(r, sent({ sessionId: id(9) }))).toBe("may-be-missing");
+    put(A, 1, said(1, T - 1000)); const r = own(A, 1, ran(A, 1, false)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBe("may-be-missing"); expect(await m.closeLaunch(a, r, status(1))).not.toHaveProperty("due");
+    // Bookkeeping with a later time is not the message; without a note of where the conversation stood, one before the message isn't either.
+    const book = (ms: number) => JSON.stringify({ type: "system", subtype: "turn_duration", sessionId: id(1), timestamp: new Date(ms).toISOString() }) + "\n" + JSON.stringify({ type: "user", isMeta: true, timestamp: new Date(ms).toISOString(), message: { role: "user", content: "x" } }) + "\n"; put(A, 1, said(1, T - 1000) + book(T + 500)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBe("may-be-missing"); put(A, 1, said(1, T - 5000)); expect(await due(r, sent(null))).toBe("may-be-missing");
+    put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); expect(await due(r, sent(null))).toBeUndefined(); expect(await due(r, sent({ sessionId: id(9) }))).toBeUndefined();
     const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "gone", launch: null });
-    expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("gone"); expect(m.switchedByAgend(r, L(9))).toBe(r);
+    put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("gone"); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
   it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
 });
@@ -103,7 +110,9 @@ describe("what a launch does", () => {
     expect(m.noteLaunch(a, n.record, L(3), B).launch.id).not.toBe(id(3));
   });
   it("never resumes under an account or a folder that is not the recorded one, whatever is there", () => { put(A, 1); put(B, 1); for (const p of [B, { ...A, folder: "-other" }]) expect(m.noteLaunch(a, own(A, 1), L(1), p).launch.began).toBe(true); });
-  it("only a launch that no record named shows an AgEnD without this record", () => { const r = own(A, 1, { known: [L(1), L(2)] }); expect(m.ranWithoutRecord(r, status(1, 2))).toBe(false); expect(m.ranWithoutRecord(r, null)).toBe(false); expect(m.ranWithoutRecord(r, status(1, 9))).toBe(true); });
+  it("only a launch that no record named shows an AgEnD without this record", () => { const r = own(A, 1, { known: [L(1), L(2)] }); expect(m.ranWithoutRecord(r, status(1, 2))).toBe(false); expect(m.ranWithoutRecord(r, null)).toBe(false); expect(m.ranWithoutRecord(r, status(1, 9))).toBe(true);
+    // The same old line, still there after more launches than are remembered, is no news.
+    let c = m.closeLaunch(a, m.noteLaunch(a, m.emptyRecord(), L(1), A).record, status(1)); for (let i = 0; i < 30; i++) c = m.closeLaunch(a, m.noteLaunch(a, c, randomUUID(), A).record, status(1)); expect(c.known).not.toContain(L(1)); expect(m.ranWithoutRecord(c, status(1))).toBe(false); expect(m.ranWithoutRecord(c, status(1, 9))).toBe(true); });
 });
 
 it("any order of events: a launch goes on with the recorded conversation or begins a new one, and a later conversation is never given up for an earlier one without a word", () => {

@@ -18,6 +18,7 @@ import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { freshStartAsked, readConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
+import { peekInFlightTurnMarker } from "../src/turn-resume.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
@@ -159,6 +160,24 @@ describe("other ways a conversation changes", () => {
   it("after a crash loop AgEnD still resumes, so it goes along; a session that died on resume does not", async () => {
     const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "crash_loop", crashesInWindow: 3, lastCrashAt: 1 })); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id: SID });
     writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);
+  });
+  /** A message on its way as the CLI died, as AgEnD's own marker has it (turn-resume.ts). */
+  const inFlight = (r: Awaited<ReturnType<typeof rig>>) => writeFileSync(join(r.instance, "in-flight-turn.json"), JSON.stringify({ version: 1, chatId: "c", backend: "claude-code", cwd: r.work, armedAt: Date.parse("2027-01-01T00:00:00.000Z"), before: null }));
+  /** The real spawn of a running daemon, as a respawn after a crash uses it; only the pane is not there. */
+  const respawn = async (fm: any): Promise<boolean> => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "setAsideForeignSession"]) vi.spyOn(d, n).mockImplementation(() => {}); return d.spawnClaudeWindow(); };
+  it("a message that never reached the conversation: the chat hears it, once, when the CLI comes back inside the same process and on a start", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("written"); inFlight(r); expect(peekInFlightTurnMarker(r.instance)).not.toBeNull(); expect(await respawn(fm)).toBe(true); expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(heard(fm)).toEqual([expect.stringContaining("may be missing")]);
+    rmSync(join(r.instance, "in-flight-turn.json")); await respawn(fm); expect(heard(fm)).toHaveLength(1); inFlight(r); const next = r.boot("before"); await r.start(next); expect(heard(next)).toEqual([expect.stringContaining("may be missing")]); expect(r.last()).toMatchObject({ resume: true, id: SID });
+  });
+  it("the real spawn judges a launch by what was launched: a new conversation is no resume, its snapshot stays, and the chat is told from there", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"); await r.start(fm); const daemon = fm.daemons.get("worker");
+    const cleared = vi.spyOn(daemon, "clearUnprovenResumeFailures"), started = vi.fn(); daemon.on("claude_conversation_started", started); expect(await respawn(fm)).toBe(false); expect(r.last().resume).toBe(false); expect(cleared).not.toHaveBeenCalled(); expect(started).toHaveBeenCalledTimes(1);
+    r.says("now it has begun"); expect(await respawn(fm)).toBe(true); expect(r.last().resume).toBe(true); expect(cleared).toHaveBeenCalledTimes(1);
+  });
+  it("a switch that joined a restart onto a third account: told that it isn't there, and that agent gets no word of a lost conversation", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); await fm.lifecycle.stop("worker"); writeFileSync(join(r.dir, "fleet.yaml"), readFileSync(join(r.dir, "fleet.yaml"), "utf8").replace("credential_profile: before", "credential_profile: third")); fm.loadConfig(join(r.dir, "fleet.yaml")); await r.start(fm);
+    const ipc = { send: vi.fn(), connected: true }; fm.instanceIpcClients.set("worker", ipc); vi.spyOn(fm, "restartSingleInstance").mockImplementation(async (_n: any, o: any) => { o.carry.result = fm.claudeCarryResult("worker", o.carry.to); }); vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running"); let answer: any;
+    applyInstanceConfigPatch(fm, "worker", { backend_options: { "claude-code": { credential_profile: "after" } } } as never, (v: unknown) => { answer = v; }); await vi.waitFor(() => expect(answer).toBeDefined()); expect(answer).toMatchObject({ restarted: true, conversation_carried_over: false }); expect(JSON.stringify(answer)).toContain("the restart launched"); expect(ipc.send).not.toHaveBeenCalled();
   });
   it("a launch that is given an id (a CLI repair, a safeguard recovery) follows the record all the same", async () => { const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); r.put("before", FIRST, OTHER); fm.daemons.get("worker").cliRepairSessionId = OTHER; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id: SID }); });
   it("moved to another CLI and back: a new conversation, never the one from before", async () => {

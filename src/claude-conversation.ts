@@ -13,9 +13,8 @@
 import { accessSync, closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { lastTurnAt } from "./backend/claude-carry.js";
 import type { InFlightTurnMarker } from "./turn-resume.js";
-import { claudeConfigDirFor, claudeConversationHasTurn, claudeProjectKey } from "./backend/claude-code.js";
+import { claudeConfigDirFor, claudeLastSaid, claudeProjectKey } from "./backend/claude-code.js";
 import { credentialProfileHome, isCredentialProfileName, isSharedCredentialProfile } from "./backend/credential-profile.js";
 
 /** `account`: a credential profile, null for the shared login. `folder`: Claude's own key of the agent's folder. */
@@ -37,8 +36,9 @@ export interface ConversationRecord {
   /** What every launch does until this changes. */
   next: "resume" | "new";
   launch: LaunchNote | null;
-  /** The launches named so far, newest last: a status line of any other comes from an AgEnD that kept no record. */
+  /** The launches named so far, newest last, and the one whose status line was there when a launch was last closed. */
   known: string[];
+  line?: string;
   /** Still to be said: kept here until a start has worked and the chat has it, so a start that ends early loses nothing. */
   due?: Notice;
   /** Said: that this conversation did not come along to this account. Once for each, and what `back` takes back. */
@@ -70,7 +70,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "back"].includes(x as string);
     const told = v.told && isConversationId(v.told.id) && isAccount(v.told.account) && isNotice(v.told.what) ? { id: v.told.id, account: v.told.account, what: v.told.what } : undefined;
     return { v: 1, own: v.own && { account: v.own.account, folder: v.own.folder, id: v.own.id }, next: v.next, launch,
-      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isNotice(v.due) ? { due: v.due } : {}), ...(told ? { told } : {}) };
+      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), ...(isNotice(v.due) ? { due: v.due } : {}), ...(told ? { told } : {}) };
   } catch { return null; }
 }
 /** Complete on the disk before it counts. Throws: what depends on it must not go on. */
@@ -98,8 +98,8 @@ export function lookAt(a: Accounts, c: Conversation): Seen {
   try {
     if (!lstatSync(path).isFile()) return "unreadable";   // a link or a folder in its place: neither ours nor gone
     accessSync(path, constants.R_OK);
-    const has = claudeConversationHasTurn(path);
-    return has === "unreadable" ? has : has ? "turn" : "empty";
+    const said = claudeLastSaid(path);
+    return said === "unreadable" ? said : said ? "turn" : "empty";
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") return "unreadable";
     // Gone only where its account can be seen to be there: a folder that is not mounted hides everything below it.
@@ -122,12 +122,14 @@ export function readStatusLine(instanceDir: string): StatusLine | null {
 /**
  * `launch`: whose end or checkpoint this is; one that is no longer the current one changes nothing.
  * `lost`: a message that this launch accepted is not in the conversation it is in.
+ * What was selected is kept in the launch itself, a retired one too: a status line that is missing later can't bring back what was before it.
  */
-export function settle(a: Accounts, record: ConversationRecord, launch: string, status: StatusLine | null, lost = false): ConversationRecord {
-  const l = record.launch;
-  if (!l || l.launch !== launch) return record;
+export function settle(a: Accounts, before: ConversationRecord, launch: string, status: StatusLine | null, lost = false): ConversationRecord {
+  const l = before.launch;
+  if (!l || l.launch !== launch) return before;
   const named = status?.launch === launch ? status.id : null, selected: Conversation = { account: l.account, folder: l.folder, id: named ?? l.id };
   const other = !sameConversation(selected, l), seen = lookAt(a, selected), missing = lost ? { due: "may-be-missing" as const } : {};
+  const record: ConversationRecord = other ? { ...before, launch: { ...selected, launch, began: seen === "empty" || seen === "gone" } } : before;
   // AgEnD passed on a /clear or /resume and nothing shows what came of it: the conversation before it may be retired.
   if (lost && l.switched && !other) return cleared(record, "gone");
   if (seen === "turn") return sameConversation(record.own, selected) ? { ...record, next: "resume", ...missing } : { ...record, own: selected, next: "resume", due: undefined, told: undefined, ...missing };
@@ -141,18 +143,21 @@ export function settle(a: Accounts, record: ConversationRecord, launch: string, 
  * At the end of a launch: settled once, then closed. Settled again later, it would undo what a start has decided since.
  * `inFlight`: the message this launch was still working on as it ended (turn-resume.ts).
  */
-export async function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, inFlight: InFlightTurnMarker | null = null): Promise<ConversationRecord> {
-  const l = record.launch;
-  if (!l) return record;
-  const lost = !!inFlight && await isLost(a, { account: l.account, folder: l.folder, id: status?.launch === l.launch ? status.id : l.id }, inFlight);
-  return { ...settle(a, record, l.launch, status, lost), launch: null };
+export function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, inFlight: InFlightTurnMarker | null = null): ConversationRecord {
+  const l = record.launch, line = status ? { line: status.launch } : {};
+  if (!l) return !status || record.line === status.launch ? record : { ...record, ...line };
+  const lost = !!inFlight && isLost(a, { account: l.account, folder: l.folder, id: status?.launch === l.launch ? status.id : l.id }, inFlight);
+  return { ...settle(a, record, l.launch, status, lost), ...line, launch: null };
 }
 /** Claude had taken the message, and nothing of it is in the conversation: killed right after it, Claude 2.1.358 leaves no trace of it (measured). */
-async function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): Promise<boolean> {
+function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): boolean {
   const seen = lookAt(a, c);
   if (seen !== "turn") return seen !== "unreadable";
-  const at = await lastTurnAt(conversationPath(a, c)), before = message.before?.sessionId === c.id ? message.before.tailTimestampMs : null;
-  return at !== null && (before !== null ? at <= before : at < message.armedAt - 10_000);
+  const said = claudeLastSaid(conversationPath(a, c)), at = said && said !== "unreadable" ? said.at : null, before = message.before;
+  // AgEnD noted where the conversation stood as it sent the message. Where it noted another one, this one had nothing in it yet.
+  if (before && before.sessionId !== c.id) return false;
+  // Later than that, or, without a note, not before it was sent. Where that can't be told, the chat hears it: better once too often.
+  return at === null || (before?.tailTimestampMs != null ? at <= before.tailTimestampMs : at < message.armedAt);
 }
 /** AgEnD has typed a `/clear` into this launch: until something shows what came of it, the conversation before it is not certain any more. */
 export const switchedByAgend = (record: ConversationRecord, launch: string): ConversationRecord => record.launch?.launch === launch ? { ...record, launch: { ...record.launch, switched: true } } : record;
@@ -203,11 +208,11 @@ export function freshStartAsked(instanceDir: string): boolean {
  * `session-id`, and by the last status line) is looked for under every account, in its folder. An earlier switch leaves an
  * older copy in the account it left, so of several the one with the latest turn is it. Where that can't be told: a new one.
  */
-export async function findConversation(a: Accounts, instanceDir: string, to: Place): Promise<ConversationRecord> {
+export function findConversation(a: Accounts, instanceDir: string, to: Place): ConversationRecord {
   let named: string | null = null;
   try { const path = join(instanceDir, "session-id"), st = lstatSync(path); if (st.isFile() && st.size < 256) named = readFileSync(path, "utf8").trim(); } catch { /* none */ }
   // The last status line's launch is known from here on: read again later, it is no news.
-  const status = readStatusLine(instanceDir), none: ConversationRecord = { ...emptyRecord(), known: status ? [status.launch] : [] };
+  const status = readStatusLine(instanceDir), none: ConversationRecord = { ...emptyRecord(), ...(status ? { line: status.launch } : {}) };
   if (!isConversationId(named)) return none;   // AgEnD set it aside, or it never had one
   const ids = [...new Set([named, status?.id].filter(isConversationId).map((id) => id.toLowerCase()))];
   let accounts: Array<string | null> = [];
@@ -216,7 +221,7 @@ export async function findConversation(a: Accounts, instanceDir: string, to: Pla
   for (const id of ids) for (const account of [to.account, ...[null, ...accounts].filter((x) => x !== to.account)]) {
     const own: Conversation = { account, folder: to.folder, id };
     if (lookAt(a, own) !== "turn") continue;
-    try { const path = conversationPath(a, own), real = realpathSync(path); if (!found.has(real)) found.set(real, { own, at: await lastTurnAt(path), size: statSync(path).size }); } catch { /* gone meanwhile */ }
+    try { const path = conversationPath(a, own), real = realpathSync(path); if (!found.has(real)) found.set(real, { own, at: (claudeLastSaid(path) as { at: number | null }).at, size: statSync(path).size }); } catch { /* gone meanwhile */ }
   }
   const copies = [...found.values()];
   if (!copies.length) return none;
@@ -236,5 +241,5 @@ export function noteLaunch(a: Accounts, record: ConversationRecord, launch: stri
   const note: LaunchNote = { ...to, id, launch, began: !resumed };
   return { record: { ...record, launch: note, known: [...record.known.filter((k) => k !== launch), launch].slice(-KNOWN) }, launch: note };
 }
-/** Only with positive evidence that an AgEnD without this record ran in between: a status line of a launch no record named. */
-export const ranWithoutRecord = (record: ConversationRecord, status: StatusLine | null): boolean => !!status && !record.known.includes(status.launch);
+/** Only with positive evidence that an AgEnD without this record ran in between: a status line that was not there before, of a launch no record named. */
+export const ranWithoutRecord = (record: ConversationRecord, status: StatusLine | null): boolean => !!status && status.launch !== record.line && !record.known.includes(status.launch);

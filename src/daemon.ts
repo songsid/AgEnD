@@ -17191,12 +17191,14 @@ export class Daemon extends EventEmitter {
     // A crash-loop-resume boot should attempt resume even though skipResume is false:
     // bootCrashLoopResume set at boot means we had a crash loop but try resume first.
     const priorHold = this.safeguardHold;
-    const attemptedResume = !this.skipResume && !this.config.conversion_reference;
+    let attemptedResume = !this.skipResume && !this.config.conversion_reference;
     // A resume launch may get a longer budget than a fresh one (kiro: the
     // conversation must come back from the backend before anything paints).
     const resumeBudget = attemptedResume ? this.startupBudgetFor(true) : undefined;
     let alive = await this.trySpawn(false, resumeBudget);
       this.startupAdmission?.();
+    // M-5961: a Claude launch follows the conversation record. What was launched counts from here on, not what was expected.
+    if (this.claudePlace() && this.backend.launchedConversation?.() === "fresh") attemptedResume = false;
 
     if (!alive && attemptedResume) {
       // Resume failed. Before abandoning the session:
@@ -17353,6 +17355,7 @@ export class Daemon extends EventEmitter {
     // Use the actual launch mode (a retained General can override skipResume).
     if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
+    if (this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, also after a wake or a respawn in this process
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
     // idle never orphans the conversation (M-4535).
@@ -18900,8 +18903,8 @@ export class Daemon extends EventEmitter {
     const place = this.claudePlace(), launch = this.backend?.modelObservationLaunch?.().id;
     if (!place || !launch) return config;
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
-    let record = readConversationRecord(this.instanceDir) ?? await findConversation(accounts, this.instanceDir, place);
-    record = await closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
+    let record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
+    record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
     if (general) record = goesOn(record, { ...place, id: general });
     else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);

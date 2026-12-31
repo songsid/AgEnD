@@ -26,7 +26,9 @@ export type CarryResult =
       backedUp?: string;
       /** …and its session folder, when it had one. */
       backedUpFolder?: string }
-  | { carried: false; reason: string };
+  | { carried: false; reason: string;
+      /** M-5961: the restart launched another account than the one asked for: nothing is known about a switch to that one. */
+      elsewhere?: true };
 
 export interface CarryRequest {
   /** The instance's session id (`<instanceDir>/session-id`), as read. */

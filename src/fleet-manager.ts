@@ -17320,9 +17320,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const place = placeOf(instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), workingDirectory), accounts = { dataDir: this.dataDir };
     const status = readStatusLine(instanceDir);
     const kept = readConversationRecord(instanceDir);
-    let record = !kept || ranWithoutRecord(kept, status) ? await findConversation(accounts, instanceDir, place) : kept;
+    let record = !kept || ranWithoutRecord(kept, status) ? findConversation(accounts, instanceDir, place) : kept;
     const before = record.launch ?? record.own;
-    record = await closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
+    record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
     const plan = freshStartAsked(instanceDir) ? null : planStart(accounts, record, place);
     let copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null = null, reason: string | undefined;
@@ -17334,7 +17334,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (result.carried) { copied = result; record = goesOn(record, plan.to); } else { reason = result.reason; record = beginsNew(record, place, "copy-failed"); }
     }
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
-    if (kept || record.own || record.due || record.known.length) writeConversationRecord(instanceDir, record);
+    if (kept || record.own || record.due || record.line) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
   }
@@ -17383,13 +17383,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const launch = readConversationRecord(this.getInstanceDir(name))?.launch, start = this.claudeStarts.get(name);
     const login = (account: string | null) => account ? `profile "${account}"` : "the default login";
     if (!launch) return { carried: false, reason: "the agent did not start" };
-    if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}` };
+    if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}`, elsewhere: true };
     if (launch.began) return { carried: false, reason: start?.reason ?? "the agent had no conversation to go on with" };
     return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
   }
 
   /** After a start: what its chat has to hear about the conversation, once. The record keeps it until then. */
-  private sayConversationNotice(name: string): void {
+  sayConversationNotice(name: string): void {
     const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir), launch = record?.launch;
     if (!record?.due || !launch) return;
     this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[record.due]));
