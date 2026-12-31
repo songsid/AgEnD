@@ -96,6 +96,8 @@ export interface NeedsYouItem {
   /** M-5838: one of the Hub's addresses: never chosen whether it asks for a code, or opened from outside without one. */
   hubAddress?: { origin: string; kind: "verify" | "public" };
   /** M-5856: external-address spike or Hub-wide external email cap hit. Distinct from hubAddress so old tabs show item.detail cleanly. */
+  /** S-1554: agents can read Hub room history by default; "Got it" puts it away for the whole Fleet. */
+  hubRoomHistory?: true;
   hubExternalSpike?: { origin: string; kind: string; count1h: number; threshold: number; capPerHour?: number; pausedUntil?: number | null };
   /** S-699: how many Hub room questions in a row this agent left unanswered; the item's `since` is the first one's time. */
   hubUnanswered?: { count: number };
@@ -159,7 +161,7 @@ export type NeedsYouReason =
   | "delivery_uncertain" | "delivery_failed"                        // delivery
   | "missed_offline"                                                // missed while the fleet was down
   | "task_review" | "task_blocked" | "task_stalled" | "backend_signin" | "config_invalid" | "config_fallback"
-  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_address" | "hub_external_spike" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
+  | "hub_proposal" | "hub_execution_hold" | "hub_unavailable" | "hub_member_unavailable" | "hub_share_lapsed" | "hub_share_blocked" | "hub_address" | "hub_external_spike" | "hub_room_history" | "hub_access" | "hub_unanswered" | "hub_policy_setup"
   | "tmux_hold"                                                     // M-2457: the bundled tmux's server/window held
   | "sub_topic_uncommitted";                                        // M-4350 PR 2: a sub-topic due for deletion holds uncommitted work
 
@@ -324,6 +326,8 @@ export interface NeedsYouInputs {
   hubShareBlocks?: HubShareBlockInput[];
   hubAddresses?: import("./hub-address-attention.js").HubAddressInput[];
   hubExternalSpikes?: import("./hub-address-attention.js").HubExternalSpikeInput[];
+  /** S-1554: Hub room history became readable by default; told once. */
+  hubRoomHistory?: (import("./hub-room-history-notice.js").HubRoomHistoryNoticeInput & { detail: string }) | null;
   hubAccess?: { id: string; since: number; url: string };
   hubUnanswered?: HubUnansweredInput[];
   hubPolicyHolds?: HubPolicyHoldInput[];
@@ -361,6 +365,9 @@ const oneLine = (text: string, max = 160): string => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
+
+/** S-1554: the id of the one item about Hub room history. */
+export const HUB_ROOM_HISTORY_ITEM = "hub-room-history";
 
 /** §3: every item, from the inputs only. Ordered by instance (the one with the oldest item first), then oldest first. */
 export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
@@ -578,6 +585,11 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   for (const s of inputs.hubExternalSpikes ?? []) items.push({
     id: `hub-external-spike:${s.kind}:${s.origin}`, type: "hub", instance: "", reason: "hub_external_spike", detail: s.detail, since: s.since,
     hubExternalSpike: { origin: s.origin, kind: s.kind, count1h: s.count1h, threshold: s.threshold, ...(s.capPerHour !== undefined ? { capPerHour: s.capPerHour } : {}), ...(s.pausedUntil !== undefined ? { pausedUntil: s.pausedUntil } : {}) },
+  });
+
+  // S-1554: a Fleet connected to a Hub is told once that its agents can read room history.
+  if (inputs.hubRoomHistory) items.push({
+    id: HUB_ROOM_HISTORY_ITEM, type: "hub", instance: "", reason: "hub_room_history", detail: inputs.hubRoomHistory.detail, since: inputs.hubRoomHistory.since, hubRoomHistory: true,
   });
 
   // M-4097 P3: a shared agent's first Hub questions wait for its sharing policy; under that agent, until a policy is saved

@@ -201,6 +201,7 @@ import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
 import { externalSpikeText, HubAddressAttention, HubExternalSpikeAttention } from "./hub-address-attention.js";
+import { HubRoomHistoryNotice } from "./hub-room-history-notice.js";
 import { MuseDoorStream } from "./muse-door-stream.js";
 import { checkMuseDoorBinding } from "./muse-door.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
@@ -3922,6 +3923,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private hubAddressBook: HubAddressAttention | null = null;
   private hubAddressAttention(): HubAddressAttention { return this.hubAddressBook ??= new HubAddressAttention(this.dataDir); }
   /** M-5856: Needs-you dismissal state for external-address spikes on this Hub host. */
+  private hubRoomHistoryBook: HubRoomHistoryNotice | null = null;
+  private hubRoomHistoryNotice(): HubRoomHistoryNotice { return this.hubRoomHistoryBook ??= new HubRoomHistoryNotice(this.dataDir); }
   private hubExternalSpikeBook: HubExternalSpikeAttention | null = null;
   private hubExternalSpikeAttention(): HubExternalSpikeAttention { return this.hubExternalSpikeBook ??= new HubExternalSpikeAttention(this.dataDir); }
   /** M-5856: rolling 1h/24h external-address usage counts on the Hub's own computer (for get_fleet_status & Needs you). */
@@ -5030,12 +5033,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     queueMicrotask(() => { this.hubEffectsScheduled = false; void this.applyHubSwitches(); });
   }
 
+  /** S-1554: at the first start that knows the notice, before anything can connect this Fleet to a Hub. A failure only means no notice yet. */
+  private async settleHubRoomHistoryNotice(): Promise<void> {
+    try {
+      const notice = this.hubRoomHistoryNotice();
+      if (notice.settled) return;
+      const member = (this.rawFleetConfig as { hub_member?: { enabled?: unknown } } | undefined)?.hub_member?.enabled === true;
+      const connected = member && (await import("./hub/member/pairing-api.js")).currentBinding(this.dataDir) !== null;
+      notice.settle(this.rawFleetConfig, connected, requestContextInstalledMode(this.requestContextPolicy) === "active");
+      this.needsYou?.poke();
+    } catch (err) { this.logger.warn({ err: String((err as Error)?.message ?? err) }, "Hub room history notice: could not settle whether to show it"); }
+  }
+
   /** Reads the raw configuration at run time (the newest wins); off and never started: returns before any import. */
   private async applyHubSwitches(): Promise<void> {
     if (this.shuttingDown || !this.hubEffectsReady) return;
     // M-3770 part 3 (Fable (a)): nothing of the Hub starts in an update's trial — the Hub keeps its deliveries and
     // retries after the commit opens it (leaveTrial), so a rollback loses nothing the Hub was told was accepted.
     if (this.updateTrial) return;
+    await this.settleHubRoomHistoryNotice();
+    if (this.shuttingDown || !this.hubEffectsReady) return;
     const raw = this.rawFleetConfig as { hub?: { enabled?: unknown }; hub_member?: { enabled?: unknown } };
     const on = raw?.hub?.enabled === true || raw?.hub_member?.enabled === true;
     if (!on && !this.hubRuntime && !this.hubRuntimeInit) return;
@@ -28510,6 +28527,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       hubAddressGotIt: origin => this.hubAddressAttention().gotIt(origin),
       hubExternalSpikes: () => this.hubExternalSpikeAttention().items(this.hubExternalUsage(), t),
       hubExternalSpikeGotIt: (origin, kind) => this.hubExternalSpikeAttention().gotIt(origin, kind),
+      hubRoomHistory: () => { const item = this.hubRoomHistoryNotice().item(this.rawFleetConfig); return item && { ...item, detail: t("needs.hub_room_history") }; },
+      hubRoomHistoryGotIt: () => this.hubRoomHistoryNotice().gotIt(),
       hubAccess: () => this.hubAccess,
       hubUnanswered: () => this.hubUnanswered,
       hubPolicyHolds: () => this.hubPolicyHolds(),

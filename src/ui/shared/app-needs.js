@@ -74,6 +74,7 @@ export const configDetail = (item) => {
   if (item.connectorSignin && Array.isArray(item.connectorSignin.connectors)) return t("app.needs_connector_signin_detail", item.connectorSignin.connectors.join(t("app.needs_mcp_missing_sep")), t("app.needs_connector_signin_step"));
   if (item.hubAddress) return t(item.hubAddress.kind === "public" ? "app.needs_hub_address_public" : "app.needs_hub_address_verify", String(item.hubAddress.origin).replace(/^https:\/\//, ""));   // M-5838
   if (item.hubShareBlocked) return t(`app.needs_hub_share_blocked_${item.hubShareBlocked === "windows" ? "windows" : "acp"}`);   // M-5468
+  if (item.hubRoomHistory) return t("app.needs_hub_room_history");   // S-1554
   if (item.reason === "deliveries_held") return t("app.needs_deliveries_held_step");   // M-5386
   if (item.reason === "unsent_text") return t("app.needs_unsent_text_step");   // M-5539
   const issue = item.configIssue;
@@ -91,6 +92,8 @@ register("subTopicNeeds", {
     unchecked: "AgEnD 無法檢查這個 worktree 的內容（例如裡面有另一個儲存庫），所以「捨棄」會保留它。請自行到 {0} 清理，再選一次「捨棄」。" },
 });
 register("app", { en: { needs_reason_compatibility: "Automatic compatibility updates", needs_reason_hub_external_spike: "Hub external address" }, "zh-TW": { needs_reason_compatibility: "自動相容性更新", needs_reason_hub_external_spike: "Hub 外部位址" } });
+register("app", { en: { needs_reason_hub_room_history: "Hub room history", needs_hub_room_history: "Agents on this Fleet can now read earlier text messages in the Hub rooms they belong to. When they answer a question in a room, they read only that room. This is now on by default. To turn it off, go to Settings → Hub → Let agents read Hub room history." },
+  "zh-TW": { needs_reason_hub_room_history: "Hub 房間歷史", needs_hub_room_history: "這個 Fleet 的 Agent 現在可以讀取自己所在 Hub 房間較早的文字訊息。回答房間裡的提問時，只會讀那個房間。這項功能現在預設開啟。如果要關閉，請到「設定 → Hub → 允許 Agent 讀取 Hub 房間歷史」。" } });
 export const reasonText = (item) => item.hubUnanswered
   ? t("app.needs_reason_hub_unanswered", item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, dateTimeText(new Date(item.since), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))
   : item.subTopicPending ? t("subTopicNeeds.title", item.subTopicPending.title, item.subTopicPending.path)

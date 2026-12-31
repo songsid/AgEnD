@@ -28,7 +28,7 @@ import type { ChannelAdapter } from "./channel/types.js";
 import { isMessageEditLoss } from "./channel/message-edit-errors.js";
 import { neutralizeWebEchoText } from "./web-channel-echo.js";
 import {
-  chatVerbs, hubHoldRef, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
+  chatVerbs, HUB_ROOM_HISTORY_ITEM, hubHoldRef, deliveryDigest, digestAge, deriveNeedsYou, formatQuotaResetTime, itemsForWorld, itemsForLane, lanesOf, quotaDigest, quotaStateHash, renderLiveMessage, renderSignature, messageLink, instanceLink,
   type BackendSignInInput, type ChatVerb, type DeliveryInput, type InstanceInput, type MissedOfflineInput, type NeedsYouItem, type PromptInput, type QuotaGroup, type TaskInput, type WorldPlace,
 } from "./needs-you.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
@@ -119,6 +119,9 @@ export interface NeedsYouHubContext {
   hubExternalSpikes?(): import("./hub-address-attention.js").HubExternalSpikeInput[];
   /** M-5856: "Got it" on an external-address spike alert (silences for 1h). */
   hubExternalSpikeGotIt?(origin: string, kind: string): void;
+  /** S-1554: agents can read Hub room history by default: told once, and put away for the whole Fleet. False: nothing left to put away. */
+  hubRoomHistory?(): { since: number; detail: string } | null;
+  hubRoomHistoryGotIt?(): boolean;
   /** M-4097 P3: open first-policy holds (SharingPolicyAttention.items()). */
   hubAccess?(): { id: string; since: number; url: string } | undefined;
   hubUnanswered?(): import("./needs-you.js").HubUnansweredInput[];
@@ -210,6 +213,8 @@ interface AckEntry {
   missedId?: string;
   /** M-3749: Acknowledge dismisses this instance's missing-MCP item. */
   mcpMissing?: true;
+  /** S-1554: "Got it" puts the Hub room history notice away. */
+  roomHistory?: true;
   /** M-4863 (#5607): "Got it" dismisses this account's quota-paused group until state changes or ceiling passes. */
   quotaAck?: QuotaGroup;
   card?: { code: string; version: number };
@@ -478,7 +483,7 @@ export class NeedsYouHub {
     }
     let hubHolds: import("./needs-you.js").HubHoldInput[] = [];
     try { hubHolds = this.ctx.hubHolds?.() ?? []; } catch { /* the holds are also in the fleet log */ }
-    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubShareBlocks: (() => { try { return this.ctx.hubShareBlocks?.() ?? []; } catch { return []; } })(), hubAddresses: (() => { try { return this.ctx.hubAddresses?.() ?? []; } catch { return []; } })(), hubExternalSpikes: (() => { try { return this.ctx.hubExternalSpikes?.() ?? []; } catch { return []; } })(), hubAccess: this.ctx.hubAccess?.(), hubUnanswered: this.ctx.hubUnanswered?.() ?? [], hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
+    this.items = deriveNeedsYou({ prompts: this.ctx.prompts(), instances: this.ctx.instances(), deliveries, tasks, backendSignIns: this.ctx.backendSignIns?.() ?? [], signInKeepAlive: (() => { try { return this.ctx.signInKeepAlive?.() ?? []; } catch { return []; } })(), configIssues: this.ctx.configIssues?.() ?? [], hubExecution, hubHolds, subTopicDeletes: (() => { try { return this.ctx.subTopicDeletes?.() ?? []; } catch { return []; } })(), hubShareLapses: (() => { try { return this.ctx.hubShareLapses?.() ?? []; } catch { return []; } })(), hubShareBlocks: (() => { try { return this.ctx.hubShareBlocks?.() ?? []; } catch { return []; } })(), hubAddresses: (() => { try { return this.ctx.hubAddresses?.() ?? []; } catch { return []; } })(), hubExternalSpikes: (() => { try { return this.ctx.hubExternalSpikes?.() ?? []; } catch { return []; } })(), hubRoomHistory: (() => { try { return this.ctx.hubRoomHistory?.() ?? null; } catch { return null; } })(), hubAccess: this.ctx.hubAccess?.(), hubUnanswered: this.ctx.hubUnanswered?.() ?? [], hubPolicyHolds: (() => { try { return this.ctx.hubPolicyHolds?.() ?? []; } catch { return []; } })(), runtimeUpdates: this.ctx.runtimeUpdates?.() ?? [], tmuxHolds: (() => { try { return this.ctx.tmuxHolds?.() ?? []; } catch { return []; } })(), missedOffline: this.ctx.missedOffline?.() ?? [], ownerOf: i => this.ctx.ownerOf(i) });
     try { this.items.push(...(this.ctx.contactSuggestions?.() ?? [])); }
     catch (error) { this.ctx.log("warn", "Could not read Classic contact suggestions", { reason: error instanceof Error ? error.message : "unavailable" }); }
 
@@ -666,6 +671,7 @@ export class NeedsYouHub {
     if (item.hubShareBlocked) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_share_blocked"), this.ctx.t(`needs.hub_share_blocked_${item.hubShareBlocked}`));
     if (item.hubAddress) return this.ctx.t("needs.reason_line", this.ctx.t("needs.reason.hub_address"), this.ctx.t(`needs.hub_address_${item.hubAddress.kind}`, item.hubAddress.origin.replace(/^https:\/\//, "")));
     if (item.hubExternalSpike) return this.ctx.t("needs.reason_line", this.ctx.t("needs.reason.hub_external_spike"), item.detail);
+    if (item.hubRoomHistory) return this.ctx.t("needs.reason_line", this.ctx.t("needs.reason.hub_room_history"), item.detail);
     if (item.hubUnanswered) return this.ctx.t("needs.deliveries_held_line", this.ctx.t("needs.reason.hub_unanswered",
       item.hubUnanswered.count > 99 ? "99+" : item.hubUnanswered.count, formatQuotaResetTime(item.since, this.ctx.now())), this.ctx.t("needs.hub_unanswered_step"));
     if (item.reason === "deliveries_held" || item.reason === "unsent_text") return this.ctx.t("needs.deliveries_held_line", this.ctx.t(`needs.reason.${item.reason}`), this.ctx.t(`needs.${item.reason}_step`));
@@ -750,6 +756,7 @@ export class NeedsYouHub {
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
         ...(!item.instance && item.owner !== undefined ? { itemOwner: item.owner } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
+        ...(item.hubRoomHistory ? { roomHistory: true as const } : {}),
         ...(item.quotaGroup ? { quotaAck: item.quotaGroup } : {}),
       };
       const nonce = this.acks.mint(entry);
@@ -758,6 +765,7 @@ export class NeedsYouHub {
     };
     const choices = items.flatMap(item => {
       if (item.quotaGroup) return [mint(item, "ack", this.ctx.t("needs.quota_got_it_button", item.quotaGroup.accountLabel))];
+      if (item.hubRoomHistory) return [mint(item, "ack", this.ctx.t("needs.quota_got_it_button", this.ctx.t("needs.reason.hub_room_history")))];
       if (item.deliveryIds) return [mint(item, "ack", this.ctx.t("needs.ack_group", item.deliveryIds.length, item.instance))];
       if (item.deliveryId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance))];
       if (item.missedId) return [mint(item, "ack", this.ctx.t("needs.ack_button", item.instance || item.missedId))];
@@ -826,7 +834,8 @@ export class NeedsYouHub {
         data.ack?.(outcome === "done" ? this.ctx.t("needs.quota_ack_done") : this.ctx.t(`needs.ack_${outcome}`));
         return true;
       }
-      const outcome = entry.mcpMissing ? this.acknowledgeMcpMissing(entry.instance, who)
+      const outcome = entry.roomHistory ? this.acknowledgeRoomHistory()
+        : entry.mcpMissing ? this.acknowledgeMcpMissing(entry.instance, who)
         : entry.missedId ? this.acknowledgeMissed(entry.missedId, who)
         : entry.deliveryIds ? this.acknowledgeGroup(entry.deliveryIds, who)
         : this.acknowledge(entry.deliveryId!, who);
@@ -1026,6 +1035,10 @@ export class NeedsYouHub {
       this.poke();
       return { status: 200, message: this.ctx.t("needs.ack_done") };
     }
+    if (itemId === HUB_ROOM_HISTORY_ITEM) {
+      const outcome = this.acknowledgeRoomHistory();
+      return { status: outcome === "failed" ? 500 : outcome === "already" ? 409 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
+    }
     if (itemId.startsWith("hub-external-spike:")) {
       const spike = this.items.find(i => i.id === itemId)?.hubExternalSpike;
       if (!spike) return { status: 409, message: this.ctx.t("needs.ack_already") };
@@ -1045,6 +1058,15 @@ export class NeedsYouHub {
     const outcome = mcp ? this.acknowledgeMcpMissing(mcp.instance, principal)
       : missed ? this.acknowledgeMissed(itemId, principal) : this.acknowledge(delivery![1], principal);
     return { status: outcome === "failed" ? 500 : 200, message: this.ctx.t(`needs.ack_${outcome}`) };
+  }
+
+  private acknowledgeRoomHistory(): "done" | "already" | "failed" {
+    try { if (!this.ctx.hubRoomHistoryGotIt?.()) return "already"; } catch (err) {
+      this.ctx.log("warn", "Needs you: the Hub room history notice could not be put away", { err: String((err as Error)?.message ?? err) });
+      return "failed";
+    }
+    this.poke();
+    return "done";
   }
 
   private acknowledgeQuota(group: QuotaGroup, by: string): "done" | "already" | "failed" {
