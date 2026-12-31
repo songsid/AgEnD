@@ -52,9 +52,9 @@ function fleet() {
   any.adapterState.set("a", { status: "connected", retryCount: 0 });
   vi.spyOn(any, "notifyFleetError").mockReturnValue(true);
   writeFileSync(join(dir, "web.token"), TOKEN, { mode: 0o600 }); any.initializeWebSessions();
-  const ran: string[] = [];
+  const ran: string[] = [], timesyncd = { on: false, probe: async () => {} };
   any.hostClockDeps = () => ({ platform: "linux", host: { env: {}, osRelease: "6.8.0-generic", binfmt: [], exists: () => false }, now: Date.now, steady: () => 0, uid: () => 0, procStatus: () => null,
-    readable: () => true, exists: () => false, sleep: async () => {}, run: async (file: string) => { ran.push(file); return { ok: true, stdout: file === "timedatectl" ? "NTP=yes\nNTPSynchronized=yes\n" : "" }; } });
+    readable: () => true, exists: () => timesyncd.on, sleep: async () => {}, run: async (file: string, args: string[] = []) => { ran.push([file, ...args].join(" ").trim()); if (args[0] === "is-active") await timesyncd.probe(); return { ok: true, stdout: file === "timedatectl" ? "NTP=yes\nNTPSynchronized=yes\n" : "" }; } });
   const setupCheck = { view: () => ({ state: "open", agent: "helper" }), start: vi.fn(() => ({ state: "waiting", agent: "helper" })), later: vi.fn(), dismiss: vi.fn(), putAway: false, dismissed: false };
   any.setupCheck = () => ({ ...setupCheck, frame: () => ({}) });
   const links = { fixed: true, temporary: true };
@@ -82,7 +82,7 @@ function fleet() {
     return { record: s.record, req: request("GET", "/ui"), call };
   };
   const web = () => (fm.fleetConfig as any).web.verified_authority;
-  return { fm, any, browser, ran, links, setupCheck, web, demote: () => { channel.access.allowed_users = ["2"]; }, store: () => any.settingsGate().store };
+  return { fm, any, browser, ran, timesyncd, links, setupCheck, web, demote: () => { channel.access.allowed_users = ["2"]; }, store: () => any.settingsGate().store };
 }
 const mine = () => { const f = fleet(); fleets.push(f); return f; };
 
@@ -140,7 +140,7 @@ describe("the items that need one", () => {
     const f = mine(), b = f.browser(), held = await b.call("POST", HOST_CLOCK_SYNC_PATH, HW);
     expect(held.status).toBe(202);
     await vi.waitFor(() => expect(f.store().inspect(held.body.pending_change.id)?.state).toBe("applied"));
-    expect(f.ran).toContain("hwclock");
+    expect(f.ran).toContain("hwclock -s");
   });
   it("Revoke other devices' authorization ends the others' and keeps this one", async () => {
     const f = mine(), b = f.browser(), other = f.browser({ user: "2" });
@@ -176,12 +176,25 @@ describe("applying is checked like asking", () => {
   ])("%s between asking and applying: the change ends, even when an administrator confirms it in chat", async (_what, change) => {
     const f = mine(), id = await held(f, f.browser()); change(f);
     expect((await f.store().decide(id, "confirm", { label: "General", current: () => true })).state).toBe("stale");
-    expect(f.ran).not.toContain("hwclock");
+    expect(f.ran).not.toContain("hwclock -s");
   });
   it("control: with nothing changed, the same confirmation applies it", async () => {
     const f = mine(), id = await held(f, f.browser());
     expect((await f.store().decide(id, "confirm", { label: "General", current: () => true })).state).toBe("applied");
-    expect(f.ran).toContain("hwclock");
+    expect(f.ran).toContain("hwclock -s");
+  });
+  it.each<[string, ((f: ReturnType<typeof fleet>) => void) | null]>([
+    ["the link closes", f => { f.links.fixed = false; }], ["the confirmation is revoked", f => { f.fm.revokeWebAuthority(); }], ["control: nothing changes", null],
+  ])("%s while the clock is still being read, after the change was applied: the command runs only in the control", async (_what, change) => {
+    const f = mine(); f.timesyncd.on = true;
+    const self = vi.spyOn(f.any, "settingsSelfConfirmation").mockReturnValue(null);
+    const r = await f.browser().call("POST", HOST_CLOCK_SYNC_PATH, { method: "timesyncd" }); self.mockRestore();
+    let release!: () => void, reading!: () => void; const held = new Promise<void>(ok => { release = ok; }), started = new Promise<void>(ok => { reading = ok; });
+    f.timesyncd.probe = () => { reading(); return held; }; f.ran.length = 0;
+    const decided = f.store().decide(r.body.pending_change.id, "confirm", { label: "General", current: () => true });
+    await started; change?.(f); release();
+    expect((await decided).state === "applied").toBe(change === null);
+    expect(f.ran.includes("systemctl restart systemd-timesyncd")).toBe(change === null);
   });
   it("over a link neither Apply now nor a code is offered to a browser that isn't verified; on this computer Apply now is", async () => {
     const f = mine(), id = await held(f, f.browser()), store = f.store(), plain = f.browser({ verified: false });

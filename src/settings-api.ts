@@ -219,6 +219,9 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
       if (plan.method !== confirmed) { json(res, 409, { ok: false, error: "changed", command: plan.command }); return; }
       if (!plan.canSet) { json(res, 409, { ok: false, error: "not_permitted", command: plan.command }); return; }
       const wsl = plan.platform === "wsl", before = await offsets(wsl);
+      // Asked again after the readings above, right before the command: a link closed or an authorization ended while they ran stops it.
+      execution.assert();
+      if (!settingsRequestLocalAdminCurrent(req)) { json(res, 403, { error: "admin_confirmation_required" }); return; }
       const result = await syncClock(deps, plan);
       // The Hub's offset after: the one before less the step (the link measures it again once this computer's clock has
       // jumped — src/hub/clock.ts — and may be between links now). Windows is read again.
