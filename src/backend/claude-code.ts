@@ -3254,7 +3254,10 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     let sessionName: string | null;
     if (config.claudeConversation) {
       const { id, resume } = config.claudeConversation, path = join(projects, `${id}.jsonl`);
-      if (retainedGeneral && (!resume || id !== retainedGeneral)) throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
+      if (retainedGeneral) {
+        try { if (!resume || id !== retainedGeneral || !lstatSync(path).isFile()) throw Error("not its saved conversation"); }
+        catch { throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed")); }
+      }
       this.launchConversation = resume ? "own" : "fresh";
       const flag = resume ? "--resume" : "--session-id";
       cmd += ` ${flag} ${shellQuote(id)}`; args.push(flag, id);

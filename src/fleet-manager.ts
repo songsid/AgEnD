@@ -1556,7 +1556,7 @@ function subTopicDeliverable(config: FleetConfig | null | undefined, instanceNam
 /** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
 export const PANE_UNSEEN_GRACE_MS = 30_000;
 /** M-5961: the chat's words for what became of a conversation. None names an account: the chat can have other readers. */
-const CONVERSATION_NOTICE: Record<Notice, string> = { "copy-failed": "conversation.left_behind", unreadable: "conversation.unreadable", gone: "conversation.gone", "may-be-missing": "conversation.may_be_missing", back: "conversation.back" };
+const CONVERSATION_NOTICE: Record<Notice, string> = { "copy-failed": "conversation.left_behind", unreadable: "conversation.unreadable", gone: "conversation.gone", "may-be-missing": "conversation.may_be_missing", "clear-unseen": "conversation.clear_unseen", back: "conversation.back" };
 
 export class FleetManager extends PromptMechanism implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];

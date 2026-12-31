@@ -27,8 +27,8 @@ export interface LaunchNote extends Conversation {
   /** A `/clear` or `/resume` went through AgEnD in this launch. */
   switched?: true;
 }
-/** What the agent's chat hears. `gone` also stands for messages that can't be found; `back`: a later start could go on with it after all. */
-export type Notice = "copy-failed" | "unreadable" | "gone" | "may-be-missing" | "back";
+/** What the agent's chat hears. `back`: a later start could go on with it after all. */
+export type Notice = "copy-failed" | "unreadable" | "gone" | "may-be-missing" | "clear-unseen" | "back";
 export interface ConversationRecord {
   v: 1;
   /** null: cleared, on purpose. */
@@ -67,7 +67,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     if (v?.v !== 1 || !(v.own === null || isConversation(v.own)) || v.next !== "resume" && v.next !== "new" || v.next === "resume" && !v.own) return null;
     const l = v.launch, launch: LaunchNote | null = isConversation(l) && isConversationId((l as any).launch) && typeof (l as any).began === "boolean"
       ? { account: l.account, folder: l.folder, id: l.id, launch: (l as any).launch, began: (l as any).began, ...((l as any).switched === true ? { switched: true as const } : {}) } : null;
-    const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "back"].includes(x as string);
+    const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "clear-unseen", "back"].includes(x as string);
     const told = v.told && isConversationId(v.told.id) && isAccount(v.told.account) && isNotice(v.told.what) ? { id: v.told.id, account: v.told.account, what: v.told.what } : undefined;
     return { v: 1, own: v.own && { account: v.own.account, folder: v.own.folder, id: v.own.id }, next: v.next, launch,
       known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), ...(isNotice(v.due) ? { due: v.due } : {}), ...(told ? { told } : {}) };
@@ -127,16 +127,22 @@ export function readStatusLine(instanceDir: string): StatusLine | null {
 export function settle(a: Accounts, before: ConversationRecord, launch: string, status: StatusLine | null, lost = false): ConversationRecord {
   const l = before.launch;
   if (!l || l.launch !== launch) return before;
-  const named = status?.launch === launch ? status.id : null, selected: Conversation = { account: l.account, folder: l.folder, id: named ?? l.id };
-  const other = !sameConversation(selected, l), seen = lookAt(a, selected), missing = lost ? { due: "may-be-missing" as const } : {};
-  const record: ConversationRecord = other ? { ...before, launch: { ...selected, launch, began: seen === "empty" || seen === "gone" } } : before;
-  // AgEnD passed on a /clear or /resume and nothing shows what came of it: the conversation before it may be retired.
-  if (lost && l.switched && !other) return cleared(record, "gone");
+  const selected = selectedIn(a, l, status), other = !sameConversation(selected, l), seen = lookAt(a, selected), missing = lost ? { due: "may-be-missing" as const } : {};
+  const record: ConversationRecord = other ? { ...before, launch: { ...selected, launch, began: seen === "empty" } } : before;
   if (seen === "turn") return sameConversation(record.own, selected) ? { ...record, next: "resume", ...missing } : { ...record, own: selected, next: "resume", due: undefined, told: undefined, ...missing };
   if (seen === "unreadable") return record;
-  if (other) return cleared(record, lost ? "gone" : undefined);   // a /clear retires what was before it, also without a new message
-  if (l.began) return lost ? cleared(record, "gone") : record;   // nobody wrote to it: what the record says still holds
+  if (other) return cleared(record, missing.due);   // a /clear retires what was before it, also without a new message
+  if (l.began) return lost ? cleared(record, "may-be-missing") : record;   // nobody wrote to it: what the record says still holds
   return { ...record, ...missing };
+}
+/**
+ * The conversation this launch is in: the one its status line names, else the last one known. An id without a file is none
+ * yet: Claude forks a conversation it goes on with under another account into a new id (M-4238, measured on 2.1.339), and may
+ * name it before its file is there. A `/clear` writes its file at once (measured on 2.1.356 and 2.1.358).
+ */
+function selectedIn(a: Accounts, l: LaunchNote, status: StatusLine | null): Conversation {
+  const known: Conversation = { account: l.account, folder: l.folder, id: l.id }, named = status?.launch === l.launch ? { ...known, id: status.id } : known;
+  return sameConversation(named, known) || lookAt(a, named) === "gone" ? known : named;
 }
 
 /**
@@ -146,8 +152,9 @@ export function settle(a: Accounts, before: ConversationRecord, launch: string, 
 export function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, inFlight: InFlightTurnMarker | null = null): ConversationRecord {
   const l = record.launch, line = status ? { line: status.launch } : {};
   if (!l) return !status || record.line === status.launch ? record : { ...record, ...line };
-  const lost = !!inFlight && isLost(a, { account: l.account, folder: l.folder, id: status?.launch === l.launch ? status.id : l.id }, inFlight);
-  return { ...settle(a, record, l.launch, status, lost), ...line, launch: null };
+  const settled = settle(a, record, l.launch, status, !!inFlight && isLost(a, selectedIn(a, l, status), inFlight));
+  // A /clear that went through AgEnD, and nothing ever showed another conversation: the one before it was given up all the same.
+  return { ...(settled.launch?.switched ? cleared(settled, "clear-unseen") : settled), ...line, launch: null };
 }
 /** Claude had taken the message, and nothing of it is in the conversation: killed right after it, Claude 2.1.358 leaves no trace of it (measured). */
 function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): boolean {

@@ -44,7 +44,7 @@ describe("what the last launch left", () => {
   it("a new conversation with a turn becomes the record, with or without a status line", () => { put(B, 2); for (const s of [null, status(2)]) expect(S(own(A, 1, { next: "new", ...ran(B, 2, true), told: { id: id(1), account: "b", what: "copy-failed" } }), s)).toMatchObject({ own: { ...B, id: id(2) }, next: "resume", told: undefined }); });
   it("a new one nobody wrote to, or with only a title, changes nothing", () => { const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r)).toBe(r); put(B, 2, title(2)); expect(S(r, status(2))).toBe(r); });
   it("/clear: with a message the new one; without, the one before is retired and stays so", () => {
-    put(A, 1); const r = own(A, 1, ran(A, 1, false)); expect(S(r, status(2))).toMatchObject({ own: null, next: "new" }); expect(S(r, status(2)).due).toBeUndefined(); put(A, 2); expect(S(r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" });
+    put(A, 1); put(A, 2, title(2)); const r = own(A, 1, ran(A, 1, false)); expect(S(r, status(2))).toMatchObject({ own: null, next: "new" }); expect(S(r, status(2)).due).toBeUndefined(); put(A, 2); expect(S(r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" });
   });
   it("the file a /clear begins, as Claude 2.1.358 writes it: no conversation yet, until a message or an answer is in it", () => {
     const e = (more: object) => JSON.stringify({ sessionId: id(2), isSidechain: false, ...more }) + "\n", caveat = e({ type: "user", isMeta: true, message: { role: "user", content: "<local-command-caveat>The command below was run directly</local-command-caveat>" } });
@@ -58,13 +58,22 @@ describe("what the last launch left", () => {
     put(A, 1); put(A, 2); const r = own(A, 1, ran(A, 1, false)); expect(m.settle(a, r, L(9), status(2, 9))).toBe(r); expect(S(r, status(2, 9)).own).toEqual(r.own); expect(m.settle(a, own(A, 1), L(1), status(2)).own).toEqual(r.own);
   });
   it("what was selected stays selected when the status line is missing later: a /clear, with and without a message, and a /resume", () => {
-    put(A, 1); const r = own(A, 1, ran(A, 1, false)), retired = S(r, status(2)); expect(retired).toMatchObject({ own: null, launch: { id: id(2), began: true } }); expect(S(retired, null)).toMatchObject({ own: null, next: "new" }); expect(m.closeLaunch(a, S(retired, null), null)).toMatchObject({ own: null, launch: null });
-    expect(S(retired, null, true)).toMatchObject({ own: null, due: "gone" }); put(A, 2); expect(S(retired, null)).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); put(A, 3); const moved = S(r, status(3)); expect(S(moved, null)).toMatchObject({ own: { ...A, id: id(3) }, launch: { began: false } });
+    put(A, 1); put(A, 2, title(2)); const r = own(A, 1, ran(A, 1, false)), retired = S(r, status(2)); expect(retired).toMatchObject({ own: null, launch: { id: id(2), began: true } }); expect(S(retired, null)).toMatchObject({ own: null, next: "new" }); expect(m.closeLaunch(a, S(retired, null), null)).toMatchObject({ own: null, launch: null });
+    expect(S(retired, null, true)).toMatchObject({ own: null, due: "may-be-missing" }); put(A, 2); expect(S(retired, null)).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); put(A, 3); const moved = S(r, status(3)); expect(S(moved, null)).toMatchObject({ own: { ...A, id: id(3) }, launch: { began: false } });
   });
-  it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared; after a /clear through AgEnD that shows nothing, too", () => {
+  it("Claude goes on under another account by a fork with a new id: named before its file is there, nothing changes; once it is, that one", () => {
+    put(B, 1); const r = own(B, 1, ran(B, 1, false)); for (const lost of [false, true]) expect(S(r, status(2), lost)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", launch: { id: id(1), began: false } }); expect(S(r, status(2)).due).toBeUndefined(); expect(S(r, status(2), true).due).toBe("may-be-missing");
+    put(B, 2, turn(1) + turn(2)); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" });
+  });
+  it("a /clear through AgEnD: what came of it is followed; where nothing shows it, the conversation is given up all the same, and the chat hears it", () => {
+    put(A, 1); const r = m.switchedByAgend(own(A, 1, ran(A, 1, false)), L(1)); expect(S(r)).toMatchObject({ own: { ...A, id: id(1) } });   // a checkpoint before the status line has moved gives up nothing
+    for (const s of [null, status(1), status(2)]) expect(m.closeLaunch(a, r, s)).toMatchObject({ own: null, next: "new", due: "clear-unseen", launch: null }); put(A, 2, title(2)); const seen = m.closeLaunch(a, r, status(2)); expect(seen).toMatchObject({ own: null, next: "new" }); expect(seen.due).toBeUndefined();
+    put(A, 2); expect(m.closeLaunch(a, r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); expect(m.closeLaunch(a, S(r, status(2)), null)).toMatchObject({ own: { ...A, id: id(2) } });
+  });
+  it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared and the chat hears it", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
-    expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "gone" }); expect(S(own(A, 1, ran(A, 1, false, { switched: true })), null, true)).toMatchObject({ own: null, due: "gone" });
-    expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "gone" });
+    expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "may-be-missing" });
+    put(A, 2, title(2)); expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "may-be-missing" });
   });
   it("a launch is settled once: closed, it can't undo what a start decides after it", async () => {
     put(A, 1); put(B, 1); const closed = await m.closeLaunch(a, own(A, 1, ran(A, 1, false)), status(1)); expect(closed).toMatchObject({ own: { ...A, id: id(1) }, launch: null }); const moved = m.goesOn(closed, { ...B, id: id(1) }); expect(await m.closeLaunch(a, moved, status(1))).toBe(moved);
@@ -76,8 +85,8 @@ describe("what the last launch left", () => {
     // Bookkeeping with a later time is not the message; without a note of where the conversation stood, one before the message isn't either.
     const book = (ms: number) => JSON.stringify({ type: "system", subtype: "turn_duration", sessionId: id(1), timestamp: new Date(ms).toISOString() }) + "\n" + JSON.stringify({ type: "user", isMeta: true, timestamp: new Date(ms).toISOString(), message: { role: "user", content: "x" } }) + "\n"; put(A, 1, said(1, T - 1000) + book(T + 500)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBe("may-be-missing"); put(A, 1, said(1, T - 5000)); expect(await due(r, sent(null))).toBe("may-be-missing");
     put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); expect(await due(r, sent(null))).toBeUndefined(); expect(await due(r, sent({ sessionId: id(9) }))).toBeUndefined();
-    const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "gone", launch: null });
-    put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("gone"); expect(m.switchedByAgend(r, L(9))).toBe(r);
+    const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "may-be-missing", launch: null });
+    put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("clear-unseen"); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
   it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
 });

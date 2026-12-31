@@ -150,8 +150,15 @@ describe("the reviewers' sequences: a copy that fails, an older copy in the way"
 
 describe("other ways a conversation changes", () => {
   it("/clear: with a message the new one; without, the one before stays retired", async () => {
-    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.line(OTHER); await r.wake(fm); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.put("before", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await r.wake(fm); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);
     const q = await rig(), qm = q.boot("before"); await q.start(qm); const text = q.says("after /clear", { id: OTHER }); await q.start(q.boot("after")); expect(q.last()).toMatchObject({ account: "after", resume: true, id: OTHER }); expect(q.read("after", OTHER)).toBe(text);
+  });
+  it("under another real account Claude goes on by a fork: before its file is there the conversation isn't lost, after that the fork is it", async () => {
+    const r = await rig(); await r.start(r.boot("before")); const now = r.says("mine"); const fm = r.boot("after"); await r.start(fm); r.line(OTHER); await r.wake(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(now); expect(heard(fm)).toEqual([]);
+    r.line(OTHER); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: true, id: SID }); r.put("third", now, OTHER); const fork = r.says("on the fork", { id: OTHER }); await r.start(r.boot("before")); expect(r.last()).toMatchObject({ account: "before", resume: true, id: OTHER }); expect(r.read("before", OTHER)).toBe(fork);
+  });
+  it("AgEnD's own /clear with no status line to show it: the conversation before it doesn't come back, and the chat hears why", async () => {
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("before the /clear", { status: false }); fm.daemons.get("worker").noteClaudeCleared(); const next = r.boot("before"); await r.start(next); expect(r.last().resume).toBe(false); expect(heard(next)).toEqual([expect.stringContaining("the last /clear")]);
   });
   it("a fresh start a person asked for: nothing old comes back, on a wake, a start or another account", async () => {
     const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" })); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([]);
