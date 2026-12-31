@@ -752,7 +752,8 @@ export function handleAuthRequest(
       }
       // M-5982: a private code signs in the account it was sent to, on the chat app that sent it. Its connection removed, or
       // its id given to the other app since: the same number is another account there, so there is no sign-in at all.
-      if (result.private && (!result.recipient || !ctx.proofStillOf?.(result.recipient.adapterId, result.app))) {
+      const proven = (): boolean => !result.private || (!!result.recipient && ctx.proofStillOf?.(result.recipient.adapterId, result.app) === true);
+      if (!proven()) {
         ctx.webSigninFailures?.record(req, "code", "invalid");
         json(res, 401, { error: LOGIN_REFUSED_MESSAGE });
         return;
@@ -787,7 +788,8 @@ export function handleAuthRequest(
             if (!result.owner || !ctx.confirmPublicWebLogin) throw new Error("public notice unavailable");
             await withinBudget(ctx.confirmPublicWebLogin({ label, handle: record.handle, owner: result.owner }, current), performance.now() + 5_000);
           }
-          if (!current() || !sessions.activate(sessionId)) throw new Error("public login closed");
+          // Asked again: the connection may have changed while the notice was on its way.
+          if (!current() || !proven() || !sessions.activate(sessionId)) throw new Error("public login closed");
         } catch {
           sessions.revokeById(sessionId);
           ctx.logger.debug("Public sign-in could not be confirmed");

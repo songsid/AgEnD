@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,6 +141,9 @@ describe("the chat app its account confirmed through stays with the authorizatio
   });
   /** The person asks for a card; the bot "one" sends it to their DM. */
   async function card(h: Rig, who: Who) {
+    // Whole milliseconds: a card saved with a fraction of one is not read back (M-5997).
+    const clock = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => Math.floor(clock()));
     const sendDirect = vi.fn(async (user: string, _text: string, _opts: any) => ({ chatId: user, messageId: "dm1" }));
     const adapter = { id: "one", type: "discord", sendDirect, editMessage: vi.fn(async () => {}), editMessageRemoveButtons: vi.fn(async () => {}) };
     h.s.adapters.set("one", adapter);
@@ -147,13 +151,12 @@ describe("the chat app its account confirmed through stays with the authorizatio
     const id = sendDirect.mock.calls[0]![2].choices[0].id as string;
     return () => h.s.sessionAuthorizationRequests().handleCallback({ callbackData: id, userId: "7", chatId: "7", messageId: "dm1", ack: vi.fn() }, "one");
   }
-  /** A new process reads the card from disk. Its expiry as a whole number: one with a fraction is not read back. */
+  /** A new process reads the card from disk. */
   const restart = (h: Rig, edit = (raw: string) => raw) => {
-    const path = join(h.dir, "web-authorization-cards.json"), kept = JSON.parse(edit(readFileSync(path, "utf8")));
-    kept.cards[0].expiresAtWall = Math.floor(kept.cards[0].expiresAtWall);
-    writeFileSync(path, JSON.stringify(kept));
+    const path = join(h.dir, "web-authorization-cards.json"), raw = edit(readFileSync(path, "utf8"));
+    writeFileSync(path, raw);
     h.s.authorizationRequests = null;
-    expect(h.s.sessionAuthorizationRequests().pending(kept.cards[0].handle)).not.toBeNull();
+    expect(h.s.sessionAuthorizationRequests().pending(JSON.parse(raw).cards[0].handle)).not.toBeNull();
   };
   const moveId = (h: Rig) => { h.s.fleetConfig.channels = [channel("one", "telegram", ["7"]), h.channels[1], h.channels[2]]; };
   it.each([[false], [true]])("a card sent on Discord, confirmed after the bot's id went to Telegram (AgEnD restarted meanwhile: %s): refused", async restarted => {

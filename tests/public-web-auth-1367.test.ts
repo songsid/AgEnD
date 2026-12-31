@@ -94,6 +94,27 @@ describe("public credential scopes, real auth handlers", () => {
     expect(store.list()).toEqual([]); expect(h.out["Set-Cookie"]).toBeUndefined();
     current = false; finish(); await flush(); expect(h.status()).toBe(503); expect(store.size).toBe(0); expect(h.out["Set-Cookie"]).toBeUndefined();
   });
+  it.each(["admin", "guest"] as const)("M-5982: %s code, the bot's id given to the other chat app while the notice is on its way: no session, no cookie, the code spent", async tier => {
+    for (const moved of [true, false]) {
+      const store = new WebSessionStore(), codes = new WebLoginCodes(), guests = new GuestLoginCodes(); let app = "discord", finish!: () => void;
+      const notice = vi.fn(() => new Promise<void>(resolve => { finish = resolve; })), verify = vi.fn();
+      const issued = tier === "admin"
+        ? codes.issue({ epoch: tokenEpoch(token), audience: id, owner: { adapterId: "owner", userId: "7", chatId: "G" }, private: true, app: "discord" })
+        : guests.issue({ epoch: tokenEpoch(token), audiences: [id], recipient: { adapterId: "owner", userId: "7" }, private: true, app: "discord" })!;
+      const signIn = () => {
+        const h = request("/auth/login", "POST", { origin, "content-type": "application/json" }); bind(h.req);
+        handleAuthRequest(h.req as never, h.res as never, new URL(h.req.url, origin), { webToken: token, webSessions: store, webLoginCodes: codes, webGuestLoginCodes: guests, logger: logger as never,
+          guestSignInAllowed: () => true, proofStillOf: (_id, sentBy) => sentBy === app, confirmPublicWebLogin: notice, confirmGuestPublicWebLogin: notice, authorizeSignedInSession: verify });
+        h.feed({ code: issued.display }); return h;
+      };
+      const h = signIn(); await flush(); expect(notice).toHaveBeenCalledTimes(1);
+      if (moved) app = "telegram";
+      finish(); await flush();
+      expect([h.status(), store.size, !!h.out["Set-Cookie"], verify.mock.calls.length]).toEqual(moved ? [503, 0, false, 0] : [200, 1, true, 1]);
+      app = "discord";
+      const again = signIn(); await flush(); expect(again.status()).toBe(401);
+    }
+  });
   it.each(["response", "request", "response-property"] as const)("%s disconnect prevents a late notice ACK from activating an orphan session", async side => {
     const dir = mkdtempSync(join(tmpdir(), "agend-public-disconnect-"));
     try {
