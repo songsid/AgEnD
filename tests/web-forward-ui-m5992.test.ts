@@ -64,6 +64,9 @@ describe("the chooser", () => {
     const d = await open({ lang: "zh-TW", row: row({ role: "user", sender: "Ops", text: "看\n\n轉傳自 Mia：\n原本的話", forward: { at: 3, words: 12, from: "Mia", ts: "2026-12-30T09:00:00Z" } }) }); expect(d.q(".fwd-what .fwd-head").textContent.startsWith("Mia · ")).toBe(true); expect(d.q(".fwd-words").textContent).toBe("原本的話");
     expect([d.q(".dlg-title").textContent, d.q(".fwd-send").textContent, d.q(".fwd-find").getAttribute("placeholder")]).toEqual(["轉傳訊息", "傳送", "尋找 Agent"]);
   });
+  it("the search field is one of the app's; the words' blank lines are left out of the few shown", async () => {
+    const d = await open({ row: row({ text: "one\n\n\ntwo\nthree\n" }) }); expect(d.q(".field > .fwd-find")).not.toBeNull(); expect(d.q(".fwd-words").textContent).toBe("one\ntwo\nthree");
+  });
   it("offered on a stored message of a person or an agent only", async () => {
     const { m } = await open(); expect([m.mayForward(row()), m.mayForward(row({ role: "user" }))]).toEqual([true, true]);
     for (const bad of [row({ role: "status" }), row({ secretRequest: {} }), row({ contactTicket: {} }), row({ outgoing: {} }), row({ kept: true }), row({ boot: undefined })]) expect(m.mayForward(bad)).toBe(false);
@@ -80,6 +83,10 @@ describe("in the chat", () => {
     const { list } = await thread([row({ role: "user", sender: "Ops", text, forward })]), card = list.querySelector(".fwd-card"); expect(card.querySelector(".fwd-head").textContent.startsWith("Forwarded · Docs · ")).toBe(true);
     expect(card.querySelector("strong").textContent).toBe("bold"); expect(card.textContent).toContain("<b>x</b>"); expect(card.querySelector(".fwd-open").getAttribute("href")).toBe("/ui/chat/c#m=cd34-9");
     expect(list.querySelector(".body").textContent.startsWith("look")).toBe(true); expect(list.textContent).not.toContain("Forwarded from Docs:");
+  });
+  it("its files are in the card, under the words; anybody else's message keeps them below it", async () => {
+    const file = { id: "f".repeat(32), kind: "document", name: "guide.md", size: 5, mime: "text/plain" }, { list } = await thread([row({ id: 1, role: "user", text, forward, attachments: [file] }), row({ id: 2, role: "user", text: "mine", attachments: [file] })]);
+    const card = list.querySelector(".fwd-card"); expect(card.querySelectorAll(".atts")).toHaveLength(1); expect(list.querySelectorAll(".atts")).toHaveLength(2); expect(card.children.map((e: any) => e.className.split(" ")[0])).toEqual(["fwd-head", "md", "atts", "fwd-open"]);
   });
   it("no note, no address, files left", async () => {
     const { list } = await thread([row({ role: "user", text: text.slice(6), forward: { ...forward, at: 0, words: 21, ref: undefined, gone: ["a<b>.png"] } })], "zh-TW"); expect(list.querySelector(".fwd-open")).toBeNull(); expect(list.querySelector(".fwd-left").textContent).toBe("沒有一起傳送：a<b>.png"); expect(list.querySelector(".body > .md")).toBeNull();

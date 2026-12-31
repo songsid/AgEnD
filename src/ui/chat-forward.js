@@ -68,6 +68,8 @@ function ForwardDialog({ from, row }) {
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const shown = matching(groups, query), label = (it) => namesOf(it).primary, picked = groups.flatMap((g) => g.rows).find(({ it }) => it.name === to)?.it ?? null;
   const command = /^\s*\//.test(note);
+  // On a touch screen the keyboard would come up over the list it is about to search: there it waits to be tapped.
+  const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const was = row.forward, words = was ? String(row.text || "").slice(was.words) : String(row.click?.label ?? row.text ?? "");
   const files = (row.attachments || []).map((a) => a.name).join(", ");
   const who = was ? was.from || "" : row.role === "agent" ? label(app.instances.find((i) => i.name === from) || { name: from }) : row.sender;
@@ -96,9 +98,9 @@ function ForwardDialog({ from, row }) {
     actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${f("cancel")}</button>
       <button type="button" class="btn btn-primary fwd-send" disabled=${busy || !to || command} onClick=${send}>${f("send")}</button>`}>
     <div class="fwd-what"><div class="fwd-head">${[who, chatTimeFull(was ? was.ts || row.ts : row.ts)].filter(Boolean).join(" · ")}</div>
-      ${words.trim() ? html`<div class="fwd-words">${words}</div>` : null}${files ? html`<div class="fwd-files">${files}</div>` : null}</div>
-    <input type="search" class="fwd-find" value=${query} placeholder=${f("find")} aria-label=${f("find")} autocomplete="off" spellcheck=${false} autofocus=${true} disabled=${busy}
-      onInput=${(e) => setQuery(e.target.value)} />
+      ${words.trim() ? html`<div class="fwd-words">${words.trim().replace(/\n\s*\n/g, "\n")}</div>` : null}${files ? html`<div class="fwd-files">${files}</div>` : null}</div>
+    <label class="field fwd-search"><input type="search" class="fwd-find" value=${query} placeholder=${f("find")} aria-label=${f("find")} autocomplete="off" spellcheck=${false} autofocus=${!touch} disabled=${busy}
+      onInput=${(e) => setQuery(e.target.value)} /></label>
     <div class="fwd-list" role="radiogroup" aria-label=${f("title")}>
       ${shown.map((g) => html`<div key=${g.group} class="fwd-group" role="group" aria-label=${g.label}><div class="fwd-group-head">${g.label}</div>
         ${g.rows.map(({ it, depth }) => { const names = namesOf(it), state = states.get(it.name);
