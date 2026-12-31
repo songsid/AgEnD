@@ -6,7 +6,7 @@
 
 預設的介面卡仍是逐則執行的 **exec**。2.3.5 alpha 系列中可選用的常駐 Codex／Claude 窗格，請見[Windows 常駐 Agent](windows-persistent-panes.zh-TW.md)。它的中斷、停止與撤銷規則，取代下面只適用於 exec 的生命週期。一般 runtime client 結束時，這些常駐窗格會保留。
 
-這個預覽讓原生 Windows 電腦可以**向外**連到中央的 AgEnD coordinator。該電腦回報已安裝的 coding CLI，並執行指派給它的 Agent。它自己的 CLI 登入、檔案系統、ADB 與序列埠裝置都留在那台電腦上。從另一台電腦開啟儀表板，並不能提供那個瀏覽器所在電腦的本機工具。
+配對的 Runtime 讓原生 Windows 電腦可以**向外**連到中央的 AgEnD coordinator。它從 2.4.0 起就在穩定版中，但仍是實驗性功能，預設關閉。該電腦回報已安裝的 coding CLI，並執行指派給它的 Agent。它自己的 CLI 登入、檔案系統、ADB 與序列埠裝置都留在那台電腦上。從另一台電腦開啟儀表板，並不能提供那個瀏覽器所在電腦的本機工具。
 
 coordinator 仍然掌管共用的 Fleet、Agent 設定、任務看板、委派、聊天與權限。Runtime 掌管本機程序與有上限的執行日誌。Agent 固定在它所選的電腦上。電腦斷線時，絕不會自動把該 Agent 的提示改到另一台電腦重跑。
 
@@ -267,7 +267,7 @@ runtime 使用 `/runtime/v1/connect`，與配對和儀表板位於同一個可�
 
 既有的 coordinator 監聽器仍綁定在 loopback。開放新的連接埠、變更防火牆，或設定 TLS／proxy 存取，是另外的主機操作。配對本身不會讓監聽器自動可連。proxy 必須轉送 `/runtime/v1/connect` 的 WebSocket 升級，以及 `/runtime/v1/pair`、`/runtime/v1/claim`、`/runtime/v1/rotate` 的 POST 請求。一行安裝還需要 `/runtime/v1/enroll-hello` 與 `/runtime/v1/enroll` 的 POST，以及 `/runtime/install.ps1` 與 `/runtime/v1/bundle/windows.zip` 的 GET。配對碼十分鐘後過期，且只能使用一次。runtime 的機器憑證與瀏覽器 session 無關。瀏覽器 cookie 與 origin 無法驗證 runtime 連線通道。
 
-這個預覽不會為其他電腦開啟 runtime 監聽器。它的逐回合 MCP 中繼綁定在**僅限 127.0.0.1**的臨時連接埠，並要求每次啟用執行各有一組獨立的隨機能力。它透過已驗證的對外 runtime 連線，轉送受範圍限制的 AgEnD 工具呼叫。CLI 絕不會拿到永久的機器憑證。既有的本機 `/agent` 限制維持不變。
+AgEnD 不會為其他電腦開啟 runtime 監聽器。它的逐回合 MCP 中繼綁定在**僅限 127.0.0.1**的臨時連接埠，並要求每次啟用執行各有一組獨立的隨機能力。它透過已驗證的對外 runtime 連線，轉送受範圍限制的 AgEnD 工具呼叫。CLI 絕不會拿到永久的機器憑證。既有的本機 `/agent` 限制維持不變。
 
 ## 透過私人網路連線
 
