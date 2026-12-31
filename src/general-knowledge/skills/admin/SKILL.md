@@ -23,6 +23,7 @@ roles: [general]
 | Fleet defaults | default backend, model, auto-pause, message size | Tool `update_fleet_defaults`. Check `get_fleet_config` first: an agent with its own value keeps it |
 | Task board | the fleet default (on/off) for agents without their own setting; its leader | Tool `update_fleet_defaults` {task_board_on, task_board_leader}; an agent's own on or off stays |
 | Fleet settings | anything else (notifications, access) | The person: Settings, then **/** to search the setting by name |
+| Repositories | check out or release one | Another agent: General has no `checkout_repo` or `release_repo` |
 | Teams, schedules, decisions, task board cards | all | Tool (`create_team`, `create_schedule`, `post_decision`, `task`) |
 | Contact permissions | what is held, and who it waits on | Tool `contact_state` (read-only) |
 | Contact permissions | approve or decline a held message | The person: the held message's own card in General (**Approve once** / **Decline**), if it has one; else proposal `propose_contact_change` kind `ticket-decision` (the short id people see, R + 8 characters, works) |
@@ -49,6 +50,9 @@ roles: [general]
    For one decision use `{ kind: "ticket-decision", ticket_id: "<short_id>", decision: "approve-once" }`
    (or `"decline"`).
 3. Tell the admin a card is waiting in General for them to Confirm, and that it expires in five minutes.
+   A changed rule or route makes a proposal stale: read the state again and propose anew. `grant-adjust` changes only the
+   expiry and the number of uses. A request with unverified participants can only be approved once or declined.
+   A person who may not decide can't use the card.
 4. A refusal is a sentence that says what to do next: follow it (read `contact_state` again, or send the admin to
    the web page it names).
 
