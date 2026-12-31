@@ -3429,7 +3429,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const before=this.fleetConfig?.instances[name];
         try{
           // S-1599: the next start compares with this, and gives the handover.
-          if(before){const was=this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code");rememberBeforeRuntimeChange(dir,was,this.shownConversation(name,was));}
+          if(before){const was=this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code");rememberBeforeRuntimeChange(dir,was);}
           for(const file of ["session-id","session-id.backend"]){const source=join(dir,file),saved=join(dir,`${file}.runtime-${requestId}`);if(existsSync(source)){if(existsSync(saved))throw Error("Session backup already exists");renameSync(source,saved);moved.push([source,saved]);}}
           return restore;
         }catch(error){restore();throw error;}
@@ -9421,12 +9421,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return this.cacheInstances().some(i => i.name !== name && i.backend === launch.backend && i.workingDirectory === launch.cwd);
   }
 
-  /** The conversation a Codex agent was last seen in: AgEnD saves no id for Codex. */
-  private shownConversation(name: string, from: Launch): string | null {
-    const seen = from.backend === "codex" && !from.windows ? this.deliveryOutbox?.getWorkingState?.(name)?.current.observation : undefined;
-    return seen?.backend === "codex" ? seen.sessionId : null;
-  }
-
   /**
    * S-1613: what makes a start back on `from` go on with exactly the conversation it had. Null: that can't be told, or isn't safe
    * (another folder, another way to run, an account it isn't under, a folder it shares with another agent of a CLI that saves
@@ -9466,7 +9460,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private noteMove(name: string, config = this.configForLaunch(name)): void {
     if (!config || this.generalMoves(name, config)) return;
     const now = this.launchOf(config, config.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code");
-    beginMove(this.getInstanceDir(name), now, from => this.shownConversation(name, from));
+    beginMove(this.getInstanceDir(name), now);
   }
 
   /** Whether `/backend` back to this CLI goes on with the conversation: the change away from it was never completed. */
@@ -9516,7 +9510,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .map(m => row(m.card.status === "claimed" ? "in progress" : m.card.status === "review" ? "in review" : "blocked")(m.card));
         return [...work.doing.map(row("in progress")), ...work.blocked.map(row("blocked")), ...work.review.map(row("in review")), ...active];
       },
-      shown: from => this.shownConversation(name, from),
       transcript: async from => {
         if (limited || from.backend !== "claude-code" && this.cliFolderShared(name, from)) return null;
         const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;

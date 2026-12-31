@@ -20,6 +20,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../src/daemon.js")>();
   class NoLaunchDaemon extends mod.Daemon {
     override async start(): Promise<void> {
+      const spawn = this as unknown as { beginSpawn(): void; endSpawn(): void }; spawn.beginSpawn(); spawn.endSpawn();   // what every launch forgets of the one before
       if (dies) throw new Error("the CLI did not start");
       const handover = (this as unknown as { switchHandover: { text: string; accept(): void; launched?(resumed: boolean, id?: string | null): void } | null }).switchHandover;
       handover?.launched?.(resumes, opens);                                     // as the real one asks, once its CLI is up
@@ -242,11 +243,17 @@ describe("S-1599: when a handover is due", () => {
       writeFileSync(file, JSON.stringify({ type: "session_meta", payload: { id, cwd: join(home, "work"), originator: "codex-tui", source: "cli" } }) + "\n");
       return file;
     };
-    const seenIn = (a: ReturnType<typeof agend>, id: string) => { (a.fm as unknown as { deliveryOutbox: unknown }).deliveryOutbox = { getWorkingState: () => ({ current: { observation: { backend: "codex", sessionId: id } } }) }; };
+    /** Codex 0.177.1 idle in the conversation `id`, as it paints it. AgEnD's own look at the screen reads the id: nobody hands it over. */
+    const shows = async (a: ReturnType<typeof agend>, id: string, copyMode = false) => {
+      const daemon = a.lifecycle.daemons.get("worker") as unknown as Record<string, unknown> & { captureAndEvaluateInstanceState(reason: string): Promise<void> };
+      const pane = readFileSync(join(import.meta.dirname, "fixtures/codex-0.177.1-idle-thread.pane.txt"), "utf8").replace(thread, id);
+      Object.assign(daemon, { tmux: { paneInMode: async () => copyMode, capturePane: async () => pane, getWindowId: () => "@1" }, instanceStateMonitorActive: true, instanceStateMachine: {}, observeInteractionPane: () => false });
+      await daemon.captureAndEvaluateInstanceState("initial");
+    };
 
     it("Codex: the conversation AgEnD last saw it in, asked for by its id, that one or none", async () => {
-      const a = agend(); seenIn(a, thread); rollout(thread); opens = thread;
-      await a.start(config("codex"));
+      const a = agend(); rollout(thread); opens = thread;
+      await a.start(config("codex")); await shows(a, thread);
       await fail(a, config("claude-code"));
       expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
       expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: thread, only: true });
@@ -254,8 +261,8 @@ describe("S-1599: when a handover is due", () => {
     });
 
     it("Codex: that conversation is gone, and another one of the folder is there: a new one, with the whole handover", async () => {
-      const a = agend(); seenIn(a, thread); const file = rollout(thread); rollout(another);
-      await on(a, config("codex"));
+      const a = agend(); const file = rollout(thread); rollout(another);
+      await on(a, config("codex")); await shows(a, thread);
       await fail(a, config("claude-code"));
       rmSync(file);
       expect((a.fm as unknown as { backendGoesOn(n: string, b: string): boolean }).backendGoesOn("worker", "codex")).toBe(false);
@@ -266,8 +273,8 @@ describe("S-1599: when a handover is due", () => {
     });
 
     it.each([["another conversation", another], ["none", null]])("Codex came up in %s after all: the whole handover, now and at the next start", async (_what, opened) => {
-      const a = agend(); seenIn(a, thread); rollout(thread);
-      await on(a, config("codex"));
+      const a = agend(); rollout(thread);
+      await on(a, config("codex")); await shows(a, thread);
       await fail(a, config("claude-code"));
       opens = opened; takes = false;
       expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
@@ -277,13 +284,31 @@ describe("S-1599: when a handover is due", () => {
     });
 
     it("Codex: the line not taken, and the next start opens another conversation: then it doesn't claim to go on", async () => {
-      const a = agend(); seenIn(a, thread); rollout(thread); opens = thread;
-      await on(a, config("codex"));
+      const a = agend(); rollout(thread); opens = thread;
+      await on(a, config("codex")); await shows(a, thread);
       await fail(a, config("claude-code"));
       takes = false;
       expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
       opens = another; takes = true;
       expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+    });
+
+    it("Codex: the conversation it moved to is the one it goes on with, not the one it started in", async () => {
+      const a = agend(); rollout(thread); rollout(another); opens = another;
+      await a.start(config("codex")); await shows(a, thread); await shows(a, another);
+      await fail(a, config("claude-code"));
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: another });
+    });
+
+    it("Codex: one from an earlier launch, or read off a screen a person scrolled back, is not taken for its own", async () => {
+      const a = agend(); rollout(thread);
+      await a.start(config("codex")); await shows(a, thread);
+      await a.start(config("claude-code")); await a.start(config("codex"));    // really moved away and back: a new conversation, not shown yet
+      await shows(a, thread, true);
+      await fail(a, config("claude-code")); resumes = false;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+      expect(saved("codex-resume-next.json")).toBeNull();
     });
 
     it("an ACP agent: its own saved session, and only while it still runs over ACP", async () => {

@@ -22,6 +22,7 @@ import type { ClaudeRequestObservation } from "./claude-request-observation.js";
 import { managedClaudeBinding } from "./claude-credential-launch.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { CODEX_SHOWN_FILE } from "./cli-switch-handover.js";
 import { hasIdleSessionCheckpoint } from "./cli-registry.js";
 import { RoomConversationGeneration, roomContextInputMarker } from "./hub-room-conversation.js";
 import { queueCheckpoint, queueReader, queueRestartProof } from "./queue-transcript.js";
@@ -10343,19 +10344,32 @@ export class Daemon extends EventEmitter {
     }, delay);
   }
 
+  /**
+   * S-1613: which conversation Codex is in, on file, so that an agent whose change to another CLI fails can go on with it. Not
+   * `ownedWorkingSession`: the recovery after a restart tells one piece of work from another by that.
+   */
+  private shownCodexThread: string | null = null;
+  private noteCodexThread(id: string | null): void {
+    if (this.config.backend !== "codex" || this.nativePaneLifecycle || id !== null && id === this.shownCodexThread) return;
+    const file = join(this.instanceDir, CODEX_SHOWN_FILE);
+    try { if (id === null) rmSync(file, { force: true }); else atomicWriteFileSync(file, id, { mode: 0o600 }); this.shownCodexThread = id; }
+    catch (err) { this.logger.debug({ err }, "Could not note which conversation Codex is in"); }
+  }
+
   private async observeCodexPaneThread(pane: string, current: () => boolean): Promise<void> {
     const monitor = this.roomModelMonitor ?? this.transcriptMonitor;
     const pinned = monitor?.pinnedCodexThread?.();
     const tmux = this.tmux, backend = this.backend;
-    if (!monitor || !pinned || !tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
-    const session = backend.readRawPasteSession(pane);
-    if (!session || session.sessionId === pinned) return;
-    // Check copy mode and re-read this pane only for a possible switch.
+    if (!tmux || !backend?.readRawPasteSession || this.nativePaneLifecycle || this.ownSwitch) return;
+    const session = backend.readRawPasteSession(pane), moved = !!monitor && !!pinned && session?.sessionId !== pinned;
+    if (!session || !moved && session.sessionId === this.shownCodexThread) return;
+    // Check copy mode and re-read this pane only for a possible switch, or a conversation not on file yet.
     // History, a stale capture, and an unverified footer cannot move the monitor.
     if (await tmux.paneInMode?.() !== false || !current()) return;
     const confirmed = backend.readRawPasteSession(await tmux.capturePane());
-    if (confirmed?.sessionId === session.sessionId && confirmed.sessionsDir === session.sessionsDir && current()
-        && !this.ownSwitch && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
+    if (confirmed?.sessionId !== session.sessionId || confirmed.sessionsDir !== session.sessionsDir || !current() || this.ownSwitch) return;
+    this.noteCodexThread(session.sessionId);
+    if (moved && monitor === (this.roomModelMonitor ?? this.transcriptMonitor)) {
       this.recordWorkingSession(session.sessionId);
       monitor.observeCodexPaneThread(session.sessionId);
     }
@@ -17059,6 +17073,7 @@ export class Daemon extends EventEmitter {
     this.recoveryContinuationId = null;
     this.workingBackgroundObservation = null;
     this.ownedWorkingSession = null;
+    this.noteCodexThread(null);
     this.recoveryBootSettled = false;
     this.recoveryNativeWork = false;
     this.recoveryCancelled = false;
@@ -17973,7 +17988,10 @@ export class Daemon extends EventEmitter {
     if (ready && !this.nativePaneLifecycle) {
       // Record the exact successful launch, never the requested command of a
       // failed attempt. getSessionId() may instead be a stale or cwd-wide hint.
-      if (this.backend?.workingSessionId) this.recordWorkingSession(this.backend.workingSessionId());
+      if (this.backend?.workingSessionId) {
+        const id = this.backend.workingSessionId(); this.recordWorkingSession(id);
+        if (id) this.noteCodexThread(id);
+      }
       await this.ensureKiroSessionProof();
       // S-1599: the start itself gives it once; missed there, this launch (a wake after the sign-in, a recovery) does.
       if (this.handoverMissed) await this.giveSwitchHandover();

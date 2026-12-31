@@ -24,6 +24,8 @@ import { handoffWindow, type HandoffMessage } from "./sub-topic.js";
 
 const run = promisify(execFile);
 export const LAST_LAUNCH_FILE = "last-launch.json";
+/** The conversation this agent's Codex is in, as Codex itself shows it. The daemon writes it, and takes it away before each launch of Codex. */
+export const CODEX_SHOWN_FILE = "codex-shown-thread";
 const GIT_TIMEOUT_MS = 5_000;
 const MAX_CARDS = 5;
 
@@ -50,10 +52,11 @@ function keptOf(value: unknown): Kept | undefined {
   return Object.keys(kept).length ? kept : undefined;
 }
 /** Read before anything of it is set aside. A session another CLI owns is not the one that is left. */
-function keep(instanceDir: string, from: Launch, shown: string | null): Kept | undefined {
+function keep(instanceDir: string, from: Launch): Kept | undefined {
   if (from.windows) return undefined;
   const owned = idIn(join(instanceDir, "session-id.backend")) === from.backend;
-  return keptOf({ session: owned ? idIn(join(instanceDir, "session-id")) : undefined, acp: from.acp ? idIn(join(instanceDir, "acp-session-id")) : undefined, shown });
+  return keptOf({ session: owned ? idIn(join(instanceDir, "session-id")) : undefined, acp: from.acp ? idIn(join(instanceDir, "acp-session-id")) : undefined,
+    shown: from.backend === "codex" ? idIn(join(instanceDir, CODEX_SHOWN_FILE)) : undefined });
 }
 
 /**
@@ -85,9 +88,9 @@ function writeRecord(instanceDir: string, record: LaunchRecord): void {
  * ran on first. An agent on a Windows computer's one-shot adapter never comes through the start check, so its own
  * settings say it.
  */
-export function rememberBeforeRuntimeChange(instanceDir: string, before: Launch, shown: string | null = null): void {
+export function rememberBeforeRuntimeChange(instanceDir: string, before: Launch): void {
   const known = (before.windows ? null : readRecord(instanceDir, before.cwd)) ?? { launch: before };
-  const kept = known.kept ?? keep(instanceDir, known.launch, shown);
+  const kept = known.kept ?? keep(instanceDir, known.launch);
   writeRecord(instanceDir, { ...known, ...(kept ? { kept } : {}) });
 }
 
@@ -112,10 +115,10 @@ export function goBack(instanceDir: string, left: { readonly from: Launch; reado
  * still stop its start (a sign-in being renewed, a CLI that isn't installed). Back on the old CLI, that start then knows
  * that the change was never completed. A start on the CLI the agent last ran on changes nothing here.
  */
-export function beginMove(instanceDir: string, now: Launch, shown: (from: Launch) => string | null): void {
+export function beginMove(instanceDir: string, now: Launch): void {
   const record = readRecord(instanceDir, now.cwd);
   if (!record || record.launch.backend === now.backend && !!record.launch.windows === !!now.windows) return;
-  const from = record.launch, kept = record.kept ?? keep(instanceDir, from, shown(from));
+  const from = record.launch, kept = record.kept ?? keep(instanceDir, from);
   recordLaunch(instanceDir, from, { owes: from, tried: now, moving: true, ...(kept ? { kept } : {}) });
 }
 
@@ -293,8 +296,6 @@ export interface HandoverSources {
   cards(): HandoverCard[];
   transcript(from: Launch): Promise<OldTranscript | null>;
   chatFile(): string | null;
-  /** The conversation the CLI itself showed AgEnD last, where AgEnD saves no id of its own (Codex). */
-  shown?(from: Launch): string | null;
   /**
    * M-5961: what this start has decided about a Claude conversation, which it takes along itself: "along" from another account,
    * or left behind against its will, under the account named. Null: neither, a `/clear` for one.
@@ -315,7 +316,7 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
   if (!left || claude === "along" && !left.moved && !left.back) return null;
   const { from, tried } = left;
   if (left.moved) {
-    const kept = readRecord(instanceDir, now.cwd)?.kept ?? keep(instanceDir, from, attempt(() => sources.shown?.(from) ?? null, null));
+    const kept = readRecord(instanceDir, now.cwd)?.kept ?? keep(instanceDir, from);
     startFresh(instanceDir);
     // Due from here on: the new CLI may come up (and own the session) in a start that still fails afterwards.
     recordLaunch(instanceDir, from, { owes: from, tried: tried ?? now, moving: true, ...(kept ? { kept } : {}) });
