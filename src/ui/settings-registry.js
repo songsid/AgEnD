@@ -189,7 +189,7 @@ export function searchSettings(query, schema = null) {
   for (const entry of SETTINGS_REGISTRY) {
     if (entry.id === "host.monitoring" && !hostMonitoringVisible(schema)) continue;
     if (entry.id === "request.context" && schema?.request_context_control !== true) continue;
-    if (entry.id === "host.clock" && (schema?.host_clock !== true || typeof document !== "undefined" && document.body?.dataset.publicLink === "1")) continue;
+    if (entry.id === "host.clock" && (schema?.host_clock !== true || typeof document !== "undefined" && document.body?.dataset.publicLink === "1" && !document.body.dataset.fixedLink)) continue;   // #6243: not over the temporary link
     const names = [settingLabel(entry, "en"), settingLabel(entry, "zh-TW")].map(fold);
     const keys = fold(entry.key || "");
     const words = [...(entry.words.en || []), ...(entry.words["zh-TW"] || [])].map(fold);

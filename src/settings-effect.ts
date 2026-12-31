@@ -88,6 +88,12 @@ export const LOCAL_PANE_ROOT_PATH = "/api/settings/local-pane-root";
 /** M-5947: only an administrator on this Fleet's own dashboard proposes it (settings-http-confirmation.ts). */
 export const HUB_ACCOUNT_RECOGNITION_PATH = "/api/settings/hub/account-recognition";
 export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
+/**
+ * #6243: the held changes that need a verified admin when they come over the fixed public link — to propose one and to
+ * apply it (settings-http-confirmation.ts, FleetManager.verifiedLinkAdmin). On the AgEnD computer and its network they are
+ * as they were, and the temporary link refuses them.
+ */
+export const linkVerifiedChange = (method: string, path: string): boolean => method === "POST" && path === HOST_CLOCK_SYNC_PATH;
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
 /**
  * AGEND-148 (Prism R3 on #3539): installing — and so Updating — an AI CLI on a paired Windows computer from the dashboard (runtime-api.ts). The Update button reuses this route, and Install

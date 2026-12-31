@@ -185,14 +185,14 @@ describe("S-120: the public link", () => {
     expect($("#ovCloseLink")).not.toBeNull();
   });
 
-  it("no button while it is closed or over the public link itself", async () => {
+  it("no button while it is closed; over the public link itself too once it is open (M-3278)", async () => {
     await mount("zh-TW");
     expect($("#ovCloseLink")).toBeNull();
     expect(text($("#ovEntry"))).toContain("已關閉");
     await p.unmount();
     store.appStore.set({ publicLink: { state: "open", expiresAt: Date.now() + 100 * m } });
-    await mount("zh-TW", { overPublicLink: true });
-    expect($("#ovCloseLink")).toBeNull();
+    await mount("zh-TW");
+    expect($("#ovCloseLink")).not.toBeNull();
   });
 
   it("a web-only fleet's outside link: no close button, a pointer to its switch (the route would answer 409)", async () => {
@@ -463,13 +463,22 @@ describe("recent failed sign-ins", () => {
     expect(text($("#ovFailures"))).toContain(lang === "en" ? "Sign-in paused" : "登入已暫停");
     expect($("#ovFailures time")?.getAttribute("datetime")).toBe(new Date(now).toISOString());
   });
-  it("does not fetch or render on either public link, even when Settings allows edits there", async () => {
-    document.body.dataset.publicLink = "1";
-    try {
-      await mount("en", { overPublicLink: false });
-      expect(sent.some(r => r.path === path)).toBe(false);
-      expect($("#ovFailures")).toBeNull();
-    } finally { delete document.body.dataset.publicLink; }
+  // #6243: over the fixed link for a verified administrator; one who isn't yet sees why, with "Authorize this browser".
+  it("over the temporary link: neither fetched nor drawn; over the fixed one only for a verified browser", async () => {
+    const link = async (fixed?: string, state?: Record<string, unknown>) => {
+      (await import("/assets/web-authorize.js")).resetWebAuthorization();
+      document.body.dataset.publicLink = "1"; if (fixed) document.body.dataset.fixedLink = fixed; sent = [];
+      if (state) answers["GET /ui/authorization"] = { status: 200, body: state };
+      try { await mount("en"); return { asked: sent.some(r => r.path === path), card: text($("#ovFailures")) }; }
+      finally { await p.unmount(); delete document.body.dataset.publicLink; delete document.body.dataset.fixedLink; }
+    };
+    expect(await link()).toEqual({ asked: false, card: "" });
+    const no = await link("admin", { state: "none", reason: "not_authorized", fixedLink: "admin" });
+    expect(no.asked).toBe(false); expect(no.card).toContain("only a verified administrator can use this"); expect(no.card).toContain("Authorize this browser");
+    expect((await link("verified", { state: "verified", until: now + 60_000, fixedLink: "verified" })).asked).toBe(true);
+    // The server's newest answer wins over the page's mark: authorized since the page loaded, or ended since.
+    expect((await link("admin", { state: "verified", until: now + 60_000, fixedLink: "verified" })).asked).toBe(true);
+    expect((await link("verified", { state: "none", reason: "authorization_expired", fixedLink: "admin" })).card).toContain("only a verified administrator");
   });
   it("hides a refused read and never treats a failed read as an empty history", async () => {
     answers["GET " + path] = { status: 403, body: {} };

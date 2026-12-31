@@ -12,6 +12,7 @@ import { navigate } from "/assets/app-nav.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { sectionPath } from "/assets/app-route.js";
 import { api } from "./settings-confirm.js";
+import { LinkGate } from "./settings-link-gate.js";
 import { agoWords } from "./settings-devices.js";
 import { dateTimeText } from "/assets/clock-text.js";
 import { roleName } from "/assets/device-roles.js";
@@ -137,7 +138,7 @@ function RecentFailures() {
   </section>`;
 }
 
-export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active = true }) {
+export function AccessOverview({ web = {}, hub, openTab, active = true }) {
   // Devices: GET /ui/devices only (#3553) — every tier, its role, and whether this session may sign it out.
   const [devices, setDevices] = useState(null);
   const [outside, setOutside] = useState(null);
@@ -265,7 +266,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
         </dl>
         ${shares === UNKNOWN ? html`<div class="s-ov-actions">${again}</div>` : null}
         ${linkAgain ? html`<div class="s-ov-actions">${linkAgain}</div>` : null}
-        ${link && !overPublicLink ? outsideOwned
+        ${link ? outsideOwned
           ? html`<p class="note" id="ovOutsideOwned">${to("outsideOwned")} <${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></p>`
           : html`<div class="s-ov-actions"><button type="button" class="btn btn-sm btn-danger" id="ovCloseLink" disabled=${busy} onClick=${() => setAskClose(true)}>${to("closeNow")}</button></div>` : null}
         ${linkNote ? html`<p class="note" role="status" id="ovLinkNote">${linkNote}</p>` : null}
@@ -283,7 +284,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
         <footer><${More} label=${to("goOwner")} onClick=${() => openTab("login", "outsideCard")} /></footer>
       </section>
     </div>
-    ${active && !overPublicLink && document.body?.dataset.publicLink !== "1" ? html`<${RecentFailures} />` : null}
+    ${active ? html`<${LinkGate} id="ovFailures" title=${to("failures")} show=${() => html`<${RecentFailures} />`} />` : null}
     <section class="s-ov-other" id="ovOther"><h3>${to("otherTitle")}</h3><p class="note">${to("otherLead")}</p>
       <div class="s-ov-tiles">
         ${[["plug", "hub", "hubHint", "hub", hub ? to("hubOn") : null], ["code", "windows", "windowsHint", "runtimes", machines ? to("paired", machines) : null]].map(([icon, k, hint, sec, state]) => html`

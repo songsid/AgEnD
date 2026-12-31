@@ -1,12 +1,13 @@
 // M-4267: "The AgEnD computer's clock", next to Host monitoring (shown whether or not monitoring is on). It says whether
 // automatic time sync is on and how far this computer's clock is from the Hub (while connected) and, on WSL, from
 // Windows. Sync time now runs one fixed command on the AgEnD computer — offered only where this process may set the
-// clock; elsewhere the row shows the command to run with sudo. Linux (WSL too) only, and only on the computer's own
-// dashboard: the server never answers it over the public link.
+// clock; elsewhere the row shows the command to run with sudo. Linux (WSL too) only. #6243: over the fixed public link too, for
+// a verified administrator (settings-link-gate.js); the server never answers it over the temporary one.
 import { html, useEffect, useRef, useState } from '/assets/app-html.js';
 import { register, t } from '/assets/app-i18n.js';
 import { toast } from '/assets/ui-toast.js';
 import { confirmedWrite, newKey } from './settings-confirm.js';
+import { LinkGate } from './settings-link-gate.js';
 import { usePhone } from '/assets/agent-sheet.js';
 register('hostClock', {
   en: {
@@ -40,11 +41,8 @@ export function clockStepText(ms) {
   const s = Math.round(Math.abs(ms) / 1000);
   return s < 1 ? copy('movedNone') : copy(ms > 0 ? 'movedForward' : 'movedBack', s);
 }
-/** The page's own dashboard, by an administrator: never over the public link. */
-const offered = schema => schema?.host_clock === true && !(typeof document !== 'undefined' && document.body?.dataset.publicLink === '1');
-
 export function HostClockSettings({ ctx }) {
-  return offered(ctx.schema) ? html`<${HostClockCard} />` : null;
+  return ctx.schema?.host_clock === true ? html`<${LinkGate} id="host-clock" title=${copy('title')} show=${() => html`<${HostClockCard} />`} />` : null;
 }
 function HostClockCard() {
   const phone = usePhone(), [view, setView] = useState(null), [busy, setBusy] = useState(false), [result, setResult] = useState(null);

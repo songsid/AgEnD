@@ -11,7 +11,7 @@ import { GuestLoginCodes, LOGIN_BREAKER_THRESHOLD, WebLoginCodes } from "../src/
 import { decideWebGate } from "../src/web-auth.js";
 import { handleAuthRequest } from "../src/auth-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
-import { createPublicWebGateway, isPublicWebRoute } from "../src/public-web-gateway.js";
+import { createPublicWebGateway, isFixedLinkRoute, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { handleViewRequest } from "../src/view-api.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { handleWebRequest } from "../src/web-api.js";
@@ -281,9 +281,10 @@ describe("private failed sign-in audit", () => {
     expect(summary).toHaveBeenCalledOnce();
     expect(JSON.stringify([local.json(), summary.mock.calls])).not.toContain("SECRET42");
   });
-  it("refuses public admins even if dispatched, guests, read sessions and a header token", () => {
+  // #6243: over the fixed public link a verified administrator reads it (verified-fixed-link-6243.test.ts); nobody else over a link.
+  it("refuses public admins who aren't verified, guests, read sessions and a header token", () => {
     const { read } = fixture();
-    expect(isPublicWebRoute("GET", audit)).toBe(false);
+    expect([isPublicWebRoute("GET", audit), isFixedLinkRoute("GET", audit)]).toEqual([true, true]);
     for (const r of [read("admin", true), read("guest"), read("read"), read()]) {
       expect([403, 404]).toContain(r.status());
       expect(r.json()).not.toHaveProperty("failures");

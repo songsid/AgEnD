@@ -91,8 +91,8 @@ export function AppearanceSection(props = {}) {
   // dashboard) are drawn where each belongs. M-3278 (decision 7933bf90): the public link's page draws the full Look, as the
   // local dashboard does (it had only the theme choice and a note); its admin session's changes are answered as locally.
   if (part === "device") return html`<${MotionCard} ...${props} /><${DeviceCard} ...${props} />`;
-  // The card upload limits (Settings → Appearance's fleet setting) are not changed over the public link: the server refuses it.
-  const overLink = typeof document !== "undefined" && document.body && document.body.dataset.publicLink === "1";
+  // The card upload limits (a fleet setting): #6243, over the fixed public link too; the temporary link's page leaves them out.
+  const overLink = typeof document !== "undefined" && document.body && document.body.dataset.publicLink === "1" && !document.body.dataset.fixedLink;
   if (part === "dashboard") return overLink ? html`<${AppIconCard} />` : html`<${AppIconCard} /><details class="s-look-disclosure s-dashboard-limits"><summary><${Icon} name="sliders" size=${17} /><span>${tn("cardLimitsTitle")}</span><${Icon} name="chevron" size=${16} /></summary><div class="s-look-disclosure-body"><${CardLimitsCard} /></div></details>`;
   return html`<div class="s-look-workspace">
     <div class="s-look-basics">

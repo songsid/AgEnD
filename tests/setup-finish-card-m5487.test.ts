@@ -43,9 +43,13 @@ describe("who sees it", () => {
   it("never a guest", async () => {
     p.document.body.dataset.tier = "guest"; frame({ agent: "helper", later: false }); await show(); expect(card()).toBeNull(); expect(calls).toEqual([]);
   });
-  it.each([["a read-only session", () => session(false)], ["the public link, an admin's too", () => { p.document.body.dataset.publicLink = "1"; }]] as const)("nor %s: nothing is asked of the host, now or later", async (_who, become) => {
+  it.each([["a read-only session", () => session(false)], ["the temporary public link, an admin's too", () => { p.document.body.dataset.publicLink = "1"; }]] as const)("nor %s: nothing is asked of the host, now or later", async (_who, become) => {
     become(); frame({ agent: "helper", later: false });
     for (const place of ["helper", null]) { await show(place); expect(card()).toBeNull(); await tick(); expect(calls).toEqual([]); expect(timers.size).toBe(0); await p.unmount(); }
+  });
+  it("over the fixed public link an admin has it (#6243)", async () => {
+    p.document.body.dataset.publicLink = "1"; p.document.body.dataset.fixedLink = "admin"; frame({ agent: "helper", later: false });
+    try { await show(); expect(card().textContent).toContain("Finish setup"); expect(calls).toEqual(["GET /ui/setup-check?lang=en"]); } finally { delete p.document.body.dataset.fixedLink; }
   });
   it("where the host refuses all the same, it is asked once and never again", async () => {
     host = { status: 403, body: { error: "admin_only" } }; frame({ agent: "helper", later: false }); await show(); expect(card()).toBeNull();

@@ -138,13 +138,13 @@ register("setupFinish", {
 });
 
 const tr = (key, ...args) => t(`setupFinish.${key}`, ...args);
-// The host refuses every request that came over the public link, an admin's too.
-const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
+// #6243: over the fixed public link an admin has it as on the AgEnD computer; the host refuses every request over the temporary one.
+const overTemporaryLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1" && !document.body.dataset.fixedLink;
 
 /** Whether the empty chat panel should render the centered first-use guide instead of <Empty>. */
 export function useSetupGuideEmpty() {
   const setup = useStore(appStore, (s) => s.setup || null);
-  const may = useCanCreate() && !guestPage() && !overPublicLink();
+  const may = useCanCreate() && !guestPage() && !overTemporaryLink();
   return may && !!setup && !setup.agent && !setup.later && !setup.answered;
 }
 
@@ -158,7 +158,7 @@ export function SetupFinishCard({ name = null, empty = false, onSendStarter = nu
   const inEmpty = empty === true;
   const inChat = name !== null && !inEmpty;
   const inSettings = !inChat && !inEmpty;
-  const may = useCanCreate() && !guestPage() && !overPublicLink();
+  const may = useCanCreate() && !guestPage() && !overTemporaryLink();
   const wanted = may && !!setup && (
     inSettings ? !setup.answered
       : inEmpty ? (!setup.agent && !setup.later && !setup.answered)

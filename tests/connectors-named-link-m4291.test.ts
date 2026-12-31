@@ -239,7 +239,7 @@ const { SettingsExecution } = await import("../src/settings-transaction.js");
 describe("M-4291 (Fable 1): a stdio command confirmed off the AgEnD computer is never silent", () => {
   const P = FleetManager.prototype as any;
   const store = (o: { link?: boolean; command?: boolean; section?: string }) => ({ opensLink: () => !!o.link, runsCommand: () => !!o.command,
-    inspect: () => ({ section: o.section ?? "connectors" }), codePolicy: () => null });
+    inspect: () => ({ section: o.section ?? "connectors" }), codePolicy: () => null, needsVerifiedLink: () => false });
   it("its Notice kind is 'command' off the computer, none on it; a link-opening change keeps 'link'", () => {
     expect(P.settingsRemoteNoticeKind.call({}, store({ command: true }), "id", false)).toBe("command");
     expect(P.settingsRemoteNoticeKind.call({}, store({ command: true }), "id", true)).toBeNull();
@@ -250,7 +250,7 @@ describe("M-4291 (Fable 1): a stdio command confirmed off the AgEnD computer is 
     const posted: any[] = [];
     const self = {
       settingsRole: () => ({ role: { ok: true, actor: { adapter_id: "host", user_id: "host" }, account: false, onHost: false, outsideSession: false }, handle: "h" }),
-      strictFor: () => false, settingsRemoteNoticeKind: P.settingsRemoteNoticeKind, logger: { info() {} },
+      strictFor: () => false, settingsLinkUnverified: P.settingsLinkUnverified, settingsRemoteNoticeKind: P.settingsRemoteNoticeKind, logger: { info() {} },
       postSettingsRemoteNotice: (view: unknown, kind: string, who: string) => posted.push({ view, kind, who }),
     };
     const confirm = P.settingsSelfConfirmation.call(self, store({ command: true }), {}, "id");
