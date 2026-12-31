@@ -261,7 +261,7 @@ const LANE_SEP = "#lane:";
 /** M-5657: the kinds of item without an instance that chats list. A kind that is not named here stays on the web. */
 const FLEET_WIDE_REASONS: ReadonlySet<NeedsYouItem["reason"]> = new Set<NeedsYouItem["reason"]>([
   "config_invalid", "config_fallback", "compatibility", "backend_signin", "host_health", "tmux_hold",
-  "hub_access", "hub_unavailable", "hub_member_unavailable", "hub_execution_hold",
+  "hub_access", "hub_unavailable", "hub_member_unavailable", "hub_execution_hold", "hub_room_history",
   "task_review", "task_blocked", "task_stalled",
 ]);
 
