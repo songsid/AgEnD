@@ -122,7 +122,7 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在 AgEnD 電腦上�
 
 - 能做什麼：管理員限定的指令、確認敏感變更、管理存取權。
 - 不能做什麼：沒列名就什麼都不行——空名單等於誰都不給；開放存取或持久化聊天授權本身不授予這個角色（`docs/SECURITY.md:13`）。
-- 確認操作時，看的是人，不是傳訊息的 bot。列在其中一個 Discord bot 名單上的人，透過這個 Fleet 的任何 Discord bot 傳訊息，都算管理員。Telegram 也一樣。兩個平台的名單互不通用。指令仍然看管理該 Agent 的 bot 的名單。
+- 確認操作時，看的是人，不是傳訊息的 bot。列在其中一個 Discord bot 名單上的人，透過這個 Fleet 的任何 Discord bot 傳訊息，都算管理員。Telegram 也一樣。兩個平台的名單互不通用。
 - 程式碼：`src/config-validator.ts:385-393`（空的 `allowed_users` 不授予任何人）。
 - 相關決議與議題：—
 

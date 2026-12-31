@@ -247,7 +247,7 @@ the General topic (approved by the user 2026-11-04).
 - For a go-ahead, the person counts, not the bot that carried the message.
   Someone on one Discord bot's list is an administrator through every Discord
   bot of the Fleet. Telegram works the same way. One app's list never counts
-  for the other. Commands still use the list of the bot that owns the agent.
+  for the other.
 - Code: `src/config-validator.ts:385-393` (empty `allowed_users` grants nobody).
 - Refs: —
 
