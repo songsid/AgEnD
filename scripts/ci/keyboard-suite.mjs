@@ -157,7 +157,7 @@ export const CASES = [
     revert: { file: SHELL, from: "if (!unreported(typing)) return vv.height;", to: "return vv.height;" } },
   { id: "gap-outlives-keyboard", refs: ["M-5152"], what: "Home-screen app: a keyboard's height of blank under the composer with no keyboard open (seen in the app switcher) — a stand-in or a keyboard state from before the app was left stayed, as iOS showed no keyboard on the way back and the view reported nothing new.",
     tests: { [T3111]: [
-      "home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen",
+      "home-screen app, turned, field focused (the stand-in's gap), then away and back: the whole screen",
       "the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text",
       "a composition open when the app was left, never ended: back with the box focused, the whole screen",
     ] },
@@ -298,7 +298,11 @@ export const CASES = [
   { id: "hub-left-with-box-focused", refs: ["S-1616"], what: "Hub home-screen app, 注音: left for another app with its message box focused, it came back with no candidates above the keyboard, in any chat, until it was closed and opened again.",
     tests: { [T3111]: ["the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Hub, a home-screen app: focused again before it came back: let go on the way back", "the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh"] },
     smokes: [],
-    revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el)) el.blur?.();", to: "" } },
+    revert: { file: HUBSHELL, from: "if (affected() && isTextEntry(el) && el.closest?.(\".composer\")) el.blur?.();", to: "" } },
+  { id: "fleet-left-with-box-focused", refs: ["S-1616"], what: "The Fleet's home-screen app: as hub-left-with-box-focused, with the two apps the other way round.",
+    tests: { [T3111]: ["the Fleet, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", "the Fleet, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", "the Fleet, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh"] },
+    smokes: [{ file: "smoke-phone-kb-gap-back-m5152.mts" }],
+    revert: { file: SHELL, from: "if (affected() && isTextEntry(el) && el.closest?.(\".composer\")) el.blur?.();", to: "" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

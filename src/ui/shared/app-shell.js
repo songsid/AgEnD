@@ -1858,12 +1858,24 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (leaving) follow();
       check(); follow();
     };
+    // S-1616 (the user, iPhone, both home-screen apps, 注音): left with a chat's message box focused (its keyboard up, or never
+    // raised: a chat opened gives its box the focus) and back while the other app's keyboard was up, the app showed no
+    // candidates above the keyboard, in any chat, until it was closed and opened again. The box is let go as the page is left,
+    // or on the way back if that came too late; the draft stays, and iOS shows no keyboard on the way back anyway. Only the
+    // message box: some other fields save what is typed when they lose the focus.
+    const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el) && el.closest?.(".composer")) el.blur?.(); };
+    // The first reading on the way back can still be short by the keyboard of the app that was left: measured again once that
+    // has gone, as iOS may report nothing then (S-1616).
+    let backTimers = [];
+    const stopBack = () => { if (typeof clearTimeout === "function") backTimers.forEach((h) => clearTimeout(h)); backTimers = []; };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
     // still focused, and the view may report nothing new. Every keyboard state from before is dropped and the view measured
     // afresh: a stand-in (M-4054) ends, a held or pending "down" ends, a composition still open ends (its compositionend
     // may never come), and this width's tallest is read again — so a
     // keyboard's gap left from before cannot stay. A window resize is measured like the view's own.
     const resync = (e) => {
+      stopBack();
+      if (e?.type !== "pageshow" || e.persisted) letGo();   // a first load's pageshow can come late, with someone typing already
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
@@ -1874,6 +1886,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
       check();
+      if (typeof setTimeout === "function") backTimers = [DOWN_HOLD_MS + 20, FOLLOW_MS + 20].map((ms) => setTimeout(check, ms));
     };
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
@@ -1892,6 +1905,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
     document.addEventListener("visibilitychange", resync);
+    window.addEventListener("pagehide", letGo);
     window.addEventListener("pageshow", resync);
     window.addEventListener("focus", refocused);
     window.addEventListener("resize", sized);
@@ -1909,7 +1923,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
-      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", resync);
+      stopBack();
+      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pagehide", letGo); window.removeEventListener("pageshow", resync);
       window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true); document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);

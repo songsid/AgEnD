@@ -27,7 +27,7 @@ function fakeViewport(width: number, height: number) {
   };
 }
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
-const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" }), h("button", { id: "tab", type: "button" }, "Teams"),
+const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("div", { class: "composer" }, h("textarea", { id: "box" })), h("input", { id: "box2" }), h("button", { id: "tab", type: "button" }, "Teams"),
   h("button", { id: "send", type: "button", onMouseDown: (e: any) => e.preventDefault() }, "Send")) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
@@ -643,7 +643,7 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   const fireWin = async (pg: any, type: string) => { pg.window.dispatchEvent(new (pg.window.Event ?? Event)(type)); await settle(); };
   const diag = () => JSON.parse((globalThis as any).localStorage.getItem("agend_kb_diag") || "[]");
 
-  it("home-screen app, turned, field focused (the stand-in's gap), then away and back with the field still focused: the whole screen", async () => {
+  it("home-screen app, turned, field focused (the stand-in's gap), then away and back: the whole screen", async () => {
     const t = await phone({ standalone: true });
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();   // a keyboard seen and learned
     await t.blur(); t.vv.height = 844; t.vv.emit("resize"); await wait(400); await settle();
@@ -651,9 +651,9 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await t.focus(); await wait(800); await settle();
     const stood = t.vars()[0];                               // M-4054's stand-in: the keyboard iOS did not report
     await setVisible(t.pg, false);                           // the app switcher / another app: iOS takes the keyboard away
-    await setVisible(t.pg, true);                            // back: no keyboard, the field still focused, the view unchanged
+    await setVisible(t.pg, true);                            // back: no keyboard, the view unchanged; the box was let go (S-1616)
     await wait(400); await settle();
-    expect([stood, t.kb(), t.vars()[0]]).toEqual(["490px", false, "844px"]);
+    expect([stood, t.kb(), t.vars()[0]]).toEqual(["490px", false, null]);
   });
 
   it("the field lost while away with no focusout, the view unchanged: pageshow gives the screen back, noted without text", async () => {
@@ -685,8 +685,8 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   });
   // What iOS keeps for a home-screen app left with a text field focused is lost for as long as it runs (its candidates): the
   // field is let go. Not in Safari's own tabs, nor on Android, which bring the keyboard back.
-  const leftFocused = async (height: number) => {
-    const t = await phone({ standalone: true, hub: true });
+  const leftFocused = async (hub: boolean, height: number) => {
+    const t = await phone({ standalone: true, hub });
     const box = t.pg.root.querySelector("#box") as any; box.value = "a draft";
     await t.focus(); t.vv.height = height; t.vv.emit("resize"); await wait(400); await settle();
     const had = t.pg.document.activeElement === box;
@@ -697,12 +697,20 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     await t.focus();                                         // a tap takes it again
     expect(t.pg.document.activeElement === box).toBe(true);
   };
-  it("the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(490));
-  it("the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(844));
+  it("the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(true, 490));
+  it("the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(true, 844));
+  it("the Fleet, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(false, 490));
+  it("the Fleet, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(false, 844));
+  it.each([["the Hub", true], ["the Fleet", false]] as const)("%s, a home-screen app: a field that is no message box keeps the focus (some save when they lose it)", async (_name, hub) => {
+    const t = await phone({ standalone: true, hub });
+    const other = t.pg.root.querySelector("#box2") as any; other.focus(); fire(other, "focusin"); await settle();
+    await setVisible(t.pg, false); await setVisible(t.pg, true);
+    expect(t.pg.document.activeElement === other).toBe(true);
+  });
   // The user's steps: a chat opened (its box has the focus, no keyboard), AgEnD's box tapped, and back to the Hub with
   // AgEnD's keyboard still up: the view is read a keyboard short at first, and iOS tells nothing when it has grown.
-  it("the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", async () => {
-    const t = await phone({ standalone: true, hub: true });
+  const backUnderKeyboard = async (hub: boolean) => {
+    const t = await phone({ standalone: true, hub });
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); await wait(900); await settle();
     await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
@@ -711,9 +719,11 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
     await t.focus(); t.vv.height = 500; t.vv.emit("resize"); await settle();
     expect([t.kb(), t.vars()[0]]).toEqual([true, "500px"]);
-  });
-  it("the Hub in a tab, the box still focused: a first reading short by the other app's keyboard is measured again", async () => {
-    const t = await phone({ hub: true });
+  };
+  it("the Hub, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", () => backUnderKeyboard(true));
+  it("the Fleet, a home-screen app: back while the other app's keyboard is still up: no keyboard of its own, and the next tap starts afresh", () => backUnderKeyboard(false));
+  it.each([["the Hub", true], ["the Fleet", false]] as const)("%s in a tab, the box still focused: a first reading short by the other app's keyboard is measured again", async (_name, hub) => {
+    const t = await phone({ hub });
     await t.focus(); await wait(900); await settle();
     await setVisible(t.pg, false); t.vv.height = 490; await setVisible(t.pg, true);
     t.vv.height = 844;                                       // grown, with no event
@@ -790,7 +800,7 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   // Prism #5749: an IME composition open when the app was left (注音: compositionstart, never its end) — on the way back,
   // with the box still focused and the view grown back silently, the composition holds nothing: the whole screen.
   it("a composition open when the app was left, never ended: back with the box focused, the whole screen", async () => {
-    const t = await phone({ standalone: true });
+    const t = await phone();                                 // a tab: a home-screen app's box is let go (S-1616)
     const box = t.pg.root.querySelector("#box") as any;
     await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(400); await settle();
     fire(box, "compositionstart"); await wait(1000); await settle();

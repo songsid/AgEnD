@@ -292,18 +292,19 @@ function useKeyboardFit(root) {
       }
       focusTaken(e);
     };
-    // S-1616: a home-screen app on iOS left with a text field focused (its keyboard up, or never raised: a chat opened gives
-    // its box the focus) came back with no candidates above the keyboard, in any chat, until it was closed and opened again.
-    // The field is let go as the page is left, or on the way back if that came too late; what is typed stays, and iOS shows
-    // no keyboard on the way back anyway.
-    const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el)) el.blur?.(); };
-    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
-    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
-    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
+    // S-1616 (the user, iPhone, both home-screen apps, 注音): left with a chat's message box focused (its keyboard up, or never
+    // raised: a chat opened gives its box the focus) and back while the other app's keyboard was up, the app showed no
+    // candidates above the keyboard, in any chat, until it was closed and opened again. The box is let go as the page is left,
+    // or on the way back if that came too late; the draft stays, and iOS shows no keyboard on the way back anyway. Only the
+    // message box: some other fields save what is typed when they lose the focus.
+    const letGo = () => { const el = document.activeElement; if (affected() && isTextEntry(el) && el.closest?.(".composer")) el.blur?.(); };
     // The first reading on the way back can still be short by the keyboard of the app that was left: measured again once that
     // has gone, as iOS may report nothing then.
     let backTimers = [];
     const stopBack = () => { if (typeof clearTimeout === "function") backTimers.forEach((h) => clearTimeout(h)); backTimers = []; };
+    // S-1616: the way back to the page (the app switcher, another home-screen app), as app-shell.js (M-5152): iOS shows no
+    // keyboard then, even with the box still focused, and may have ended a composition without telling. What was known of the
+    // keyboard and the IME is dropped and the view measured afresh, so the next composition starts from what is on screen.
     const resync = (e) => {
       stopBack();
       if (e?.type !== "pageshow" || e.persisted) letGo();   // a first load's pageshow can come late, with someone typing already
