@@ -54,6 +54,12 @@ it("the chip's counts that don't fit take no room; asked anew each time", async 
   expect(css).toContain('.work-line > .subagent-progress[data-counts="off"] > summary .note { display: none; }');
 });
 it("a quick reply is as wide whatever the row has room for, so the state's coming moves none of them sideways", () => { expect(rule(".composer-shortcuts:has(> .work-line) .qr-chip")).toMatch(/max-width: \d+rem;/); });
+it("the offer to tidy up the quick replies has a row of its own, as their editor does, whatever the row above it shows (S-1693)", () => {
+  const own = ":has(> .qr :is(.qr-edit, .qr-menu, .qr-hint))"; expect(rule(`.composer-shortcuts${own} > .qr`)).toMatch(/grid-row: 2; grid-column: 1 \/ -1;/);
+  expect(rule(`.composer-shortcuts${own}:not(:has(> .quick-actions)) > .work-line`)).toMatch(/grid-row: 1; grid-column: 1 \/ -1; min-height: 30px;/);   // beside the context's controls it stays in its own column
+  const shared = css.slice(css.indexOf("@media (min-width: 1200px) {"), css.indexOf("}\n}", css.indexOf("@media (min-width: 1200px) {"))).split("\n").filter((l) => l.includes(".composer-shortcuts")); expect(shared).toHaveLength(4);
+  for (const l of shared) expect(l).toContain(":not(:has(.qr-edit, .qr-menu, .qr-hint))");   // never in the one row that a wide desk's three share
+});
 it("a phone's line about a full context keeps its place while the agent works, and is seen (M-5869)", () => {
   const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.qa-line(?![\w-])[^ >+~]*\s*$/.test(sel!.split(",").at(-1)!));
   expect(rules.length).toBeGreaterThan(0); for (const [, sel, body] of rules) expect(body, sel!.trim()).not.toMatch(/display:\s*none|visibility:\s*hidden|opacity:\s*0/);
