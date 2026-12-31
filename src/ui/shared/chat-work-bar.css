@@ -16,6 +16,11 @@
    Nothing here wraps, and no row's height depends on whether they show. */
 .work-line { position: relative; order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .work-line > :is(.work-bar, .chat-meta) { flex: 1 1 auto; min-width: 0; }
+/* The words are as wide as they are, so the light that runs over them while the agent works (chat-motion.css) isn't drawn over
+   the empty middle of a wide row (Lumen, #6252); the time and Stop keep the row's end. */
+.work-line > .work-bar.working > .lbl { flex: 0 1 auto; }
+.work-line > .work-bar.working > .elapsed { margin-inline-start: auto; }
+.work-line > .work-bar.working > .elapsed ~ .btn-stop { margin-inline-start: 0; }
 /* The state's own row is as high as the working bar is (above), a tablet's 44 px included, so the bar's coming moves nothing. */
 .composer-shortcuts { --state-row: 30px; }
 @media (max-width: 899px), (pointer: coarse) { .composer-shortcuts { --state-row: var(--tap, 44px); } }

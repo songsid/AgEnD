@@ -21,6 +21,9 @@ it("beside quick replies the state is its own word, not cut behind the agent's n
   expect(panel).toContain("${status?.(!!lists?.[scope]?.length)}"); expect(panel).toMatch(/: brief \? t\(kind === "stuck" \? "chat\.metaStuck"/);
   expect(row).toContain('<span class="subagent-count">${runs.length}</span>'); expect(rule(".subagent-count")).toContain("display: none;"); expect(rule("  .work-line .subagent-count")).toContain("display: inline;");
 });
+it("the working state's words are as wide as they are, so their light runs over nothing else; the time and Stop stay at the row's end (Lumen, #6252)", () => {
+  const bar = ".work-line > .work-bar.working >"; expect(rule(`${bar} .lbl`)).toMatch(/flex: 0 1 auto;/); expect(rule(`${bar} .elapsed`)).toMatch(/margin-inline-start: auto;/); expect(rule(`${bar} .elapsed ~ .btn-stop`)).toMatch(/margin-inline-start: 0;/);
+});
 it("the subagents' list opens over the messages: out of the flow, upward", () => {
   expect(row).toContain('<div class="subagent-panel">'); expect(rule(".work-line .subagent-panel")).toMatch(/position: absolute; bottom: calc\(100% \+/); expect(rule(".work-line > .subagent-progress")).toContain("margin: 0;"); expect(rule(".work-line > .subagent-progress > summary")).toMatch(/height: 28px;.*flex-wrap: wrap;.*overflow: hidden;/);
 });
