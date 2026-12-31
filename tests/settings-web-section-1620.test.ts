@@ -117,6 +117,18 @@ describe("Settings → Web, as rendered", () => {
     expect(w.webWrites().map(s => s.body)).toEqual([{ dashboard_preview: true }]);
   });
 
+  it("S-1553: beside the switch, whether a preview program runs; an older server doesn't say, and the usual hint stays", async () => {
+    const hint = async (running?: boolean) => {
+      if (running === undefined) delete (schema as any).dashboard_preview_running; else (schema as any).dashboard_preview_running = running;
+      return (await open({}, "web-dashboard")).$("webDashboardPreview-hint").textContent as string;
+    };
+    try {
+      expect(await hint(false)).toMatch(/^This needs a preview program on the AgEnD computer, and none is running there now\./);
+      expect(await hint(true)).toMatch(/^While a preview is running on the AgEnD computer/);
+      expect(await hint()).toMatch(/^While a preview is running on the AgEnD computer/);
+    } finally { delete (schema as any).dashboard_preview_running; }
+  });
+
   it("#2122 / M-3278: Usage report over the public link — on by default; unticking it stages exactly that key; it says it applies at once", async () => {
     const w = await open({}, "web-dashboard");
     expect(w.$("webUsagePublic").checked).toBe(true);
