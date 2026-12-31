@@ -150,6 +150,16 @@ export function hubDirectoryDiagnostics(log: HubRuntimeOptions["log"]): (d: HubD
   };
 }
 
+/**
+ * M-5867: the audit recorder is on for every Hub. AGEND_HUB_AUDIT_RECORDER=0 and a restart is the way back: the recorded
+ * events stay, stored full IP addresses are deleted. Any other value leaves it on, and the log says so.
+ */
+function auditRecorderOn(log: HubRuntimeOptions["log"]): boolean {
+  const value = process.env.AGEND_HUB_AUDIT_RECORDER;
+  if (value !== undefined && value !== "0" && value !== "1") log("warn", `AGEND_HUB_AUDIT_RECORDER is ${JSON.stringify(value.slice(0, 40))}, not 0 or 1, so the Hub's audit recorder stays on. Set it to 0 and restart AgEnD to turn it off.`);
+  return value !== "0";
+}
+
 export class HubRuntime {
   /** The mounted member, if current, can narrow only its exact confirmed local binding. */
   memberLeave(expected: import("./types.js").HubMemberLeaveBinding): Promise<boolean> { return this.mount.memberLeave(expected); }
@@ -364,8 +374,7 @@ export class HubRuntime {
           // for a group call, the failure kind) — never the server's text, which can repeat a DN or a login.
           createDirectory: options.createDirectory ?? ((config, secrets) => createHubDirectory(config, secrets, { poolServiceReads: true, onDiagnostic: hubDirectoryDiagnostics(options.log) })),
           directoryResponses: this.directoryResponses,
-          // M-5864: off by default; for M-5867's measurements.
-          auditRecorder: process.env.AGEND_HUB_AUDIT_RECORDER === "1",
+          auditRecorder: auditRecorderOn(options.log),
           ...(options.settingsWriter ? { settingsWriter: options.settingsWriter } : {}),
           ...(options.selfUpdate ? { selfUpdate: options.selfUpdate } : {}),
           ...(options.internalAddressFromOutside ? { internalAddressFromOutside: options.internalAddressFromOutside } : {}),

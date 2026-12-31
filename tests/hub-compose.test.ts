@@ -2984,6 +2984,19 @@ describe.skipIf(process.platform === "win32")("M-5864: the audit recorder beside
     const off = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
     await off.start(); await off.close();
   }, 60_000);
+  // M-5867: the running Hub, as an installed one starts it.
+  it.each([[undefined, true, 0], ["1", true, 0], ["0", false, 0], ["no-thanks", true, 1], ["", true, 1]])("a Hub whose environment says %j records: %s, with %s warnings", async (value, there, warnings) => {
+    vi.stubEnv("AGEND_HUB_AUDIT_RECORDER", value);
+    const said: string[] = [], log = (level: string, message: string) => { if (message.includes("AGEND_HUB_AUDIT_RECORDER")) said.push(`${level}: ${message}`); };
+    const hub = await initializedHub(), http = fakeHttp(), runtime = new HubRuntime({ home: hub.home, log, components: { http: async () => http.entry } });
+    try {
+      await runtime.apply(hub.config);
+      expect(runtime.currentHolds()).toEqual([]);
+      expect(said).toEqual(warnings ? [expect.stringMatching(new RegExp(`^warn: .* is "${value}", .* stays on\\.`))] : []);
+      if (there) await vi.waitFor(() => expect(existsSync(join(hub.home, "hub/audit/record.sqlite"))).toBe(true), { timeout: 30_000 });
+      expect(existsSync(join(hub.home, "hub/audit"))).toBe(there);
+    } finally { await runtime.close(); vi.unstubAllEnvs(); }
+  }, 60_000);
   it.each([[true, 1], [false, 0]])("switched on (%s) but unable to start: an unrecorded event waits its 30 days longer (%s left)", async (auditRecorder, left) => {
     const hub = await initializedHub(), http = fakeHttp(), first = await factory(hub.home, http.entry).create(hub.config.hub, () => true);
     await first.start(); await first.close();
