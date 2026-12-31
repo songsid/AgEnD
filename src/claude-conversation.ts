@@ -138,8 +138,7 @@ export function settle(a: Accounts, before: ConversationRecord, launch: string, 
   // One that can't be read just now was selected all the same: what was before it is retired. What is in it shows later; until then the start says so.
   if (seen === "unreadable") return other ? moved() : record;
   if (other) return cleared(record, missing.due ?? record.due);   // a /clear retires what was before it, also without a new message
-  if (l.began) return lost ? cleared(record, "may-be-missing") : record;   // nobody wrote to it: what the record says still holds
-  return { ...record, ...missing };
+  return lost ? { ...record, ...missing } : record;   // nothing of anybody's is in it: what the record says still holds, also after a lost message
 }
 /** The agent's own conversation waits to come along, and the last launch began another that holds only AgEnD's opening. */
 function onlyOpened(a: Accounts, record: ConversationRecord): boolean {

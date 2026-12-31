@@ -101,9 +101,9 @@ describe("what the last launch left", () => {
       ["with AgEnD's news in front", `[system:whats-new] x\n${HELLO}`], ["quoting the handover", `${HELLO}\n${handover}`], ["with only its first words", "[system:handover]\nwhat is this?"],
     ])("a message %s: that is work", (_what, prompt) => { const r = rec(); put(B, 2, row("user", prompt) + answer); expect(S(r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, next: "resume" }); });
   });
-  it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared and the chat hears it", () => {
+  it("a lost message: the chat hears it; the conversation it was resumed in goes on, and one that waits to come along still does", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
-    expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "may-be-missing" });
+    expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: "may-be-missing" }); expect(S({ ...m.emptyRecord(), ...ran(B, 2, true) }, null, true)).toMatchObject({ own: null, next: "new", due: "may-be-missing" });
     put(A, 2, title(2)); expect(S(own(A, 1, ran(A, 1, false)), status(2), true)).toMatchObject({ own: null, due: "may-be-missing" });
   });
   it("a launch is settled once: closed, it can't undo what a start decides after it", async () => {
@@ -118,7 +118,7 @@ describe("what the last launch left", () => {
     put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); expect(await due(r, sent(null))).toBeUndefined(); expect(await due(r, sent({ sessionId: id(9) }))).toBeUndefined();
     // The note is of the folder's latest conversation. Of another one, it says nothing about this one, whose last turn is older than the message.
     put(A, 1, said(1, T - 1000)); expect(await due(r, sent({ sessionId: id(9) }))).toBe("may-be-missing"); expect(await due(r, sent({ sessionId: id(9), tailTimestampMs: T - 60_000 }))).toBe("may-be-missing");
-    const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "may-be-missing", launch: null });
+    const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: "may-be-missing", launch: null });
     put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("clear-unseen"); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
   it("one that can't be read now changes nothing", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r, null, true)).toBe(r); });
