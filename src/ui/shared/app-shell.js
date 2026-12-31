@@ -1875,6 +1875,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       staleTimer = 0; width = -1; facing = "";
       check();
     };
+    // S-1622: a first load has a pageshow too, and it can come late, with someone typing already: measured, nothing dropped.
+    const shown = (e) => (e.persisted ? resync(e) : check());
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
     const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
@@ -1892,7 +1894,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
     document.addEventListener("visibilitychange", resync);
-    window.addEventListener("pageshow", resync);
+    window.addEventListener("pageshow", shown);
     window.addEventListener("focus", refocused);
     window.addEventListener("resize", sized);
     document.addEventListener("focusin", focusChanged);
@@ -1909,7 +1911,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
-      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", resync);
+      document.removeEventListener("visibilitychange", resync); window.removeEventListener("pageshow", shown);
       window.removeEventListener("focus", refocused); window.removeEventListener("resize", sized);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true); document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
