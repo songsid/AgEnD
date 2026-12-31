@@ -18982,18 +18982,30 @@ export class Daemon extends EventEmitter {
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
     const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !(config.skipResume || config.conversionReference || this.config.conversion_reference) ? false : this.claudeKnowsNoConversation ? "unknown to Claude" : "asked", general });
     this.claudeKnowsNoConversation = false;
-    writeConversationRecord(this.instanceDir, noted.record);
+    writeConversationRecord(this.instanceDir, noted.record); this.notedClaudeLaunch = launch;
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
   /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
   private claudeKnowsNoConversation = false;
-  /** M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. */
+  /** M-5961: the launch that this daemon has written into the conversation record. */
+  private notedClaudeLaunch: string | null = null;
+  /**
+   * M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. Throws when it can't be
+   * written down: then nothing is typed, because a start that doesn't know of it could bring back what was cleared.
+   */
   private noteClaudeCleared(typed = true): boolean {
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null, next = launch && record ? switchedByAgend(record, launch, typed) : record;
+    // This daemon wrote its launch into the record. If it isn't there now, the record can't be read, which is not the same as "nothing to note".
+    if (typed && launch && launch === this.notedClaudeLaunch && record?.launch?.launch !== launch) throw new Error("The /clear could not be noted: the conversation record can't be read");
     if (!next || next === record) return false;
-    try { writeConversationRecord(this.instanceDir, next); return true; } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); return false; }
+    try { writeConversationRecord(this.instanceDir, next); return true; }
+    catch (err) {
+      this.logger.warn({ err: (err as Error).message }, typed ? "A /clear is not typed: it could not be noted in the conversation record" : "Could not take back the note of a /clear that was not typed");
+      if (typed) throw new Error(`The /clear could not be noted: ${(err as Error).message}`);
+      return false;
+    }
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
