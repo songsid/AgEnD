@@ -4707,7 +4707,7 @@ export class Daemon extends EventEmitter {
     const resumed = await this.spawnClaudeWindow(); this.startupAdmission?.();
     this.isNewSession = !resumed;
     if (this.switchHandover) {
-      await this.giveSwitchHandover(); this.startupAdmission?.();
+      await this.giveHandoverAtStart(resumed); this.startupAdmission?.();
       // The note stands for it: a snapshot describes the CLI the agent left.
       try { unlinkSync(join(this.instanceDir, "rotation-state.json")); } catch { /* may not exist */ }
     } else if (!resumed) {
@@ -17113,6 +17113,22 @@ export class Daemon extends EventEmitter {
     handover.accept();
     this.switchHandover = null;
     this.logger.info({ chars: handover.text.length }, "Gave the new session the handover from before the switch");
+  }
+
+  /**
+   * M-6000: the handover of a start. A CLI can pass the start check and end before it took the note: that start failed, and whoever
+   * asked for the change hears so. Closed by a stop or pause it is a cancelled launch, as in the check before (M-5999).
+   */
+  private async giveHandoverAtStart(resumed: boolean): Promise<void> {
+    const launchFence = this.launchFenceEpoch;
+    await this.giveSwitchHandover();
+    if (!this.handoverMissed || !await this.cliEnded()) return;
+    this.startupAdmission?.();
+    if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while its CLI was starting");
+    await this.logFailedStart(resumed ? "resume" : "fresh", 1); this.startupAdmission?.();
+    await this.killProcessTree("SIGTERM", "spawn: the CLI ended right after it started"); this.startupAdmission?.();
+    await this.tmux!.killWindow(); this.startupAdmission?.();
+    throw new Error("CLI failed to start: it ended right after it started");
   }
 
   /**

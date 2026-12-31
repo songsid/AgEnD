@@ -38557,8 +38557,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       applyInstanceConfigPatch(this, instanceName, { backend: plan.backend, model: plan.model, effort: plan.effort }, (value, error) => resolve({ value, error }));
     });
     if (error) return t("backend.refused", instanceName, error);
-    const result = (value ?? {}) as { restarted?: boolean; warning?: string };
-    if (result.warning) return t("backend.restart_failed", instanceName, plan.backend, result.warning);
+    const result = (value ?? {}) as { restarted?: boolean; warning?: string; restart_error?: string };
+    if (result.warning) return t("backend.restart_failed", instanceName, plan.backend, result.restart_error?.trim() || result.warning);
     if (result.restarted) return this.withHubShareLapse(instanceName, t(this.lifecycle.wentOn(instanceName) ? "backend.switched_goes_on" : "backend.switched", instanceName, plan.backend, shown.model, shown.effort));
     return this.withHubShareLapse(instanceName, t(goesOn ? "backend.switched_not_running_goes_on" : "backend.switched_not_running", instanceName, plan.backend, shown.model, shown.effort, t(`state.${this.getInstanceStatus(instanceName)}`)));
   }

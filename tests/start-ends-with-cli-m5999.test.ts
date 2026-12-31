@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CodexBackend } from "../src/backend/codex.js";
 import { Daemon } from "../src/daemon.js";
 import type { Logger } from "../src/logger.js";
 import type { WindowState } from "../src/pane-port.js";
@@ -52,6 +53,18 @@ describe.skipIf(!SYSTEM_TMUX)("a real window whose program exits at once", () =>
     expect(tmux("show-options", "-w", "-v", "-t", "s:keep", "remain-on-exit").trim()).toBe("");
   });
 
+  it("M-6000: a stand-in CLI that shows its prompt and ends a second later: the start that gives it the handover fails", async () => {
+    const m = new TmuxManager("s", ""), dir = join(root, "i"); mkdirSync(dir);
+    await m.createWindow("printf '\\342\\200\\272 Ask Codex to do anything\\n  Context 100%% left\\n'; sleep 1; exit 1", "/tmp", "cli");
+    const d = new Daemon("m6000", { working_directory: dir, backend: "codex", restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, log_level: "silent" } as never,
+      dir, false, new CodexBackend(dir) as never, undefined, pino({ level: "silent" }) as Logger) as unknown as Record<string, any>;
+    d.tmux = m; d.killProcessTree = async () => {};
+    const note = { text: "[system:handover]\nYou now run on Codex instead of Claude Code.", taken: 0, accept() { note.taken++; } };
+    d.setSwitchHandover(note);
+    await expect(d.giveHandoverAtStart(false)).rejects.toThrow("CLI failed to start: it ended right after it started");
+    expect(note.taken).toBe(0); expect(await m.windowState()).toBe("gone");
+  }, 20_000);
+
   it("alive, gone and unknown are three answers", async () => {
     const m = new TmuxManager("s", "");
     await m.createWindow("sleep 60", "/tmp", "w");
@@ -63,6 +76,45 @@ describe.skipIf(!SYSTEM_TMUX)("a real window whose program exits at once", () =>
     expect(await m.windowState()).toBe("unknown");
     vi.restoreAllMocks();
   });
+});
+
+/** M-6000: a CLI that passes the start check and is over before it took the handover from a change. `/backend` called that "now runs". */
+describe("a CLI that ends while it is given the handover", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "m6000-")); });
+  afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+  const PROMPT = "› Ask Codex to do anything\n  Context 100% left";
+  function given(state: () => WindowState, takes = false) {
+    const d = new Daemon("m6000", { working_directory: dir, backend: "codex", restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 }, log_level: "silent" } as never,
+      dir, false, new CodexBackend(dir) as never, undefined, pino({ level: "silent" }) as Logger) as unknown as Record<string, any>;
+    const note = { text: "[system:handover]\nYou now run on Codex instead of Claude Code.", taken: 0, accept() { note.taken++; } };
+    let pane = PROMPT;
+    d.tmux = { getWindowId: () => "@1", windowState: async () => state(), getPaneStatus: async () => null, capturePane: async () => pane, capturePaneWithHistory: async () => pane, killWindow: vi.fn(async () => {}),
+      pasteBuffer: vi.fn(async (text: string) => { if (takes) pane = `› ${text}\n• Working (1s)\n${PROMPT}`; return takes; }), sendSpecialKey: async () => true, getLastSendSpecialKeyError: () => null };
+    d.killProcessTree = vi.fn(async () => {});
+    d.setSwitchHandover(note);
+    return { d, note };
+  }
+  it.each(["dead", "gone"] as const)("%s: the start fails, and its window is cleared away", async state => {
+    const { d, note } = given(() => state);
+    await expect(d.giveHandoverAtStart(false)).rejects.toThrow("CLI failed to start: it ended right after it started");
+    expect([note.taken, d.tmux.killWindow.mock.calls.length]).toEqual([0, 1]);
+  }, 15_000);
+  it.each([["it still runs", "alive"], ["tmux gives no answer", "unknown"]] as const)("not taken, but %s: the start stands, and the handover stays due", async (_what, state) => {
+    const { d, note } = given(() => state);
+    await d.giveHandoverAtStart(false);
+    expect([note.taken, d.handoverMissed, d.tmux.killWindow.mock.calls.length]).toEqual([0, true, 0]);
+  }, 15_000);
+  it("over only after it took the handover: it did run", async () => {
+    const { d, note } = given(() => "dead", true);
+    await d.giveHandoverAtStart(false);
+    expect([note.taken, d.tmux.killWindow.mock.calls.length]).toEqual([1, 0]);
+  }, 15_000);
+  it("a stop closed the window meanwhile: a cancelled launch, not a failed one", async () => {
+    const { d } = given(() => { d.launchFenceEpoch++; return "gone"; });
+    await expect(d.giveHandoverAtStart(false)).rejects.toThrow("Launch cancelled");
+    expect(d.tmux.killWindow).not.toHaveBeenCalled();
+  }, 15_000);
 });
 
 describe("a start whose CLI is over", () => {
