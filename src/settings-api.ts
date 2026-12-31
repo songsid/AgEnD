@@ -2380,8 +2380,8 @@ export function handleSettingsRequest(
     return true;
   }
 
-  // ── #1629 r4.1 Q3 (b): the identity card's upload limits (Settings → Appearance), an admin's over the public link too
-  // (M-3278). A lower limit applies directly; a higher one is confirmed (settings-change.ts).
+  // ── #1629 r4.1 Q3 (b): the identity card's upload limits (Settings → Appearance), an admin's over the fixed public link too
+  // (M-3278, #6243: isFixedLinkRoute). A lower limit applies directly; a higher one is confirmed (settings-change.ts).
   if (path === "/api/settings/fleet/appearance" && (method === "GET" || method === "PUT")) {
     // Fable on #4100 (F3): reading it is an admin's on any listener (a change comes through the confirmation gate, which asks
     // who it is, and is applied by its replay).

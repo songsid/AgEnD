@@ -25,11 +25,12 @@ import { handleWebRequest, serveAppShell } from "../src/web-api.js";
 import { createPublicWebGateway, isFixedLinkRoute, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { HOST_CLOCK_SYNC_PATH, linkVerifiedChange } from "../src/settings-effect.js";
 import { WEB_CSRF_HEADER } from "../src/web-auth.js";
+import { guestRouteDecision } from "../src/web-guest-access.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 
 const TOKEN = "c".repeat(48), HOST = "agend.example.com", QUICK = "sample.trycloudflare.com", EXPOSURE = "e".repeat(32);
-const FAILURES = "/auth/signin-failures", CLOCK = "/api/settings/host-clock", REVOKE = "/api/settings/web-authority/revoke", HW = { method: "hwclock" };
+const FAILURES = "/auth/signin-failures", CLOCK = "/api/settings/host-clock", REVOKE = "/api/settings/web-authority/revoke", LIMITS = "/api/settings/fleet/appearance", HW = { method: "hwclock" };
 const roots: string[] = [], fleets: Array<{ fm: FleetManager; any: any }> = [];
 afterEach(() => {
   for (const f of fleets.splice(0)) { for (const p of f.any.pendingNonceButtons.values()) clearTimeout(p.timer); f.any.settingsConfirmation?.store?.close?.(); f.fm.stormWindow.shutdown(); f.fm.spawnGate.shutdown(); }
@@ -136,6 +137,10 @@ describe("the items that need one", () => {
     expect(await b.call("GET", FAILURES)).toEqual({ status: 200, body: { failures: [] } });
     expect(await b.call("GET", CLOCK)).toMatchObject({ status: 200, body: { platform: "linux", canSet: true, method: "hwclock" } });
   });
+  it("the clock is asked for again after its commands: a link that closed while they ran gets no answer", async () => {
+    const f = mine(), b = f.browser(); f.timesyncd.on = true; f.timesyncd.probe = async () => { f.links.fixed = false; };
+    expect(await b.call("GET", CLOCK)).toEqual({ status: 403, body: { error: "verified_admin_required" } });
+  });
   it("Sync time now is a held change, applied by the same browser", async () => {
     const f = mine(), b = f.browser(), held = await b.call("POST", HOST_CLOCK_SYNC_PATH, HW);
     expect(held.status).toBe(202);
@@ -208,6 +213,11 @@ describe("applying is checked like asking", () => {
     vi.spyOn(store, "needsVerifiedLink").mockReturnValue(false);
     expect(f.any.settingsTotpState(store, plain.req, id)).toBe("ready");
   });
+  it("a change asked for on this computer is that browser's own: a browser on the link, verified or not, can't apply it", async () => {
+    const f = mine(), id = await held(f, f.browser({ link: null }));
+    for (const verified of [true, false]) expect(await f.browser({ verified }).call("POST", `/api/settings/pending/${id}/confirm`, {})).toEqual({ status: 404, body: { error: "not_found" } });
+    expect([f.store().inspect(id).state, f.ran.includes("hwclock -s")]).toEqual(["pending", false]);
+  });
   it("…and an Apply now that was allowed ends with the confirmation behind it", async () => {
     const f = mine(), b = f.browser(), id = await held(f, b), self = f.any.settingsSelfConfirmation(f.store(), b.req, id);
     expect(self.current()).toBe(true); f.fm.revokeWebAuthority(); expect(self.current()).toBe(false);
@@ -225,8 +235,16 @@ describe("the first-use guide and the route list", () => {
     for (const who of [{ tier: "read" }, { tier: "guest" }, { link: "temporary" }] as Who[]) expect([401, 403, 404]).toContain((await f.browser(who).call("POST", "/ui/setup-check/later", {})).status);
     expect(f.setupCheck.later).not.toHaveBeenCalled();
   });
+  it("an admin session on the fixed link reads and changes the identity card's upload limits, verified or not; a guest doesn't", async () => {
+    const f = mine(), b = f.browser({ verified: false }), lower = { portrait: { max_kib: 512 } }, kib = () => (f.fm.fleetConfig as any).web.appearance?.portrait?.max_kib;
+    expect((await b.call("GET", LIMITS)).body.effective.portrait.max_kib).toBe(1536);
+    for (const tier of ["read", "guest"] as const) expect([401, 403], tier).toContain((await f.browser({ tier }).call("GET", LIMITS)).status);
+    // A guest's request never reaches the handler; no code issues a read-only session yet (web-session.ts).
+    for (const m of ["GET", "PUT"]) expect(guestRouteDecision(m, new URL(LIMITS, "http://localhost"), new Set(["general_a"])).kind).toBe("deny");
+    expect((await b.call("PUT", LIMITS, lower)).status).toBe(200); expect(kib()).toBe(512);
+  });
   it("the gateway passes these routes on the fixed address and answers 404 on the temporary one before anything runs", async () => {
-    const routes = [["GET", FAILURES], ["GET", CLOCK], ["POST", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check"], ["POST", "/ui/setup-check"], ["POST", "/ui/setup-check/later"], ["POST", "/ui/setup-check/dismiss"]] as const;
+    const routes = [["GET", LIMITS], ["PUT", LIMITS], ["GET", FAILURES], ["GET", CLOCK], ["POST", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check"], ["POST", "/ui/setup-check"], ["POST", "/ui/setup-check/later"], ["POST", "/ui/setup-check/dismiss"]] as const;
     let callback!: (req: unknown, res: unknown) => void; const dispatch = vi.fn();
     const server: any = Object.assign(new EventEmitter(), { setTimeout: vi.fn(), listen: (_p: number, _h: string, cb: () => void) => cb(), address: () => ({ port: 1 }), close() {}, closeAllConnections() {} });
     const g = createPublicWebGateway({ hostname: HOST, exposureId: EXPOSURE, isCurrent: () => true, isOpen: () => true, dispatch, create: ((cb: any) => { callback = cb; return server; }) as never });
@@ -238,6 +256,6 @@ describe("the first-use guide and the route list", () => {
     expect(dispatch).not.toHaveBeenCalled();
     g.setHost(HOST); for (const [m, p] of routes) call(HOST, m, p);
     expect(dispatch).toHaveBeenCalledTimes(routes.length);
-    for (const [m, p] of [["POST", FAILURES], ["DELETE", CLOCK], ["GET", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check/later"], ["POST", "/ui/setup-check/other"]] as const) expect([m, p, isFixedLinkRoute(m, p)]).toEqual([m, p, false]);
+    for (const [m, p] of [["POST", LIMITS], ["POST", FAILURES], ["DELETE", CLOCK], ["GET", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check/later"], ["POST", "/ui/setup-check/other"]] as const) expect([m, p, isFixedLinkRoute(m, p)]).toEqual([m, p, false]);
   });
 });

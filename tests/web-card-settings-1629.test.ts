@@ -21,7 +21,7 @@ import { noteSettingsWrite } from "../src/settings-transaction.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { WEB_CSRF_HEADER, WEB_SESSION_COOKIE_SECURE } from "../src/web-auth.js";
-import { isPublicWebRoute } from "../src/public-web-gateway.js";
+import { isFixedLinkRoute, isPublicWebRoute } from "../src/public-web-gateway.js";
 import { applyAppearanceChanges, parseAppearanceSettingsBody } from "../src/web-settings-patch.js";
 
 vi.mock("node:child_process", async importOriginal => {
@@ -106,7 +106,7 @@ function harness(fleet: Record<string, unknown> = {}) {
         ? { "idempotency-key": "k-1", host: "localhost", origin: "https://x.example", cookie: `${WEB_SESSION_COOKIE_SECURE}=${gwSid}`, [WEB_CSRF_HEADER]: csrfTokenFor(gwSid) }
         : opts.anonymous ? { "idempotency-key": "k-1", cookie: "opaque" }
         : { "idempotency-key": "k-1", host: "127.0.0.1:19280", cookie: `agend_session=${localSid}`, [WEB_CSRF_HEADER]: csrfTokenFor(localSid) };
-      if (opts.publicLink) bindGatewayRequest(req, { surface: "gateway", exposureId: "e".repeat(32), expectedOrigin: "https://x.example", isCurrent: () => true });
+      if (opts.publicLink) bindGatewayRequest(req, { surface: "gateway", named: true, exposureId: "e".repeat(32), expectedOrigin: "https://x.example", isCurrent: () => true });
       let status = 0;
       const res = { headersSent: false, destroyed: false, writeHead(code: number) { status = code; this.headersSent = true; }, setHeader: vi.fn(),
         end(text: string) { resolve({ status, body: JSON.parse(text) }); } } as any;
@@ -159,8 +159,8 @@ describe("through the gate and the real handler", () => {
       .toEqual([200, { portrait: { max_width: 9999 } }, 2048, 1024, [64, 2048]]);
     expect(r.body.warnings).toEqual([{ path: "web.appearance.portrait.max_width", message: "9999 is above the ceiling 2048 — 2048 is used" }]);
   });
-  it("M-3278: over the temporary public link an admin session's as anywhere — on its manifest; through the gate and the handler", async () => {
-    expect([isPublicWebRoute("PUT", PATH), isPublicWebRoute("GET", PATH)]).toEqual([true, true]);
+  it("M-3278, #6243: over the fixed public link an admin session's as anywhere — on its manifest, not on the temporary link's; through the gate and the handler", async () => {
+    expect([isPublicWebRoute("PUT", PATH), isPublicWebRoute("GET", PATH), isFixedLinkRoute("PUT", PATH), isFixedLinkRoute("GET", PATH)]).toEqual([true, true, true, true]);
     const h = harness();
     const viaGate = await h.request("PUT", { portrait: { max_kib: 512 } }, { publicLink: true });
     expect([viaGate.status, h.raw().web]).toEqual([200, { appearance: { portrait: { max_kib: 512 } } }]);
