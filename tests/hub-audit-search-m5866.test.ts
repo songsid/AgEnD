@@ -192,8 +192,8 @@ it("a reading is in the record with the kinds of filter, and nothing else can st
 
 describe("over the web", () => {
   const PATH = "/hub/v1/audit/record";
-  async function web(on = true) {
-    const s = service(), notices = new HubAuditNotices(new Database(":memory:"), () => T0), recorder = { people: s.people, addresses: OFF, notices, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: T0, cleaningHeld: false, daysLeft: null, tight: [] }),
+  async function web(on = true, updated = false) {
+    const s = service(), notices = new HubAuditNotices(new Database(":memory:"), () => T0, updated), recorder = { people: s.people, addresses: OFF, notices, status: () => ({ running: true, problem: null, recordedAt: 7, waiting: {}, leftOut: [], dropped: {}, since: T0, cleaningHeld: false, daysLeft: null, tight: [] }),
       find: async (f: AuditFilter, high: number | null, after: AuditPlace | null) => s.store.find({ t: "find", n: 1, filter: f, high, after, addresses: false }) };
     const r = await s3bRig({}); undo.push(() => r.close());
     if (on) { r.httpDeps.auditRecord = { recorder } as never; await r.restartHttp(); }
@@ -213,6 +213,13 @@ describe("over the web", () => {
     expect(notice).toMatchObject({ kind: "longer", before: 30, days: 90 });
     for (const [who, status] of [[w.member, 403], [null, 401]] as const) { expect((await w.r.call(who, "GET", `${PATH}/notices`)).status).toBe(status); expect((await w.r.call(who, "POST", `${PATH}/notices/${notice!.id}/seen`, {})).status).toBe(status); }
     expect(await list()).toHaveLength(1); expect((await w.r.call(w.admin, "POST", `${PATH}/notices/${notice!.id}/seen`, {})).status).toBe(200); expect(await list()).toEqual([]);
+  });
+  it("tells each administrator once that the Hub has a record now, and nobody else", async () => {
+    const w = await web(true, true); w.notices.setting(200);
+    const told = async () => (await w.r.call(w.admin, "GET", `${PATH}/notices`)).json, first = await told();
+    expect(first).toEqual({ notices: [], started: { id: expect.any(Number) } });
+    for (const [who, status] of [[w.member, 403], [null, 401]] as const) { const r = await w.r.call(who, "GET", `${PATH}/notices`); expect(r.status).toBe(status); expect(JSON.stringify(r.json)).not.toContain("started"); }
+    expect((await w.r.call(w.admin, "POST", `${PATH}/notices/${first.started.id}/seen`, {})).status).toBe(200); expect(await told()).toEqual({ notices: [] });
   });
   it("takes no filter in the address, and only the methods it knows", async () => {
     const w = await web();

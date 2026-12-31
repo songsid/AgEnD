@@ -19,7 +19,7 @@ export interface HubAuditRecorder {
   /** Note a refused attempt by a stranger. */
   readonly denied: HubDenied;
   /** What every administrator has to be told about how long events stay (for the audit page, M-5866). */
-  readonly notices: Pick<HubAuditNotices, "open" | "seen">;
+  readonly notices: Pick<HubAuditNotices, "open" | "seen" | "started">;
   status(): HubAuditRecorderStatus;
   /** M-5866: somebody signed in, from where. Kept in memory until the event of this request is recorded; dropped while addresses aren't kept. */
   signedIn(request: string, from: AuditAddressLookup): void;
@@ -36,6 +36,8 @@ export interface HubAuditRecorder {
 const DAY_MS = 86_400_000, ROUND_MS = 600_000, TIDY_MS = 1_000;
 /** Starts beside the Hub. Null when it can't: the Hub runs without a recorder, and says so in its log. */
 export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "home" | "log" | "start" | "timing" | "days"> & { db: Database.Database; contentKey: Buffer; now?: () => number;
+  /** The Hub was there before this start: its administrators are told when this is its first with a record. */
+  updated?: boolean;
   /** Writes to the Hub's audit that full addresses were turned on or off, or throws. Without it they can't be. */
   noteAddresses?(on: boolean, actor: HubAuditRecord["actor"], at: number): void }): HubAuditRecorder | null {
   let people: HubAuditPeople | null = null;
@@ -50,7 +52,7 @@ export function startHubAuditRecorder(options: Pick<HubAuditSupervisorOptions, "
     const denials = new HubDenials(() => supervisor.wake(), options.now);
     denials.keepAddresses(addresses.epoch !== null);
     const handover = new HubAuditHandover(options.db, opened, auditCodeOf(options.contentKey), options.now, denials, addresses);
-    const notices = new HubAuditNotices(opened.db, options.now), days = options.days;
+    const notices = new HubAuditNotices(opened.db, options.now, options.updated), days = options.days;
     let keep: number = RECORDER_KEEP_DAYS.least;
     // A step at a time, with a pause for the Hub's own work. The next round starts over with a newer day.
     let later: ReturnType<typeof setTimeout> | undefined;

@@ -145,7 +145,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-admin-manage.j
   // M-3533 R1: a room's office tab (the Office drawing itself is HUB_OFFICE_MODULES, loaded by its import()).
   "hub-room-office.js",
   // S-148: the working bar's words (#3857), shared by the room thread.
-  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-audit-record.js", "hub-audit-words.js", "hub-audit-export.js", "hub-role-notices.js", "hub-room-search.js",
+  "hub-room-working.js", "hub-room-current.js", "hub-room-waiting.js", "hub-room-silent.js", "hub-room-status.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-audit-record.js", "hub-audit-words.js", "hub-audit-export.js", "hub-audit-notice.js", "hub-role-notices.js", "hub-room-search.js",
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
@@ -2266,7 +2266,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const permit = await guard(() => core.management(ctx, "hub.admin")); permit.assertCurrent();
       if (permit.actor.kind !== "directory") throw new HubProtocolError("denied");
       const me = personKeyString(permit.actor.person);
-      if (!seen) return send(res, 200, { notices: notices?.open(me) ?? [] });
+      if (!seen) { const started = notices?.started(me); return send(res, 200, { notices: notices?.open(me) ?? [], ...(started ? { started } : {}) }); }
       notices?.seen(Number(path.split("/")[6]), me); return send(res, 200, { ok: true });
     }
     if (path === "/hub/v1/pairings") {
