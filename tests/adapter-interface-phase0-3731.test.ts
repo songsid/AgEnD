@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const fake = vi.hoisted(() => ({ created: [] as any[] }));
+const fake = vi.hoisted(() => ({ created: [] as any[], waits: false }));
 
 vi.mock("../src/backend-availability.js", async importOriginal => ({
   ...await importOriginal<typeof import("../src/backend-availability.js")>(),
@@ -34,7 +34,13 @@ vi.mock("../src/daemon.js", async importOriginal => {
     setWorkLeaseCheck() {}
     seedActivityNow() {}
     requestPauseWhenIdle() {}
-    async start(...args: unknown[]) { this.calls.push(`start:${args.length}`); }
+    stillWanted?: () => void;
+    setStartStillWanted(stillWanted: () => void) { this.stillWanted = stillWanted; }
+    /** `fake.waits`: a CLI that prints nothing. The start asks along the way whether it is still wanted, as the real one's waits do. */
+    async start(...args: unknown[]) {
+      this.calls.push(`start:${args.length}`);
+      while (fake.waits) { this.stillWanted?.(); await new Promise(r => setTimeout(r, 5)); }
+    }
     async abortStartup() {}
     async stop() { this.calls.push("stop"); }
     async sendEscape() { this.calls.push("sendEscape"); }
@@ -49,6 +55,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
 });
 
 import { FleetManager } from "../src/fleet-manager.js";
+import { SupersededStartError } from "../src/instance-lifecycle.js";
 import { adapterOf, bindAdapter, cancelRunner, capabilitiesOf, noPaneMessage } from "../src/adapters/registry.js";
 import { cliAdapterProblem } from "../src/adapters/config.js";
 import { configuredCapabilities, selectAdapter } from "../src/adapters/select.js";
@@ -247,6 +254,19 @@ describe("the fleet runs instances through the adapter", () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(daemon.calls).toEqual(["start:0", "stop"]);
     expect(fm.lifecycle.daemons.has("worker")).toBe(false);
+  });
+  it("M-6003: a stop reaches a start that is still waiting for its CLI, and need not wait for it", async () => {
+    const { fm, config } = fleet();
+    fake.waits = true;
+    try {
+      const starting = fm.lifecycle.start("worker", config, false).then(() => "up", (e: Error) => e);
+      await vi.waitFor(() => expect((fake.created[0] as any)?.calls).toEqual(["start:0"]));
+      const t = performance.now();
+      await fm.lifecycle.stop("worker");
+      expect(performance.now() - t).toBeLessThan(2_000);
+      expect(await starting).toBeInstanceOf(SupersededStartError);
+      expect(fm.lifecycle.daemons.has("worker")).toBe(false);
+    } finally { fake.waits = false; }
   });
   it("cancels through the adapter", async () => {
     const { fm, config } = fleet();

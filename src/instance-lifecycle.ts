@@ -2694,6 +2694,8 @@ export class InstanceLifecycle {
     // before the handlers below exist and before this daemon is registered;
     // hold it and deliver it once both are true.
     (daemon as IncidentEventSource).holdStartupIncidents?.();
+    // M-6003: the waits of this start end once it is superseded, so that a stop need not wait for them.
+    daemon.setStartStillWanted?.(check);
     if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined);
     else {
       const post = ({ card }: { card: import("./backend/types.js").RemoteCard }) => {
@@ -2713,8 +2715,9 @@ export class InstanceLifecycle {
         if (this.folderStarts.get(name) === daemon) this.folderStarts.delete(name);
       }
     }
-    // Publication fence (Phase 2a): the spawn cannot be cancelled, so a stop or
-    // restart requested meanwhile has been waiting behind this transition. A
+    // Publication fence (Phase 2a): a stop or restart requested meanwhile has
+    // been waiting behind this transition. The waits of a start end for it
+    // (M-6003); whatever came through them is still checked here. A
     // superseded start must not register, signal ready, or keep its window.
     if (this.epochOf(name) !== epoch || execution && !execution.current()) {
       await daemon.abortStartup().catch(err =>
