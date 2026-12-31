@@ -43,7 +43,7 @@ const dialogs: Record<string, (onClose: () => void) => Promise<{ dialog: any; in
     const m = await import("/assets/image-lightbox.js" as string), a = p.document.createElement("a"); a.setAttribute("href", "/ui/file/0123456789abcdef0123456789abcdef"); p.document.body.append(a);
     await p.mount(h(m.LightboxHost, {})); expect(m.openLightbox([a], a)).toBe(true); await settle(6);
     const off = m.lightboxStore.subscribe(() => { if (!m.lightboxStore.get().open) { off(); onClose(); } });
-    const dialog = p.document.querySelector("dialog.lb"); return { dialog, inside: dialog.querySelector("button") };
+    const dialog = p.document.querySelector("dialog.lb")!; return { dialog, inside: dialog.querySelector("button") };
   },
 };
 
