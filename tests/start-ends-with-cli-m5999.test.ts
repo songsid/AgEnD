@@ -105,6 +105,18 @@ describe("a CLI that ends while it is given the handover", () => {
     await d.giveHandoverAtStart(false);
     expect([note.taken, d.handoverMissed, d.tmux.killWindow.mock.calls.length]).toEqual([0, true, 0]);
   }, 15_000);
+  it.each([["seen dead, then no answer", ["dead", "unknown"]], ["seen gone, then no answer", ["gone", "unknown"]], ["alive, then seen dead", ["alive", "dead"]]] as Array<[string, WindowState[]]>)("%s: over is over, the start fails", async (_what, looks) => {
+    let asked = 0;
+    const { d, note } = given(() => looks[Math.min(asked++, looks.length - 1)]!);
+    await expect(d.giveHandoverAtStart(false)).rejects.toThrow("CLI failed to start: it ended right after it started");
+    expect([note.taken, d.tmux.killWindow.mock.calls.length]).toEqual([0, 1]);
+  }, 15_000);
+  it("seen dead, and a stop comes before the start is judged: a cancelled launch", async () => {
+    const { d } = given(() => "dead"), give = d.giveSwitchHandover.bind(d);
+    d.giveSwitchHandover = async () => { const over = await give(); d.launchFenceEpoch++; return over; };
+    await expect(d.giveHandoverAtStart(false)).rejects.toThrow("Launch cancelled");
+    expect(d.tmux.killWindow).not.toHaveBeenCalled();
+  }, 15_000);
   it("over only after it took the handover: it did run", async () => {
     const { d, note } = given(() => "dead", true);
     await d.giveHandoverAtStart(false);

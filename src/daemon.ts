@@ -17088,10 +17088,13 @@ export class Daemon extends EventEmitter {
     try { return this.backend?.signInScreenActive?.(await this.tmux!.capturePane()) === true; } catch { return true; }   // unreadable: not known to be up
   }
 
-  /** S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again. */
-  private async giveSwitchHandover(): Promise<void> {
+  /**
+   * S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again.
+   * True when it was not taken and the CLI is known to be over: a later look without an answer doesn't undo that (M-6000).
+   */
+  private async giveSwitchHandover(): Promise<boolean> {
     const handover = this.switchHandover, admission = this.startupAdmission;
-    if (!handover) return;
+    if (!handover) return false;
     handover.launched?.(this.launchConversation !== "fresh", this.backend?.workingSessionId?.());
     let taken = false;
     try {
@@ -17104,15 +17107,17 @@ export class Daemon extends EventEmitter {
       admission?.();
     } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
     if (!taken) {
-      this.switchedCliUp = await this.paneLiveness() === "alive" && !await this.atSignInScreen();
+      const state = await this.paneLiveness();
+      this.switchedCliUp = state === "alive" && !await this.atSignInScreen();
       this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again");
-      return;
+      return state === "dead" || state === "gone";
     }
-    if (this.switchHandover !== handover) return;
+    if (this.switchHandover !== handover) return false;
     this.handoverMissed = false;
     handover.accept();
     this.switchHandover = null;
     this.logger.info({ chars: handover.text.length }, "Gave the new session the handover from before the switch");
+    return false;
   }
 
   /**
@@ -17121,8 +17126,8 @@ export class Daemon extends EventEmitter {
    */
   private async giveHandoverAtStart(resumed: boolean): Promise<void> {
     const launchFence = this.launchFenceEpoch;
-    await this.giveSwitchHandover();
-    if (!this.handoverMissed || !await this.cliEnded()) return;
+    const over = await this.giveSwitchHandover();
+    if (!over && (!this.handoverMissed || !await this.cliEnded())) return;
     this.startupAdmission?.();
     if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while its CLI was starting");
     await this.logFailedStart(resumed ? "resume" : "fresh", 1); this.startupAdmission?.();
