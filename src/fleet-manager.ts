@@ -16009,7 +16009,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (backend === "claude-code" && !windows && config.cli_adapter !== "acp") {
         await this.prepareClaudeConversation(name, config); execution?.assert();
         if (this.lifecycle.epochOf(name) !== epoch || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) throw new SupersededStartError(name);
-      }
+      } else if (backend !== "claude-code") this.forgetClaudeConversation(name);
       if(this.prepareRequestContextOwnerRegistration){
         await this.prepareRequestContextOwnerRegistration(name,config);execution?.assert();
         if(this.lifecycle.epochOf(name)!==epoch||(this.explicitStopGeneration.get(name)??0)!==stopGen)throw new SupersededStartError(name);
@@ -17337,6 +17337,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (kept || record.own || record.due || record.known.length) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
+  }
+
+  /** On another CLI the agent works on without it: back on Claude later, it begins a new one, as its other CLIs do. */
+  private forgetClaudeConversation(name: string): void {
+    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir);
+    if (record?.own || record?.launch) writeConversationRecord(instanceDir, { ...cleared(record), launch: null });
   }
 
   private async copyClaudeConversation(name: string, from: Conversation, to: Conversation, workingDirectory: string): Promise<CarryResult> {

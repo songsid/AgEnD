@@ -161,6 +161,10 @@ describe("other ways a conversation changes", () => {
     writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);
   });
   it("a launch that is given an id (a CLI repair, a safeguard recovery) follows the record all the same", async () => { const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); r.put("before", FIRST, OTHER); fm.daemons.get("worker").cliRepairSessionId = OTHER; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id: SID }); });
+  it("moved to another CLI and back: a new conversation, never the one from before", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); const fm = r.boot("before"), other = { ...fm.fleetConfig.instances.worker, backend: "codex" }; vi.spyOn(fm.lifecycle, "start").mockRejectedValueOnce(Error("not started in this test")); await expect(fm.startInstance("worker", other, false)).rejects.toThrow("not started in this test");
+    expect(readConversationRecord(r.instance)).toMatchObject({ own: null, next: "new", launch: null }); await r.start(r.boot("before")); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID);
+  });
   it("gone, or not readable now: a new one, and the chat hears which", async () => {
     const r = await rig(); await r.start(r.boot("before")); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); await r.start(r.boot("before")); expect(r.last().resume).toBe(false);
     const q = await rig(); await q.start(q.boot("before")); chmodSync(q.file("before"), 0); const qm = q.boot("before"); await q.start(qm); expect(q.last().resume).toBe(false); expect(heard(qm)).toEqual([expect.stringContaining("couldn't be opened")]); chmodSync(q.file("before"), 0o600); const back = q.boot("before"); await q.start(back); expect(q.last()).toMatchObject({ resume: true, id: SID }); expect(heard(back)).toEqual([expect.stringContaining(BACK)]);
