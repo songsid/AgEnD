@@ -75,16 +75,20 @@ describe("the Fleet's start", () => {
 
 describe("in a chat", () => {
   const chat = (over: Partial<NeedsYouHubContext> = {}) => {
-    const dir = scratch(), notice = new HubRoomHistoryNotice(dir, () => 5), timers: (() => void)[] = []; notice.settle(ON, true, false);
+    const dir = scratch(), notice = new HubRoomHistoryNotice(dir, () => 5); let mono = 0, timers: { at: number; fn: () => void }[] = []; notice.settle(ON, true, false);
     const shown = { text: "", choices: [] as { id: string; label: string }[] };
     const show = (alert: { message: string; choices?: { id: string; label: string }[] }) => { shown.text = alert.message; shown.choices = alert.choices ?? []; };
     const adapter = { type: "discord", notifyAlert: async (chatId: string, alert: any, o?: any) => { show(alert); return { messageId: "m1", chatId, threadId: o?.threadId }; }, editAlert: async (_c: string, _m: string, alert: any) => show(alert),
       deleteMessage: async () => show({ message: "" }), sendText: async () => ({ messageId: "s", chatId: "c" }), sendDirect: async () => ({ messageId: "d", chatId: "c" }), isGroupMember: async () => true };
-    const hub = new NeedsYouHub({ dataDir: dir, now: () => 1_000_000, mono: () => 0, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {}, prompts: () => [], instances: () => [], deliveries: () => [], ownerOf: () => undefined,
+    const hub = new NeedsYouHub({ dataDir: dir, now: () => 1_000_000, mono: () => mono, setTimer: (fn: () => void, ms: number) => { const timer = { at: mono + ms, fn }; timers.push(timer); return timer; }, clearTimer: (timer: unknown) => { timers = timers.filter(x => x !== timer); }, prompts: () => [], instances: () => [], deliveries: () => [], ownerOf: () => undefined,
       worlds: () => [{ id: "dc", place: { type: "discord", groupId: "111111" }, adapter: adapter as any }], noticeTarget: () => ({ chatId: "111111", threadId: "900001" }), isFleetAdmin: u => u === "100", fleetAdmins: () => ["100"], emitSse: () => {},
       acknowledge: () => false, settings: () => ({ liveMessage: true, dm: false }), stopping: () => false, t, log: () => {},
       hubRoomHistory: () => { const item = notice.item(ON); return item && { ...item, detail: t("needs.hub_room_history") }; }, hubRoomHistoryGotIt: () => notice.gotIt(), ...over } as NeedsYouHubContext);
-    const turn = async () => { for (const fn of timers.splice(0)) fn(); for (let i = 0; i < 40; i++) await Promise.resolve(); };
+    const turn = async () => {   // ten seconds of its clock
+      const end = mono + 10_000, rest = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); }; await rest();
+      for (let next; (next = timers.sort((a, b) => a.at - b.at)[0]) && next.at <= end;) { timers.shift(); mono = next.at; next.fn(); await rest(); }
+      mono = end;
+    };
     const press = (userId: string) => { let said = ""; hub.handleCallback({ callbackData: shown.choices[0]!.id, chatId: "111111", threadId: "900001", messageId: "m1", userId, ack: (n?: string) => { said = n ?? ""; } } as any, "dc"); return said; };
     return { hub, shown, turn, press, notice };
   };
@@ -116,7 +120,8 @@ describe("the page", () => {
     await p.mount(h(panel.NeedsPanel, { route: { panel: "needs" }, navKey: `needs:|1|${lang}` })); await settle(4);
     const find = (label: string) => (Array.from(p.root.querySelectorAll("a,button")) as any[]).find(b => b.textContent.trim() === label);
     expect(p.root.textContent).toContain(title); expect(p.root.textContent).toContain(text); expect(p.root.textContent).not.toContain("the host's language"); expect(find(open).getAttribute("href")).toBe("/settings/hub");
-    fire(find(got), "click"); await settle(12); expect(calls).toEqual([{ path: "/ui/needs/ack", body: { id: "hub-room-history" } }]); await p.unmount();
+    fire(find(got), "click"); await settle(12); expect(calls).toEqual([{ path: "/ui/needs/ack", body: { id: "hub-room-history" } }]);
+    app.appStore.set({ needs: [] }); await settle(4); await p.unmount();   // the page keeps the press until the Fleet's list is without it
   });
   it.each(["en", "zh-TW"] as const)("names the switch as Settings does (%s)", async lang => {
     await import("/ui/js/settings-hub-connection.js" as string); i18n.setLang(lang); const label = i18n.t("hubConnection.roomHistoryLabel"); expect(label).not.toContain("roomHistoryLabel"); expect(TEXT[lang][1]).toContain(label);
