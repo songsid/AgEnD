@@ -43,6 +43,8 @@ interface Case {
   /** Where a first copy of it stands already, and whether the CLI took the second one. */
   old?: "above the screen" | "on the screen" | "nowhere" | "back on the screen after the paste";
   taken?: boolean;
+  /** How many looks into the scrollback before the paste meet a screen half drawn, without its box and without the first copy. */
+  halfDrawn?: number;
   /** Runs at each scrollback read. */
   onHistory?: (daemon: any, s: State) => void;
 }
@@ -75,7 +77,7 @@ async function send(cli: Cli, c: Case = {}) {
   const tmux = {
     getWindowId: () => "@private", getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
     capturePane: vi.fn(async () => screen()),
-    capturePaneWithHistory: vi.fn(async () => { s.looks++; c.onHistory?.(daemon, s); return c.old ? above() : s.wire ? (c.history ?? ((x: State) => `${x.wire}\n${screens.idle}`))(s, cli) : screen(); }),
+    capturePaneWithHistory: vi.fn(async () => { s.looks++; c.onHistory?.(daemon, s); if (!s.wire && s.looks <= (c.halfDrawn ?? 0)) return "a screen half drawn"; return c.old ? above() : s.wire ? (c.history ?? ((x: State) => `${x.wire}\n${screens.idle}`))(s, cli) : screen(); }),
     pasteBuffer: vi.fn(async (wire: string) => { s.wire = wire; return true; }),
     sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter") s.enters++; return true; }),
     getLastPasteError: () => null, isLastPasteFailureRecoverable: () => false, getLastSendSpecialKeyError: () => null,
@@ -157,5 +159,13 @@ describe("S-1723: a message AgEnD delivers again carries the same marker as its 
   it.each(paths.flatMap(p => (["above the screen", "nowhere", "back on the screen after the paste"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: a first copy %s, and the second one was taken: it counts", async (cli, _to, old, idle) => {
     const r = await send(cli, { again: true, idle, old, taken: true });
     expect(r.confirmed).toHaveBeenCalledTimes(1); once(r);
+  });
+  it.each(paths)("%s, %s: the screen was half drawn before the paste: a first copy missing there is not taken for a new one later", async (cli, _to, idle) => {
+    const lost = await send(cli, { again: true, idle, old: "above the screen", taken: false, halfDrawn: 99 });
+    expect(lost.s.looks).toBeGreaterThan(1); expect(lost.confirmed).not.toHaveBeenCalled(); expect(lost.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
+    const again = await send(cli, { again: true, idle, old: "above the screen", taken: false, halfDrawn: 1 });
+    expect(again.confirmed).not.toHaveBeenCalled();
+    const taken = await send(cli, { again: true, idle, old: "above the screen", taken: true, halfDrawn: 1 });   // only for a moment: the next look counts
+    expect(taken.confirmed).toHaveBeenCalledTimes(1); once(taken);
   });
 });

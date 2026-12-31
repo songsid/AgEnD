@@ -78,14 +78,17 @@ describe("root cause: Grok's echo is cut before the envelope's message_id (fail-
 describe("the delivery path, end to end on the recorded frames", () => {
   const ENVELOPE = (id: string) => `${lead(id)}\n[from:fixture-sender] please stall: an inert three-line fleet message for the M-3098 fixture. Its middle line is long enough to wrap across the echo row, as the incident messages did on the live pane.\n(message_id: xmsg-1794587073675-m3098s | correlation_id: cid-m3098-short)`;
   /** `again`: the second attempt of this delivery, on a screen that shows its first echo; `echoes`: how many stand there afterwards. */
-  async function write(v: string, after: string, deliveryId = SHORT, again?: { echoes: number }) {
+  async function write(v: string, after: string, deliveryId = SHORT, again?: { echoes: number; boxMissing?: number }) {
     const d = grokDaemon();
     const begin = vi.fn(() => "begun"), complete = vi.fn();
     d.setDeliveryOutboxPort({ begin, complete, markEnterStarted: () => true, markConsumed: vi.fn() } as any);
     const state = { pane: frame(v, again ? "15-short-after-8s" : "00-ready") }, twice = (pane: string) => pane.replace(/^( {5}❯ \[agend-delivery-id:.*\n)/m, "$1$1");
-    const sent: string[] = [];
+    const sent: string[] = []; let looks = 0;
     d.tmux = {
-      getWindowId: () => "@w", capturePane: vi.fn(async () => state.pane), capturePaneWithHistory: vi.fn(async () => state.pane), getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
+      getWindowId: () => "@w", capturePane: vi.fn(async () => state.pane), capturePaneWithHistory: vi.fn(async () => {
+        const boxless = !sent.length && looks++ < (again?.boxMissing ?? 0);   // before the paste: the echo is there, the box isn't drawn
+        return boxless ? state.pane.split("\n").filter(row => !/[╭╮╰╯]/.test(row)).join("\n") : state.pane;
+      }), getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
       pasteBuffer: vi.fn(async () => { state.pane = frame(v, "10-short-draft"); return true; }),
       sendSpecialKey: vi.fn(async (key: string) => { sent.push(key); state.pane = again?.echoes === 2 ? twice(frame(v, after)) : frame(v, after); return true; }),
       getLastPasteError: () => null, isLastPasteFailureRecoverable: () => false, getLastSendSpecialKeyError: () => null,
@@ -120,6 +123,11 @@ describe("the delivery path, end to end on the recorded frames", () => {
     expect(lost.ok).toBe(false); expect(lost.verdict.phase).toBe("post-submit-proof"); expect(lost.sent).toEqual(["Enter"]);
     const taken = await write(v, "15-short-after-8s", SHORT, { echoes: 2 });
     expect(taken.ok).toBe(true); expect(taken.sent).toEqual(["Enter"]);
+  });
+  it.each(VERSIONS)("%s: S-1723: the box missing in the look before the paste: the same echo, read afterwards, is no new one", async v => {
+    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 1, boxMissing: 99 })).ok).toBe(false);
+    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 1, boxMissing: 1 })).ok).toBe(false);
+    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 2, boxMissing: 1 })).ok).toBe(true);
   });
 });
 

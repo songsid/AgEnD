@@ -15852,9 +15852,19 @@ export class Daemon extends EventEmitter {
       taken: signature.takenMarker ? this.backend?.readTakenMarkers?.(pane).filter(m => m === signature.takenMarker).length ?? 0 : 0 };
   }
 
-  /** S-1723: the copies that stand there before a message is pasted once more. What can't be read proves nothing later. */
+  /**
+   * S-1723: the copies that stand there before a message is pasted once more. A capture without its input box is a screen half
+   * drawn, and a copy missing on it says nothing: another look, and still none means not known, so that nothing counts later.
+   */
   private async earlierCopies(signature: SubmissionSignature): Promise<MarkerCopies> {
-    try { return this.copiesShown(await this.tmux!.capturePaneWithHistory(COPY_BASELINE_LINES), signature); } catch { return UNCOUNTED; }
+    for (let look = 1; ; look++) {
+      try {
+        const pane = await this.tmux!.capturePaneWithHistory(COPY_BASELINE_LINES);
+        if (this.paneEvidence(pane, signature).inputReadable) return this.copiesShown(pane, signature);
+      } catch { /* as good as unreadable */ }
+      if (look >= BASELINE_CAPTURE_ATTEMPTS) return UNCOUNTED;
+      await new Promise(r => setTimeout(r, BASELINE_CAPTURE_RETRY_MS));
+    }
   }
 
   /**
