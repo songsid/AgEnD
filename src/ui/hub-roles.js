@@ -158,14 +158,16 @@ function RolePage({view,role,busy,canEdit,canAssign,picked,onPick,onBack,onAssig
 }
 // S-299 (Prism): a saved role change (root defaults too) tells Permissions' "Who can do what" to read again.
 const permissionsChanged=()=>{try{globalThis.window?.dispatchEvent(new Event("agend:hub-permissions-changed"));}catch{/* no window */}};
-export function HubRoles({client}){
- const [picked,setPicked]=useState(()=>new Set()),[back,setBack]=useState(null),[styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState("roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
+/** `start`: "audit" (with a number behind it, so that asking again counts) opens the audit log, for the notice in Administration. */
+export function HubRoles({client,start=null}){
+ const [picked,setPicked]=useState(()=>new Set()),[back,setBack]=useState(null),[styled,setStyled]=useState(null),[styleRetry,setStyleRetry]=useState(0),[view,setView]=useState(null),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false),[reload,setReload]=useState(0),[tab,setTab]=useState(start?"audit":"roles"),[page,setPage]=useState(null),[wizard,setWizard]=useState(null),[assign,setAssign]=useState(null),[settings,setSettings]=useState(false),[checked,setChecked]=useState(null);
  const epoch=useRef(0),writing=useRef(false);
  useEffect(()=>{let live=true;linkRoleCss().then(out=>{if(live)setStyled(out);});return()=>{live=false;};},[styleRetry]);
  useEffect(()=>{let live=true;const mine=++epoch.current;setView(null);setChecked(null);setWizard(null);setAssign(null);setSettings(false);
   Promise.resolve().then(()=>client.roles()).then(out=>{if(!live||mine!==epoch.current)return;if(out.ok){setView(out.view);setFailure(null);if(!out.view.policy)setTab(out.view.management.includes("audit.view")?"audit":"roles");}else setFailure(roleError(out));},()=>{if(live&&mine===epoch.current)setFailure(hr("failed"));});
   const end=client.onSignedOut?.(()=>{epoch.current++;writing.current=false;setView(null);setChecked(null);setWizard(null);setAssign(null);setSettings(false);setBusy(false);setFailure(hr("denied"));});return()=>{live=false;epoch.current++;end?.();};
  },[client,reload]);
+ useEffect(()=>{if(!start)return;setTab("audit");setPage(null);setWizard(null);setChecked(null);setFailure(null);},[start]);
  const preview=async(policy,origin="page",rootSelf=false)=>{
   if(writing.current)return;writing.current=true;setBusy(true);setFailure(null);setSaved(false);setChecked(null);const mine=++epoch.current;let out;try{out=rootSelf?await client.roleRootPreview():await client.rolePreview(policy);}catch{out={ok:false};}
   if(mine!==epoch.current)return;writing.current=false;setBusy(false);if(out.ok)setChecked({policy,rootSelf,origin,...out});else setFailure(roleError(out,true));

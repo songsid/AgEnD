@@ -9,7 +9,8 @@ import { RECORDER_CLEANING_ROWS, RECORDER_KEEP_DAYS } from "./protocol.js";
 export interface HubAuditKeepNotice { readonly id: number; readonly kind: "longer" | "shorter"; readonly before: number; readonly days: number; readonly at: number }
 export class HubAuditNotices {
   private last: number | null = null;
-  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+  /** `updated`: the Hub was there before its record. Then every administrator is told once that there is one (S-1535). */
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now, private readonly updated = false) {
     db.exec(`CREATE TABLE IF NOT EXISTS audit_keep_state (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), days INTEGER NOT NULL, told_longer INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS audit_keep_notices (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, before INTEGER NOT NULL, days INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS audit_keep_seen (notice INTEGER NOT NULL REFERENCES audit_keep_notices(id), person TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(notice, person));`);
@@ -20,7 +21,8 @@ export class HubAuditNotices {
     if (this.last === hubDays) return days;
     this.db.transaction(() => {
       const state = this.db.prepare("SELECT days, told_longer AS told FROM audit_keep_state").get() as { days: number; told: number } | undefined;
-      const add = (kind: HubAuditKeepNotice["kind"], before: number) => this.db.prepare("INSERT INTO audit_keep_notices(kind, before, days, at) VALUES(?,?,?,?)").run(kind, before, days, this.now());
+      const add = (kind: HubAuditKeepNotice["kind"] | "started", before: number) => this.db.prepare("INSERT INTO audit_keep_notices(kind, before, days, at) VALUES(?,?,?,?)").run(kind, before, days, this.now());
+      if (!state && this.updated) add("started", 0);
       if (state && days < state.days) add("shorter", state.days);
       const longer = hubDays < days;
       if (longer && !state?.told) add("longer", hubDays);
@@ -31,7 +33,11 @@ export class HubAuditNotices {
   }
   /** What this administrator hasn't put away yet. Whoever asks has checked that it is one. */
   open(person: string): HubAuditKeepNotice[] {
-    return this.db.prepare("SELECT id, kind, before, days, at FROM audit_keep_notices n WHERE NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id AND s.person=?) ORDER BY id DESC LIMIT 20").all(person) as HubAuditKeepNotice[];
+    return this.db.prepare("SELECT id, kind, before, days, at FROM audit_keep_notices n WHERE kind<>'started' AND NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id AND s.person=?) ORDER BY id DESC LIMIT 20").all(person) as HubAuditKeepNotice[];
+  }
+  /** That this Hub has a record now, until this administrator put it away. Not among the others: a page from before this knows no words for it. */
+  started(person: string): { readonly id: number } | null {
+    return (this.db.prepare("SELECT id FROM audit_keep_notices n WHERE kind='started' AND NOT EXISTS (SELECT 1 FROM audit_keep_seen s WHERE s.notice=n.id AND s.person=?) ORDER BY id DESC LIMIT 1").get(person) as { id: number } | undefined) ?? null;
   }
   /** Old ones go, after who had read them, so many rows at a time. True when there may be more. */
   prune(): boolean {

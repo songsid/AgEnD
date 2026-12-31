@@ -2169,7 +2169,7 @@ export function OwnerAgentMessages(props) {
  */
 // S-296: "allowed-list" opens the allowed list in both modes (roles mode maps it to its own route below).
 const ADMIN_TAB_VIEWS = { overview: "overview", people: "people", manage: "people", teams: "teams", permissions: "permissions", groups: "permissions", "allowed-list": "permissions",
-  roles: "permissions", features: "features", "ai-apps": "features", links: "links", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
+  roles: "permissions", audit: "permissions", features: "features", "ai-apps": "features", links: "links", "this-hub": "this-hub", directory: "this-hub", email: "this-hub" };
 let pendingAnchor = "";   // M-3162: a card on Manage to bring into view once it is drawn (Overview's links: "join", "fleets")
 export function takeAdminAnchor() { const a = pendingAnchor; pendingAnchor = ""; return a; }
 function openAdminTab(view, anchor = "") { pendingAnchor = anchor; navigate(`/ui/hub/admin?view=${view}`); }
@@ -2195,6 +2195,7 @@ function AdminTabs({ tabs, current }) {
 function HubAdmin({ admin }) {
   useStore(navStore);                               // ?view= changes without a new route
   const s = useSession();
+  const [auditAsked, setAuditAsked] = useState(0);           // S-1535: how often the notice's Open audit log was pressed
   const [overviewGone, setOverviewGone] = useState(false);   // the route answered 404: an older Hub after all
   useEffect(() => { linkHubOwnerCss(); }, []);             // the tab row and Overview are styled there too (not only Manage)
   if (!admin && !manages(s)) return html`<div class="center hub-empty"><${Empty} icon="key" title=${hw("adminOnly")} hint=${hw("adminOnlyHint")} /></div>`;
@@ -2209,7 +2210,9 @@ function HubAdmin({ admin }) {
   const view = adminView();
   const selected = ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
-  const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
+  // S-1535: told once to every Hub administrator that the audit log now has a record of its own.
+  const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />${admin && typeof hubClient()?.auditRecordNotices === "function" ? html`<${LazyRoomPart} load=${() => import("./hub-audit-notice.js")} name="AuditNotice" optional=${true}
+    props=${{ client: hubClient(), onOpen: roles ? () => { setAuditAsked(n => n + 1); openAdminTab("audit"); } : null }} />` : null}`;
   // M-3887 S2: AgEnD on this Hub — the Hub host's own update, at the top of Overview (a Hub that offers it, a client that can ask).
   const selfUpdate = s?.features?.includes("hub-self-update-v1") && hubClient()?.hubSelfUpdateV1 === true;
   if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col">${selfUpdate ? html`<${LazyRoomPart} load=${() => import("./hub-self-update.js")} name="HubSelfUpdateCard" props=${{ client: hubClient() }} />` : null}<${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
@@ -2234,7 +2237,7 @@ function HubAdmin({ admin }) {
       features: { rooms: roomsLive(), apps: !!s?.features?.includes("mcp-apps-v1"), roles: !!rolesOn(s, hubClient()) } })}
       ${roleTab && listTab ? summary("PermissionSubTabs", { current: onList ? "allowed-list" : "roles" }) : null}</div></div>` : null;
     if (onList) return html`${bar}${top}<${LazyGroups} pick=${m=>m.HubGroupPolicyPage} props=${{roleShortcut:roleTab,directory,ownTitle:false}} />`;
-    return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient()}} /></div></div>`;
+    return html`${bar}${top}<div class="col hub-owner hub-admin-col"><div class="s-section-layout"><${LazyRoomPart} load=${() => import("./hub-roles.js")} name="HubRoles" props=${{client:hubClient(),start:view==="audit"?`audit:${auditAsked}`:null}} /></div></div>`;
   }
   if (current === "teams") return html`${bar}<div class="col hub-owner hub-admin-col"><h2 class="sr-only">${ht("title")}</h2><${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "admin", person: s?.person }} /></div>`;
   // Reached from a fleet's Settings link on a Hub (or a tab) without group permissions: say so instead of a silent admin page.
