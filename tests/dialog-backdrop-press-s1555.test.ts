@@ -63,10 +63,12 @@ describe.each(Object.keys(dialogs))("%s", name => {
   });
 });
 
-it("what was typed is still there after the drag", async () => {
-  const d = await dialogs["Send a secret"]!(() => {}), field = d.dialog.querySelector("input");
-  field.value = "EXAMPLE_NAME"; fire(field, "input"); await settle(3); await drag(field, d.dialog);
-  expect(p.root.querySelector("dialog.dlg input").value).toBe("EXAMPLE_NAME");
+it("what was typed is still there after the drag: the name, and the value, which closing wipes", async () => {
+  const onClose = vi.fn(), d = await dialogs["Send a secret"]!(onClose), fields = () => [...p.root.querySelectorAll("dialog.dlg input, dialog.dlg textarea")].filter((x: any) => !["radio", "checkbox"].includes(x.getAttribute("type"))) as any[];
+  const typed = ["EXAMPLE_NAME", "made-up value"]; expect(fields()).toHaveLength(2);
+  for (const [i, words] of typed.entries()) { fields()[i].value = words; fire(fields()[i], "input"); await settle(3); }
+  for (const field of fields()) await drag(field, d.dialog);
+  expect(fields().map(f => f.value)).toEqual(typed); expect(onClose).not.toHaveBeenCalled();
 });
 
 it("a busy dialog stays open on its dark area; a click with no press seen closes, as before; a second finger changes nothing", async () => {
