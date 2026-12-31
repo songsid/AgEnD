@@ -16042,9 +16042,10 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     // A structural box reader sees the paste in the box until the CLI digests the Enter (claude-code repaints a moment
     // later): give that a bounded window before calling it stranded or lost, as the delivery ladder does.
-    if (this.backend?.readInputRow) {
+    // Codex's box can't be read at all until it is painted again under the submitted text: the same window, for that alone.
+    if (this.backend?.readInputRow || this.backend?.isDeliveryInputReadyPane) {
       const deadline = Date.now() + POST_ENTER_PROOF_WINDOW_MS;
-      while (proof !== "submitted" && Date.now() < deadline) {
+      while ((this.backend.readInputRow ? proof !== "submitted" : proof === "unverifiable") && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
         if (current && !current()) return false;
         proof = await this.confirmSubmitted(signature, baseline);

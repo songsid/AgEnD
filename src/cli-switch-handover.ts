@@ -25,7 +25,8 @@ const MAX_CARDS = 5;
 
 /** What an agent ran on. `profile` null: the CLI's default login; undefined: not known (from before this was recorded). */
 export interface Launch { readonly backend: string; readonly profile?: string | null; readonly cwd: string; readonly windows?: boolean }
-interface LaunchRecord { readonly launch: Launch; readonly owes?: Launch }
+/** `tried`: where the move the note is about went, when that start failed or isn't up yet (`moving`). */
+interface LaunchRecord { readonly launch: Launch; readonly owes?: Launch; readonly tried?: Launch; readonly moving?: boolean }
 
 function launchOf(value: unknown): Launch | null {
   const v = value as Partial<Launch> | null;
@@ -41,8 +42,8 @@ function readRecord(instanceDir: string, cwd: string): LaunchRecord | null {
   let record: LaunchRecord | null = null, recordAt = 0;
   try {
     const file = join(instanceDir, LAST_LAUNCH_FILE), raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    const launch = launchOf(raw?.launch), owes = launchOf(raw?.owes);
-    if (launch) { record = { launch, ...(owes ? { owes } : {}) }; recordAt = statSync(file).mtimeMs; }
+    const launch = launchOf(raw?.launch), owes = launchOf(raw?.owes), tried = launchOf(raw?.tried);
+    if (launch) { record = { launch, ...(owes ? { owes } : {}), ...(tried ? { tried } : {}), ...(raw?.moving === true ? { moving: true } : {}) }; recordAt = statSync(file).mtimeMs; }
   } catch { /* none yet, or unreadable */ }
   try {
     const file = join(instanceDir, "session-id.backend"), backend = readFileSync(file, "utf8").trim();
@@ -71,16 +72,17 @@ export function rememberBeforeRuntimeChange(instanceDir: string, before: Launch)
  * `moved`: this very start leaves another CLI or computer, so it needs a new conversation. A note that is only still due
  * says nothing about that: the CLI that didn't take it may have a conversation of its own by now, and keeps it.
  */
-export function leftBehind(instanceDir: string, now: Launch, startsFresh = false): { readonly from: Launch; readonly moved: boolean } | null {
+export function leftBehind(instanceDir: string, now: Launch, startsFresh = false): { readonly from: Launch; readonly moved: boolean; readonly tried?: Launch } | null {
   const record = readRecord(instanceDir, now.cwd);
   if (!record) return null;
   const last = record.launch;
   if (last.backend !== now.backend || !!last.windows !== !!now.windows) return { from: last, moved: true };
+  // The start elsewhere failed and it is back: that start has already set the conversation aside, or asked for a fresh one.
+  if (record.moving && record.tried) return { from: last, moved: true, tried: record.tried };
   const otherAccount = last.profile !== undefined && now.profile !== undefined && last.profile !== now.profile;
   // Kiro keeps its conversations beside the login. Claude Code's are copied along, and the switch asks for a fresh start when that failed.
   if (otherAccount && credentialSwitchStartsFresh(now.backend) && (startsFresh || !credentialSwitchCarriesConversation(now.backend))) return { from: last, moved: false };
-  const owes = record.owes;   // back on what the note was about: nothing to tell
-  return owes && !(owes.backend === now.backend && !!owes.windows === !!now.windows && (owes.profile ?? null) === (now.profile ?? null)) ? { from: owes, moved: false } : null;
+  return record.owes ? { from: record.owes, moved: false, ...(record.tried ? { tried: record.tried } : {}) } : null;
 }
 
 export interface HandoverCard { readonly code: string; readonly title: string; readonly status: string }
@@ -88,6 +90,8 @@ export interface HandoverFacts {
   readonly name: string;
   readonly from: Launch;
   readonly to: Launch;
+  /** Back on `from` after a start on this one failed. */
+  readonly tried?: Launch;
   readonly history: readonly HandoffMessage[];
   readonly cards: readonly HandoverCard[];
   readonly soul: boolean;
@@ -99,10 +103,12 @@ export interface HandoverFacts {
 const plain = (path: string): string | null => /[\x00-\x1f\x7f]/.test(path) ? null : path;
 const sizeText = (bytes: number): string => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-function openingLine(from: Launch, to: Launch): string {
+function openingLine(f: Pick<HandoverFacts, "from" | "to" | "tried">): string {
+  const { from, to } = f;
   const cli = (l: Launch) => Object.hasOwn(BACKEND_LABELS, l.backend) ? BACKEND_LABELS[l.backend]! : escapeInboundField(l.backend);
   const place = (l: Launch) => l.windows ? "a Windows computer" : "the AgEnD computer";
   const account = (l: Launch) => l.profile ? `the account "${escapeInboundField(l.profile)}"` : "the default account";
+  if (f.tried) return `You still run on ${cli(to)}: the change to ${f.tried.backend !== to.backend ? cli(f.tried) : place(f.tried)} was not completed.`;
   if (from.backend !== to.backend) return `You now run on ${cli(to)} instead of ${cli(from)}.`;
   if (!!from.windows !== !!to.windows) return `You now run on ${place(to)} instead of ${place(from)}.`;
   return `You now use ${account(to)} instead of ${account(from)}.`;
@@ -112,7 +118,7 @@ function openingLine(from: Launch, to: Launch): string {
 export function handoverText(f: HandoverFacts): string {
   const quoted = (s: string) => escapeInboundBody(s.replace(/<(\/?record)>/gi, "‹$1›"));
   const lines = ["[system:handover]",
-    `${openingLine(f.from, f.to)} The earlier conversation did not carry over, so this is a new session. AgEnD put this handover together from its own records.`];
+    `${openingLine(f)} The earlier conversation did not carry over, so this is a new session. AgEnD put this handover together from its own records.`];
   const messages = handoffWindow([...f.history]);
   if (messages.length) {
     lines.push("", messages.length === 1
@@ -158,7 +164,7 @@ export class SwitchHandover {
   private lapsed = false;
   private started = false;
   private readonly waiting = new Set<() => void>();
-  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, readonly text: string) {}
+  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, readonly text: string, private readonly tried?: Launch) {}
   get accepted(): boolean { return this.given; }
   /** The CLI took the note: it isn't due again. */
   accept(): void { this.given = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
@@ -174,11 +180,21 @@ export class SwitchHandover {
   }
   /** The new CLI is up: from here on it is what the agent last ran on. */
   up(): void { this.started = true; this.record(); }
-  private record(): void { recordLaunch(this.instanceDir, this.now, this.given || this.lapsed ? undefined : this.from); }
+  private record(): void { launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}) }); }
 }
 
-export function recordLaunch(instanceDir: string, now: Launch, owes?: Launch): void {
-  try { writeRecord(instanceDir, { launch: now, ...(owes ? { owes } : {}) }); } catch { /* the next start compares with the older record */ }
+/**
+ * The CLI is up. A terminal CLI has named itself the owner of the saved session by now; an ACP agent doesn't, and an old
+ * terminal CLI's name left there would only be told from a newer one by the files' times.
+ */
+export function launchUp(instanceDir: string, now: Launch, due?: Omit<LaunchRecord, "launch">): void {
+  const owner = join(instanceDir, "session-id.backend");
+  try { if (readFileSync(owner, "utf8").trim() !== now.backend) atomicWriteFileSync(owner, now.backend); } catch { /* none: nothing to correct */ }
+  recordLaunch(instanceDir, now, due);
+}
+
+export function recordLaunch(instanceDir: string, now: Launch, due: Omit<LaunchRecord, "launch"> = {}): void {
+  try { writeRecord(instanceDir, { launch: now, ...due }); } catch { /* the next start compares with the older record */ }
 }
 
 /**
@@ -209,17 +225,17 @@ export interface HandoverSources {
 export async function dueHandover(name: string, instanceDir: string, now: Launch, sources: HandoverSources): Promise<SwitchHandover | null> {
   const left = leftBehind(instanceDir, now, freshStartAsked(instanceDir));
   if (!left) return null;
-  const { from } = left;
+  const { from, tried } = left;
   if (left.moved) {
     startFresh(instanceDir);
     // Due from here on: the new CLI may come up (and own the session) in a start that still fails afterwards.
-    recordLaunch(instanceDir, from, from);
+    recordLaunch(instanceDir, from, { owes: from, tried: tried ?? now, moving: true });
   }
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
   const here = !now.windows;   // on a Windows computer this computer's files can't be read
   const [git, transcript] = await Promise.all([here ? gitState(now.cwd) : null, here && !from.windows ? sources.transcript(from).catch(() => null) : null]);
-  const text = handoverText({ name, from, to: now, git, transcript,
+  const text = handoverText({ name, from, to: now, ...(tried ? { tried } : {}), git, transcript,
     history: attempt(() => sources.history(), []), cards: attempt(() => sources.cards(), []).slice(0, MAX_CARDS),
     soul: here && existsSync(join(now.cwd, "soul.md")), chatFile: here ? attempt(() => sources.chatFile(), null) : null });
-  return new SwitchHandover(instanceDir, now, from, text);
+  return new SwitchHandover(instanceDir, now, from, text, tried);
 }

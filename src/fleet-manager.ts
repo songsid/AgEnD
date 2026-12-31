@@ -640,7 +640,7 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
-import { dueHandover, recordLaunch, rememberBeforeRuntimeChange, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
+import { dueHandover, launchUp, rememberBeforeRuntimeChange, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
 import { oldTranscript } from "./cli-transcripts.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -9423,7 +9423,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
     });
     if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
-    return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now),
+    return { handover, up: () => handover ? handover.up() : launchUp(dir, now),
       current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
 

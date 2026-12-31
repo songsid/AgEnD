@@ -1135,8 +1135,9 @@ export class AcpRunner extends EventEmitter {
   }
 
   /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
-  private switchHandover: { readonly text: string; accept(): void } | null = null;
-  setSwitchHandover(handover: { readonly text: string; accept(): void }): void { this.switchHandover = handover; }
+  private switchHandover: { readonly text: string; accept(): void; lapse?(): void } | null = null;
+  private handoverRefusals = 0;
+  setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void }): void { this.switchHandover = handover; }
   private handoverItem(): InboundItem | null {
     return this.switchHandover && { content: this.switchHandover.text, raw: true, kind: "fleet_inbound", handover: true, epoch: this.deliveryEpoch, turnId: `${this.bootId.slice(0, 8)}-${++this.turnSeq}`,
       meta: { from_instance: "system", source: "handover", user: "system", ts: new Date(this.now()).toISOString(), chat_id: "", thread_id: "" } };
@@ -1181,8 +1182,9 @@ export class AcpRunner extends EventEmitter {
       if (this.stopping || this.writesFenced) { this.deferDurable(meta, "the instance is stopping"); this.failHuman(item, "the instance stopped before it was sent"); return; }
       if (item.epoch !== this.deliveryEpoch) { this.deferDurable(meta, "delivery epoch changed before submission"); this.noteCancelledHuman(meta); this.finishHumanReceipt(item, false); return; }
       if (this.adapter.health().process !== "running") { this.deferDurable(meta, "the agent is not running"); this.failHuman(item, "the agent is not running"); return; }
-      // Refused by an agent that still runs: this message would reach it with no idea of what came before. The next one tries again.
-      if (this.switchHandover) { this.deferDurable(meta, "the agent did not take the handover", 30_000); this.failHuman(item, "the agent did not take the handover"); return; }
+      // Refused by an agent that still runs: this message would reach it with no idea of what came before. The next one tries
+      // again; refused a second time, the message goes without it, as on a terminal, rather than none ever arriving.
+      if (this.switchHandover && ++this.handoverRefusals < 2) { this.deferDurable(meta, "the agent did not take the handover", 30_000); this.failHuman(item, "the agent did not take the handover"); return; }
       this.startingItem = item;
     }
 
@@ -1250,7 +1252,8 @@ export class AcpRunner extends EventEmitter {
   private proveConsumed(t: NonNullable<AcpRunner["turn"]>, proof: string): void {
     if (t.consumed) return;
     t.consumed = true;
-    if (t.item.handover) { this.switchHandover?.accept(); this.switchHandover = null; }
+    // A message the agent took begins its conversation: a handover after it would no longer be true.
+    if (this.switchHandover) { if (t.item.handover) this.switchHandover.accept(); else this.switchHandover.lapse?.(); this.switchHandover = null; }
     const status = statusOf(t.item.meta);
     if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
     if (status) this.emit("message_delivered", status);

@@ -70,6 +70,23 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     await h.daemon.giveSwitchHandover();
     expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
   }, 15_000);
+  // S-1613, seen in a real round: Codex had the handover, but its box wasn't painted again yet when AgEnD looked, once.
+  it.each([[600, 1], [60_000, 0]])("Codex's box is painted again %i ms after Enter: taken %i times, never pasted or entered twice", async (after, taken) => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.setSwitchHandover(note);
+    let entered = 0;
+    h.paste.mockImplementation(async (text: string) => { h.setPane(`› ${text}\n  Context 100% left`); return true; });
+    const enter = vi.fn(async () => {
+      entered = Date.now();
+      return true;
+    });
+    h.daemon.tmux.sendSpecialKey = enter;
+    const drawn = h.daemon.tmux.capturePane;
+    h.daemon.tmux.capturePane = async () => !entered ? drawn() : Date.now() - entered < after
+      ? `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n› Ask Codex to do anything\n  Context 100% left`;
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
+  }, 20_000);
   it("missed at the sign-in screen, it goes at the CLI's next launch, before any message", async () => {
     const h = makeDaemon(), note = handover();
     let signedIn = false;

@@ -210,7 +210,7 @@ describe("Codex baseline ownership (#1359), native 0.160.0 frames", () => {
     daemon["tmux"] = standingIn<TmuxManager>({ capturePane: vi.fn(async () => entered ? OLDER : WARNING), pasteBuffer: paste,
       sendSpecialKey: enter, getLastSendSpecialKeyError: () => null });
     const promise = daemon["submitSystemPaste"](TEXT, "instruction-reload-notice");
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(5_000);   // S-1613: it looks again for 3 s
     expect(await promise).toBe(false);
     expect(paste).toHaveBeenCalledExactlyOnceWith(TEXT);
     expect(enter).toHaveBeenCalledExactlyOnceWith("Enter");

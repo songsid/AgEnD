@@ -112,7 +112,7 @@ describe("S-1599: when a handover is due", () => {
     expect(await a.start(config("codex"))).toBeNull();
   });
 
-  it("a start that fails after the new CLI came up still leaves it due; back on the old CLI there is nothing to tell", async () => {
+  it("a start that fails after the new CLI came up still leaves it due", async () => {
     const a = agend();
     await a.start(config("claude-code"));
     dies = true;
@@ -120,10 +120,50 @@ describe("S-1599: when a handover is due", () => {
     writeFileSync(join(dir(), "session-id.backend"), "codex");           // it owned the session before the start failed
     dies = false;
     expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
+  });
+
+  it("S-1613: a start on the new CLI fails and the agent goes back: fresh, with a handover that says so, once", async () => {
+    const a = agend();
+    await a.start(config("claude-code"));
+    a.say("user", "remember the blue folder");
     dies = true;
-    await expect(a.start(config("grok"))).rejects.toThrow("did not start");
+    await expect(a.start(config("codex"))).rejects.toThrow("did not start");
+    rmSync(join(dir(), "crash-state.json"));                             // that start read the mark, and set the session aside
+    dies = false; takes = false;
+    const text = await a.start(config("claude-code"));
+    expect(text).toContain("You still run on Claude Code: the change to Codex was not completed. The earlier conversation did not carry over, so this is a new session.");
+    expect(text).toContain("hanna: remember the blue folder");
+    expect(freshAsked()).toBe(true);
+    rmSync(join(dir(), "crash-state.json"));
+    takes = true;                                                        // still due: the same words, and its new conversation is left alone
+    expect(await a.start(config("claude-code"))).toContain("You still run on Claude Code: the change to Codex was not completed.");
+    expect(freshAsked()).toBe(false);
+    expect(await a.start(config("claude-code"))).toBeNull();
+  });
+
+  it("S-1613: two failed changes in a row name the last one; a change that then works is an ordinary one", async () => {
+    const a = agend();
+    await a.start(config("claude-code"));
+    dies = true;
+    for (const cli of ["codex", "grok"]) await expect(a.start(config(cli))).rejects.toThrow("did not start");
+    await expect(a.start(config("claude-code"))).rejects.toThrow("did not start");   // the way back fails too
     dies = false;
+    expect(await agend().start(config("claude-code"))).toContain("You still run on Claude Code: the change to Grok was not completed.");
+    expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
     expect(await a.start(config("codex"))).toBeNull();
+  });
+
+  it("S-1613: an ACP agent takes an old terminal CLI's name off the saved session, so file times can't bring it back", async () => {
+    const a = agend(), owner = join(dir(), "session-id.backend");
+    await a.start(config("claude-code"));
+    writeFileSync(owner, "claude-code");
+    await a.start(config("grok"));
+    expect(readFileSync(owner, "utf8")).toBe("grok");
+    const later = new Date(Date.now() + 5 * 60_000); utimesSync(owner, later, later);   // a copy of the folder that reset the times
+    expect(await a.start(config("grok"))).toBeNull();
+    rmSync(owner);
+    await a.start(config("grok"));
+    expect(existsSync(owner)).toBe(false);                               // and none is made up
   });
 
   it("an older AgEnD ran in between and changed the CLI: its record of the session's owner counts, when it is newer", async () => {
