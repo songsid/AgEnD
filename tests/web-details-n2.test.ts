@@ -235,9 +235,12 @@ describe("Details (Q1 = B)", () => {
     (globalThis as any).confirm = (msg: string) => { asked.push(msg); return answer; };
     await choose(pg, "Stop agent");
     expect(calls.filter(c => c.startsWith("POST"))).toEqual([]);
+    expect(asked).toEqual(["Stop web-dev? This interrupts any work in progress."]);
+    // It names the agent as this page's title does.
+    applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, display_name: "Web Builder" } : i) }); await settle(4);
     answer = true;
     await choose(pg, "Stop agent");
-    expect(asked).toEqual(Array(2).fill("Stop web-dev? This interrupts any work in progress."));
+    expect(asked.at(-1)).toBe("Stop Web Builder? This interrupts any work in progress.");
     await choose(pg, "Pause");
     expect(calls.filter(c => c.startsWith("POST"))).toEqual(["POST /ui/stop/web-dev", "POST /api/settings/instances/web-dev/pause"]);
     await go("/ui/fleet/agent/api-server");
