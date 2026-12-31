@@ -35,9 +35,10 @@ export interface Launch { readonly backend: string; readonly profile?: string | 
 export interface Kept { readonly session?: string; readonly acp?: string; readonly shown?: string }
 /**
  * `tried`: where the move the note is about went, when that start failed or isn't up yet (`moving`). `back`: it is on the CLI
- * it never really left again, and was sent on with its conversation.
+ * it never really left again, and was sent on with its conversation; `sentTo` is that one, where a CLI may open another (Codex).
+ * `kept` lasts until a CLI is up: from then on the conversation it is in can change, and the next move asks anew.
  */
-interface LaunchRecord { readonly launch: Launch; readonly owes?: Launch; readonly tried?: Launch; readonly moving?: boolean; readonly kept?: Kept; readonly back?: boolean }
+interface LaunchRecord { readonly launch: Launch; readonly owes?: Launch; readonly tried?: Launch; readonly moving?: boolean; readonly kept?: Kept; readonly back?: boolean; readonly sentTo?: string }
 
 function launchOf(value: unknown): Launch | null {
   const v = value as Partial<Launch> | null;
@@ -68,7 +69,7 @@ function readRecord(instanceDir: string, cwd: string): LaunchRecord | null {
   try {
     const file = join(instanceDir, LAST_LAUNCH_FILE), raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     const launch = launchOf(raw?.launch), owes = launchOf(raw?.owes), tried = launchOf(raw?.tried);
-    if (launch) { record = { launch, ...(owes ? { owes } : {}), ...(tried ? { tried } : {}), ...(raw?.moving === true ? { moving: true } : {}), ...(raw?.back === true ? { back: true } : {}), ...(keptOf(raw?.kept) ? { kept: keptOf(raw?.kept) } : {}) }; recordAt = statSync(file).mtimeMs; }
+    if (launch) { record = { launch, ...(owes ? { owes } : {}), ...(tried ? { tried } : {}), ...(raw?.moving === true ? { moving: true } : {}), ...(raw?.back === true ? { back: true } : {}), ...(typeof raw?.sentTo === "string" && SESSION_ID.test(raw.sentTo) ? { sentTo: raw.sentTo } : {}), ...(keptOf(raw?.kept) ? { kept: keptOf(raw?.kept) } : {}) }; recordAt = statSync(file).mtimeMs; }
   } catch { /* none yet, or unreadable */ }
   try {
     const file = join(instanceDir, "session-id.backend"), backend = readFileSync(file, "utf8").trim();
@@ -108,7 +109,7 @@ export function goBack(instanceDir: string, left: { readonly from: Launch; reado
   for (const [file, content] of restore) atomicWriteFileSync(join(instanceDir, file), content, { mode: 0o600 });
   if (freshStartAsked(instanceDir)) unlinkSync(join(instanceDir, CRASH_STATE));
   // Codex can come up in another conversation of the folder: which one it was stays on record, and `launched` compares.
-  writeRecord(instanceDir, { launch: left.from, owes: left.from, tried: left.tried, back: true, ...(left.kept?.shown ? { kept: { shown: left.kept.shown } } : {}) });
+  writeRecord(instanceDir, { launch: left.from, owes: left.from, tried: left.tried, back: true, ...(left.kept?.shown ? { sentTo: left.kept.shown, kept: { shown: left.kept.shown } } : {}) });
 }
 /**
  * A change to another CLI or computer is under way: on record as soon as anything is set aside for it, before whatever can
@@ -254,7 +255,7 @@ export class SwitchHandover {
   /** The new CLI is up: from here on it is what the agent last ran on. */
   private record(): void {
     if (!this.published || !(this.running || this.given || this.lapsed)) return;
-    launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true, ...(this.session ? { kept: { shown: this.session } } : {}) } : {}) });
+    launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true, ...(this.session ? { sentTo: this.session } : {}) } : {}) });
     const first = this.whenUp; this.whenUp = undefined; first?.();
   }
 }
@@ -327,5 +328,5 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
     history: attempt(() => sources.history(), []), cards: attempt(() => sources.cards(), []).slice(0, MAX_CARDS),
     soul: here && existsSync(join(now.cwd, "soul.md")), chatFile: here ? attempt(() => sources.chatFile(), null) : null });
   return new SwitchHandover(instanceDir, now, from, text, tried, tried && left.back ? wentOnText(now, tried) : null, () => sources.up?.(),
-    left.back ? readRecord(instanceDir, now.cwd)?.kept?.shown : undefined);
+    left.back ? readRecord(instanceDir, now.cwd)?.sentTo : undefined);
 }

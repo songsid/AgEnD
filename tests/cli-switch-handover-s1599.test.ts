@@ -301,6 +301,25 @@ describe("S-1599: when a handover is due", () => {
       expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: another });
     });
 
+    it.each(["at the start", "through Settings", "with the return not up yet"])("Codex: back after a failed change, the line not taken, then moved in the terminal; a second change fails: %s", async how => {
+      const a = agend(); rollout(thread); rollout(another); opens = thread;
+      await on(a, config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      if (how === "with the return not up yet") await fail(a, config("codex"));   // it never opened anything: still the first one
+      else {
+        takes = false;
+        expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+        await shows(a, another);                                                  // `/resume` in the terminal, before any message
+      }
+      const last = how === "with the return not up yet" ? thread : another;
+      if (how === "through Settings") (a.fm.agentRuntimeChanges() as unknown as { host: { fresh(name: string, id: string): () => void } }).host.fresh("worker", "00000000-0000-4000-8000-000000000003");
+      rmSync(at("codex-resume-next.json"), { force: true });
+      await fail(a, config("claude-code"));
+      opens = last; takes = true;
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: last, only: true });
+    });
+
     it("Codex: one from an earlier launch, or read off a screen a person scrolled back, is not taken for its own", async () => {
       const a = agend(); rollout(thread);
       await a.start(config("codex")); await shows(a, thread);
