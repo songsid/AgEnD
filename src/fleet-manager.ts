@@ -35911,7 +35911,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const replyTriggers = this.classicChannels?.getReplyTriggers(channelId, msg.adapterId, this.fleetConfig?.defaults?.reply_triggers) ?? DEFAULT_REPLY_TRIGGERS;
       const repliesToUs = replyTriggers && !!adapterBotUserId && msg.replyToAuthorId === adapterBotUserId && msg.replyToChain !== true;
       // Snapshot/quoted content is context, never the forwarder's own mention.
-      const addressText = msg.source === "discord" ? (msg.humanOriginalBody ?? text) : text;
+      const addressText = msg.source === "discord" || msg.forwarded?.length ? (msg.humanOriginalBody ?? text) : text;
       const isMentioned = (mentionTag && addressText.includes(mentionTag)) || repliesToUs;
       if (!isMentioned) {
         // Bare attachment (no @mention) — already saved above; just acknowledge.

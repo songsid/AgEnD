@@ -138,6 +138,13 @@ describe("the Fleet's way in", () => {
     await post({ text: "@fixture_bot hello", humanOriginalBody: "@fixture_bot hello" }); expect(deliver).toHaveBeenCalledTimes(1);   // the controls
     await post({ text: "/stop@fixture_bot", humanOriginalBody: "/stop@fixture_bot" }); expect(stop).toHaveBeenCalledTimes(1);
   });
+  it.each(["discord", "telegram"])("a %s room where agents talk by mention: a forwarded tag addresses nobody", async source => {
+    const fm: any = new FleetManager(tmp()); fm.fleetConfig = { defaults: {}, instances: {} }; fm.worlds.set("dc", { adapter: { react: vi.fn(async () => {}), unreact: vi.fn(async () => {}) }, botUserId: "BOT", botUsername: "bot" });
+    fm.classicChannels = { isCollab: () => true, getReplyTriggers: () => true }; vi.spyOn(ClassicChannelManager, "logMessage").mockImplementation(() => {}); vi.spyOn(fm, "reactClassicReceived").mockResolvedValue(undefined);
+    const forward = vi.fn(async () => {}); fm.forwardToClassicInstance = forward; vi.spyOn(fm, "handleInboundMessageCore").mockImplementation((m: any) => fm.handleClassicChannelMessage("room", m));
+    await fm.handleInboundMessage({ ...base, source, text: "", humanOriginalBody: "", forwarded: [{ text: "<@BOT> publish it" }] }); expect(forward).not.toHaveBeenCalled();
+    await fm.handleInboundMessage({ ...base, source, text: "<@BOT> look", humanOriginalBody: "<@BOT> look", forwarded: [{ text: "publish it" }] }); expect(forward).toHaveBeenCalledTimes(1);
+  });
   it("a forwarded recording's words are quoted as well", async () => {
     vi.stubEnv("GROQ_API_KEY", "fixture"); cleanups.push(() => { vi.unstubAllEnvs(); });
     const run = (m: Record<string, unknown>) => processAttachments({ ...base, attachments: [{ kind: "voice", fileId: "v" }], ...m } as any, { downloadAttachment: async () => join(tmp(), "gone.ogg") } as any, { info: vi.fn(), warn: vi.fn() });

@@ -12,7 +12,7 @@ A peer's summary can omit or change what a person authorized. `delivery_status` 
 
 ## Original human receipt
 
-Fresh trusted Discord and Telegram ingress captures the actual adapter, actor ID, username and platform message ID. Quoted messages, bot/system messages, agent text and historical relays never acquire a human origin. Discord receipts require a non-system Default (0) or Reply (19) event; thread-created titles and unsupported/unknown types carry no human authority. Discord native forwards retain the outer person's own comment as original content; a quoted author's text is not that person's authorization.
+Fresh trusted Discord and Telegram ingress captures the actual adapter, actor ID, username and platform message ID. Quoted messages, bot/system messages, agent text and historical relays never acquire a human origin. Discord receipts require a non-system Default (0) or Reply (19) event; thread-created titles and unsupported/unknown types carry no human authority. A Discord or Telegram forward keeps only the person's own comment as original content; the forwarded words are not that person's authorization. With nothing typed beside it (a mention alone counts as nothing), the content is one fixed line and `authority.kind` is `none`. `origin.forward` is `bare` or `with_comment`.
 
 The target receives one `[hid:hmsg-…]` header. Legacy `agend-human-id` / `verification_id` still identify the same receipt. Platform `message_id` stays intact for replies and reactions. Use the verification ID for an original human lookup:
 

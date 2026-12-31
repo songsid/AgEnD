@@ -12,7 +12,7 @@ Agent 的摘要可能省略或改變使用者授權的內容。過去 `delivery_
 
 ## 原始使用者收據
 
-新的 Discord、Telegram 事件會由可信任的 SDK 入口記錄實際 adapter、使用者 ID、username 與平台訊息 ID。引用文字、bot／系統訊息、agent 文字和歷史轉交不會補上 human origin。Discord 收據只接受非 system 的 Default (0) 或 Reply (19) 事件；建立主題的標題及不支援／未知的 type 不具有使用者授權。Discord 原生轉寄的原始內容只記外層使用者自己輸入的文字；引用者的文字不等於這位使用者的授權。
+新的 Discord、Telegram 事件會由可信任的 SDK 入口記錄實際 adapter、使用者 ID、username 與平台訊息 ID。引用文字、bot／系統訊息、agent 文字和歷史轉交不會補上 human origin。Discord 收據只接受非 system 的 Default (0) 或 Reply (19) 事件；建立主題的標題及不支援／未知的 type 不具有使用者授權。Discord 或 Telegram 轉傳的訊息，原始內容只記這位使用者自己輸入的文字。轉傳的文字不等於這位使用者的授權。如果沒有輸入任何文字（只有 @ 提及也算沒有），原始內容會是一行固定的文字，`authority.kind` 是 `none`。`origin.forward` 會是 `bare` 或 `with_comment`。
 
 目標收到一個 `[hid:hmsg-…]`。舊的 `agend-human-id`／`verification_id` 仍是同一張收據。平台 `message_id` 仍供回覆和反應使用。查原始使用者收據時使用驗證 ID：
 
