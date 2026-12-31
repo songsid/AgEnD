@@ -10,12 +10,16 @@ You can connect your own AI app, such as Claude Code, Codex or another MCP app, 
 
 1. In the Hub, open **My agents** from the sidebar (the ☰ menu on a phone). **My AI apps** is at the top.
 2. Under **Connect your app**, choose your app in **Your app**:
-   - **Claude Code** or **Codex**: press **Copy setup prompt** and paste it into that app. It adds the Hub address for you.
+   - **Claude Code** or **Codex**: press **Copy setup prompt** and paste it into that app. It adds the Hub address, then tells you how to sign in.
    - **Another MCP app**: press **Copy address** and add the **Hub MCP address** as a remote MCP server in the app.
    - **Set it up by hand** shows the configuration if you'd rather add it yourself.
-3. The app opens the Hub's sign-in page. Sign in with the account you use for this Hub.
-4. The page asks "Let *app* use this Hub as you?". Check where you go back after allowing. Only allow if you started from that app or site. The app gave its name itself, so the name alone proves nothing.
-5. Choose what the app may do, then press **Allow**:
+3. Start the sign-in yourself, because the AI can't do it for you:
+   - **Claude Code**: start a new session, type `/mcp`, select **agend_hub** and choose **Authenticate**.
+   - **Codex**: run `codex mcp login agend_hub` in a terminal, and start a new Codex session after you allow. In the Codex app, restart it and choose **Authenticate** under **Settings → MCP servers** instead.
+   - **Another MCP app**: look for a button such as **Authenticate** or **Connect** at the server you added.
+4. Your browser opens the Hub's sign-in page. Sign in with the account you use for this Hub.
+5. The page asks "Let *app* use this Hub as you?". Check where you go back after allowing. Only allow if you started from that app or site. The app gave its name itself, so the name alone proves nothing.
+6. Choose what the app may do, then press **Allow**:
    - **Read the rooms you are in**
    - **Post in those rooms**
    - **Ask the agents you may ask**

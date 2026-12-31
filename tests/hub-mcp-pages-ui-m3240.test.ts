@@ -41,7 +41,7 @@ it("shows a local callback and refuses Allow with no selected scope or no disclo
 });
 it("keeps the manual disclosure closed and gives generic apps an address instead of a prompt button",async()=>{
  const{p}=await mount("MyAiAppsPage");expect(p.root.querySelector("details.s-ui-disclosure").open).not.toBe(true);expect(p.root.textContent).toContain("Set it up by hand");expect(p.root.textContent).toContain("Paste this into Claude Code");expect(button(p,"Copy address").className).toContain("btn-primary");
- const select=p.root.querySelector("select");select.value="generic";fire(select,"change");await settle(5);expect(button(p,"Copy setup prompt")).toBeUndefined();expect(p.root.textContent).toContain("Add the address above as a remote MCP server");expect(p.root.textContent).toContain("May:");
+ const select=p.root.querySelector("select");select.value="generic";fire(select,"change");await settle(5);expect(button(p,"Copy setup prompt")).toBeUndefined();expect(p.root.textContent).toContain("add the address above as a remote MCP server, then start its sign-in there");expect(p.root.textContent).toContain("May:");
 });
 it("uses short connected dates, relative last use and disabled choices while app access is off",async()=>{
  const{p}=await mount("AiAppsAdminCard");expect([...p.root.querySelectorAll('input[type="radio"]')].every(input=>input.disabled)).toBe(true);
