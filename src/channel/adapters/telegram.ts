@@ -4,6 +4,7 @@ import {
   promptCallbackPattern,
 } from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
+import type { ForwardedMessage } from "../../forwarded-message.js";
 import { EventEmitter } from "node:events";
 import { inboxTempName } from "../inbox-temp-name.js";
 import { Agent as HttpAgent } from "node:http";
@@ -265,6 +266,21 @@ function isReplyRefusal(err: unknown): boolean {
 }
 
 /** Extract plain text from Rich Message blocks (Bot API 10.1) */
+/**
+ * M-5992: a message Telegram marks as forwarded (`forward_origin`), with the words it carries. Telegram sends a forward
+ * without anything typed beside it: a comment is a message of its own. Undefined: not a forward.
+ */
+function forwardedOf(msg: { forward_origin?: unknown }, text: string): ForwardedMessage[] | undefined {
+  const o = msg.forward_origin as { type?: string; date?: number; sender_user?: { first_name?: string; last_name?: string; username?: string };
+    sender_user_name?: string; sender_chat?: { title?: string }; chat?: { title?: string }; author_signature?: string } | undefined;
+  if (!o || typeof o !== "object") return undefined;
+  const user = o.sender_user, name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
+  const from = o.type === "user" ? (name && user?.username ? `${name} (${user.username})` : name || user?.username)
+    : o.type === "hidden_user" ? o.sender_user_name : o.author_signature ?? o.sender_chat?.title ?? o.chat?.title;
+  const chat = o.type === "channel" ? o.chat?.title : o.type === "chat" ? o.sender_chat?.title : undefined;
+  return [{ text, ...(from ? { from } : {}), ...(chat ? { chat } : {}), ...(typeof o.date === "number" && o.date > 0 ? { sentAt: new Date(o.date * 1000) } : {}) }];
+}
+
 function extractRichText(blocks: unknown[]): string {
   if (!Array.isArray(blocks)) return "";
   const parts: string[] = [];
@@ -610,7 +626,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         const threadId = msg.message_thread_id != null ? String(msg.message_thread_id) : undefined;
         const messageId = String(msg.message_id);
         const username = msg.from?.username ?? msg.from?.first_name ?? String(userId);
-        const text = extractRichText(msg.rich_message.blocks ?? []);
+        const words = extractRichText(msg.rich_message.blocks ?? []), forwarded = forwardedOf(msg, words), text = forwarded ? "" : words;
 
         this.emit("message", {
           source: "telegram",
@@ -624,6 +640,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
           timestamp: new Date(msg.date * 1000),
           isBotMessage: msg.from?.is_bot ?? false,
           humanOriginalBody: text,
+          ...(forwarded ? { forwarded } : {}),
           humanOrigin: nativeHumanOrigin("telegram", this.id, String(userId), msg.from?.username, msg.from?.is_bot, messageId, undefined, {kind:msg.chat.type==="private"?"user":"group",id:msg.chat.type==="private"?String(userId):String(msg.chat.id),roomId:String(msg.chat.id)}),
         });
         return; // Don't call next — we handled it
@@ -666,6 +683,8 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       // Preserve its intended emoji (or a neutral marker) and keep it out of the
       // attachment pipeline so it is neither downloaded nor auto-reacted to.
       if (!text && msg.sticker) text = msg.sticker.emoji?.trim() || "[Sticker]";
+      const forwarded = forwardedOf(msg, text);
+      if (forwarded) text = "";   // its words are not the sender's
       // Collect attachments
       const attachments = this._extractAttachments(msg);
 
@@ -683,6 +702,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         timestamp: new Date(msg.date * 1000),
         isBotMessage: msg.from?.is_bot ?? false,
         humanOriginalBody: text,
+        ...(forwarded ? { forwarded } : {}),
         humanOrigin: nativeHumanOrigin("telegram", this.id, String(userId), msg.from?.username, msg.from?.is_bot, messageId, undefined, {kind:msg.chat.type==="private"?"user":"group",id:msg.chat.type==="private"?String(userId):String(msg.chat.id),roomId:String(msg.chat.id)}),
         attachments: attachments.length > 0 ? attachments : undefined,
         replyTo: msg.reply_to_message?.message_id != null

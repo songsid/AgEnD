@@ -361,6 +361,10 @@ export interface InboundMessage {
   /** Trusted adapter facts, absent for bots and unknown actor identity. */
   humanOrigin?: import("../human-delivery-receipts.js").HumanOrigin;
   humanOriginalBody?: string;
+  /** M-5992: messages the sender forwarded with this one, as the platform marks them. `text` is then only what they typed. */
+  forwarded?: import("../forwarded-message.js").ForwardedMessage[];
+  /** The Fleet's own: the forward as the agent gets it, for the web chat to show in the person's words instead. */
+  forwardAgentText?: string;
   source: string;
   adapterId: string;
   chatId: string;

@@ -181,6 +181,7 @@ import { loginNoticeMode, normalizeNoticeDelivery, setNoticeMode } from "./notic
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { WorkingRecoveryCoordinator, WORKING_RECOVERY_KIND, buildWorkingRecoveryPrompt, type RecoveryCause } from "./working-recovery.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV, PUBLIC_TUNNEL_TOKEN_HINT, normalizePublicTunnelToken } from "./public-tunnel-config.js";
+import { FORWARD_ONLY_TEXT, forwardedInbound } from "./forwarded-message.js";
 import { humanOwnerObjectId, humanReceiptMayMove, admittedHumanWebIngress, admittedNativeHumanIngress, webHumanOrigin, isWebSessionIdentity, type WebSessionIdentity, type HumanOrigin } from "./human-delivery-receipts.js";
 import { SettingsBaselines } from "./settings-baseline.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
@@ -22314,6 +22315,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private async handleInboundMessage(msg: InboundMessage): Promise<void> {
     msg = { ...msg, humanOriginalBody: msg.humanOriginalBody ?? msg.text, humanOrigin: msg.isBotMessage ? undefined : msg.humanOrigin && { ...msg.humanOrigin } };
+    // M-5992: what the sender forwarded reaches the agent as a marked quote, and the receipt covers only what they typed.
+    // Here, before anything reads the text: a forwarded "/stop" is no command, and a forwarded @mention addresses nobody.
+    if (msg.forwarded?.length) {
+      const inbound = forwardedInbound(msg.humanOriginalBody ?? "", msg.forwarded, msg.username);
+      msg = { ...msg, text: inbound.text, humanOriginalBody: inbound.receiptBody, forwardAgentText: inbound.text,
+        ...(msg.humanOrigin ? { humanOrigin: { ...msg.humanOrigin, forward: inbound.kind } } : {}) };
+    }
     // #4145: this fleet's sign-in access token pasted into a chat is hidden before anything logs, indexes, keeps or
     // delivers the message — then taken back and replaced, and the chat told where it goes.
     const pasted = this.screenPastedLoginToken(msg);
@@ -22546,7 +22554,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           text = rawText.replace(/^(\/\w+)@\S+/, "$1");
         }
 
-        const isBotMentioned = !!(botUser && text.toLowerCase().includes(`@${botUser.toLowerCase()}`));
+        const isBotMentioned = !!(botUser && (msg.forwarded?.length ? msg.humanOriginalBody ?? "" : text).toLowerCase().includes(`@${botUser.toLowerCase()}`));   // M-5992: never by a forwarded mention
         const isPrivateChat = !chatId.startsWith("-"); // Telegram: positive = private, negative = group
         const msgAdapter = this.worlds.get(msg.adapterId ?? "")?.adapter ?? this.adapter;
 
@@ -23048,12 +23056,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * A person's platform message as the web chat shows it — the user's own words, as a user (#1306), in the instance's
    * history (#1565). #1920 §5.2: said in the instance's topic, General or room, so it is that channel's, by that account.
    */
-  private emitPlatformInbound(instance: string, msg: { username: string; adapterId?: string; userId?: string; chatId?: string; threadId?: string; transportThreadId?: string; messageId?: string }, text: string): void {
+  private emitPlatformInbound(instance: string, msg: { forwarded?: InboundMessage["forwarded"]; forwardAgentText?: string; humanOriginalBody?: string; username: string; adapterId?: string; userId?: string; chatId?: string; threadId?: string; transportThreadId?: string; messageId?: string }, text: string): void {
     // #2281: where it is on the platform — a web reply to it is then a native reply there. The platform thread it came
     // from (#1085: a ClassicBot's `threadId` may be its registry key).
     const thread = msg.transportThreadId ?? msg.threadId;
     const posts = msg.adapterId && msg.chatId && msg.messageId
       ? [{ adapterId: msg.adapterId, chatId: msg.chatId, ...(thread && thread !== msg.chatId ? { threadId: thread } : {}), messageId: msg.messageId }] : undefined;
+    // M-5992: the web chat shows a forward in the person's own way (whose it is, then its words), not the agent's quote.
+    if (msg.forwarded?.length && msg.forwardAgentText && text.includes(msg.forwardAgentText)) {
+      const typed = msg.humanOriginalBody === FORWARD_ONLY_TEXT ? "" : msg.humanOriginalBody?.trim() ?? "";
+      const shown = msg.forwarded.map(f => `${f.from ? t("web.forwarded_from", f.from) : t("web.forwarded")}${f.text.trim() ? `\n${f.text.trim()}` : ""}`);
+      text = text.split(msg.forwardAgentText).join([...(typed ? [typed] : []), ...shown].join("\n\n"));
+    }
     this.emitSseEvent("message", {
       instance, sender: msg.username, role: "user", text: text.slice(0, WEB_CHAT_TEXT_MAX), ts: new Date().toISOString(),
       channel: true, from: webChatFrom(msg.adapterId, msg.userId), ...(posts ? { posts } : {}),
@@ -36088,7 +36102,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async forwardToClassicInstance(
     instanceName: string,
     text: string,
-    msg: { chatId: string; threadId?: string; transportThreadId?: string; messageId: string; userId: string; username: string; source: string; timestamp: Date; replyToText?: string; adapterId?: string; humanOrigin?: HumanOrigin; humanOriginalBody?: string; isBotMessage?: boolean; attachments?: InboundMessage["attachments"] },
+    msg: { chatId: string; threadId?: string; transportThreadId?: string; messageId: string; userId: string; username: string; source: string; timestamp: Date; replyToText?: string; adapterId?: string; humanOrigin?: HumanOrigin; humanOriginalBody?: string; forwarded?: InboundMessage["forwarded"]; forwardAgentText?: string; isBotMessage?: boolean; attachments?: InboundMessage["attachments"] },
     extraMeta?: Record<string, string>,
   ): Promise<void> {
     // #1085: a Telegram forum ClassicBot is keyed by chat id (threadId), but the
