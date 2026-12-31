@@ -7008,6 +7008,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 #museDoor :is(select, .btn) { min-height: var(--tap); }
 #museDoor .s-muse-address { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 #museDoor .mono { overflow-wrap: anywhere; }
+#museDoor .s-muse-tokens li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2); }
+#museDoor .s-muse-tokens small { display: block; }
 
 /* M-5889 (style guide rule 7): 44 px phone tap areas in Fleet chat, file cards, code blocks, question answers,
    filter box, attached file chips, reply cancel, and picture viewer (whose bar wraps so the filename stays visible). */

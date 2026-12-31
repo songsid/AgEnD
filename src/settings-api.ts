@@ -33,6 +33,8 @@ import { connectorRouteLabel, isConnectorMutation } from "./connector-settings.j
 import { WEB_NAME_FALLBACK } from "./web-profile.js";
 import { setupGuide } from "./connect/assistant-setup.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
+import { noticeName, type LinkChatAdmin } from "./link-chat-admin.js";
+import { t } from "./locale.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { RUNNING_AGEND_VERSION } from "./web-update.js";
@@ -426,6 +428,8 @@ export interface SettingsApiContext extends AppShellContext {
   connectorsOverLink?(req: IncomingMessage): boolean;
   /** #6243: this request is a verified admin's over the fixed public link. */
   verifiedLinkAdmin?(req: IncomingMessage): boolean;
+  /** #6243: that admin's browser signed in with its own chat account, and a way to tell the account (link-chat-admin.ts). */
+  linkChatAdmin?(req: IncomingMessage): LinkChatAdmin | null;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
   verifyProviderSecret?(input: {
@@ -883,12 +887,15 @@ export function handleSettingsRequest(
   }
 
   // ── M-4320 (#5053): the Muse door's owner tokens ──
-  // Local dashboard only (the one-time secret never crosses a tunnel), an admin
-  // cookie session (not a web-verified one), re-checked after the body. Binding and revocation live in
-  // muse-door-tokens.ts (verifier-only file); the secret is shown once, at create.
+  // An admin cookie session (not a web-verified one), re-checked after the body. Binding and revocation live in
+  // muse-door-tokens.ts (verifier-only file); the secret is shown once, at create. #6243: over the fixed link too (the
+  // temporary one: 404 at the gateway). Listing and revoking are any admin's there, as here. Making one is a verified
+  // admin's signed in with their own chat account, which is told; the token ends with that account's admin right, with
+  // "Not me" on that browser and with /web revoke.
   if (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke") {
-    if (gatewayRequestContext(req)) { json(res, 403, { error: "muse_door_local_only" }, true); return true; }
+    const link = gatewayRequestContext(req);
     const caller = () => {
+      if (link && (!link.named || !link.isCurrent())) return null;
       const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
       return v.kind === "allow" && v.via === "session" && v.session.tier === "admin" ? v.session : null;
     };
@@ -901,10 +908,11 @@ export function handleSettingsRequest(
       }
       const rows = new MuseDoorTokens(ctx.dataDir).list().map(t => ({ id: t.id, label: t.label,
         person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt, last_used_at: t.lastUsedAt ?? null }));
-      json(res, 200, { tokens: rows }, true); return true;
+      const make = !link || ctx.linkChatAdmin?.(req) ? undefined : ctx.verifiedLinkAdmin?.(req) ? "chat_account" : "verified";
+      json(res, 200, { tokens: rows, ...(make ? { make } : {}) }, true); return true;
     }
     if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }, true); return true; }
-    readBody(req, 4096).then(bytes => {
+    readBody(req, 4096).then(async bytes => {
       if (!caller()) { json(res, 403, { error: "admin_required" }, true); return; }
       let body: Record<string, unknown>;
       try { body = JSON.parse(bytes.toString("utf-8") || "{}"); }
@@ -918,8 +926,9 @@ export function handleSettingsRequest(
           json(res, 200, { ok: true, revoked }, true); return;
         }
         if (typeof body.label !== "string" || !body.label) { json(res, 400, { error: "token label required" }, true); return; }
-        const actor = caller()!;
-        const owner = (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
+        const actor = caller()!, maker = link ? ctx.linkChatAdmin?.(req) ?? null : null;
+        if (link && maker?.handle !== actor.handle) { json(res, 403, { error: ctx.verifiedLinkAdmin?.(req) ? "chat_account_required" : "verified_admin_required" }, true); return; }
+        const owner = maker ? maker.actor : (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
         const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
           ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
         // The person's name, not the device label: used for token ownership.
@@ -929,7 +938,17 @@ export function handleSettingsRequest(
         const given = (typeof named?.name === "string" && named.name) || "";
         const personLabel = (given && given !== WEB_NAME_FALLBACK) ? given : "Owner";
         const personId = acct ? `person:${acct.adapterId}:${acct.userId}` : `session:${actor.handle}`;
-        const { record, secret } = store.create(body.label, personId, personLabel);
+        const { record, secret } = store.create(body.label, personId, personLabel, maker?.handle);
+        if (maker) {
+          // The account is told before the browser gets the secret; not told, or no longer that admin's browser: no token.
+          const told = await maker.tell(t("web.assistant_token_made", noticeName(record.label), maker.browser, new Date().toISOString())).then(() => true, () => false);
+          const still = ctx.linkChatAdmin?.(req)?.handle === maker.handle;
+          if (!told || !still || !store.list().some(row => row.id === record.id && row.revokedAt === null)) {
+            if (store.revoke(record.id)) ctx.assistantTokenRevoked?.(record.id);
+            const [status, error] = !still ? [403, "verified_admin_required"] : !told ? [503, "notice_failed"] : [409, "revoked"];
+            json(res, status as number, { error }, true); return;
+          }
+        }
         json(res, 200, { ok: true, id: record.id, label: record.label, secret }, true);
       } catch (err) { json(res, 400, { error: err instanceof Error ? err.message : "muse token failed" }, true); }
     }).catch(() => json(res, 400, { error: "bad request" }));

@@ -31,9 +31,9 @@ For a local agent outside Windows, a verified administrator can choose **📎 �
 
 **high (default)** means no effort is set for this agent and its CLI reports using high. Your own setting takes precedence. With no setting or reported level, agents that support effort show **auto**.
 
-On the AgEnD computer's dashboard, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
+On the AgEnD computer's dashboard, or as a verified administrator over the fixed public link, open **Settings → AgEnD connectors**. Add or import an MCP server, test it, review its tools and choose the agents that can use it. Restart those agents to apply changes. Review any changes to the tool list.
 
-Under **Settings → Access & security → Personal assistant** on the local dashboard, create a token and copy it when shown. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect.
+Under **Settings → Access & security → Personal assistant**, create a token and copy it when shown. Over the fixed public link this takes a verified administrator signed in with their own Discord or Telegram account, and AgEnD tells that account. The assistant connects through the local address or the fixed link, and cloud Muse needs the fixed link. Revoke the token here when you disconnect. A token made over the link is also revoked by **Not me** for that browser and by `/web revoke`.
 
 The fleet serves a dashboard on `127.0.0.1`, on `health_port` (default 19280). It is one app with a sidebar:
 

@@ -180,11 +180,12 @@ describe("M-4291: FleetManager.connectorsOverLink", () => {
   const ask = (named: boolean | null, ok: boolean | "throw") => {
     const req = Object.assign(new EventEmitter(), { headers: {} });
     if (named !== null) bindGatewayRequest(req as never, { surface: "gateway", named, exposureId: EXPOSURE, expectedOrigin: ORIGIN, isCurrent: () => true });
-    const self = { settingsRole: () => { if (ok === "throw") throw Error("boom"); return { role: ok ? { ok: true } : { ok: false, reason: "link_off" }, handle: "h" }; } };
+    // #6243: the one check of such items; its own rules are in verified-fixed-link-6243.test.ts.
+    const self = { verifiedLinkAdmin: FleetManager.prototype.verifiedLinkAdmin, webAuthority: () => ({ authority: { kind: "none" } }), settingsRole: () => { if (ok === "throw") throw Error("boom"); return { role: ok ? { ok: true } : { ok: false, reason: "link_off" }, handle: "h" }; } };
     return (FleetManager.prototype as any).connectorsOverLink.call(self, req);
   };
-  it("yes only on the fixed link with the settings role ok", () => {
-    expect(ask(true, true)).toBe(true);
+  it("never by the settings role alone, whatever the link", () => {
+    expect(ask(true, true)).toBe(false);
     expect(ask(true, false)).toBe(false);
     expect(ask(false, true)).toBe(false);
     expect(ask(null, true)).toBe(false);
@@ -275,7 +276,7 @@ describe("M-4291 (Fable 1): a stdio command confirmed off the AgEnD computer is 
       const store: any = { findRequest: () => null, get: () => null,
         propose: (p: any) => { proposals.push(p); return { view: { id: "1".repeat(32), state: "pending", summary: [] }, reused: false }; } };
       const principal = { id: "sess", label: "Owner", source: "web_session", current: () => true, requester: { handle: "h", label: "Owner" }, localAdmin: () => true };
-      const g = new SettingsHttpConfirmation(store, { principal: () => principal, snapshot: () => null, connectorsOverLink: () => true, selfConfirm: () => null,
+      const g = new SettingsHttpConfirmation(store, { principal: () => principal, snapshot: () => null, connectorsOverLink: () => true, verifiedLinkAdmin: () => true, selfConfirm: () => null,
         baseline: async () => ({ config: fleetConfig, classic: null, fingerprint: "f", connectorChange: (m: string, p: string, b: unknown, binding: string) => connectors.plan(m, p, b, binding) }) } as never);
       await new Promise<void>((resolve) => {
         const req = Object.assign(new EventEmitter(), { method: "PUT", url: "/api/settings/connectors/servers/fresh", headers: {}, destroy: vi.fn() });

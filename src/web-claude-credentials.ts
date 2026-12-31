@@ -6,9 +6,13 @@ import { evaluateWebRequest } from "./web-auth.js";
 import type { WebApiContext } from "./web-api.js";
 import { classifyWebPeer, hostSessionHere } from "./authority/web-authority.js";
 import { gatewayRequestContext } from "./web-request-context.js";
+import { noticeName, type LinkChatAdmin } from "./link-chat-admin.js";
+import { t } from "./locale.js";
 import { readBoundedWebBody } from "./web-body.js";
 import { ClaudeCredentialError, type ClaudeCredentialKind, type ClaudeCredentialMetadata, type CredentialActor } from "./claude-credential-vault.js";
 export interface ClaudeCredentialApi {
+  /** #6243: a verified admin's browser over the fixed link with its own chat account, which is told of the change. */
+  linkChatAdmin?(req: IncomingMessage): LinkChatAdmin | null;
   claudeSetupTokenNotifier?(actor: CredentialActor, browser: string): SetupTokenOwner["notify"];
   claudeSetupTokenOperation?(owner:SetupTokenOwner,request:SetupTokenRequest):Promise<SetupTokenView>;
   claudeEnvToken?(profile: string | null): boolean;
@@ -37,8 +41,10 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
   const method = req.method ?? "GET", action = setupToken?"setup-token":method === "PUT" ? "set-or-replace" : method === "DELETE" ? "remove" : method === "POST" ? "select-subscription" : "read";
   const audit = (actor: CredentialActor | null, outcome: string) => { try { ctx.auditClaudeCredential?.(actor, action, outcome); } catch { /* refusal stays refused even if storage is unavailable */ } };
   const link = gatewayRequestContext(req);
-  const who = (): { handle: string; actor: CredentialActor; setupTokenOnly?: true; notify?: SetupTokenOwner["notify"] } | null => {
-    if (link ? !setupToken || !link.named || !link.isCurrent() : classifyWebPeer(req) !== "loopback") return null;
+  const who = (): { handle: string; actor: CredentialActor; setupTokenOnly?: true; notify?: SetupTokenOwner["notify"]; admin?: LinkChatAdmin } | null => {
+    // #6243: a saved credential itself, over the fixed link: the rule of the helper below, and the account is told (tell).
+    if (link && !setupToken) { const admin = ctx.linkChatAdmin?.(req); return admin ? { handle: admin.handle, actor: admin.actor, admin } : null; }
+    if (link ? !link.named || !link.isCurrent() : classifyWebPeer(req) !== "loopback") return null;
     const v = evaluateWebRequest(req, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
     if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
     // contactActor uses the existing current web-authority + adapter-admin proof (host operator included).
@@ -67,7 +73,7 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
   if (!first) {
     if (method !== "GET") audit(null, "local-verified-admin-required");
     const local = !gatewayRequestContext(req) && classifyWebPeer(req) === "loopback";
-    json(res, 403, { error: "credential_local_verified_required", ...(method === "GET" && (local || link?.named) ? { verificationRequired: true } : {}) });
+    json(res, 403, { error: "credential_local_verified_required", ...(method === "GET" && (local || link?.named && !ctx.verifiedLinkAdmin?.(req)) ? { verificationRequired: true } : {}) });
     return true;
   }
   if (!ctx.claudeCredentialMetadata || !ctx.writeClaudeCredential) { json(res, 503, { error: "credential_unavailable" }); return true; }
@@ -75,7 +81,7 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
     try {
       if ([...url.searchParams.keys()].some(k => k !== "profile") || url.searchParams.getAll("profile").length > 1) throw new ClaudeCredentialError("invalid");
       const parsed = profileSchema.safeParse(url.searchParams.get("profile")); if (!parsed.success) throw new ClaudeCredentialError("invalid");
-      if (link) {
+      if (link && setupToken) {
         const revision = ctx.claudeCredentialMetadata(parsed.data)?.revision ?? 0;
         json(res, 200, { setupTokenOnly: true, credential: { revision }, consumers: ctx.claudeCredentialConsumers?.(parsed.data) });
         return true;
@@ -107,8 +113,15 @@ export function handleClaudeCredentials(req: IncomingMessage, res: ServerRespons
       const p = parsed.data;
       const change="kind" in p ? {kind:p.kind,value:p.value}:"source" in p?"subscription" as const:null;
       const authorized=()=>{const current=who();return !!current&&current.handle===first.handle&&JSON.stringify(current.actor)===JSON.stringify(first.actor);};
-      if(ctx.changeClaudeCredential){json(res,200,await ctx.changeClaudeCredential(p.profile,p.revision,change,now.actor,p,authorized));}
-      else{const result=ctx.writeClaudeCredential!(p.profile,p.revision,change,now.actor);json(res,200,{credential:result});}
+      // Over the fixed link the account hears of it before anything changes (not told: nothing does), and again once it has.
+      const tell=(key:string)=>now.admin!.tell(t(key,p.profile===null?t("web.claude_token_default"):noticeName(p.profile),now.admin!.browser,new Date().toISOString()));
+      const told=()=>{if(now.admin){const key=change===null?"web.claude_saved_removed":change==="subscription"?"web.claude_saved_subscription":"web.claude_saved_replaced";void tell(key).catch(()=>tell(key)).catch(()=>{audit(first.actor,"notice-unavailable");});}};
+      if(now.admin){
+        try{await tell("web.claude_saved_started");}catch{audit(first.actor,"notice-failed");json(res,503,{error:"credential_notice_failed"});return;}
+        if(!authorized()){audit(first.actor,"session-changed");json(res,403,{error:"credential_session_changed"});return;}
+      }
+      const result=ctx.changeClaudeCredential?await ctx.changeClaudeCredential(p.profile,p.revision,change,now.actor,p,authorized):{credential:ctx.writeClaudeCredential!(p.profile,p.revision,change,now.actor)};
+      told();json(res,200,result);
     } catch (e) {
       const code = e instanceof ClaudeCredentialError ? e.code : "unavailable"; audit(first.actor, code);
       json(res, status[code], { error: "credential_" + code });

@@ -1,7 +1,6 @@
 // M-4320 (#5053): Settings → Access & security → Personal assistant. The Fleet's
-// Muse door tokens — list, create (the secret shows once), revoke. Local
-// dashboard only: over a public link the tab shows the refused note instead
-// (the API answers 403 there). All words in the module's own table.
+// Muse door tokens — list, create (the secret shows once), revoke. #6243: over the
+// fixed public link too; the server says (`make`) why this browser can't make one there. All words in the module's own table.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { lang, register, t } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
@@ -11,6 +10,7 @@ import { api } from "./settings-confirm.js";
 import * as museEntries from "./settings-muse-door-entries.js";
 import { layoutText } from "./settings-layout.js";
 import { bareHost } from "./settings-preview-address.js";
+import { LinkRefusal, linkKind } from "./settings-link-gate.js";
 
 // Tabs opened before the upgrade may still have the search module without this export.
 const assistantNames = museEntries.assistantNames ?? ["Muse", "Grok Bot", "Dot", "Claude Duet"];
@@ -51,7 +51,10 @@ register("musedoor", {
     revokeTitle: "Revoke {0}?",
     revokeLead: "Revoking stops it at once. Removing the connector in Muse leaves the token valid, so revoke it here too.",
     revoked: "Token revoked.",
-    localOnly: "Tokens can only be managed on the AgEnD computer's local dashboard.",
+    linkVerified: "Over the fixed public link, only a verified administrator can create a token.",
+    linkAccount: "AgEnD has no chat account of yours to notify here, so create the token on the AgEnD computer.",
+    linkNote: "AgEnD tells your chat account about this token. Pressing Not me for this browser, or sending /web revoke, also revokes it.",
+    linkUntold: "AgEnD couldn't tell your chat account, so no token was created. Send the bot a direct message, then try again.",
     failed: "Couldn't save. Try again.",
     done: "Done",
   },
@@ -90,7 +93,10 @@ register("musedoor", {
     revokeTitle: "撤銷 {0}？",
     revokeLead: "撤銷後立即失效。只在 Muse 移除連接器的話，權杖仍然有效，請也在這裡撤銷。",
     revoked: "已撤銷權杖。",
-    localOnly: "只能在 AgEnD 電腦的本機儀表板管理權杖。",
+    linkVerified: "透過固定連結時，只有已驗證的管理員能建立權杖。",
+    linkAccount: "這裡沒有 AgEnD 可以通知的聊天帳號，請在 AgEnD 電腦上建立權杖。",
+    linkNote: "AgEnD 會把這個權杖通知你的聊天帳號。對這個瀏覽器按「不是我」，或傳送 /web revoke，也會撤銷這個權杖。",
+    linkUntold: "AgEnD 無法通知你的聊天帳號，所以沒有建立權杖。請先私訊機器人，再試一次。",
     failed: "沒能儲存，請再試一次。",
     done: "完成",
   },
@@ -162,6 +168,7 @@ export const MUSE_REFRESH_MS = 15_000;
 export function MuseDoorCard({ hostname = "", active = true, openSharing } = {}) {
   const cloud = cloudDoorUrl(hostname);
   const [rows, setRows] = useState(null);
+  const [make, setMake] = useState("");                       // over the fixed link: why this browser can't create one, or ""
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [fresh, setFresh] = useState(null);
@@ -171,13 +178,14 @@ export function MuseDoorCard({ hostname = "", active = true, openSharing } = {})
   const reads = useRef(0);
   const load = async () => {
     const mine = ++reads.current;
-    let next;
+    let next, why = "";
     try {
       const r = await api("/api/settings/muse-door");
-      if (r.status === 403 && r.body?.error === "muse_door_local_only") next = "localOnly";
+      why = r.body?.make || "";
+      if (r.status === 404 && linkKind() === "temporary") next = "refused";
       else next = r.ok && r.body && Array.isArray(r.body.tokens) ? r.body.tokens : false;
     } catch { next = false; }
-    if (mine === reads.current) setRows(next);
+    if (mine === reads.current) { setRows(next); setMake(why); }
   };
   useEffect(() => {
     if (!active) return undefined;
@@ -196,7 +204,10 @@ export function MuseDoorCard({ hostname = "", active = true, openSharing } = {})
         setCreating(false);
         setName("");
         load();
-      } else toast(to("failed"), false);
+      } else {
+        toast(to(r.body?.error === "notice_failed" ? "linkUntold" : r.body?.error === "verified_admin_required" ? "linkVerified" : "failed"), false);
+        if (r.status === 403) { setCreating(false); load(); }
+      }
     } catch { toast(to("failed"), false); }
     setBusy(false);
   };
@@ -225,20 +236,22 @@ export function MuseDoorCard({ hostname = "", active = true, openSharing } = {})
     <p class="s-muse-address"><span class="note mono" id="museCloudAddress">${cloud}</span>
       <button type="button" class="btn" id="museCopyCloud" onClick=${() => { copy(cloud); }}>${to("copy")}</button></p>
     ` : null}
-    <h4>${to("localAddress")}</h4>
-    <p class="note mono" id="museLocalAddress">${doorUrl()}</p>
+    ${linkKind() ? null : html`<h4>${to("localAddress")}</h4>
+    <p class="note mono" id="museLocalAddress">${doorUrl()}</p>`}
     <h4>${to("tokens")}</h4>
-    ${rows === "localOnly" ? html`<p class="note" role="status">${to("localOnly")}</p>` : html`
+    ${rows === "refused" ? html`<${LinkRefusal} />` : html`
     ${rows === null ? html`<p class="note">${to("empty")}</p>` : rows === false ? html`<p class="note">${to("failed")}</p>` : rows.length === 0 ? html`<p class="note">${to("empty")}</p>` : html`<ul class="s-muse-tokens">${rows.map((row) => html`<li>
-      <span><strong>${row.label}</strong><small>${to("bound", row.person)} · ${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
+      <span><strong>${row.label}</strong><small>${to("bound", row.person)}</small><small>${to("createdOn", museTime(row.created_at))} · <span class="s-muse-last-used">${row.last_used_at ? to("lastUsed", museTime(row.last_used_at)) : to("neverUsed")}</span>${row.revoked_at ? " · " + to("revoked") : ""}</small></span>
       ${!row.revoked_at ? html`<button type="button" class="btn btn-danger" onClick=${() => revoke(row)}>${to("revoke")}</button>` : null}
     </li>`)}</ul>`}
-    <p><button type="button" class="btn" onClick=${() => setCreating(true)}>${to("create")}</button></p>
+    ${make === "verified" ? html`<${LinkRefusal} note=${to("linkVerified")} onVerified=${load} />` : make ? html`<p class="note" role="status">${to("linkAccount")}</p>`
+      : html`<p><button type="button" class="btn" onClick=${() => setCreating(true)}>${to("create")}</button></p>`}
     ${creating ? html`<${Dialog} title=${to("create")} onClose=${() => { if (!busy) setCreating(false); }} busy=${busy} actions=${html`
       <button type="button" class="btn" disabled=${busy} onClick=${() => setCreating(false)}>${t("app.cancel")}</button>
       <button type="button" class="btn btn-primary" id="museCreateGo" disabled=${busy || !name.trim()} onClick=${create}>${to("createGo")}</button>`}>
-      <p><label for="museTokenName">${to("nameLabel")}</label>
-      <input id="museTokenName" type="text" maxLength="64" value=${name} onInput=${(e) => setName(e.target.value)} /></p>
+      <div class="field"><label for="museTokenName">${to("nameLabel")}</label>
+        <input id="museTokenName" type="text" maxLength="64" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
+      ${linkKind() ? html`<p class="note">${to("linkNote")}</p>` : null}
     </${Dialog}>` : null}
     ${fresh ? html`<${Dialog} title=${to("newTitle")} onClose=${() => setFresh(null)} actions=${html`
       <button type="button" class="btn" onClick=${() => { copy(fresh.secret); }}>${to("copy")}</button>

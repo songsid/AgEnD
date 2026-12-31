@@ -1,7 +1,7 @@
 import { guestPage } from "/assets/app-store.js";
 import { ClaudeTokenFetch } from "./claude-setup-token.js";
 import { identityText } from "./account-identity.js";
-// Local verified credential management; no credential is read back or persisted by this page.
+// Verified credential management, on the AgEnD computer or over the fixed link (#6243); no credential is read back or persisted by this page.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 import { showDialog, closeDialog } from "/assets/app-shell.js";
@@ -11,6 +11,7 @@ import { Icon } from "/assets/ui-icons.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
+import { LinkRefusal, linkKind } from "./settings-link-gate.js";
 register("claudeCredentials", {
  en: {
   title: "Connect Claude Code", profile: "Account", default: "Default connection",
@@ -22,6 +23,8 @@ register("claudeCredentials", {
   oauthHint: "Paste a subscription token you already obtained with setup-token. This uses your Claude subscription; subscription limits still apply.",
   apiHint: "Create a key in Anthropic Console. API usage is billed separately from a Claude subscription.",
   tokenLabel: "Setup token", apiLabel: "API key", paste: "Paste the credential here", local: "Only on this AgEnD computer, with a verified administrator session.",
+  overLink: "AgEnD tells your chat account when a credential is replaced or removed over the public link.",
+  linkVerified: "Over the fixed public link, only a verified administrator can paste, replace or remove a saved credential.",
   saved: "Stored encrypted. This does not confirm that Anthropic accepts it. No model request is made on Save.",
   runtime: "Same-user access", runtimeHint: "An agent running as the same OS user can still obtain the credential at runtime. Encryption is not isolation.",
   cancel: "Cancel", finish: "Done", continue: "Continue to sign in", save: "Save credential", done: "Saved · not verified. Send a message to an agent using this account. Its first successful model request verifies the credential.",
@@ -30,7 +33,7 @@ register("claudeCredentials", {
   replace: "Replace credential", replacement: "Replacement keeps this account’s name and assignments. A confirmation lists the agents that must restart. If format or storage checks fail, the earlier credential stays unchanged.",
   remove: "Remove saved credential", removeTitle: "Remove this credential?", removeHint: "The account and conversation stay. Move or stop its agents first. This removes only AgEnD’s copy; revoke the credential at Anthropic to invalidate it elsewhere.",
   verified: "Verified", verifiedAt: "Verified at {0}", needsReplacement: "Needs replacement", requestUnknown: "Unknown · request not confirmed", authHint: "The last request was refused (401/403). Replace the saved credential, then continue normal work.", requestUnknownHint: "The last request could not be confirmed. A connection error does not mean the credential is invalid.",
-  tokenTag: "Subscription token", apiTag: "API key · pay as you go", notChecked: "Saved · not verified", restriction: "Open the AgEnD computer’s local dashboard to paste, replace or remove a credential. Public links are refused, even for a verified administrator."
+  tokenTag: "Subscription token", apiTag: "API key · pay as you go", notChecked: "Saved · not verified"
  },
  "zh-TW": {
   title: "連接 Claude Code", profile: "帳號", default: "預設連接",
@@ -42,6 +45,8 @@ register("claudeCredentials", {
   oauthHint: "貼上你已透過 setup-token 取得的訂閱權杖。這會使用 Claude 訂閱，仍受訂閱額度限制。",
   apiHint: "在 Anthropic Console 建立 API key。API 用量另行計費，不包含在 Claude 訂閱中。",
   tokenLabel: "setup-token", apiLabel: "API key", paste: "在這裡貼上憑證", local: "僅限在這台 AgEnD 電腦，以已驗證的管理員身分操作。",
+  overLink: "透過公開連結替換或移除憑證時，AgEnD 會通知你的聊天帳號。",
+  linkVerified: "透過固定連結時，只有已驗證的管理員能貼上、替換或移除憑證。",
   saved: "加密儲存不代表 Anthropic 已接受這組憑證。按儲存不會送出模型請求。",
   runtime: "同一使用者的存取範圍", runtimeHint: "以同一個作業系統使用者執行的 Agent，仍可能在執行時取得憑證。加密不代表隔離。",
   cancel: "取消", finish: "完成", continue: "繼續登入", save: "儲存憑證", done: "已儲存・尚未驗證。請傳訊息給使用這個帳號的 Agent。第一次成功的模型請求會完成驗證。",
@@ -50,13 +55,13 @@ register("claudeCredentials", {
   replace: "替換憑證", replacement: "替換後保留帳號名稱與 Agent 指派。確認畫面會列出需要重新啟動的 Agent；新憑證若未通過儲存檢查，原憑證保持不變。",
   remove: "移除儲存的憑證", removeTitle: "移除這組憑證？", removeHint: "保留帳號與對話。請先移走或停止使用它的 Agent。這只會移除 AgEnD 的副本；如要讓其他地方也無法使用，請到 Anthropic 撤銷憑證。",
   verified: "已驗證", verifiedAt: "驗證時間：{0}", needsReplacement: "需要替換憑證", requestUnknown: "未知・尚未確認請求", authHint: "上次請求被拒絕，錯誤碼：401/403。請替換儲存的憑證，再繼續原本的工作。", requestUnknownHint: "無法確認上次請求。連線錯誤不代表憑證失效。",
-  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證", restriction: "請在 AgEnD 電腦的本機儀表板貼上、替換或移除憑證。公開連結一律拒絕，即使已驗證的管理員也一樣。"
+  tokenTag: "訂閱權杖", apiTag: "API key · 按量付費", notChecked: "已儲存 · 尚未驗證"
  }
 });
 
 register("claudeCredentialErrors", {
- en:{local:"Open the local dashboard on the AgEnD computer and verify your administrator session, then try again. Public links cannot manage saved credentials.",inUse:"This account is in use. Wait for its agents to finish, or stop paused sessions, then try again. No credential was changed.",conflict:"This account changed in another session. Reload its connection details and try again.",invalid:"Enter a single-line credential between 16 and 16,384 bytes.",failed:"The credential could not be saved. The previous credential is unchanged; retry from the local dashboard.",read:"Could not read this account’s connection details.",retry:"Retry",restart:"Agents using this account; running agents restart only when idle:",stop:"Agents using this account; running agents stop only when idle:",pending:"Saved, but these agents still need a restart from their page:",confirm:"Save and restart idle agents",removed:"Saved credential removed. The account and conversation remain.",managedPolicy:"Organization-managed Claude settings are not supported."},
- "zh-TW":{local:"請在 AgEnD 電腦開啟本機儀表板、驗證管理員身分後再試。公開連結不能管理保存的憑證。",inUse:"這個帳號正在使用中。請等 Agent 完成工作，或先停止暫停的工作階段後再試；憑證尚未變更。",conflict:"其他工作階段已變更這個帳號。請重新讀取連接資訊後再試。",invalid:"請輸入單行憑證，長度須為 16 至 16,384 位元組。",failed:"無法儲存憑證。原憑證保持不變，請從本機儀表板重試。",read:"無法讀取這個帳號的連接資訊。",retry:"重試",restart:"使用這個帳號的 Agent；執行中的 Agent 只會在空閒時重啟：",stop:"使用這個帳號的 Agent；執行中的 Agent 只會在空閒時停止：",pending:"已儲存，以下 Agent 仍需從各自的頁面重新啟動：",confirm:"儲存並重啟空閒的 Agent",removed:"已移除保存的憑證，帳號與對話仍保留。",managedPolicy:"不支援由組織管理的 Claude 設定。"}
+ en:{local:"Use the AgEnD computer's own dashboard as a verified administrator, or the fixed public link signed in with your own Discord or Telegram account.",notice:"AgEnD couldn't tell your chat account, so nothing was changed. Send the bot a direct message, then try again.",inUse:"This account is in use. Wait for its agents to finish, or stop paused sessions, then try again. No credential was changed.",conflict:"This account changed in another session. Reload its connection details and try again.",invalid:"Enter a single-line credential between 16 and 16,384 bytes.",failed:"The credential could not be saved. The previous credential is unchanged; retry from the local dashboard.",read:"Could not read this account’s connection details.",retry:"Retry",restart:"Agents using this account; running agents restart only when idle:",stop:"Agents using this account; running agents stop only when idle:",pending:"Saved, but these agents still need a restart from their page:",confirm:"Save and restart idle agents",removed:"Saved credential removed. The account and conversation remain.",managedPolicy:"Organization-managed Claude settings are not supported."},
+ "zh-TW":{local:"請在 AgEnD 電腦的儀表板以已驗證的管理員身分操作，或用你自己的 Discord 或 Telegram 帳號登入固定連結。",notice:"AgEnD 無法通知你的聊天帳號，所以沒有變更任何內容。請先私訊機器人，再試一次。",inUse:"這個帳號正在使用中。請等 Agent 完成工作，或先停止暫停的工作階段後再試；憑證尚未變更。",conflict:"其他工作階段已變更這個帳號。請重新讀取連接資訊後再試。",invalid:"請輸入單行憑證，長度須為 16 至 16,384 位元組。",failed:"無法儲存憑證。原憑證保持不變，請從本機儀表板重試。",read:"無法讀取這個帳號的連接資訊。",retry:"重試",restart:"使用這個帳號的 Agent；執行中的 Agent 只會在空閒時重啟：",stop:"使用這個帳號的 Agent；執行中的 Agent 只會在空閒時停止：",pending:"已儲存，以下 Agent 仍需從各自的頁面重新啟動：",confirm:"儲存並重啟空閒的 Agent",removed:"已移除保存的憑證，帳號與對話仍保留。",managedPolicy:"不支援由組織管理的 Claude 設定。"}
 });
 export const credentialText=(key,...args)=>t("claudeCredentials."+key,...args);
 export function credentialRequestState(metadata){
@@ -69,7 +74,7 @@ export function credentialVerificationTime(metadata){return credentialRequestSta
 export function credentialRequestHint(metadata){const state=credentialRequestState(metadata);return state==="needs-replacement"?credentialText("authHint"):state==="unknown"?credentialText("requestUnknownHint"):null;}
 
 const e=key=>t("claudeCredentialErrors."+key);
-export const credentialError=code=>{const key=String(code||"").replace(/-/g,"_");return e(["credential_local_verified_required","credential_session_changed","unauthorized","forbidden"].includes(key)?"local":key==="credential_in_use"?"inUse":key==="credential_conflict"?"conflict":key==="credential_invalid"||key==="credential_body_bound"?"invalid":"failed");};
+export const credentialError=code=>{const key=String(code||"").replace(/-/g,"_");return e(["credential_local_verified_required","credential_session_changed","unauthorized","forbidden"].includes(key)?"local":key==="credential_in_use"?"inUse":key==="credential_notice_failed"?"notice":key==="credential_conflict"?"conflict":key==="credential_invalid"||key==="credential_body_bound"?"invalid":"failed");};
 export function credentialHelpUrl(method){return "https://songsid.github.io/AgEnD/"+(lang()==="zh-TW"?"zh-tw/":"")+"docs/claude-credentials/#"+method;}
 /** M-4465: the public link's gateway refuses this computer-only route itself (public-web-gateway.ts, reject: 404 with this
  * body) before the handler can answer credential_local_verified_required. It is the same refusal, so it reads the same:
@@ -137,16 +142,16 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  const load=()=>{setRead(null);void loadConnection(profile).then(result=>{if(active.current)setRead(result);});};
  useEffect(()=>{active.current=true;load();return()=>{active.current=false;if(input.current)input.current.value="";};},[profile]);
  const tokenRead=read?.tokenRead||read;
- const helperOnly=method==="oauth"&&(read?.tokenRead||tokenRead?.setupTokenOnly);
+ // #6243: over the fixed link the server says who may change a saved credential; this browser isn't verified yet, or has no chat account of its own.
+ const linkRefused=!!read&&!read.local&&(read.ok||read.error==="credential_local_verified_required")&&!guestPage()&&linkKind()==="fixed";
+ const helperOnly=linkRefused&&method!=="subscription"||method==="oauth"&&(read?.tokenRead||tokenRead?.setupTokenOnly);
  const usageSubscription=method==="subscription"&&read?.envSetupToken;
  const save=async()=>{
   if(usageSubscription){close();continueSubscription?.();return;}
   setError("");if(!read?.ok){setError(credentialError(read?.error));return;}
-  if(!read.local){
-   // Public/native sign-in retains its existing flow; changing a managed source remains local-only.
-   if(method==="subscription"&&read.credential?.source!=="managed"){close();continueSubscription?.();return;}
-   setError(e("local"));return;
-  }
+  // Public/native sign-in retains its existing flow, over a link always: there is no saved credential to change.
+  if(method==="subscription"&&(!read.local||linkKind())&&read.credential?.source!=="managed"){close();continueSubscription?.();return;}
+  if(!read.local){setError(e("local"));return;}
   const value=input.current?.value||"";
   if(method!=="subscription"&&(!value||/\s/.test(value)||new TextEncoder().encode(value).length<16||new TextEncoder().encode(value).length>16384)){setError(e("invalid"));return;}
   setBusy(true);
@@ -180,7 +185,8 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  ${helperOnly?null:html`<p>${d(usageSubscription?"envTokenHint":method+"Hint")}</p>`}
  ${helperOnly?null:!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
  ${method==="oauth"?html`<${ClaudeTokenFetch} profile=${profile} read=${tokenRead} hidePaste=${!!helperOnly} onBusy=${setBusy} onSaved=${result=>{if(input.current)input.current.value="";setHasInput(false);changed();setRead({...read,credential:result.credential});setPending(result.pending||[]);setDone(true);}} />`:null}
- ${method!=="subscription"&&!helperOnly?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d("local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
+ ${method!=="subscription"&&!helperOnly?html`<div class="field"><label for="claudeCredentialSecret">${d(method==="oauth"?"tokenLabel":"apiLabel")}</label><input ref=${inputRef.current} id="claudeCredentialSecret" type="password" onInput=${event=>setHasInput(!!event.target.value)} disabled=${busy||!read?.ok||!read.local} autocomplete="off" spellcheck=${false} placeholder=${d("paste")} /><p class="note">${d("saved")}</p></div><p class="note">${read?.local?d(linkKind()?"overLink":"local"):e("local")}</p>${initial!=="subscription"?html`<p class="note">${d("replacement")}</p>`:null}<details class="credential-disclosure"><summary><span>${d("runtime")}</span><${Icon} name="chevron" size=${16} /></summary><p class="note">${d("runtimeHint")}</p></details>`:null}
+ ${linkRefused&&method!=="subscription"?read.verificationRequired?html`<${LinkRefusal} note=${d("linkVerified")} onVerified=${load} />`:html`<p class="note">${e("local")}</p>`:null}
  <p class="note credential-managed-policy">${e("managedPolicy")}</p>
  ${error?html`<p role="alert" class="err">${error}</p>`:null}
  </${Dialog}>`;

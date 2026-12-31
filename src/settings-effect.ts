@@ -95,7 +95,7 @@ export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
  * either link (disconnecting and cancelling stay any admin's, as removing an organization connection is).
  */
 export const linkVerifiedChange = (method: string, path: string): VerifiedLinkScope | null =>
-  method === "POST" && (path === HOST_CLOCK_SYNC_PATH || path === LOCAL_PANE_ROOT_PATH || /^\/api\/hub\/member\/company-join\/(?:start|resume|repair-trust|reconnect)$/.test(path))
+  isConnectorMutation(method, path) ? "fixed" : method === "POST" && (path === HOST_CLOCK_SYNC_PATH || path === LOCAL_PANE_ROOT_PATH || /^\/api\/hub\/member\/company-join\/(?:start|resume|repair-trust|reconnect)$/.test(path))
     || method === "PUT" && path === HUB_ACCOUNT_RECOGNITION_PATH ? "fixed"
     : method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm)$/.test(path) ? "any" : null;
 /**

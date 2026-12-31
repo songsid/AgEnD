@@ -100,7 +100,7 @@ it("refuses unverified, guest, wrong CSRF, temporary link and general credential
   expect((await f.call(start, f.create())).status).toBe(403);
   expect((await f.call(start, f.create("guest"))).status).toBeGreaterThanOrEqual(400);
   expect((await f.call(start, f.admin, route, "bad")).status).toBe(401);
-  expect((await f.call(undefined, f.admin, "/ui/claude-credentials")).status).toBe(404);
+  expect((await quick.call(undefined, quick.admin, "/ui/claude-credentials")).status).toBe(404);   // the fixed link's: verified-fixed-link-keys-6243.test.ts
   expect((await quick.call(start)).status).toBe(404);
   expect((await quick.call()).status).toBe(404);
   for (const fixture of [f, quick]) {
@@ -228,7 +228,7 @@ it("the handler checks link currency before authentication and throughout a run"
   } finally { auth.mockRestore(); }
 });
 
-it("the handler independently restricts the named link to the helper", async () => {
+it("the handler independently refuses the temporary link, and a saved credential where the account can't be told", async () => {
   const f = handlerFixture();
   expect(await f.call("GET")).toBe(200);
   for (const method of ["GET", "POST"]) expect(await f.call(method, route, false)).toBe(403);
