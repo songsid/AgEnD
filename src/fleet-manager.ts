@@ -659,6 +659,8 @@ import {
   isWritableToolSetName,
   mayUseTool,
   toolsFor,
+  fleetDecisionRefusal,
+  mayAddressFleet,
   resolveToolSet,
   scheduleOpRefusal,
   toolForIpcType,
@@ -24421,16 +24423,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /**
    * The scope (and team) a new decision gets. Team membership is read from fleet.yaml now. Omitted scope: the poster's
    * team when they are in exactly one, project (this exact directory) when they are in none; in several, they choose.
-   * A team decision goes only to a team the poster is in.
+   * A team decision goes only to a team the poster is in; a fleet decision is for General and coordinators (M-5963).
    */
   decisionScopeFor(instance: string, scope: unknown, team: unknown): { scope: "project" | "team" | "fleet"; team?: string; teams: string[] } | { error: string } {
     const teams = instanceTeams(this.fleetConfig?.teams, instance);
     const named = typeof team === "string" && team.trim() ? team.trim() : undefined;
+    const fleetWide = mayAddressFleet(this.fleetConfig?.instances[instance], instance, isGeneralInstance(this.fleetConfig, instance));
+    const orFleet = fleetWide ? ' or "fleet"' : "";
     if (scope !== undefined && scope !== null && scope !== "project" && scope !== "team" && scope !== "fleet") {
       return { error: `scope must be "project", "team" or "fleet"` };
     }
     if (scope === "project" || scope === "fleet") {
-      return named ? { error: `team goes with scope "team", not "${scope}"` } : { scope, teams };
+      if (named) return { error: `team goes with scope "team", not "${scope}"` };
+      return scope === "fleet" && !fleetWide ? { error: fleetDecisionRefusal(teams) } : { scope, teams };
     }
     if (named) {
       if (!teams.includes(named)) {
@@ -24439,8 +24444,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { scope: "team", team: named, teams };
     }
     if (teams.length === 1) return { scope: "team", team: teams[0], teams };
-    if (teams.length > 1) return { error: `You are in several teams (${teams.join(", ")}): name one with team, or use scope "project" or "fleet"` };
-    if (scope === "team") return { error: `You are in no team: use scope "project" (this directory) or "fleet"` };
+    if (teams.length > 1) return { error: `You are in several teams (${teams.join(", ")}): name one with team, or use scope "project"${orFleet}` };
+    if (scope === "team") return { error: `You are in no team: use scope "project" (this directory)${orFleet}` };
     return { scope: "project", teams };
   }
 

@@ -522,7 +522,9 @@ fleet's memory of why, readable with `list_decisions`. Each one has a scope:
 - **project**: this exact working directory only. This is the default for a
   poster in no team.
 - **fleet**: every instance on the fleet. Use it only for rules every team
-  follows.
+  follows. Only General and agents with `tool_set: coordinator` can post one.
+  The same two are the only ones that can broadcast to every running agent.
+  Everyone else, `full` included, uses a team or the project.
 
 An instance's Active Decisions are the fleet ones, its teams' ones and its own
 directory's ones.

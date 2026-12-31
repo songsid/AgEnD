@@ -32,7 +32,7 @@ agend-agent delegate TARGET "task" [--forward ID…] # Assign work; every hop ne
 agend-agent hub-owner-note "<text>"  # Use hub_owner_note to leave your owner a text note of up to 1,000 characters while answering a Hub question. AgEnD sends it after the turn ends, even if the answer fails or is cancelled. A new note replaces the previous one. Write your own summary and leave out private Hub details.
 agend-agent report TARGET "summary" [CORRELATION_ID]  # Report results (echo the request's correlation_id)
 agend-agent ask TARGET "question"                 # Request info
-agend-agent broadcast "message" (TEAM | --all)    # Message a team, or every running agent (message first)
+agend-agent broadcast "message" (TEAM | --all)    # Message a team, or every running agent (message first; --all: General and tool_set coordinator only)
 agend-agent delivery-status --operation-id ID      # Check a previously accepted delivery
 agend-agent skill [NAME]                          # List AgEnD's bundled skills, or print one (when a notice names a skill)
 
@@ -63,7 +63,7 @@ agend-agent task unwatch M-3 [INSTANCE]           # Stop following it
 
 # Decisions
 agend-agent decision-create "title" "content"     # Alias for decision-post
-agend-agent decision-post "title" "content" [project|team|team:<name>|fleet]  # Post decision (default: your team, else project)
+agend-agent decision-post "title" "content" [project|team|team:<name>|fleet]  # Post decision (default: your team, else project; fleet: General and tool_set coordinator only)
 agend-agent decision-list                         # List decisions (titles)
 agend-agent decision-get <id> --detail                     # One decision's full text
 

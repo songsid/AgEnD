@@ -251,7 +251,7 @@ General 可以呼叫 `contact_state`（唯讀）查看被扣住的訊息、規�
 
 - **team**：一個 team（fleet.yaml 的 `teams`）裡的每位成員，不論在哪裡工作。列出與每次啟動時都會讀取成員名單，所以加入或離開 team 不需要重新張貼。這是 team 成員張貼時的預設範圍。同時屬於多個 team 的張貼者要指定一個。
 - **project**：只限這個工作目錄。這是不屬於任何 team 的張貼者的預設範圍。
-- **fleet**：艦隊的每個 instance。只用於每個 team 都要遵守的規則。
+- **fleet**：艦隊的每個 instance。只用於每個 team 都要遵守的規則。只有 General 和 `tool_set: coordinator` 的 agent 能張貼，也只有它們能廣播給所有執行中的 agent。其他 agent（包括 `full`）改用 team 或 project。
 
 Instance 的 Active Decisions 是艦隊範圍的決議、它所屬 team 的決議，以及它自己目錄的決議。
 
