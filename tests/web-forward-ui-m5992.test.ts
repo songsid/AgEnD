@@ -86,7 +86,7 @@ describe("in the chat", () => {
   });
   it("its files are in the card, under the words; anybody else's message keeps them below it", async () => {
     const file = { id: "f".repeat(32), kind: "document", name: "guide.md", size: 5, mime: "text/plain" }, { list } = await thread([row({ id: 1, role: "user", text, forward, attachments: [file] }), row({ id: 2, role: "user", text: "mine", attachments: [file] })]);
-    const card = list.querySelector(".fwd-card"); expect(card.querySelectorAll(".atts")).toHaveLength(1); expect(list.querySelectorAll(".atts")).toHaveLength(2); expect(card.children.map((e: any) => e.className.split(" ")[0])).toEqual(["fwd-head", "md", "atts", "fwd-open"]);
+    const card = list.querySelector(".fwd-card"); expect(card.querySelectorAll(".atts")).toHaveLength(1); expect(list.querySelectorAll(".atts")).toHaveLength(2); expect(card.children.map((e: any) => e.className.split(" ")[0])).toEqual(["fwd-head", "md", "atts", "fwd-left", "fwd-open"]);
   });
   it("no note, no address, files left", async () => {
     const { list } = await thread([row({ role: "user", text: text.slice(6), forward: { ...forward, at: 0, words: 21, ref: undefined, gone: ["a<b>.png"] } })], "zh-TW"); expect(list.querySelector(".fwd-open")).toBeNull(); expect(list.querySelector(".fwd-left").textContent).toBe("沒有一起傳送：a<b>.png"); expect(list.querySelector(".body > .md")).toBeNull();
