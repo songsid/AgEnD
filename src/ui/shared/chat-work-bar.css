@@ -16,6 +16,9 @@
    Nothing here wraps, and no row's height depends on whether they show. */
 .work-line { position: relative; order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .work-line > :is(.work-bar, .chat-meta) { flex: 1 1 auto; min-width: 0; }
+/* The state's own row is as high as the working bar is (above), a tablet's 44 px included, so the bar's coming moves nothing. */
+.composer-shortcuts { --state-row: 30px; }
+@media (max-width: 899px), (pointer: coarse) { .composer-shortcuts { --state-row: var(--tap, 44px); } }
 .composer-shortcuts:has(> .qr) { position: relative; display: grid; grid-template-columns: minmax(9rem, 1fr) fit-content(19rem); align-items: center; column-gap: var(--s-2); }
 .composer-shortcuts:has(> .qr):has(.subagent-progress) { grid-template-columns: minmax(8rem, 1fr) fit-content(30rem); }
 /* A reply's width doesn't follow the row's: as a share of it, each one shrank as the state came, and moved the next. */
@@ -38,7 +41,7 @@
   .composer-shortcuts .qr-list { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; }
 }
 /* With the context's controls: theirs is the first row, and the state's; the quick replies have the second. */
-.composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: 30px; }
+.composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: var(--state-row); }
 .composer-shortcuts:has(> .qr):has(> .quick-actions) > .qr { grid-row: 2; grid-column: 1 / -1; }
 /* …on a wide desk all three share one row, as before (not in a split pane, which is half as wide). */
 @media (min-width: 1200px) {
@@ -50,7 +53,7 @@
 /* Writing a quick reply takes the whole width, and so does the offer to tidy them up, which got narrower whenever the agent
    worked (the user): the state is above it, in a row that stays as long as that does; beside the context's controls, if any. */
 .composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)) > .qr { grid-row: 2; grid-column: 1 / -1; }
-.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: 30px; }
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: var(--state-row); }
 /* The subagents: a chip on that line; their list opens upward over the messages. */
 .work-line > .subagent-progress { flex: none; min-width: 0; margin: 0; border-radius: var(--r-full); }
 /* Beside quick replies the chip gives way first, down to its name; the state has what it needs, to the pixel. (Shrinking both
