@@ -101,7 +101,7 @@ import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
 import type { CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RemoteCard, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
-import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError } from "./backend/types.js";
+import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError, ResumeHeldError } from "./backend/types.js";
 import type { ChannelAdapter, InboundMessage } from "./channel/types.js";
 import { getTmuxSession } from "./config.js";
 import { routeToolCall } from "./channel/tool-router.js";
@@ -147,6 +147,7 @@ import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitch
 import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
 import { SNAPSHOT_END } from "./session-openings.js";
+import { MAX_UNPROVEN_RESUME_FAILURES, RESUME_FAILURES_FILE } from "./resume-held.js";
 import { maskSecrets } from "./log-steps.js";
 import {
   buildResumeContinuation,
@@ -904,8 +905,6 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
-/** #1217: unproven resume failures, kept across Daemon instances, keyed by session id. */
-const RESUME_FAILURES_FILE = "resume-failures.json";
 /** #1217: the backend that owns the stored session id. */
 const SESSION_OWNER_FILE = "session-id.backend";
 /** #829: most clearing rounds for a restored draft (one row each), and how long one round may take to show. */
@@ -5624,7 +5623,7 @@ export class Daemon extends EventEmitter {
           // and skip resume so the next spawn starts fresh. (skipResume also stops
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
-            this.setSessionAside("cli_reported_no_conversation");
+            if (this.setSessionAside("cli_reported_no_conversation")) this.emit("context_lost", this.name, "cli_reported_no_conversation");
             this.skipResume = true; this.claudeKnowsNoConversation = true;
           }
 
@@ -5823,6 +5822,7 @@ export class Daemon extends EventEmitter {
   private stopOnUnsupportedCliRespawn(err: unknown): boolean {
     if (!(err instanceof UnsupportedCliError)) return false;
     this.healthCheckPaused = true;
+    if (err instanceof ResumeHeldError) { this.emitSupervisionEnded(err.message, err.remedy, undefined, "resume_held"); return true; }
     if (err instanceof ResumeBlockedError) {
       this.logger.error({ reason: err.message }, "Not respawning: retained session needs store repair");
       this.emitSupervisionEnded(err.message, err.remedy, undefined, "resume_blocked");
@@ -5846,7 +5846,7 @@ export class Daemon extends EventEmitter {
    * `crash_loop` already had this treatment; this is the same bridge for the other
    * four, carrying a human-readable cause and the operator's next step.
    */
-  private emitSupervisionEnded(reason: string, remedy: string, exitCode?: number, cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked"): void {
+  private emitSupervisionEnded(reason: string, remedy: string, exitCode?: number, cause?: "cli_unsupported" | "session_oom" | "oom_unclear" | "resume_blocked" | "resume_held"): void {
     this.publishWorkingState("supervision_ended");
     this.emit("supervision_ended", {
       name: this.name,
@@ -17162,8 +17162,8 @@ export class Daemon extends EventEmitter {
     return pattern.test(paneText);
   }
 
-  /** After this many, start fresh anyway — loudly — so a truly broken session still recovers. */
-  private static readonly MAX_UNPROVEN_RESUME_FAILURES = 3;
+  /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */
+  private static readonly MAX_UNPROVEN_RESUME_FAILURES = MAX_UNPROVEN_RESUME_FAILURES;
 
   /**
    * #1217: the unproven-failure count lives in the instance directory, keyed by
@@ -17219,20 +17219,19 @@ export class Daemon extends EventEmitter {
    * conversation. Renaming costs nothing and turns a wrong call into something
    * recoverable: the id is still on disk under a dated name.
    */
-  private setSessionAside(reason: string): void {
+  private setSessionAside(reason: string): boolean {
     const sidFile = join(this.instanceDir, "session-id");
     try {
-      if (!existsSync(sidFile)) return;
+      if (!existsSync(sidFile)) return false;
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       renameSync(sidFile, join(this.instanceDir, `session-id.abandoned-${stamp}`));
       this.logger.warn({ reason }, "Session set aside (kept on disk as session-id.abandoned-*), starting fresh");
       this.clearUnprovenResumeFailures();
       this.pruneAbandonedSessions();
+      return true;
     } catch (err) {
-      // Never let bookkeeping block a spawn; falling back to the old behaviour
-      // is still better than not starting.
-      this.logger.warn({ err: (err as Error).message }, "Could not set session aside");
-      try { unlinkSync(sidFile); } catch { /* may not exist */ }
+      // M-5996: without its id nobody finds the earlier conversation again, so this start stops instead of dropping it.
+      throw new Error(`The earlier conversation's id could not be set aside: ${(err as Error).message}`);
     }
   }
 
@@ -17356,17 +17355,15 @@ export class Daemon extends EventEmitter {
             + "— session kept, will retry",
           );
         }
-        // Escape hatch: a genuinely broken session must still recover. Say so
-        // out loud — this start does NOT continue the previous conversation.
-        this.logger.error(
-          { attempts: failures },
-          "Giving up on resuming after repeated startup failures — starting fresh. "
-          + "The previous conversation is NOT continued; its context is lost to this session.",
-        );
-        this.emit("context_lost", this.name, "resume_repeatedly_failed", failures);
+        // M-5996: never a new conversation without a person's word: running out of tries proves nothing about it.
+        await this.killProcessTree("SIGTERM", "spawn: the conversation could not be resumed");
+        this.startupAdmission?.(); await this.tmux!.killWindow(); this.startupAdmission?.();
+        this.logger.error({ attempts: failures }, "The conversation could not be resumed after repeated startup failures — stopped, the conversation is kept, a person is asked");
+        this.emit("resume_held", this.name, failures);
+        throw new ResumeHeldError(t("inst.resume_held_hint"), failures);
       }
-      this.setSessionAside(proven ? "cli_reported_no_conversation" : "resume_failed_repeatedly");
-      this.skipResume = true; this.claudeKnowsNoConversation = proven;
+      if (this.setSessionAside("cli_reported_no_conversation")) this.emit("context_lost", this.name, "cli_reported_no_conversation");
+      this.skipResume = true; this.claudeKnowsNoConversation = true;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.

@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { Daemon } from "../src/daemon.js";
+import { resumeHeldFor } from "../src/resume-held.js";
 import type { Logger } from "../src/logger.js";
-import { ResumeBlockedError, type CliBackend } from "../src/backend/types.js";
+import { ResumeBlockedError, ResumeHeldError, type CliBackend } from "../src/backend/types.js";
 import type { TmuxManager } from "../src/tmux-manager.js";
 
 /**
@@ -142,7 +143,7 @@ describe("giving up is bounded and never silent (through spawnClaudeWindow)", ()
     const error = 'Error: Session id "6ca8be1a-6ec5-4cfc-9a2a-ea586133c27e" is ambiguous (2 matches).\nUse a longer prefix or the full id from --list-sessions.';
     armForFailedResume(d, { paneText: error });
     d["backend"]!.resumeBlockedPattern = () => KIRO_AMBIGUOUS_RESUME_SCREEN;
-    const lost = vi.fn(); d.on("context_lost", lost);
+    const lost = vi.fn(); d.on("resume_held", lost);
     for (let i = 0; i < 5; i++) {
       await expect(d["spawnClaudeWindow"]()).rejects.toThrow(t("inst.kiro_resume_ambiguous"));
       expect(sessionExists()).toBe(true); expect(setAside()).toHaveLength(0);
@@ -174,39 +175,40 @@ describe("giving up is bounded and never silent (through spawnClaudeWindow)", ()
     expect(KIRO_AMBIGUOUS_RESUME_SCREEN.test('Session id is invalid')).toBe(false);
   });
 
-  it("starts fresh only after repeated unproven failures, and says the context is lost", async () => {
+  it("M-5996: repeated unproven failures stop and ask, and never start a new conversation", async () => {
     const d = makeDaemon();
     armForFailedResume(d);
-    const lost = vi.fn();
-    d.on("context_lost", lost);
+    const held = vi.fn();
+    d.on("resume_held", held);
 
-    // Earlier attempts keep the session…
-    await expect(d["spawnClaudeWindow"]()).rejects.toThrow();
-    await expect(d["spawnClaudeWindow"]()).rejects.toThrow();
-    expect(sessionExists(), "still kept").toBe(true);
-    expect(lost, "nothing announced yet").not.toHaveBeenCalled();
+    await expect(d["spawnClaudeWindow"]()).rejects.toThrow(/attempt 1\/3/);
+    await expect(d["spawnClaudeWindow"]()).rejects.toThrow(/attempt 2\/3/);
+    expect(held, "nothing asked yet").not.toHaveBeenCalled();
 
-    // …until the bound is reached, and then it is announced rather than silent.
-    await expect(d["spawnClaudeWindow"]()).rejects.toThrow(/failed to start after retry/);
-
-    expect(sessionExists(), "the live id is cleared").toBe(false);
-    expect(setAside(), "but recoverable on disk").toHaveLength(1);
-    expect(lost, "the loss is surfaced, not reported as a plain success").toHaveBeenCalledWith(
-      "resume-test", "resume_repeatedly_failed", 3,
-    );
+    // From the third on, however often it is started again.
+    for (const n of [3, 4, 5]) {
+      await expect(d["spawnClaudeWindow"]()).rejects.toBeInstanceOf(ResumeHeldError);
+      expect(held).toHaveBeenLastCalledWith("resume-test", n);
+    }
+    expect(sessionExists(), "the conversation stays the agent's").toBe(true);
+    expect(setAside()).toHaveLength(0);
+    expect(resumeHeldFor(dir)).toBe(true);
   });
 
   it("abandons immediately when the CLI proves there is nothing to resume", async () => {
     const d = makeDaemon();
     armForFailedResume(d, { paneText: "No conversation found to resume" });
     const lost = vi.fn();
-    d.on("context_lost", lost);
+    d.on("resume_held", lost);
+    const gone = vi.fn();
+    d.on("context_lost", gone);
 
     await expect(d["spawnClaudeWindow"]()).rejects.toThrow();
 
     expect(sessionExists(), "proven gone, so it is set aside on the first failure").toBe(false);
     expect(setAside()).toHaveLength(1);
-    expect(lost, "a proven-gone session is not a surprise context loss").not.toHaveBeenCalled();
+    expect(lost, "nothing to decide").not.toHaveBeenCalled();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("resume-test", "cli_reported_no_conversation");
   });
 });
 
