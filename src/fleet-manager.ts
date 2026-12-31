@@ -17430,12 +17430,28 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     void deliverHandover(this, name, note.content);
   }
 
-  /** After a start: what its chat has to hear about the conversation, once. The record keeps it until then. */
+  /** Notices on their way to a chat: a second launch meanwhile doesn't send the same one again. */
+  private readonly conversationNoticesOut = new Set<string>();
+  /**
+   * After a start: what its chat has to hear about the conversation, once. The record keeps it until the chat has taken it, so
+   * one that was refused is said after the next launch.
+   */
   sayConversationNotice(name: string): void {
-    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir), launch = record?.launch;
-    if (!record?.due || !launch) return;
-    this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[record.due]));
-    try { writeConversationRecord(instanceDir, said(record, launch)); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
+    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir), launch = record?.launch, due = record?.due;
+    if (!due || !launch || this.conversationNoticesOut.has(name)) return;
+    this.conversationNoticesOut.add(name); let open = true;
+    const done = (taken: boolean) => {
+      if (!open) return;
+      open = false; this.conversationNoticesOut.delete(name);
+      if (!taken) { this.logger.warn({ name, notice: due }, "The chat did not take a notice about the conversation; it is said after the next launch"); return; }
+      // The agent went on meanwhile: only this notice is used up, not what has become due since.
+      const now = readConversationRecord(instanceDir);
+      if (now?.due === due && now.about === record.about) {
+        try { writeConversationRecord(instanceDir, said(now, launch)); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
+      } else if (now?.due) this.sayConversationNotice(name);
+    };
+    try { if (!this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[due]), undefined, done)) done(false); }
+    catch (err) { this.logger.warn({ name, err: (err as Error).message }, "A notice about the conversation could not be sent"); done(false); }
   }
 
   private recordClaudeAccountSwitch(name: string, sw: { backend: string; from: string | null; to: string | null }, carried: boolean): void {

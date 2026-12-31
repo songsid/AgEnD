@@ -70,6 +70,12 @@ describe("what the last launch left", () => {
     for (const s of [null, status(1), status(2)]) expect(m.closeLaunch(a, r, s)).toMatchObject({ own: null, next: "new", due: "clear-unseen", launch: null }); put(A, 2, title(2)); const seen = m.closeLaunch(a, r, status(2)); expect(seen).toMatchObject({ own: null, next: "new" }); expect(seen.due).toBeUndefined();
     put(A, 2); expect(m.closeLaunch(a, r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); expect(m.closeLaunch(a, S(r, status(2)), null)).toMatchObject({ own: { ...A, id: id(2) } });
   });
+  it("what a /clear selected can't be read just now: the conversation before it is retired all the same, and what is in the new one shows later", () => {
+    put(A, 1); put(A, 2, title(2)); chmodSync(at(A, 2), 0); const r = m.switchedByAgend(own(A, 1, ran(A, 1, false)), L(1)), then = S(r, status(2)); expect(then).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" });
+    // Still unreadable at the next start: a new one, and the chat hears it. Readable and empty: a new one. Never the one before.
+    expect(m.planStart(a, m.closeLaunch(a, then, status(2)), A)).toEqual({ kind: "new", why: "unreadable" }); chmodSync(at(A, 2), 0o600);
+    for (const s of [status(2), null]) expect(m.planStart(a, m.closeLaunch(a, then, s), A)).toEqual({ kind: "new", why: null }); put(A, 2); expect(m.planStart(a, m.closeLaunch(a, then, null), A)).toEqual({ kind: "resume" });
+  });
   it("a lost message: resumed, it goes on and the chat hears it; begun, it is cleared and the chat hears it", () => {
     put(A, 1); expect(S(own(A, 1, ran(A, 1, false)), null, true)).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: "may-be-missing" }); expect(S(own(A, 1, ran(A, 1, false)), status(1), true)).toMatchObject({ next: "resume", due: "may-be-missing" });
     expect(S(own(A, 1, { next: "new", ...ran(B, 2, true) }), null, true)).toMatchObject({ own: null, next: "new", due: "may-be-missing" });
@@ -85,6 +91,8 @@ describe("what the last launch left", () => {
     // Bookkeeping with a later time is not the message; without a note of where the conversation stood, one before the message isn't either.
     const book = (ms: number) => JSON.stringify({ type: "system", subtype: "turn_duration", sessionId: id(1), timestamp: new Date(ms).toISOString() }) + "\n" + JSON.stringify({ type: "user", isMeta: true, timestamp: new Date(ms).toISOString(), message: { role: "user", content: "x" } }) + "\n"; put(A, 1, said(1, T - 1000) + book(T + 500)); expect(await due(r, sent({}))).toBe("may-be-missing"); expect(await due(r, sent(null))).toBe("may-be-missing"); put(A, 1, said(1, T - 5000)); expect(await due(r, sent(null))).toBe("may-be-missing");
     put(A, 1, said(1, T - 1000) + said(1, T + 5)); expect(await due(r, sent({}))).toBeUndefined(); expect(await due(r, sent(null))).toBeUndefined(); expect(await due(r, sent({ sessionId: id(9) }))).toBeUndefined();
+    // The note is of the folder's latest conversation. Of another one, it says nothing about this one, whose last turn is older than the message.
+    put(A, 1, said(1, T - 1000)); expect(await due(r, sent({ sessionId: id(9) }))).toBe("may-be-missing"); expect(await due(r, sent({ sessionId: id(9), tailTimestampMs: T - 60_000 }))).toBe("may-be-missing");
     const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: null, due: "may-be-missing", launch: null });
     put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toBe("clear-unseen"); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
@@ -104,6 +112,13 @@ describe("what a start does", () => {
     expect(m.goesOn(r, { ...A, id: id(1) }).due).toBeUndefined();   // never said, so nothing to take back
     r = m.said(r, B); expect(r.due).toBeUndefined(); expect(m.beginsNew(r, B, "copy-failed").due).toBeUndefined(); expect(m.beginsNew(r, C, "copy-failed").due).toBe("copy-failed"); expect(m.beginsNew(r, B, "unreadable").due).toBe("unreadable");
     expect(m.goesOn(r, { ...B, id: id(1) })).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: "back", told: undefined }); expect(m.said(m.goesOn(r, { ...B, id: id(1) }), B)).not.toHaveProperty("due");
+  });
+  it("not said yet, it stays due as long as it is true: about the conversation that was left, not about the one the agent is in now", () => {
+    const S = (r: m.ConversationRecord, s: m.StatusLine | null = null, lost = false) => m.settle(a, r, L(1), s, lost);
+    put(B, 2); const r = m.beginsNew(own(A, 1, ran(B, 2, true)), B, "copy-failed"), moved = S(r, status(2)); expect(moved).toMatchObject({ own: { ...B, id: id(2) }, due: "copy-failed", about: id(1) }); m.writeConversationRecord(inst, moved); expect(m.readConversationRecord(inst)).toEqual(moved);
+    const later = m.goesOn(moved, moved.own!); expect(later).toMatchObject({ due: "copy-failed", about: id(1) }); const told = m.said(later, B); expect(told).not.toHaveProperty("due"); expect(told.told).toBeUndefined(); expect(m.goesOn(told, moved.own!).due).toBeUndefined();   // so nothing is "back" later
+    const back = m.goesOn(m.said(m.beginsNew(own(A, 1), B, "copy-failed"), B), { ...B, id: id(1) }); expect(back).toMatchObject({ due: "back", about: id(1) }); expect(m.goesOn(back, back.own!).due).toBe("back"); expect(S({ ...back, ...ran(B, 1, false) }, status(2)).due).toBeUndefined();
+    put(A, 1); put(A, 3, title(3)); expect(S(own(A, 1, { due: "gone", ...ran(A, 1, false) }), status(3))).toMatchObject({ own: null, due: "gone" });
   });
   it("what is due survives a start that ends early: gone, not found, may be missing", () => {
     const gone = m.beginsNew(own(A, 1), B, "gone"); expect(gone).toMatchObject({ own: null, due: "gone" }); m.writeConversationRecord(inst, gone); expect(m.beginsNew(m.readConversationRecord(inst)!, B, null).due).toBe("gone"); expect(m.said(gone, B)).not.toHaveProperty("due");

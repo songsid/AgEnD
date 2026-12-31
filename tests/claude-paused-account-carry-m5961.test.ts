@@ -16,7 +16,7 @@ import { Daemon } from "../src/daemon.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
-import { freshStartAsked, readConversationRecord } from "../src/claude-conversation.js";
+import { freshStartAsked, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { peekInFlightTurnMarker } from "../src/turn-resume.js";
 import * as handover from "../src/cli-switch-handover.js";
@@ -63,7 +63,7 @@ async function rig(profile: string | null = "before") {
     writeFileSync(path, config(p));
     const fm = new FleetManager(dir) as any; rigs.push({ dir, fm }); fm.loadConfig(path); fm.startupComplete = true;
     vi.spyOn(fm, "startHostMonitoringRuntime").mockImplementation(() => {}); fm.startCliEnvProbeWorker = () => ({ promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} });
-    vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined); fm.notice = vi.spyOn(fm, "notifyInstanceTopic").mockImplementation(() => {}); return fm;
+    vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined); fm.notice = vi.spyOn(fm, "notifyInstanceTopic").mockImplementation(((_n: string, _t: string, _o: unknown, ack?: (ok: boolean) => void) => { ack?.(true); return true; }) as never); return fm;
   };
   const instance = join(dir, "instances", "worker"); mkdirSync(instance, { recursive: true });
   const file = (p: string | null, sid = SID) => join(p ? credentialProfileHome(dir, "claude-code", p) : join(dir, ".claude"), "projects", claudeProjectKey(work), `${sid}.jsonl`);
@@ -191,6 +191,18 @@ describe("other ways a conversation changes", () => {
     const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); await fm.lifecycle.stop("worker"); writeFileSync(join(r.dir, "fleet.yaml"), readFileSync(join(r.dir, "fleet.yaml"), "utf8").replace("credential_profile: before", "credential_profile: third")); fm.loadConfig(join(r.dir, "fleet.yaml")); await r.start(fm);
     const ipc = { send: vi.fn(), connected: true }; fm.instanceIpcClients.set("worker", ipc); vi.spyOn(fm, "restartSingleInstance").mockImplementation(async (_n: any, o: any) => { o.carry.result = fm.claudeCarryResult("worker", o.carry.to); }); vi.spyOn(fm, "getInstanceStatus").mockReturnValue("running"); let answer: any;
     applyInstanceConfigPatch(fm, "worker", { backend_options: { "claude-code": { credential_profile: "after" } } } as never, (v: unknown) => { answer = v; }); await vi.waitFor(() => expect(answer).toBeDefined()); expect(answer).toMatchObject({ restarted: true, conversation_carried_over: false }); expect(JSON.stringify(answer)).toContain("the restart launched"); expect(ipc.send).not.toHaveBeenCalled();
+  });
+  it("the chat didn't take the notice: refused, failing or not taken by the platform, it stays due and is said after the next launch, once", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"), acks: Array<(ok: boolean) => void> = [], due = () => readConversationRecord(r.instance)!.due;
+    fm.notice.mockImplementationOnce(() => false); await r.start(fm); expect(heard(fm)).toEqual([expect.stringContaining(LEFT)]); expect(due()).toBe("copy-failed"); expect(readConversationRecord(r.instance)!.told).toBeUndefined();
+    fm.notice.mockImplementationOnce(() => { throw Error("no channel"); }); fm.daemons.get("worker").emit("claude_conversation_started"); expect(due()).toBe("copy-failed");
+    fm.notice.mockImplementation((_n: string, _t: string, _o: unknown, ack: (ok: boolean) => void) => { acks.push(ack); return true; }); await respawn(fm); expect(acks).toHaveLength(1); expect(due()).toBe("copy-failed");
+    await respawn(fm); expect(acks).toHaveLength(1);   // still on its way: not sent twice
+    acks[0]!(false); expect(due()).toBe("copy-failed"); await respawn(fm); expect(acks).toHaveLength(2); acks[1]!(true); acks[1]!(true); expect(due()).toBeUndefined(); expect(readConversationRecord(r.instance)!.told).toMatchObject({ id: SID, account: "after", what: "copy-failed" }); await respawn(fm); expect(acks).toHaveLength(2);
+  });
+  it("what has become due while a notice was on its way is not used up by it", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"); let ack!: (ok: boolean) => void; fm.notice.mockImplementationOnce((_n: string, _t: string, _o: unknown, a: typeof ack) => { ack = a; return true; }); await r.start(fm); expect(heard(fm)).toHaveLength(1);
+    writeConversationRecord(r.instance, { ...readConversationRecord(r.instance)!, due: "may-be-missing", about: undefined }); ack(true); expect(heard(fm)).toEqual([expect.stringContaining(LEFT), expect.stringContaining("may be missing")]); expect(readConversationRecord(r.instance)!.due).toBeUndefined();
   });
   it("a launch that is given an id (a CLI repair, a safeguard recovery) follows the record all the same", async () => { const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); r.put("before", FIRST, OTHER); fm.daemons.get("worker").cliRepairSessionId = OTHER; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id: SID }); });
   it("moved to another CLI and back: a new conversation, never the one from before", async () => {

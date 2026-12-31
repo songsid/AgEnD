@@ -41,6 +41,8 @@ export interface ConversationRecord {
   line?: string;
   /** Still to be said: kept here until a start has worked and the chat has it, so a start that ends early loses nothing. */
   due?: Notice;
+  /** The conversation that `due` is about, where it is about one: only that one makes it untrue, or `back` true. */
+  about?: string;
   /** Said: that this conversation did not come along to this account. Once for each, and what `back` takes back. */
   told?: { id: string; account: string | null; what: Notice };
 }
@@ -70,7 +72,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "clear-unseen", "back"].includes(x as string);
     const told = v.told && isConversationId(v.told.id) && isAccount(v.told.account) && isNotice(v.told.what) ? { id: v.told.id, account: v.told.account, what: v.told.what } : undefined;
     return { v: 1, own: v.own && { account: v.own.account, folder: v.own.folder, id: v.own.id }, next: v.next, launch,
-      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), ...(isNotice(v.due) ? { due: v.due } : {}), ...(told ? { told } : {}) };
+      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), ...(isNotice(v.due) ? { due: v.due, ...(isConversationId(v.about) ? { about: v.about } : {}) } : {}), ...(told ? { told } : {}) };
   } catch { return null; }
 }
 /** Complete on the disk before it counts. Throws: what depends on it must not go on. */
@@ -129,9 +131,11 @@ export function settle(a: Accounts, before: ConversationRecord, launch: string, 
   if (!l || l.launch !== launch) return before;
   const selected = selectedIn(a, l, status), other = !sameConversation(selected, l), seen = lookAt(a, selected), missing = lost ? { due: "may-be-missing" as const } : {};
   const record: ConversationRecord = other ? { ...before, launch: { ...selected, launch, began: seen === "empty" } } : before;
-  if (seen === "turn") return sameConversation(record.own, selected) ? { ...record, next: "resume", ...missing } : { ...record, own: selected, next: "resume", due: undefined, told: undefined, ...missing };
-  if (seen === "unreadable") return record;
-  if (other) return cleared(record, missing.due);   // a /clear retires what was before it, also without a new message
+  const moved = (): ConversationRecord => ({ ...record, own: selected, next: "resume", ...stillDue(record, selected), told: undefined, ...missing });
+  if (seen === "turn") return sameConversation(record.own, selected) ? { ...record, next: "resume", ...missing } : moved();
+  // One that can't be read just now was selected all the same: what was before it is retired. What is in it shows later; until then the start says so.
+  if (seen === "unreadable") return other ? moved() : record;
+  if (other) return cleared(record, missing.due ?? record.due);   // a /clear retires what was before it, also without a new message
   if (l.began) return lost ? cleared(record, "may-be-missing") : record;   // nobody wrote to it: what the record says still holds
   return { ...record, ...missing };
 }
@@ -160,9 +164,9 @@ export function closeLaunch(a: Accounts, record: ConversationRecord, status: Sta
 function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): boolean {
   const seen = lookAt(a, c);
   if (seen !== "turn") return seen !== "unreadable";
-  const said = claudeLastSaid(conversationPath(a, c)), at = said && said !== "unreadable" ? said.at : null, before = message.before;
-  // AgEnD noted where the conversation stood as it sent the message. Where it noted another one, this one had nothing in it yet.
-  if (before && before.sessionId !== c.id) return false;
+  const said = claudeLastSaid(conversationPath(a, c)), at = said && said !== "unreadable" ? said.at : null;
+  // AgEnD noted where the folder's latest conversation stood as it sent the message. That can be another one, and says nothing about this one.
+  const before = message.before?.sessionId === c.id ? message.before : null;
   // Later than that, or, without a note, not before it was sent. Where that can't be told, the chat hears it: better once too often.
   return at === null || (before?.tailTimestampMs != null ? at <= before.tailTimestampMs : at < message.armedAt);
 }
@@ -180,23 +184,27 @@ export function planStart(a: Accounts, record: ConversationRecord, to: Place): S
   if (seen === "turn") return own.account === to.account ? { kind: "resume" } : { kind: "copy", from: own, to: { ...to, id: own.id } };
   return { kind: "new", why: seen === "empty" ? null : seen };
 }
-/** The start goes on with its conversation, now at `own`. What was only about to be said is not; what was said is taken back. */
+/** What still has to be said once the agent is in `own`: that this one couldn't go on is untrue now, that it is back is true of no other. */
+function stillDue(record: ConversationRecord, own: Conversation | null): { due: Notice | undefined; about: string | undefined } {
+  const same = !!own && record.about === own.id, untrue = record.due === "back" ? !same : (record.due === "copy-failed" || record.due === "unreadable") && same;
+  return untrue ? { due: undefined, about: undefined } : { due: record.due, about: record.about };
+}
+/** The start goes on with its conversation, now at `own`. What was only about to be said of it is not; what was said is taken back. */
 export function goesOn(record: ConversationRecord, own: Conversation): ConversationRecord {
-  const back = record.told?.id === own.id, due = back ? "back" as const : record.due === "may-be-missing" ? record.due : undefined;
-  return { ...record, own, next: "resume", due, told: undefined };
+  return { ...record, own, next: "resume", ...(record.told?.id === own.id ? { due: "back" as const, about: own.id } : stillDue(record, own)), told: undefined };
 }
 /** The start begins a new one. One that is certainly gone leaves the record; any other stays in it, for the next start to try. */
 export function beginsNew(record: ConversationRecord, to: Place, why: "copy-failed" | "unreadable" | "gone" | null): ConversationRecord {
   if (why === "gone") return cleared(record, "gone");
   const said = why && record.told?.id === record.own?.id && record.told?.account === to.account && record.told?.what === why;
-  return { ...record, next: "new", due: why ? said ? undefined : why : record.due };
+  return { ...record, next: "new", ...(why && !said ? { due: why, about: record.own?.id } : {}) };
 }
 /** Forgotten on purpose: a fresh start, a broken session set aside, another CLI. Only after settle, so no turn is lost by it. */
-export const cleared = (record: ConversationRecord, due?: Notice): ConversationRecord => ({ ...record, own: null, next: "new", due, told: undefined });
+export const cleared = (record: ConversationRecord, due?: Notice): ConversationRecord => ({ ...record, own: null, next: "new", due, about: due && due === record.due ? record.about : undefined, told: undefined });
 /** The chat has it. */
 export function said(record: ConversationRecord, to: Place): ConversationRecord {
-  const { due, ...rest } = record;
-  return (due === "copy-failed" || due === "unreadable") && record.own ? { ...rest, told: { id: record.own.id, account: to.account, what: due } } : rest;
+  const { due, about, ...rest } = record;
+  return (due === "copy-failed" || due === "unreadable") && record.own && record.own.id === about ? { ...rest, told: { id: record.own.id, account: to.account, what: due } } : rest;
 }
 
 /** A fresh start waits to be used up by the daemon: asked for, or because the session is broken. A crash loop's own mark still resumes. */
