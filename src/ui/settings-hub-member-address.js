@@ -6,7 +6,7 @@
 // Own lazy module with its own words. Shared components: card, field, btn, note, err, s-web-ro, s-ui-disclosure, Skeleton.
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
-import { register, t, lang } from "/assets/app-i18n.js";
+import { register, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
 import { shownAddress, defaultListen } from "./settings-hub-web-address.js";
 import { addressWithPort, HostPort, portHint, typedAddress } from "./settings-hub-address-port.js";
@@ -87,7 +87,7 @@ register("hubMemberAddress", {
     err_failed: "位址沒有變更，請再試一次。",
   },
 });
-const copy = (key, ...a) => atAgendComputer(t(`hubMemberAddress.${key}`, ...a));
+const copy = (key, ...a) => atAgendComputer(`hubMemberAddress.${key}`, ...a);
 const PREFIX = "/api/settings/hub/member-address";
 const ERR = new Set(["invalid", "port_conflict", "port_in_use", "certificate", "unchanged", "stale", "expired", "busy", "denied", "unavailable", "recovery"]);
 const errKey = (code) => `err_${ERR.has(code) ? code : "failed"}`;

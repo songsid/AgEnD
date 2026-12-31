@@ -87,6 +87,6 @@ register("hubSetup", {
     uncertain: "無法確認結果。請先重新整理設定頁，確認 Hub 是否已建立，再嘗試一次。", caInvalid: "請使用一到四張 PEM CA 憑證，不要包含其他文字。",
   },
 });
-export const hs = (key, ...args) => atAgendComputer(t(`hubSetup.${key}`, ...args), key);
+export const hs = (key, ...args) => atAgendComputer(`hubSetup.${key}`, ...args);
 /** `name`: the administrator sign-in name the person typed (M-5073: "administrator" names it). */
 export const setupError = (code, name = "") => ["addressInvalid", "needListen"].includes(code) ? hs(code) : code === "sameHost" ? hs(code, typeof location !== "undefined" ? location.hostname : "") : code === "administrator" ? t("hubSetup.administratorNotFound", name) : hs(code === "directory" ? "directoryError" : ["invalid", "network", "trust", "expired", "stale", "busy", "initialized", "incomplete"].includes(code) ? code : ["denied", "host_session_required"].includes(code) ? "denied" : "unavailable");

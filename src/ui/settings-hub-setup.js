@@ -1,6 +1,6 @@
 /** First setup only, on this computer's D3 host page. Every effect reauthorizes on the server. */
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
-import { register, t } from "/assets/app-i18n.js";
+import { register } from "/assets/app-i18n.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { api } from "./settings-confirm.js";
 import { hs, setupError } from "./settings-hub-setup-strings.js";
@@ -25,7 +25,7 @@ register("hubSetupReady", {
     agendDown: "AgEnD 尚未啟動，請先啟動 AgEnD。這個頁面會持續檢查。",
   },
 });
-const readyText = key => atAgendComputer(t(`hubSetupReady.${key}`));
+const readyText = key => atAgendComputer(`hubSetupReady.${key}`);
 /** M-5073: how often the created Hub is checked again while it is not ready (a read-only GET). */
 const RECHECK_MS = 5000;
 const PREFIX = "/api/settings/hub/setup";
