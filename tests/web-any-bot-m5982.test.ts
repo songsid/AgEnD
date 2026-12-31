@@ -126,6 +126,18 @@ describe("the chat app its account confirmed through stays with the authorizatio
     expect(h.s.authorizeWebSession(who.record, "loopback", false)).toMatchObject({ ok: true, authorization: { app: "discord" } });
     expect(judge(h, who, "second")).toBeNull();
   });
+  it("a bot that still runs but left fleet.yaml verifies nobody anew, with a card or a private code", async () => {
+    const h = rig(), who = signIn(h, BOSS, false);
+    h.s.worlds.set("one", { id: "one", adapter: { type: "discord" }, channelConfig: h.channels[0] });
+    h.s.fleetConfig.channels = h.channels.slice(1);
+    expect(h.s.adminGate("7", "one")).toBe("ok");                       // its running copy still lists the person
+    expect(h.s.authorizeWebSession(who.record, "loopback", false)).toEqual({ ok: false, refusal: "not_admin" });
+    h.s.authorizeSignedInSession(who.record, "loopback", false);
+    const request = { session: who.record, gateway: false, peer: "loopback" as const };
+    expect(await h.s.requestSessionAuthorization(request)).toMatchObject({ ok: false, refusal: "not_admin" });
+    expect(h.s.webSessionAuthorization(request)).toEqual({ state: "none", reason: "not_admin" });
+    expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
+  });
   it("is kept on disk; a record naming anything but a chat app is dropped", () => {
     const dir = scratch(), log = { warn: vi.fn() }, path = join(dir, "web-authorizations.json"), handle = "a1b2c3d4e5f60718", now = Date.now();
     const open = () => new SessionAuthorizations(path, log as never);

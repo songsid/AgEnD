@@ -29499,9 +29499,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       policy: { ...policy, enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now,
     });
     if (check.refusal) return { ok: false, refusal: check.refusal };
+    // M-5982: every new authorization names its chat app; one without it would read as one from before AgEnD kept it.
+    const app = this.configuredApp(session.owner.adapterId);
+    if (!app) return { ok: false, refusal: "not_admin" };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, this.configuredApp(session.owner.adapterId));
+    const authorized = store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, app);
     // M-3710: Needs you is projected per session — this one now sees the contact requests it may decide, not just their count.
     try { this.emitSseEvent("needs", { items: this.needsYouItems() }); } catch (err) { this.logger.warn({ err: (err as Error)?.message }, "Needs you refresh after a web authorization failed"); }
     return { ok: true, ...authorized };
@@ -29530,9 +29533,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       policy: { ...policy, enabled: state.enabled, loopbackOnly: state.loopbackOnly, namedLink: state.namedLink, quickLink: state.quickLink }, epoch: state.epoch, now,
     });
     if (check.refusal) return { ok: false, refusal: check.refusal };
+    const app = this.configuredApp(session.owner.adapterId);
+    if (!app) return { ok: false, refusal: "not_guest_session" };
     const live = new Set(this.webSessions?.list(undefined, () => true).map(r => r.handle) ?? []);
     store.prune(a => a.epoch === state.epoch && now <= Math.min(a.until, a.authorizedAt + policy.maxSessionMs) && live.has(a.handle));
-    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, this.configuredApp(session.owner.adapterId)) };
+    return { ok: true, ...store.authorize(session.handle, session.owner, now, state.epoch, now + policy.maxSessionMs, peer, app) };
   }
 
   /**
@@ -30183,7 +30188,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const until = Math.min(challenge.until, now + guestGrantMs(this.fleetConfig?.web), record.absoluteExpiry);
           if (gate || record.tier !== "guest" || challenge.epoch !== epoch || challenge.exposure !== record.exposureId
               || challenge.generation !== this.guestGrantGeneration[peer] || now >= until) return { ok: false, refusal: gate ?? "session_gone" };
-          this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now,
+          this.guestGrants.set(record, { handle, owner, peer, epoch, until, authorizedAt: now, app: this.configuredApp(owner.adapterId),
             exposure: record.exposureId, generation: challenge.generation, id: randomBytes(16).toString("hex") });
           return { ok: true, until };
         }
@@ -30248,6 +30253,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // #2910 D1: a host operator's session is never asked about (no account to ask): only a sign-in authorizes it.
       hostOperator: this.isWebOnlyFleet(), outside: this.outsideLink(),
     });
+    // M-5982: an account whose connection fleet.yaml no longer has is never offered, sent or given a confirmation.
+    if (!r.refusal && s?.owner && !this.configuredApp(s.owner.adapterId)) return s.tier === "guest" ? "not_guest_session" : "not_admin";
     return r.refusal;
   }
 

@@ -262,6 +262,31 @@ describe("a guest's /web: its private code signs it in verified as its account (
     expect(confirmAfterBody({ authority: saved, refusal: null }, h.fm.webAuthority(request)).authority.kind).toBe("none");
   });
 
+  const other = { id: "owner", type: "telegram", group_id: "G", bot_token_env: "NONE", access: { mode: "allowlist", allowed_users: ["admin"] } };
+  it.each([["removed while it still runs", []], ["given to the other chat app", [other]]])(
+    "M-5982: a confirmed grant, its receipt and the sign-in's own identity end once the bot is %s", async (_why, channels) => {
+      const { h, rec, request, press } = await guestCard();
+      await press(0);
+      const saved = h.fm.webAuthority(request).authority;
+      expect(saved.kind).toBe("web-guest-authorized");
+      h.s.fleetConfig = { ...h.s.fleetConfig, channel: channels[0], channels };
+      vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);        // the guest list alone would not end it
+      vi.spyOn(h.s, "guestScope").mockReturnValue(new Set(["worker"]));
+      for (const instance of [undefined, "worker"]) expect(h.fm.webAuthority({ ...request, instance }).refusal).toBe("not_authorized");
+      expect(h.kind(rec)).toBe("none");
+      expect(h.fm.receiptAuthorityNow(saved, undefined, "worker").kind).toBe("none");
+    });
+  it("M-5982: a card sent before the bot left fleet.yaml gives no grant, and no new card is sent", async () => {
+    const { h, rec, request, press } = await guestCard();
+    h.s.fleetConfig = { ...h.s.fleetConfig, channel: undefined, channels: [] };
+    vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+    await press(0);
+    expect(h.s.guestGrants.get(rec)).toBeUndefined();
+    expect(h.kind(rec)).toBe("none");
+    expect(await h.fm.requestSessionAuthorization(request)).toMatchObject({ ok: false, refusal: "not_guest_session" });
+    expect(h.s.authorizeGuestSession(rec, "loopback", false)).toEqual({ ok: false, refusal: "not_guest_session" });
+  });
+
   it("Not me before confirmation signs out and invalidates the challenge", async () => {
     const { h, rec, press } = await guestCard();
     await press(1);
