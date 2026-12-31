@@ -3720,6 +3720,10 @@ export class Daemon extends EventEmitter {
     this.peerWorkingDirectories = peers;
   }
 
+  /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
+  private switchHandover: { readonly text: string; accept(): void } | null = null;
+  setSwitchHandover(handover: { readonly text: string; accept(): void }): void { this.switchHandover = handover; }
+
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
   private thinkingSummaries: (() => boolean) | undefined;
   setThinkingSummaries(on: (() => boolean) | undefined): void { this.thinkingSummaries = on; }
@@ -4666,7 +4670,11 @@ export class Daemon extends EventEmitter {
 
     const resumed = await this.spawnClaudeWindow(); this.startupAdmission?.();
     this.isNewSession = !resumed;
-    if (!resumed) {
+    if (this.switchHandover) {
+      await this.giveSwitchHandover(); this.startupAdmission?.();
+      // The note stands for it: a snapshot describes the CLI the agent left.
+      try { unlinkSync(join(this.instanceDir, "rotation-state.json")); } catch { /* may not exist */ }
+    } else if (!resumed) {
       await this.injectSnapshotMessage(this.startupAdmission); this.startupAdmission?.();
     } else {
       // Clean up stale snapshot file — resume restored full context, snapshot not needed
@@ -4674,6 +4682,7 @@ export class Daemon extends EventEmitter {
     }
 
     }
+    if (nativeDisposition && nativeDisposition !== "reattached") { await this.giveSwitchHandover(); this.startupAdmission?.(); }
     if (nativeDisposition) this.isNewSession = nativeDisposition === "fresh";
     if (nativeDisposition === "fresh") this.requestContextNewWork("fresh");
     this.resetRoomConversation(nativeDisposition === "reattached");
@@ -15972,8 +15981,8 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     const pasteGeneration = this.spawnGeneration;
     const pastePane = this.tmux;
-    // Both can replay human text without a fresh receipt. Never credit the preceding room writer.
-    if (label === "safeguard-retry" || label === "session-snapshot-restore") this.emit("room_contact_write");
+    // These can replay human text without a fresh receipt. Never credit the preceding room writer.
+    if (label === "safeguard-retry" || label === "session-snapshot-restore" || label === "cli-switch-handover") this.emit("room_contact_write");
     pasteOutcome?.("possibly-sent");
     const pasted = current
       ? await pastePane.pasteBuffer(text, { guard: () => current() && (guard?.beforePaste?.() ?? true) })
@@ -16908,6 +16917,26 @@ export class Daemon extends EventEmitter {
       peerWorkingDirectories: this.peerWorkingDirectories,
       ...(this.thinkingSummaries?.() === true ? { thinkingSummaries: true } : {}),
     };
+  }
+
+  /** S-1599: the handover, before any waiting message (the same lock). Not taken: the next start gives it again. */
+  private async giveSwitchHandover(): Promise<void> {
+    const handover = this.switchHandover, admission = this.startupAdmission;
+    if (!handover) return;
+    let taken = false;
+    try {
+      await new Promise(r => setTimeout(r, 1_000));   // as for a snapshot: the CLI finishes painting its prompt
+      admission?.();
+      taken = await this.paneWriteLock.run(() => { admission?.(); return this.submitSystemPaste(handover.text, "cli-switch-handover", {
+        // Never into a sign-in screen: the CLI just switched to may not be signed in yet.
+        current: () => true, accept: pane => this.backend?.signInScreenActive?.(pane) !== true && (this.backend?.getReadyPattern().test(pane) ?? true),
+      }, admission); });
+      admission?.();
+    } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
+    if (!taken) { this.logger.error("The CLI did not take the handover from before the switch — the next start gives it again"); return; }
+    handover.accept();
+    this.switchHandover = null;
+    this.logger.info({ chars: handover.text.length }, "Gave the new session the handover from before the switch");
   }
 
   /**

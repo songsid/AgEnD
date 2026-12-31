@@ -47,6 +47,31 @@ function makeDaemon() {
   return { daemon, events, setPane: (p: string) => { pane = p; }, paste };
 }
 
+describe("S-1599: the handover after a switch to another CLI", () => {
+  const handover = () => { const h = { text: "[system:handover]\nYou now run on Codex instead of Claude Code.", taken: 0, accept() { h.taken++; } }; return h; };
+  it("is taken once the CLI has it, and not before: an Enter that was dropped leaves it due", async () => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.setSwitchHandover(note);
+    h.paste.mockImplementation(async (text: string) => { h.setPane(`› ${text}\n  Context 100% left`); return true; });
+    await h.daemon.giveSwitchHandover();
+    expect(note.taken).toBe(0);
+    h.setPane("› Ask Codex to do anything\n  Context 100% left");
+    h.paste.mockImplementation(async (text: string) => { h.setPane(`› ${text}\n• Working (1s)\n› Ask Codex to do anything\n  Context 100% left`); return true; });
+    await h.daemon.giveSwitchHandover();
+    expect(note.taken).toBe(1);
+    const sent = h.paste.mock.calls.length;
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.paste.mock.calls.length]).toEqual([1, sent]);
+  }, 30_000);
+  it("is never typed into a sign-in screen", async () => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.backend.signInScreenActive = () => true;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
+  }, 15_000);
+});
+
 describe("session snapshot restore", () => {
   it("reports snapshot_failed when the restore is left sitting in the input row", async () => {
     const h = makeDaemon();

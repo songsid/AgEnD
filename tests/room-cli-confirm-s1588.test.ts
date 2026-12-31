@@ -98,7 +98,7 @@ describe.each([["the Settings page's room dialog", inSettings], ["the room's own
     await save(); await until(() => questions().length);
     expect(questions()).toHaveLength(1);
     expect(questions()[0]).toMatchObject({ title: "Switch the CLI?", confirmLabel: "Switch",
-      message: "The agent in ops changes from Codex to Claude Code, and its current conversation isn't carried over." });
+      message: "The agent in \"ops\" changes from Codex to Claude Code, and its current conversation isn't carried over." });
     confirm.answerConfirm(questions()[0].id, false); await settle(10);
     expect(sent()).toEqual([]);
     await save(); await until(() => questions().length);

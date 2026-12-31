@@ -72,6 +72,8 @@ interface InboundItem {
   readonly interrupts?: { readonly by: string };
   /** Sent a second time (the CLI refused the first copy after taking it): its "delivered" was reported then. */
   readonly resent?: true;
+  /** S-1599: the handover itself (it goes before whatever waits). */
+  readonly handover?: true;
   /** How it came in (its human receipt's input kind): a `/steer` keeps `steer` whichever way it is delivered. */
   readonly kind: "fleet_inbound" | "steer" | "btw";
 }
@@ -312,6 +314,9 @@ export class AcpRunner extends EventEmitter {
     try { writeFileSync(join(this.opts.instanceDir, "daemon.pid"), String(process.pid)); } catch { /* metadata only */ }
     this.started = true;
     this.startHangTimer();
+    // Given at once to an agent that runs; one that started paused gets it with the message that wakes it.
+    const handover = this.pauseWake === "active" ? this.handoverItem() : null;
+    if (handover) { this.queued++; this.inbox.unshift(handover); this.pump(); }
   }
 
   /** Drops what a start that did not finish left behind. */
@@ -1129,6 +1134,14 @@ export class AcpRunner extends EventEmitter {
     })();
   }
 
+  /** S-1599: what this start owes the agent, because its earlier conversation did not come along (cli-switch-handover.ts). */
+  private switchHandover: { readonly text: string; accept(): void } | null = null;
+  setSwitchHandover(handover: { readonly text: string; accept(): void }): void { this.switchHandover = handover; }
+  private handoverItem(): InboundItem | null {
+    return this.switchHandover && { content: this.switchHandover.text, raw: true, kind: "fleet_inbound", handover: true, epoch: this.deliveryEpoch, turnId: `${this.bootId.slice(0, 8)}-${++this.turnSeq}`,
+      meta: { from_instance: "system", source: "handover", user: "system", ts: new Date(this.now()).toISOString(), chat_id: "", thread_id: "" } };
+  }
+
   /** `/steer` and `steer: true`: an interruption (see `interruptMessage`). */
   steerMessage(content: string, meta: Record<string, string>, deliveryEpoch = this.deliveryEpoch): void { this.interruptMessage(content, meta, deliveryEpoch); }
 
@@ -1160,6 +1173,16 @@ export class AcpRunner extends EventEmitter {
     if (this.stopping || this.writesFenced) { this.deferDurable(meta, "the instance is stopping"); this.failHuman(item, "the instance stopped before it was sent"); return; }
     if (item.epoch !== this.deliveryEpoch) { this.deferDurable(meta, "delivery epoch changed before submission"); this.noteCancelledHuman(meta); this.finishHumanReceipt(item, false); return; }
     if (this.adapter.health().process !== "running") { this.deferDurable(meta, "the agent is not running"); this.failHuman(item, "the agent is not running"); return; }
+
+    // A new conversation that owes the agent a handover gets it first, whichever message comes before it (a waking one too).
+    const handover = item.handover ? null : this.handoverItem();
+    if (handover) {
+      await this.runItem(handover);
+      if (this.stopping || this.writesFenced) { this.deferDurable(meta, "the instance is stopping"); this.failHuman(item, "the instance stopped before it was sent"); return; }
+      if (item.epoch !== this.deliveryEpoch) { this.deferDurable(meta, "delivery epoch changed before submission"); this.noteCancelledHuman(meta); this.finishHumanReceipt(item, false); return; }
+      if (this.adapter.health().process !== "running") { this.deferDurable(meta, "the agent is not running"); this.failHuman(item, "the agent is not running"); return; }
+      this.startingItem = item;
+    }
 
     const attempt = this.durableAttempt(meta);
     if (attempt === false) { this.deferDurable(meta, "invalid durable delivery attempt metadata"); return; }
@@ -1225,6 +1248,7 @@ export class AcpRunner extends EventEmitter {
   private proveConsumed(t: NonNullable<AcpRunner["turn"]>, proof: string): void {
     if (t.consumed) return;
     t.consumed = true;
+    if (t.item.handover) { this.switchHandover?.accept(); this.switchHandover = null; }
     const status = statusOf(t.item.meta);
     if (status) this.emit("message_cli_stage", { ...status, stage: "consumed" });
     if (status) this.emit("message_delivered", status);

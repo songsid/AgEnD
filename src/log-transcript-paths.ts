@@ -20,8 +20,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAP_MAX_BYTES = 4 * 1024 * 1024;
 
 /** The transcript of the latest agy conversation in `cwd`, or null (no mapping for it, or an id that is not a conversation id). */
-export function antigravityTranscriptPath(cwd: string, home = homedir()): string | null {
-  const root = join(home, ".gemini", "antigravity-cli");
+export function antigravityTranscriptPath(cwd: string, home = homedir(), root = join(home, ".gemini", "antigravity-cli")): string | null {
   let map: unknown;
   try {
     const file = join(root, "cache", "last_conversations.json");

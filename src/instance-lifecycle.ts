@@ -1,6 +1,7 @@
 import type { RequestContextStartPreparation } from "./request-context-start.js";
 import type { SettingsStopAdvance } from "./settings-route-lifetime.js";
 import { NativePaneRecoveryError } from "./native-pane-recovery.js";
+import type { SwitchHandover } from "./cli-switch-handover.js";
 import { addsSecondGeneral } from "./web-only-fleet.js";
 import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
@@ -426,6 +427,8 @@ export interface LifecycleContext {
   /** Called after a replacement Daemon object is live, for generation fencing and post-resume notices. */
   onDaemonReady?(name: string, daemonBootId: string): void;
   configureClassicRestriction?(name: string, daemon: Daemon): void;
+  /** S-1599: the handover this start owes the agent (null: it carries on), and `up` once its CLI runs. */
+  prepareSwitchHandover?(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void }>;
   /** L supplies C/D while preparing a replacement, before native binding or any startup. */
   configureRequestContextBeforeStart?(name: string, daemon: Daemon, config: InstanceConfig, preparation?: RequestContextStartPreparation): void;
   classicSubTopicParent?(name: string): InstanceConfig | undefined;
@@ -2525,6 +2528,9 @@ export class InstanceLifecycle {
         credentialHold.release(); credentialHold = null;          // a save changed its account while it waited: ask again
       }
     }
+    // S-1599: before the adapter reads the saved session, which a move to another CLI sets aside.
+    const switched = await this.ctx.prepareSwitchHandover?.(name, config, backendName);
+    check();
     // A native Windows pane is always the tmux runner's feature set: it never takes another adapter, whatever the config says.
     const adapter = selectAdapter(backendName, adapterConfigOf(config, !!native), {
       tmux: () => {
@@ -2564,6 +2570,7 @@ export class InstanceLifecycle {
       check();
     }
     if (requestContextStart) { check(); daemon.bindRequestContextPolicy(requestContextStart.policy); }
+    if (switched?.handover) daemon.setSwitchHandover?.(switched.handover);
     this.ctx.configureClassicRestriction?.(name, daemon);
     if (native) { daemon.setNativePaneLifecycle(native); native.bindDaemon?.(daemon); }
     // Register before start: a pre-launch refusal has no published daemon or later incident handlers.
@@ -2709,6 +2716,9 @@ export class InstanceLifecycle {
     }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);
+    switched?.up();
+    // A terminal agent has taken it by now, or it stays due; an ACP agent has it as its first turn.
+    if (switched?.handover && (switched.handover.accepted || adapter.id === "acp")) this.handoversGiven.set(name, switched.handover.text.length); else this.handoversGiven.delete(name);
     nativePublished=!!native;
     credentialPublished = true; credentialHold?.published();
     published?.(daemon); // Exact publication, synchronously after the ownership fence.
@@ -2857,6 +2867,10 @@ export class InstanceLifecycle {
   wokeAtFor(name: string): number | undefined {
     return this.wokeAt.get(name);
   }
+
+  /** S-1599: the size of the handover the running start gave its CLI; 0 when it gave none. */
+  private readonly handoversGiven = new Map<string, number>();
+  handoverChars(name: string): number { return this.daemons.has(name) ? this.handoversGiven.get(name) ?? 0 : 0; }
 
   async wake(
     name: string,

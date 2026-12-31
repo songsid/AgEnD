@@ -413,11 +413,10 @@ function harness(instance: Record<string, unknown>, restartResult: (opts: any) =
   };
   login("team");
   const delivered: Array<Record<string, unknown>> = [];
-  const daemons = new Map([["worker", { collectHandoverContext: () => "Recent user messages:\n- finish the migration" }]]);
-  const restartSingleInstance = vi.fn(async (_n: string, opts: any) => { daemons.delete("worker"); restartResult(opts); });
+  const restartSingleInstance = vi.fn(async (_n: string, opts: any) => { restartResult(opts); });
   const ctx = {
     dataDir, fleetConfig: { defaults: {}, instances: { worker: instance } }, classicChannels: { getAll: () => [] },
-    saveFleetConfig: vi.fn(), restartSingleInstance, lifecycle: { daemons, isPaused: () => false },
+    saveFleetConfig: vi.fn(), restartSingleInstance, lifecycle: { daemons: new Map(), isPaused: () => false, handoverChars: () => 42 },
     instanceIpcClients: new Map([["worker", { send: (m: Record<string, unknown>) => { delivered.push(m); } }]]),
     getInstanceStatus: () => "running", logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   } as unknown as OutboundContext;
@@ -441,12 +440,11 @@ describe("update_instance_config: a claude-code profile switch asks the restart 
       .toEqual([{ backend: "claude-code", from: null, to: "team", result: undefined }, 0, true, true, false]);
   });
 
-  it("not carried: the handover as before, and the reason", async () => {
+  it("not carried: the handover the start gave (S-1599), and the reason", async () => {
     const h = harness({ working_directory: "/tmp/w", backend: "claude-code" }, (opts) => { opts.carry.result = { carried: false, reason: "not enough free space" }; });
     const r = await update(h.ctx, { backend_options: { "claude-code": { credential_profile: "team" } } });
-    expect([h.delivered.length, String(h.delivered[0]?.content).includes("finish the migration"), r?.conversation_carried_over, r?.carry_failed, r?.handover_chars > 0])
-      .toEqual([1, true, false, "not enough free space", true]);
-  }, 10_000);
+    expect([r?.conversation_carried_over, r?.carry_failed, r?.handover_chars]).toEqual([false, "not enough free space", 42]);
+  });
 
   it("no profile change: nothing carried, resumes as usual; a backend switch: a fresh start, nothing carried", async () => {
     const same = harness({ working_directory: "/tmp/w", backend: "claude-code", backend_options: { "claude-code": { credential_profile: "team" } } }, () => {});

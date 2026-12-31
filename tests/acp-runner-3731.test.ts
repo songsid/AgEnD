@@ -49,7 +49,7 @@ class FakeOutbox {
   abort() { return true; }
 }
 
-async function boot(opts: { dir?: string; state?: string; config?: Partial<InstanceConfig>; runner?: Partial<AcpRunnerOptions>; env?: Record<string, string>; profile?: AcpProfile } = {}): Promise<Harness> {
+async function boot(opts: { dir?: string; state?: string; config?: Partial<InstanceConfig>; runner?: Partial<AcpRunnerOptions>; env?: Record<string, string>; profile?: AcpProfile; handover?: { text: string; accept(): void } } = {}): Promise<Harness> {
   const dir = opts.dir ?? tmp();
   const state = opts.state ?? tmp();
   // The harness asks by default (`skipPermissions: false`) so the permission tests keep their meaning; the product's default
@@ -70,6 +70,7 @@ async function boot(opts: { dir?: string; state?: string; config?: Partial<Insta
   for (const name of ["message_cli_stage", "message_queued", "message_delivered", "message_confirmed", "message_failed", "crash_respawn", "crash_loop", "human_messages_cancelled", "backend_launch_warning"]) {
     runner.on(name, (data: unknown) => (events[name] ??= []).push(data));
   }
+  if (opts.handover) runner.setSwitchHandover(opts.handover);
   await runner.start();
   const fleet = new IpcClient(join(dir, "channel.sock"));
   clients.push(fleet);
@@ -88,6 +89,8 @@ const person = (text: string, id = "msg-1", extra: Record<string, string> = {}) 
   ({ type: "fleet_inbound", content: text, meta: { chat_id: "chat-1", message_id: id, user: "alice", source: "web", ...extra } });
 const steps = (h: Harness, thoughts = true) => h.runner.steps.snapshot(undefined, { thoughts }).steps;
 const calls = (state: string): any[] => readFileSync(join(state, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+/** Every prompt the (single) session was given, in order. */
+const prompted = (state: string): string[] => { try { return Object.values(JSON.parse(readFileSync(join(state, "sessions.json"), "utf8")) as Record<string, string[]>)[0] ?? []; } catch { return []; } };
 const idle = (h: Harness) => until(() => h.runner.getInstanceState() === "idle" && steps(h).some(s => s.kind === "turn_end"), 5000, "the turn to end");
 
 describe("a turn through the IPC socket", () => {
@@ -111,6 +114,31 @@ describe("a turn through the IPC socket", () => {
     // the agent used no reply tool: its text is sent as the reply, to this chat
     await until(() => h.outbound.length === 1, 3000, "the proxy reply");
     expect(h.outbound[0]).toMatchObject({ tool: "reply", args: { text: "OK", chat_id: "chat-1" } });
+  });
+
+  it("S-1599: a handover is the first turn, as given, answers nobody, and is taken once; a message that comes meanwhile waits", async () => {
+    let taken = 0;
+    const h = await boot({ handover: { text: "[system:handover]\nYou now run on Antigravity. #linger", accept: () => { taken++; } } });
+    h.fleet.send(person("and now this"));
+    await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 6000, "both turns");
+    const prompts = prompted(h.state);
+    expect(prompts[0]).toContain("You now run on Antigravity."); expect(prompts[0]).not.toContain("and now this");
+    expect(prompts[1]).toContain("and now this");
+    expect(taken).toBe(1);
+    await until(() => h.outbound.length === 1, 3000, "the proxy reply");
+    await sleep(100);
+    expect(h.outbound.filter(o => o.tool === "reply")).toHaveLength(1);   // the person's message only
+  });
+
+  it("S-1599: a paused agent gets the handover before the message that wakes it", async () => {
+    const h = await boot();
+    await h.runner.pause("operator");
+    let taken = 0;
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => { taken++; } });
+    h.fleet.send(person("wake up"));
+    await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 8000, "both turns");
+    const prompts = prompted(h.state);
+    expect([prompts[0]!.includes("HANDOVER-FIRST"), prompts[1]!.includes("wake up"), taken]).toEqual([true, true, 1]);
   });
 
   it("does not send a proxy reply when the agent already replied with a tool", async () => {
