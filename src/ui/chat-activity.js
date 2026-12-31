@@ -330,16 +330,16 @@ export function activitySnapshot(name) {
 export function composeActivity(name, rows, now = Date.now(), opts = {}) {
   const s = memory.get(name);
   if (!s || s.info.level === "off") return rows;
-  const busy = opts.busy === true;
+  const busy = opts.busy === true, detached = opts.detached === true;   // M-6005: `detached` — see heldGroups
   // a backend whose steps are not shown in the chat (the server said `supported: false`: muse, opencode, kiro — a backend with
   // no transcript parser), or a transcript with no step yet, still has the "Working…" line while the agent is working.
   // It comes from the page's busy state alone — nothing is read from a transcript or the pane. Not busy, or the first answer not
   // in yet (`supported` null): nothing.
-  if (s.info.supported === false || (s.info.supported !== null && !s.dead && !s.steps.length)) return busy ? statusRows(rows, opts.since, s.info.supported === false, s.phase) : rows;
+  if (s.info.supported === false || (s.info.supported !== null && !s.dead && !s.steps.length)) return busy && !detached ? statusRows(rows, opts.since, s.info.supported === false, s.phase) : rows;
   if (s.dead || !s.steps.length) return rows;
   // M-4321: `stale` — held from an earlier showing, not yet read again: an unfinished turn in it is live only if the page
   // knows the agent is busy (else it may have ended since: a switch back drew a finished turn as working until the read).
-  return composeRows(rows, heldGroups(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true })));
+  return composeRows(rows, heldGroups(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true }), { detached }));
 }
 
 /**
@@ -348,12 +348,16 @@ export function composeActivity(name, rows, now = Date.now(), opts = {}) {
  * (rowKey null) and was drawn at the chat's top, laid out on every redraw — 184 blocks against a reload's 34. Such a loose
  * group that ended before the oldest held message is left out. A group tied to a held row stays, whatever its steps' times
  * (a reply's steps come before it; #5135 review). The same group objects; `grouped` itself when nothing is left out.
+ * `detached` (M-6005): scrolled back past an unloaded newest end (chat-store.js loadOlder) — the same at that end: a loose group
+ * from after the newest held message, and the live one, are left out, not drawn in a heap under it.
  */
-export function heldGroups(rows, grouped) {
+export function heldGroups(rows, grouped, { detached = false } = {}) {
   const first = rows.length ? Date.parse(String(rows[0].ts || "")) : NaN;
   if (!Number.isFinite(first)) return grouped;
-  const groups = grouped.groups.filter((g) => g.rowKey || !(g.to || g.ts) || (g.to || g.ts) >= first);
-  return groups.length === grouped.groups.length ? grouped : { ...grouped, groups };
+  const end = detached ? Date.parse(String(rows[rows.length - 1].ts || "")) : NaN, last = Number.isFinite(end) ? end : Infinity;
+  const groups = grouped.groups.filter((g) => g.rowKey || ((g.to || g.ts || first) >= first && (g.ts || g.to || 0) <= last));
+  const live = detached ? null : grouped.live;
+  return groups.length === grouped.groups.length && live === grouped.live ? grouped : { ...grouped, groups, live };
 }
 
 /**

@@ -1281,7 +1281,7 @@ export function createThread(list, scroller, opts) {
     olderAsk = setTimeout(() => {
       olderAsk = null;
       if (disposed || parked || !focusOn() || startIndex() > 0) return;
-      if (scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop();
+      if (scroller.scrollHeight <= scroller.clientHeight + 1) opts.onTop({ fill: true });   // not the reader's own scroll: M-6005
     }, 0);
   }
   /** Put the messages from startIndex() on in the list (nodes reused when unchanged). Returns how many are new. */
