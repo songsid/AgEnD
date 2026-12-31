@@ -29,8 +29,8 @@ export interface LaunchNote extends Conversation {
 }
 /** What the agent's chat hears. `back`: a later start could go on with it after all. */
 export type Notice = "copy-failed" | "unreadable" | "gone" | "may-be-missing" | "clear-unseen" | "back";
-/** `about`: the conversation it is about, where it is about one: only that one makes it untrue, or `back` true. */
-export interface Due { what: Notice; about?: string }
+/** `id`: this occurrence, from here to the chat's answer. `about`: the conversation it is about, where it is about one: only that one makes it untrue, or `back` true. */
+export interface Due { id: string; what: Notice; about?: string }
 export interface ConversationRecord {
   v: 1;
   /** null: cleared, on purpose. */
@@ -72,7 +72,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "clear-unseen", "back"].includes(x as string);
     const told = v.told && isConversationId(v.told.id) && isAccount(v.told.account) && isNotice(v.told.what) ? { id: v.told.id, account: v.told.account, what: v.told.what } : undefined;
     return { v: 1, own: v.own && { account: v.own.account, folder: v.own.folder, id: v.own.id }, next: v.next, launch,
-      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), due: Array.isArray(v.due) ? v.due.filter((d: any) => isNotice(d?.what)).slice(-DUE).map((d: any): Due => ({ what: d.what, ...(isConversationId(d.about) ? { about: d.about } : {}) })) : [], ...(told ? { told } : {}) };
+      known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), due: Array.isArray(v.due) ? v.due.filter((d: any) => isNotice(d?.what) && isConversationId(d.id)).slice(-DUE).map((d: any): Due => ({ id: d.id, what: d.what, ...(isConversationId(d.about) ? { about: d.about } : {}) })) : [], ...(told ? { told } : {}) };
   } catch { return null; }
 }
 /** Complete on the disk before it counts. Throws: what depends on it must not go on. */
@@ -111,19 +111,24 @@ export function lookAt(a: Accounts, c: Conversation): Seen {
 
 // ── What the chat still has to hear ──
 
-/** That a conversation didn't go on, for one reason or another: of the same conversation, the latest reason is enough. */
+/** That a conversation didn't go on, for one reason or another. */
 const didNotGoOn = (what: Notice): boolean => what === "copy-failed" || what === "unreadable" || what === "gone";
-const sameNotice = (x: Due, y: Due): boolean => x.what === y.what && x.about === y.about;
+/**
+ * One more thing to say. That a conversation didn't go on is one lasting fact: said again it is the same notice, and the latest
+ * reason is enough. Anything else happens anew each time: it takes the place of one of its kind that still waits, under an id of its
+ * own, so the chat's late answer to the earlier one doesn't use it up.
+ */
 function toSay(record: ConversationRecord, what: Notice, about?: string): ConversationRecord {
-  const add: Due = { what, ...(about ? { about } : {}) };
-  if (record.due.some((d) => sameNotice(d, add))) return record;
-  return { ...record, due: [...record.due.filter((d) => !(about && d.about === about && didNotGoOn(d.what) && didNotGoOn(what))), add].slice(-DUE) };
+  const fact = didNotGoOn(what);
+  if (fact && record.due.some((d) => d.what === what && d.about === about)) return record;
+  const rest = record.due.filter((d) => fact ? !(about && d.about === about && didNotGoOn(d.what)) : d.what !== what);
+  return { ...record, due: [...rest, { id: randomUUID(), what, ...(about ? { about } : {}) }].slice(-DUE) };
 }
 /** What is still true once the agent is in `own` (null: in none): not that this one couldn't go on, and of no other that it is back. */
 const stillTrue = (due: Due[], own: Conversation | null): Due[] => due.filter((d) => d.what === "back" ? !!own && d.about === own.id : !(own && d.about === own.id && didNotGoOn(d.what)));
 /** The chat has this one. */
 export function said(record: ConversationRecord, notice: Due, to: Place): ConversationRecord {
-  const rest = { ...record, due: record.due.filter((d) => !sameNotice(d, notice)) };
+  const rest = { ...record, due: record.due.filter((d) => d.id !== notice.id) };
   if (notice.what !== "copy-failed" && notice.what !== "unreadable" || !record.own || record.own.id !== notice.about) return rest;
   // The answer came late, and the agent is already back in it: then that is what the chat has to hear next.
   return record.next === "resume" ? toSay(rest, "back", record.own.id) : { ...rest, told: { id: record.own.id, account: to.account, what: notice.what } };
@@ -186,7 +191,9 @@ function selectedIn(a: Accounts, l: LaunchNote, status: StatusLine | null): Conv
 export function closeLaunch(a: Accounts, record: ConversationRecord, status: StatusLine | null, inFlight: InFlightTurnMarker | null = null): ConversationRecord {
   const l = record.launch, line = status ? { line: status.launch } : {};
   if (!l) return !status || record.line === status.launch ? record : { ...record, ...line };
-  const settled = settle(a, record, l.launch, status, !!inFlight && isLost(a, selectedIn(a, l, status), inFlight));
+  // Of a new conversation that can't be read just now, nobody can say what is in it: the chat hears that messages may be missing (the rest: M-5980).
+  const selected = selectedIn(a, l, status), hidden = sameConversation(selected, l) && !sameConversation(record.own, l) && lookAt(a, l) === "unreadable";
+  const settled = settle(a, record, l.launch, status, hidden || !!inFlight && isLost(a, selected, inFlight));
   // A /clear that went through AgEnD, and nothing ever showed another conversation: the one before it was given up all the same.
   return { ...(settled.launch?.switched ? toSay(cleared(settled), "clear-unseen") : settled), ...line, launch: null };
 }
@@ -290,12 +297,12 @@ export function noteLaunch(a: Accounts, record: ConversationRecord, launch: stri
   return { record: { ...record, launch: note, known: [...record.known.filter((k) => k !== launch), launch].slice(-KNOWN) }, launch: note, resume: resumed || again };
 }
 /**
- * Everything a launch decides: a start's own, a wake, a respawn. `fresh`: the daemon uses up a fresh start. `general`: the
- * conversation General is held to (general-host-sessions.ts).
+ * Everything a launch decides: a start's own, a wake, a respawn. `fresh`: the daemon uses up a fresh start that was asked for, or
+ * Claude itself said that it doesn't know the conversation. `general`: the conversation General is held to (general-host-sessions.ts).
  */
-export function decideLaunch(a: Accounts, record: ConversationRecord, launch: string, to: Place, status: StatusLine | null, inFlight: InFlightTurnMarker | null, o: { fresh: boolean; general?: string | null }): ReturnType<typeof noteLaunch> {
+export function decideLaunch(a: Accounts, record: ConversationRecord, launch: string, to: Place, status: StatusLine | null, inFlight: InFlightTurnMarker | null, o: { fresh: false | "asked" | "unknown to Claude"; general?: string | null }): ReturnType<typeof noteLaunch> {
   const opened = openedBefore(a, record, to), closed = closeLaunch(a, record, status, inFlight);
-  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh ? cleared(closed) : closed;
+  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh === "asked" ? cleared(closed) : o.fresh ? beginsNew(closed, to, "gone") : closed;
   return noteLaunch(a, now, launch, to, undefined, now.next === "new" ? opened : null);
 }
 /** Only with positive evidence that an AgEnD without this record ran in between: a status line that was not there before, of a launch no record named. */

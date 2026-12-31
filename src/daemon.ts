@@ -5624,7 +5624,7 @@ export class Daemon extends EventEmitter {
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
             this.setSessionAside("cli_reported_no_conversation");
-            this.skipResume = true;
+            this.skipResume = true; this.claudeKnowsNoConversation = true;
           }
 
           // Append to crash history
@@ -17346,7 +17346,7 @@ export class Daemon extends EventEmitter {
         this.emit("context_lost", this.name, "resume_repeatedly_failed", failures);
       }
       this.setSessionAside(proven ? "cli_reported_no_conversation" : "resume_failed_repeatedly");
-      this.skipResume = true;
+      this.skipResume = true; this.claudeKnowsNoConversation = proven;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.
@@ -17423,7 +17423,6 @@ export class Daemon extends EventEmitter {
     // Use the actual launch mode (a retained General can override skipResume).
     if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
-    if (this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, also after a wake or a respawn in this process
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
     // idle never orphans the conversation (M-4535).
@@ -17930,6 +17929,7 @@ export class Daemon extends EventEmitter {
     // ready CLI (start, recovery, wake) switches it to this instance's own agent here, while the spawn still holds
     // deliveries — and outside the spawn gate, which it does not need.
     this.startupAdmission?.();
+    if (ready && this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, after every launch: a start, a wake, a respawn, a CLI repair
     if (ready && this.config.conversion_reference) await this.confirmReferenceStart();
     if (ready && this.config.workspace_read_only) {
       if (this.backend?.classicNativeGuard?.(readOnlyPlan(this.name)).state !== "ready") {
@@ -18975,12 +18975,15 @@ export class Daemon extends EventEmitter {
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
     const record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
-    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !!(config.skipResume || config.conversionReference || this.config.conversion_reference), general });
+    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !(config.skipResume || config.conversionReference || this.config.conversion_reference) ? false : this.claudeKnowsNoConversation ? "unknown to Claude" : "asked", general });
+    this.claudeKnowsNoConversation = false;
     writeConversationRecord(this.instanceDir, noted.record);
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
+  /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
+  private claudeKnowsNoConversation = false;
   /** M-5961: AgEnD's own /clear reached the CLI. */
   private noteClaudeCleared(): void {
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;

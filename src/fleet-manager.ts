@@ -17389,6 +17389,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * written before the start goes on. If it can't be, the start fails: nothing may run that the record doesn't know.
    */
   private async prepareClaudeConversation(name: string, config: InstanceConfig): Promise<void> {
+    // It decides on the record as it is now, and copying takes a while: a chat's answer meanwhile waits, and counts on what was decided.
+    const answers: Array<() => void> = []; this.conversationDecisions.set(name, answers);
+    try { await this.decideClaudeConversation(name, config); } finally { this.conversationDecisions.delete(name); for (const taking of answers) taking(); }
+  }
+  /** Starts that are deciding, and the chats' answers that wait for them. */
+  private readonly conversationDecisions = new Map<string, Array<() => void>>();
+  private async decideClaudeConversation(name: string, config: InstanceConfig): Promise<void> {
     const workingDirectory = config.working_directory, instanceDir = this.getInstanceDir(name);
     this.claudeStarts.delete(name);
     if (!workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return;   // refused by the launch itself
@@ -17457,7 +17464,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
   }
 
-  /** Notices on their way to a chat: a second launch meanwhile doesn't send the same one again. */
+  /** Notices on their way to a chat, by id: a second launch meanwhile doesn't send the same one again. */
   private readonly conversationNoticesOut = new Set<string>();
   /**
    * After a launch: what its chat has to hear about the conversation, each once and in order. The record keeps each until the chat
@@ -17468,18 +17475,26 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (launch) for (const notice of record.due) this.sendConversationNotice(name, notice, launch);
   }
   private sendConversationNotice(name: string, notice: Due, launch: Place): void {
-    const key = [name, notice.what, notice.about ?? ""].join("\n"), instanceDir = this.getInstanceDir(name);
-    if (this.conversationNoticesOut.has(key)) return;
-    this.conversationNoticesOut.add(key); let open = true;
+    if (this.conversationNoticesOut.has(notice.id)) return;
+    this.conversationNoticesOut.add(notice.id); let open = true;
     const done = (taken: boolean) => {
       if (!open) return;
-      open = false; this.conversationNoticesOut.delete(key);
+      open = false; this.conversationNoticesOut.delete(notice.id);
       if (!taken) { this.logger.warn({ name, notice: notice.what }, "The chat did not take a notice about the conversation; it is said after the next launch"); return; }
-      const now = readConversationRecord(instanceDir);   // the agent went on meanwhile: only this notice is used up
-      if (now) try { const next = said(now, notice, launch); writeConversationRecord(instanceDir, next); if (next.due.some((d) => !now.due.some((x) => x.what === d.what && x.about === d.about))) this.sayConversationNotice(name); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
+      const waiting = this.conversationDecisions.get(name), taking = () => this.conversationNoticeTaken(name, notice, launch);
+      if (waiting) waiting.push(taking); else taking();
     };
     try { if (!this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[notice.what]), undefined, done)) done(false); }
     catch (err) { this.logger.warn({ name, err: (err as Error).message }, "A notice about the conversation could not be sent"); done(false); }
+  }
+  /** The agent can have gone on since it was sent: only this notice is used up, and what follows from it is said. */
+  private conversationNoticeTaken(name: string, notice: Due, launch: Place): void {
+    const instanceDir = this.getInstanceDir(name), now = readConversationRecord(instanceDir);
+    if (!now) return;
+    try {
+      const next = said(now, notice, launch); writeConversationRecord(instanceDir, next);
+      if (next.due.some((d) => !now.due.some((x) => x.id === d.id))) this.sayConversationNotice(name);
+    } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
   }
 
   private recordClaudeAccountSwitch(name: string, sw: { backend: string; from: string | null; to: string | null }, carried: boolean): void {
