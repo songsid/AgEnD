@@ -199,7 +199,7 @@ On a computer whose window is at least 1200 px wide, the chat can show two agent
   - Nothing is retried on its own. A message waiting to send lives in this tab only: reloading the page drops it.
 - **Reply to a message (#2272).**
   - **Starting a reply:**
-    - **Desktop:** hover a message and press **↩** at its top right, or right-click it for **Reply / Copy text / Copy link**. Shift+right-click, or right-click over selected text, still gives the browser's own menu.
+    - **Desktop:** hover a message and press **↩** at its top right, or right-click it for **Reply / Forward / Copy text / Copy link**. Shift+right-click, or right-click over selected text, still gives the browser's own menu.
     - **Phone:** swipe left on a message (as in Telegram), or long-press it for the same menu. A swipe right still opens the drawer, on a message too.
     - **Keyboard:** **R** on a focused message.
   - **While replying:** a bar above the composer reads "Replying to *sender*" with the first words, or [Photo] / [File]. **✕** or **Esc** cancels it.
@@ -210,6 +210,12 @@ On a computer whose window is at least 1200 px wide, the chat can show two agent
     - **Otherwise** the echo starts with "↩ *sender*: *first words*" when the quoted message was already in that channel. Examples are a message from before this version, or one in another topic.
     - **A web-only original** is only named ("↩ an earlier web chat message"), never copied out.
     - **What is kept:** where each message sits on the platform (its connection, chat, topic and message id) is kept beside the chat history, also across a restart. It is never shown to a page, a guest or the public link.
+- **Forward a message to another agent (#6262).** Administrators only.
+  - **How:** right-click a message (long-press on a phone) → **Forward**. Choose one agent, add a note if you like, and press **Send**. The agents are in the sidebar's order, as it was when the window opened.
+  - **What goes along:** the whole text and copies of its files. A file that is gone, or too large now, is named under the message. An agent that takes only text gets the text alone.
+  - **What the agent gets:** your note, then the message as a marked quote: who wrote it, in which chat, when, and that you forwarded it. The quote never counts as anyone's approval.
+  - **What can't be forwarded:** status lines, and messages that ask for a secret or a contact approval.
+  - **In Discord or Telegram,** the agent's topic shows your note and "Forwarded a message from …", never the forwarded words.
 - **The row under the composer** is one line at the bottom left: this browser's web authority, then the key hint (`✓ Verified · Enter to send · Shift+Enter for a new line`). When it ends ("speaks as you until …") is in the tooltip of **✓ Verified**; on a touch screen, tap it. A guest sees their note there, and the temporary public link says why it can't authorize. On a phone the key hint is left out.
 - Messages render **Markdown**: headings, **bold**, *italics*, ~~strike-through~~, `code`, code blocks, lists, quotes, rules and links. Also:
   - **Tables** (`| a | b |` with a `|---|---|` row under the header, and `:--` / `--:` / `:-:` for alignment). Write `\|` for a pipe inside a cell.

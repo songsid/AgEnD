@@ -771,6 +771,53 @@ function topicFamilies(items, byName) {
   return { roots, children, parentOf };
 }
 
+/**
+ * The list as the sidebar shows it unfiltered: its groups, top to bottom, and the agents in each. The sidebar draws from it,
+ * and a chooser that keeps the sidebar's order (chat-forward.js) reads it once.
+ */
+export function sidebarGroups(items, nav, { viewOnly = false, now = Date.now() } = {}) {
+  const byName = new Map(items.map((it) => [nameOf(it), it]));
+  const { roots, children, parentOf } = topicFamilies(items, byName);
+  const { groupNames, instByGroup } = computeOrder(roots, nav.order);
+  // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
+  // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
+  // reader — they still see the list).
+  // #3008 G2: the General, when the server marks one (a web-only fleet), comes first — out of every other group.
+  const general = roots.find((it) => it && it.general === true);
+  const generalName = general ? nameOf(general) : null;
+  const favSet = new Set(nav.favorites.filter((n) => byName.has(n) && n !== generalName));
+  const favs = [...favSet].filter(n => !parentOf.has(n) && byName.get(n).sub_topic?.state !== "archived");
+  // #2179: "recent" mode: the favorites keep their order or are sorted too, and every other row is one list, the last
+  // reply first. "custom" (the default) is the person's own order — a reply never moves a row.
+  // The anonymous View reader (viewOnly) has no reply times (/api/profiles carries none) and no way to change the sort:
+  // its list is always Custom, whatever this browser kept from a signed-in page (#2181 review).
+  const recent = !viewOnly && nav.sort.mode === "recent", favsSorted = recent && nav.sort.favs === "recent";
+  let shownGroups, shownInsts;
+  if (recent) {
+    const sortRecent = byRecentReply((n) => replyAge(byName.get(n), now));
+    const rest = groupNames.flatMap((g) => instByGroup.get(g) || []).filter((n) => !favSet.has(n) && n !== generalName).sort(sortRecent);
+    shownGroups = [...(favs.length ? [FAV_GROUP] : []), ...(rest.length ? [RECENT_GROUP] : [])];
+    shownInsts = new Map([[FAV_GROUP, favsSorted ? [...favs].sort(sortRecent) : favs], [RECENT_GROUP, rest]]);
+  } else {
+    shownGroups = favs.length ? [FAV_GROUP, ...groupNames] : groupNames;
+    shownInsts = new Map([...instByGroup].map(([g, names]) => [g, names.filter((n) => !favSet.has(n) && n !== generalName)]));
+    if (favs.length) shownInsts.set(FAV_GROUP, favs);
+  }
+  if (generalName) { shownGroups = [GENERAL_GROUP, ...shownGroups]; shownInsts.set(GENERAL_GROUP, [generalName]); }
+  return { byName, roots, children, parentOf, groupNames, instByGroup, favs, favSet, favsSorted, recent, shownGroups, shownInsts };
+}
+/** A group's agents in the order its rows are drawn: who reports to whom, nested (not in the groups AgEnD makes itself). */
+const treeOf = (g, names, byName, flat) => g === FAV_GROUP || g === GENERAL_GROUP || g === RECENT_GROUP ? names.map((item) => ({ item, depth: 0 }))
+  : reportingTree(names, (name) => name, (name) => subTopicParent(byName.get(name)) ?? (flat ? undefined : byName.get(name)?.reports_to)).ordered;
+/** The whole list as it stands now, every group open: [{ group, label, rows: [{ it, depth }] }]. For a signed-in page. */
+export function sidebarSnapshot(items, nav = navStore.get()) {
+  const { byName, children, shownGroups, shownInsts } = sidebarGroups(items, nav);
+  return shownGroups.map((group) => ({ group,
+    label: group === FAV_GROUP ? tn("favorites") : group === GENERAL_GROUP ? tn("generalGroup") : group === RECENT_GROUP ? tn("recentOthers") : groupLabel(group),
+    rows: treeOf(group, shownInsts.get(group) || [], byName, guestPage()).flatMap(({ item, depth }) =>
+      [{ it: byName.get(item), depth }, ...(children.get(item) || []).map((n) => ({ it: byName.get(n), depth: depth + 1 }))]) })).filter((g) => g.rows.length);
+}
+
 // Browser-local only. A forced expansion never overwrites the person's choice.
 function useTopicState(open) {
   const key = "agend_closed_topics";
@@ -879,44 +926,16 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
   const own = (map, name) => Object.prototype.hasOwnProperty.call(map, name);
   const byName = new Map(items.map((it) => [nameOf(it), it]));
   const facetOf = (name) => statusFacet(byName.get(name), own(exec, name) ? exec[name] : null, own(awaiting, name) ? awaiting[name] : null);
-  const { roots, children, parentOf } = topicFamilies(items, byName);
-  const { groupNames, instByGroup } = computeOrder(roots, nav.order);
+  const { roots, children, parentOf, groupNames, instByGroup, favs, favSet, favsSorted, recent, shownGroups, shownInsts } = sidebarGroups(items, nav, { viewOnly });
   const topics = useTopicState(route?.panel === "chat" && parentOf.has(active) ? byName.get(active) : null);
-  // #1664: the favorites that are instances now, as a group of their own on top; the other groups keep the rest, in
-  // their order. Changing them: a signed-in page that may write preferences (not the public link, not the anonymous
-  // reader — they still see the list).
   const known = new Set(byName.keys());
-  // #3008 G2: the General, when the server marks one (a web-only fleet), comes first — out of every other group.
-  const general = roots.find((it) => it && it.general === true);
-  const generalName = general ? nameOf(general) : null;
-  const favSet = new Set(nav.favorites.filter((n) => known.has(n) && n !== generalName));
-  const favs = [...favSet].filter(n => !parentOf.has(n) && byName.get(n).sub_topic?.state !== "archived");
   const canStar = !viewOnly && prefsWritable("nav.favorites");
   const canConfigure = !viewOnly && !guestPage();      // Details needs a session: not the anonymous reader, not a guest
   // #1920: a guest's list is not reordered (the order is the host's). #2855: it stars, sorts and filters as its own
   // preferences (kept on the host under its account), with reply times that only count replies its channel showed.
   const guest = guestPage();
-  // #2179: when each row last replied (a guest's: replies its channel showed). "recent" mode: the favorites keep
-  // their order or are sorted too, and every other row is one list, the last reply first. "custom" (the default) is the
-  // person's own order — a reply never moves a row.
-  const now = Date.now();
-  // The anonymous View reader (viewOnly) has no reply times (/api/profiles carries none) and no way to change the sort:
-  // its list is always Custom, whatever this browser kept from a signed-in page (#2181 review).
-  const ageOf = (n) => (viewOnly ? null : replyAge(byName.get(n), now));
-  const recent = !viewOnly && nav.sort.mode === "recent";
-  const favsSorted = recent && nav.sort.favs === "recent";
-  let shownGroups, shownInsts;
-  if (recent) {
-    const sortRecent = byRecentReply(ageOf);
-    const rest = groupNames.flatMap((g) => instByGroup.get(g) || []).filter((n) => !favSet.has(n) && n !== generalName).sort(sortRecent);
-    shownGroups = [...(favs.length ? [FAV_GROUP] : []), ...(rest.length ? [RECENT_GROUP] : [])];
-    shownInsts = new Map([[FAV_GROUP, favsSorted ? [...favs].sort(sortRecent) : favs], [RECENT_GROUP, rest]]);
-  } else {
-    shownGroups = favs.length ? [FAV_GROUP, ...groupNames] : groupNames;
-    shownInsts = new Map([...instByGroup].map(([g, names]) => [g, names.filter((n) => !favSet.has(n) && n !== generalName)]));
-    if (favs.length) shownInsts.set(FAV_GROUP, favs);
-  }
-  if (generalName) { shownGroups = [GENERAL_GROUP, ...shownGroups]; shownInsts.set(GENERAL_GROUP, [generalName]); }
+  // #2179: when each row last replied (a guest's: replies its channel showed).
+  const now = Date.now(), ageOf = (n) => (viewOnly ? null : replyAge(byName.get(n), now));
   const f = nav.filter;
   const activeStatus = guest ? f.status.filter((s) => s !== "needs") : f.status;
   // Filter individual rows for accurate counts, then restore the parents of matches.
@@ -1132,8 +1151,7 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
       const omitGroupHead = guest && listed.length === 1 && g === "Other";
       const forceGroup = omitGroupHead || names.some(n => children.has(n) && (shown.active || selectedParent === n));
       const folded = nav.collapsed.has(g) && !forceGroup;
-      const tree = folded ? [] : reportingTree(names, (name) => name,
-        (name) => subTopicParent(byName.get(name)) ?? (!guest && !viewOnly ? byName.get(name)?.reports_to : undefined)).ordered;
+      const tree = folded ? [] : treeOf(g, names, byName, guest || viewOnly);
       return html`<div key=${g} class="v-group">
         ${omitGroupHead ? null : html`<button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} disabled=${forceGroup} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>

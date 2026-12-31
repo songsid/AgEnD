@@ -91,6 +91,7 @@ function ExceptionTag({ inst, beside = [] }) {
   return label ? html`<span class="status chat-exception" title=${[label, ...beside].filter(Boolean).join(" · ")}><span class=${`dot ${statusClass(inst, "", null)}`} aria-hidden="true"></span>${label}</span>` : null;
 }
 import { confirmDialog } from "/assets/ui-confirm.js";
+import { ForwardHost, mayForward, openForward } from "./chat-forward.js";
 import { isPinned, pinOffered, PinCopyDialog, PinsButton, PinsDialog, setPin, usePins } from "./chat-pins.js";
 import { ArchivedSubTopicsDialog, archivedMenuItems, composerOpen, hasProposal, loadProposals, mayStartSubTopic, openSubTopicStart, proposalsStore,
   SubTopicChildLine, SubTopicChip, subTopicCardHtml, SubTopicNotice, SubTopicStartHost, subTopicThreadAction } from "./sub-topics.js";
@@ -1042,6 +1043,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
     ${dialog === "delete" ? html`<${DeleteDialog} name=${name} inst=${inst} onClose=${() => setDialog(null)} />` : null}
     ${dialog === "archivedSubTopics" ? html`<${ArchivedSubTopicsDialog} name=${name} onClose=${() => setDialog(null)} />` : null}
     <${SubTopicStartHost} name=${name} />
+    <${ForwardHost} name=${name} />
   </div>`;
 }
 
@@ -1566,6 +1568,8 @@ function Thread({ name, label = name, th, bindings, firstLine = "", handsOver = 
       reply: (x) => { store.startReply(name, x); focusForReply(bindings.input.current); },
       copyText, notice: (text, ok = true) => toast(text, ok),
       linkOf: (x) => `${location.origin}/ui/chat/${encodeURIComponent(name)}#m=${msgKey(x)}`,
+      // M-5992: Forward — an administrator's, on a stored message of a person or an agent.
+      forward: (x) => openForward(name, x), forwardLabel: t("chatForward.menu"), canForward: (x) => !guestReadOnly() && mayForward(x),
       // M-3271: Pin / Unpin — an admin's (the host answers who may: pinOffered), on a stored agent or person message.
       pin: (x) => { const key = msgKey(x); void setPin(name, key, !isPinned(name, key)); },
       pinned: (x) => isPinned(name, msgKey(x)),

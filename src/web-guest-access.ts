@@ -240,7 +240,7 @@ export function guestSeesMessage(m: WebChatMessage, guest: GuestRequest, scope: 
  * guest may see the message it quotes — otherwise just that it replies to an earlier message (`hidden`).
  */
 export function guestMessage(m: WebChatMessage, guest: GuestRequest, scope?: ReadonlySet<string>): Record<string, unknown> {
-  const { from, previews: _previews, channel: _channel, messageId, anchor, delivery, seenSeq: _seen, replyTo, retry, subTopic, ...rest } = m;
+  const { from, previews: _previews, channel: _channel, messageId, anchor, delivery, seenSeq: _seen, replyTo, forward, retry, subTopic, ...rest } = m;
   void _channel; void _seen;
   const { path: _privatePath, ...publicTopic } = subTopic ?? {};
   const mine = from === accountOf(guest.owner);
@@ -253,7 +253,10 @@ export function guestMessage(m: WebChatMessage, guest: GuestRequest, scope?: Rea
   // A guest's input or private-room echo must not turn arbitrary ids into cache lookups.
   const mentionNames = !mine && m.channel === true && guest.mentionNames
     ? messageMentionNames(rest.click ? rest.click.label : rest.text, q => guest.mentionNames!(m.instance, q)) : undefined;
-  return { ...rest, ...(subTopic ? { subTopic: publicTopic } : {}), ...click, ...quote, ...(mentionNames ? { mentionNames } : {}), ...(mine ? { mine: true, ...(retry ? { retry } : {}) } : {}), ...(mine && messageId ? { messageId } : {}), ...(mine && anchor ? { anchor } : {}), ...(mine && delivery ? { delivery } : {}) };
+  // M-5992: a guest sees what was forwarded here, not where it is kept: that chat may be none of theirs.
+  const { ref: _ref, ...forwarded } = forward ?? {};
+  void _ref;
+  return { ...rest, ...(forward ? { forward: forwarded } : {}), ...(subTopic ? { subTopic: publicTopic } : {}), ...click, ...quote, ...(mentionNames ? { mentionNames } : {}), ...(mine ? { mine: true, ...(retry ? { retry } : {}) } : {}), ...(mine && messageId ? { messageId } : {}), ...(mine && anchor ? { anchor } : {}), ...(mine && delivery ? { delivery } : {}) };
 }
 const visibleList = (rows: readonly WebChatMessage[], guest: GuestRequest, scope: ReadonlySet<string>) =>
   rows.filter((m) => guestSeesMessage(m, guest, scope)).map((m) => guestMessage(m, guest, scope));

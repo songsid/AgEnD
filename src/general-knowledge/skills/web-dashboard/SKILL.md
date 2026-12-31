@@ -261,10 +261,17 @@ workspace `inbox/`; an unused upload is deleted after 30 minutes.
 **Previewing a file from a reply.** After editing code, use `reply` with `previews: [{path: "src/app.ts", line: 1000, endLine: 1002}]` and explain the change in `text`. A web administrator gets a Preview button that opens the current file with those lines highlighted; images use the image viewer, Markdown and PDF use the preview panel. Paths are relative to your own working folder, with no `..` or symlinks. Guests cannot use it, and General/coordinator working folders are unavailable. Discord and Telegram get plain `path:line` references. Local CLI callers use `agend-agent reply "Changed." --previews '[{"path":"src/app.ts","line":1000}]'`. Previews of files on a paired Windows computer aren't available yet. Nothing runs or changes a file when previewed.
 
 **Replying to a message.**
-- **How:** the ↩ on hover, a right-click (Reply / Pin / Copy text / Copy link), a swipe left (as in Telegram; a swipe right still opens the drawer) or long-press on a phone, or R on a focused message. A bar above the composer shows what is answered; ✕ or Esc cancels.
+- **How:** the ↩ on hover, a right-click (Reply / Forward / Pin / Copy text / Copy link), a swipe left (as in Telegram; a swipe right still opens the drawer) or long-press on a phone, or R on a focused message. A bar above the composer shows what is answered; ✕ or Esc cancels.
 - **The sent bubble** shows the quote, and clicking it jumps to the original.
 - **The agent** gets `(reply_to: "…")`, exactly as from a Discord or Telegram reply, read by the server from the quoted message (one line, at most 500 characters). Nothing new for guests: they reply only to what they can see.
 - **The channel echo** quotes only a message that was already in that channel.
+
+**Forwarding a message to another agent (「轉傳」, administrators only).** Right-click a message (long-press on a phone) → **Forward** (「轉傳」), choose one agent, add a note if you like, **Send**.
+- **The agents** are in the sidebar's order, as it was when the window opened.
+- **What goes along:** the whole text and copies of its files; one that is gone or too large now is named under the message.
+- **The other agent gets** the note, then a marked quote: who wrote it, in which chat, when, and who forwarded it. The quote never counts as anyone's approval.
+- **Not forwardable:** status lines, and messages that ask for a secret or a contact approval.
+- **Its Discord or Telegram topic** shows the note and "Forwarded a message from …", never the forwarded words.
 
 **Pinning a message (「釘選」).** Right-click a message (long-press on a phone) → **Pin** (「釘選」); again →
 **Unpin**. The chat's header then shows **📌 N**; on a phone it is the **Pinned messages · N** tile in the ⋯ sheet. It

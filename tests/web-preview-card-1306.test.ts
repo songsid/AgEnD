@@ -57,7 +57,8 @@ describe("which fences get a card (§6.1)", () => {
     expect(THREAD).toContain('renderedMarkdown(x.text, x.role === "agent", opts.emojis, opts.mentions, mentionLabels, x.role === "user" || x.role === "agent" ? opts.taskRefs : undefined)');
     // A message this page is still sending is a person's own text: never cards (a literal false, not a role).
     expect(THREAD).toContain('renderedMarkdown(x.text, false, opts.emojis, opts.mentions, mentionLabels, opts.taskRefs)');
-    expect(THREAD.match(/renderedMarkdown\(/g)?.length, "defined once, called for a message and a pending send").toBe(3);
+    expect(THREAD).toContain("renderedMarkdown(words, false, opts.emojis, opts.mentions, mentionLabels)");
+    expect(THREAD.match(/renderedMarkdown\(/g)?.length, "defined once, called for a message, a pending send and a forwarded message's words (M-5992, as a person's: no cards)").toBe(4);
     expect(THREAD).toContain("R().renderMarkdown(src, { htmlCards: cards, emojis, mentions })");
     const code = (src: string) => src.split("\n").filter(l => !/^\s*(\*|\/\/)/.test(l));
     // Any place that can turn cards on (literally, or from the server's role): still only the thread's one line.

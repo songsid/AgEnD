@@ -70,6 +70,8 @@ function keepsNativeMenu(e, doc) {
  *   messageOf(key) → the row; reply(row); copyText(text) → Promise<boolean>; linkOf(row) → string (S-152: optional — a
  *   page whose messages have no address, the Hub's, has no Copy link); notice(text);
  *   canReply() → boolean (false: no Reply — a page that cannot send); t(key).
+ *   M-5992 (optional — the Fleet chat's, for an admin): forward(row) opens the choice of the agent to forward it to;
+ *   canForward(row) → boolean; forwardLabel, its words.
  *   M-3271 (optional — the Fleet chat's, for an admin; the Hub passes none): pin(row) pins or unpins it; pinned(row) → boolean
  *   (Unpin, not Pin); canPin(row) → boolean (false: no item — a status line, a page that may not pin).
  *   M-4350 PR 2 (optional — the Fleet chat's): subTopic(row) opens the sub-topic form from that message; canSubTopic(row)
@@ -105,6 +107,7 @@ export function installMessageActions(list, deps) {
     closeMenu();
     const items = [];
     if (deps.canReply?.(row) !== false) items.push(["reply", deps.t("chat.reply"), () => deps.reply(row)]);
+    if (typeof deps.forward === "function" && deps.canForward?.(row) === true) items.push(["forward", deps.forwardLabel, () => deps.forward(row)]);   // M-5992
     // M-4522 (optional — a Hub chat's): take back this question of mine while it still waits; withdrawLabel, its words.
     if (typeof deps.withdraw === "function" && deps.canWithdraw?.(row) === true)
       items.push(["withdraw", typeof deps.withdrawLabel === "function" ? deps.withdrawLabel(row) : deps.withdrawLabel, () => deps.withdraw(row)]);
