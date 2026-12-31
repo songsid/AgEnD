@@ -20,6 +20,8 @@ import { claudeProjectKey } from "./claude-code.js";
 
 export type CarryResult =
   | { carried: true; sessionId: string; bytes: number; ms: number; replacedOlderCopy: boolean;
+      /** M-5961: it goes on where it already was: nothing was copied. */
+      inPlace?: true;
       /** M-3629: the target's own copy (a different history, older by its last turn), kept beside it under this name. */
       backedUp?: string;
       /** …and its session folder, when it had one. */
@@ -38,6 +40,8 @@ export interface CarryRequest {
   onTranscriptPlaced?: (copy: { path: string; ino: number; size: number }) => void;
   /** Optional cleanup receipt for the stopped source, only after a successful carry. */
   recordSource?: (path: string, project: string, session: string, before: import("node:fs").BigIntStats) => Promise<void>;
+  /** M-5961: the source is the agent's conversation by definition: whatever the target holds under this id is moved aside, never preferred. */
+  sourceIsOwn?: boolean;
   /** Free bytes on the target's filesystem; injectable for tests. */
   freeBytes?: (dir: string) => Promise<number>;
 }
@@ -130,6 +134,15 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
   return newest;
 }
 
+/** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, transcript and folder alike. */
+const KEEP_BACKUPS = 3;
+async function pruneBackups(dir: string, sid: string): Promise<void> {
+  try {
+    const names = await readdir(dir);
+    for (const base of [`${sid}.jsonl`, sid]) for (const old of names.filter((n) => n.startsWith(`${base}.agend-backup-`)).sort().slice(0, -KEEP_BACKUPS)) await rm(join(dir, old), { recursive: true, force: true });
+  } catch { /* one too many is no harm */ }
+}
+
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
   const sid = (req.sessionId ?? "").trim();
@@ -158,7 +171,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
       // M-3629: another history of this conversation (each profile went on with it). The source goes over it only when
       // its last turn is later; the target's copy is then kept beside it, never lost. Newer, the same, or unknown: refused.
       const [sourceAt, targetAt] = await Promise.all([lastTurnAt(source).catch(() => null), lastTurnAt(target).catch(() => null)]);
-      if (sourceAt === null || targetAt === null || !(sourceAt > targetAt)) {
+      if (!req.sourceIsOwn && (sourceAt === null || targetAt === null || !(sourceAt > targetAt))) {
         return { carried: false, reason: sourceAt === null || targetAt === null
           ? "the new profile already holds a different version of this conversation, and which is newer can't be told"
           : "the new profile already holds a version of this conversation at least as new" };
@@ -234,6 +247,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
+  if (backup && req.sourceIsOwn) await pruneBackups(toDir, sid);
   if (evidence && req.recordSource) {
     try { await req.recordSource(source, key, sid, evidence); }
     catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }
