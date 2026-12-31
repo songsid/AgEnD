@@ -10,6 +10,7 @@ import { register, t, lang } from "/assets/app-i18n.js";
 import { api } from "./settings-confirm.js";
 import { addressWithPort, HostPort, portHint, typedAddress } from "./settings-hub-address-port.js";
 import { clockFormat } from "/assets/clock-text.js";
+import { atAgendComputer } from "./settings-link-words.js";
 
 register("hubWebAddress", {
   en: {
@@ -79,7 +80,7 @@ register("hubWebAddress", {
     err_failed: "位址沒有變更，請再試一次。",
   },
 });
-const copy = (key, ...a) => t(`hubWebAddress.${key}`, ...a);
+const copy = (key, ...a) => atAgendComputer(t(`hubWebAddress.${key}`, ...a));
 const PREFIX = "/api/settings/hub/web-address";
 const ERR = new Set(["invalid", "port_conflict", "port_in_use", "certificate", "unchanged", "stale", "expired", "busy", "denied", "unavailable", "recovery"]);
 const errKey = (code) => `err_${ERR.has(code) ? code : "failed"}`;
