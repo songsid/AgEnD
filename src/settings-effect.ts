@@ -95,11 +95,11 @@ export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
  * either link (disconnecting and cancelling stay any admin's, as removing an organization connection is).
  */
 export const linkVerifiedChange = (method: string, path: string): VerifiedLinkScope | null =>
-  method === "POST" && (path === HOST_CLOCK_SYNC_PATH || /^\/api\/hub\/member\/company-join\/(?:start|resume|repair-trust|reconnect)$/.test(path))
+  method === "POST" && (path === HOST_CLOCK_SYNC_PATH || path === LOCAL_PANE_ROOT_PATH || /^\/api\/hub\/member\/company-join\/(?:start|resume|repair-trust|reconnect)$/.test(path))
     || method === "PUT" && path === HUB_ACCOUNT_RECOGNITION_PATH ? "fixed"
     : method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm)$/.test(path) ? "any" : null;
 /**
- * #6243: the changes over a public link that always post a Notice, since they outlast the browser that made them: the Fleet
+ * #6243: the changes that, asked for or applied over a public link, always post a Notice, since they outlast the browser that made them: the Fleet
  * starts connecting to a Hub (organization sign-in, Reconnect, or a code's last step), or account recognition is turned on.
  */
 export const linkNoticeOf = (method: string, path: string, body: unknown): LinkNoticeKind | null =>

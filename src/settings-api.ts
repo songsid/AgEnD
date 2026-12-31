@@ -1837,7 +1837,7 @@ export function handleSettingsRequest(
   if (path === "/api/settings/host-clock" || path === HOST_CLOCK_SYNC_PATH) { handleHostClock(req, res, url, ctx); return true; }
 
   if (path === LOCAL_PANE_ROOT_PATH && (method === "GET" || method === "POST")) {
-    if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return true; }
+    if (gatewayRequestContext(req) && ctx.verifiedLinkAdmin?.(req) !== true) { json(res, 403, { error: "verified_admin_required" }); return true; }
     if (method === "GET") { json(res, 200, { state: ctx.localPaneRootStatus?.() ?? null }); return true; }
     const execution = settingsRequestExecution(req);
     let allowed = false;

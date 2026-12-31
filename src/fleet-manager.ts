@@ -684,7 +684,7 @@ import { bypassesWebGate, handleAuthRequest, serveGuestRefusedPage, serveSigninP
 import { isWebPageNavigation } from "./web-shell-routes.js";
 import { guestSessionPolicy, localSessionPolicy, publicLinkSessionPolicy, sessionVia, tokenEpoch, WebSessionStore, type SessionRecord, type WebDeviceRow } from "./web-session.js";
 import { WebNotices, WEB_NOTICES_FILE, type NoticeKind } from "./web-notices.js";
-import { enrolledRuntimeNotice } from "./runtime-enroll-notice.js";
+import { approvedRuntimeNotice, enrolledRuntimeNotice } from "./runtime-enroll-notice.js";
 import { DeviceLoginRequests } from "./web-device-login.js";
 import { findSigninKnownEntry, addSigninKnownDevice } from "./web-signin-device.js";
 import { adminKey, HOST_ADMIN_KEY, isOutsideLinkOwner, OUTSIDE_LINK_OWNER, OUTSIDE_LINK_RETRY_MS, OUTSIDE_OWN_CLOSES, outsideDuration, outsideTimer, TOTP_SIGNIN_OVER_PUBLIC_LINK, TOTP_STEP_SECONDS, WEB_REMOTE_ACCESS_FILE, WebRemoteAccess, type SignInVerdict } from "./web-remote-access.js";
@@ -3971,6 +3971,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** M-5838: protection removed on this computer itself; over the public link the notice book tells it, with who did it. */
   hubLocalNotice(lines:readonly import("./hub-link-notice.js").HubLinkNoticeLine[]):void{
     this.postFleetSecurityNotice(`🔔 ${lines.map(line=>t(line.key,...(line.args??[]))).join("\n")}`,{tone:"info"});
+  }
+  /** #6243: a computer approved over a public link outlasts the browser that approved it, so that is never silent. */
+  runtimeApprovedOverLink(req: IncomingMessage, computer: { name: string; hostname?: string }): void {
+    const { role } = this.settingsRole(req, { ignoreSwitch: true });
+    const who = role.ok && role.account ? this.webPerson({ adapterId: role.actor.adapter_id, userId: role.actor.user_id }).name : t("settings_confirm.host_operator_label");
+    this.postFleetSecurityNotice(approvedRuntimeNotice(computer, who), { tone: "info" });
   }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
@@ -7423,7 +7429,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return now.role.ok && (!needsVerified || !gatewayRequestContext(req) || this.verifiedLinkAdmin(req, needsVerified)) && now.handle === handle && now.role.actor.user_id === actor.user_id && now.role.actor.adapter_id === actor.adapter_id
         && (!now.role.account || this.settingsAccountMayConfirm(store, id, actor));
     };
-    const notice = this.settingsRemoteNoticeKind(store, id, first.role.onHost);
+    const notice = this.settingsRemoteNoticeKind(store, id, first.role.onHost, !!gatewayRequestContext(req));
     if (!account) {
       const who = t("settings_confirm.host_operator_label");
       return { label: who, current,
@@ -7510,14 +7516,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | LinkNoticeKind | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean, overLink = false): "link" | "secret" | "command" | LinkNoticeKind | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
     // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
     // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
     if (store.runsCommand(id)) return "command";
-    // #6243: over a public link, connecting this Fleet to a Hub or turning on account recognition is never silent either.
-    const linkNotice = store.linkNotice(id);
+    // #6243: connecting this Fleet to a Hub or turning on account recognition is never silent either, asked for or applied over a public link.
+    const linkNotice = store.linkNotice(id, overLink);
     if (linkNotice) return linkNotice;
     return store.inspect(id)?.section === "secret" ? "secret" : null;
   }
@@ -7705,7 +7711,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!checked.ok) return { error: checked.error, ...(checked.retryAfterMs !== undefined ? { retryAfterMs: checked.retryAfterMs } : {}) };
     const enrollment = checked.enrollment;
     this.logger.info({ id, handle: local.handle }, "Settings change confirmed with the authenticator code");
-    const notice = this.settingsRemoteNoticeKind(store, id, false);   // the code is asked off this computer only
+    const notice = this.settingsRemoteNoticeKind(store, id, false, !!gatewayRequestContext(req));   // the code is asked off this computer only
     const who = `${this.adminName(local.actor)} · ${t("settings_confirm.totp_label")}`;
     let lost = false;
     const current = (): boolean => {
