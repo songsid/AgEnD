@@ -9463,7 +9463,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Eligible connections share a platform; the current Fleet-admin gate still decides each user's role. */
-  private contactAdminAdapterIds(adapter: ChannelAdapter): string[] {
+  private contactAdminAdapterIds(adapter: Pick<ChannelAdapter, "id" | "type">): string[] {
     const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
     return [...new Set([adapter.id, ...channels.filter(ch => ch.type === adapter.type).map(ch => ch.id ?? ch.type)])];
   }
@@ -9484,8 +9484,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * #4459: a fleet administrator, but listed for another chat app than the agent's own. Administrators belong to the
-   * connection that owns the agent (#754, docs/SECURITY.md), so this grants nothing: the refusal only says where to ask.
+   * #4459: a fleet administrator, but listed for another chat app than the agent's own. One app's administrators are
+   * not another's (docs/SECURITY.md), so this grants nothing: the refusal only says where to ask.
    */
   private adminOfOtherApp(name: string, actor: ContactPerson): boolean {
     if (actor.platform !== "discord" && actor.platform !== "telegram") return false;
@@ -9513,7 +9513,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const origin = JSON.parse(row.origin_json) as HumanOrigin;
         return this.contactPersonOf({ ...origin, authority: receiptAuthority(origin, row.authority_json) });
       },
-      fleetAdmin: (instance, _actor, receipt) => this.receiptAuthorityNow(receipt, this.webAuthorityState(), instance).tier === "admin",
+      fleetAdmin: (instance, actor, receipt) => this.receiptAuthorityNow(receipt, this.webAuthorityState(), instance, actor.platform).tier === "admin",
       consumed: row => flow.consumed(row.receipt_id),
     } };
   }
@@ -11310,7 +11310,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const human = (item: DeliveryStatusItem): DeliveryStatusItem => {
       if(selector.messageId){const projection=this.requestDeliveryView(item.delivery_id);if(projection)item={...item,request_provenance:projection.view};}
       if (!item.authority || !state) return item;
-      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance);
+      const authority = this.receiptAuthorityNow(item.authority, state, item.target_instance, item.origin?.platform);
       return { ...item, authority, ...(authority.downgraded && item.authority.kind !== "platform" && !isWebSessionIdentity(item.origin?.web_identity) ? { source_instance: "human:web:unknown" } : {}) };
     };
     // #1641: a sender that sees only `queued` cannot tell "next in line" from "the target is stuck": say which.
@@ -14787,7 +14787,20 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private platformReceiptTier(origin: HumanOrigin): "admin" | "guest" | undefined {
     if (origin.platform === "web" || !origin.user_id || !origin.adapter_id) return undefined;
-    return this.fleetConfig && this.adminGate(origin.user_id, origin.adapter_id) === "ok" ? "admin" : "guest";
+    return this.platformReceiptAdmin(origin.platform, origin.adapter_id, origin.user_id) ? "admin" : "guest";
+  }
+
+  /**
+   * M-5956: a chat receipt's administrator is the person, whichever of the fleet's bots carried the message. Asked when
+   * the receipt is written and each time it is read. The arriving connection must be in fleet.yaml and still be of the
+   * receipt's own platform; any connection of that platform may list the person. Only Discord and Telegram: their user
+   * ids belong to the account and are the same for every bot. Commands keep adminGate, the owning connection's list.
+   */
+  private platformReceiptAdmin(platform: string | undefined, adapterId: string, userId: string): boolean {
+    if (platform !== "discord" && platform !== "telegram") return false;
+    const channels = this.fleetConfig?.channels ?? (this.fleetConfig?.channel ? [this.fleetConfig.channel] : []);
+    if (channels.find(ch => (ch.id ?? ch.type) === adapterId)?.type !== platform) return false;
+    return this.classicFleetAdminGate(userId, this.contactAdminAdapterIds({ id: adapterId, type: platform })) === "ok";
   }
 
   /** Evidence-only admission. Bots/system/agent payloads have no trusted origin. */
@@ -15166,7 +15179,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /**
-   * M-5028: the fleet-admin gate of a ClassicBot room. A user is a fleet admin if any of the given connections (the
+   * M-5028: the fleet-admin gate of a ClassicBot room, and of a chat receipt (platformReceiptAdmin). A user is a fleet admin if any of the given connections (the
    * arriving one and its same-platform siblings) lists them. Connections with no config are ignored. "disabled" only
    * when every listed connection is empty; a connection that lists others but not this user is "denied".
    */
@@ -29518,12 +29531,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   /**
    * #1939 §10 / #3008: a stored receipt's authority as it reads now — the web authority state, and for this computer's
-   * admin from outside the switch and the last revocation of remote authority (Prism P2 2).
+   * admin from outside the switch and the last revocation of remote authority (Prism P2 2). `platform` is the stored
+   * origin's: a chat receipt's administrator is judged by it (platformReceiptAdmin), and without it reads as none.
    */
-  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string): HumanAuthority {
-    if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
-        && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok")
-      return { kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" };
+  receiptAuthorityNow(stored: HumanAuthority, state: AuthorityState = this.webAuthorityState(), instance?: string, platform?: string): HumanAuthority {
+    const revoked = (): HumanAuthority => ({ kind: "none", actor: null, authority_epoch: stored.authority_epoch, downgraded: "revoked" });
+    if (stored.kind === "platform") {
+      if (stored.tier === "admin" && !(stored.actor && this.platformReceiptAdmin(platform, stored.actor.adapter_id, stored.actor.user_id))) return revoked();
+    } else if (stored.tier === "admin" && stored.actor && !(stored.kind === "web-verified" && stored.actor.adapter_id === HOST_OPERATOR.adapterId && stored.actor.user_id === HOST_OPERATOR.userId && this.isWebOnlyFleet())
+        && this.adminGate(stored.actor.user_id, stored.actor.adapter_id) !== "ok") return revoked();
     return authorityNow(stored, { ...state, guestCurrent: a => {
       const session = a.session && this.webSessions?.findByHandle(a.session.handle);
       if (!session || !a.session || !instance) return false;

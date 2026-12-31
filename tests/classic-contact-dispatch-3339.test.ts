@@ -418,6 +418,8 @@ it("explains the per-person waiting limit on direct sends and both broadcast res
 
 it.each([member, admin])("never attributes background work to a later queued $userId", async person => {
   const r = rig(), inputs = roomInputs(r);
+  // A receipt's administrator needs its connection in fleet.yaml (M-5956), not only the rig's stubbed gate.
+  r.manager.fleetConfig!.channels = [{ id: "fake-adapter", type: "discord", access: { mode: "locked", allowed_users: [admin.userId] } }] as never;
   const daemon = r.manager.daemons.get("room")! as unknown as EventEmitter;
   const send = async (id: string) => (await call(r.manager, "send_to_instance",
     { instance_name: "worker", message: "Check" }, "room", id)).mock.calls[0][0];
