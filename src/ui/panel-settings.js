@@ -98,6 +98,11 @@ import { ca } from "./contact-auth-strings.js";
 import { discardQuery, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 
 // M-4386: the editor's refusal of a value it cannot read as fleet.yaml's loader does (its own words: an open tab may hold older string files).
+// S-1553: beside the switch while no preview program runs (an older server doesn't say: the usual hint then).
+register("settingsPreview", {
+  en: { none: "This needs a preview program on the AgEnD computer, and none is running there now. While one runs, admins can open /preview to try the agent list with live status. Changes stay in that browser." },
+  "zh-TW": { none: "這項功能需要 AgEnD 電腦上的預覽程式，目前沒有在執行。預覽程式執行時，管理員可以開啟 /preview 試用 Agent 清單，清單會顯示即時狀態，調整只保存在該瀏覽器。" },
+});
 register("settingsYamlEditor", {
   en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
   "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
@@ -1604,9 +1609,9 @@ function WebSection({ ctx, staged, part = "all" }) {
     { id: "muse", label: t("musedoor.tab") },
     { id: "sharing", label: layoutText("accessSharing") },
   ];
-  const toggleRow = (key, id, label, hint, impact, disabled = false, disclosure = true) => html`<div class=${fc("s-setting-row", key)}>
+  const toggleRow = (key, id, label, hint, impact, disabled = false, disclosure = true, says = null) => html`<div class=${fc("s-setting-row", key)}>
     <div class="s-setting-copy"><label for=${id}>${part === "dashboard" ? layoutText(`revDashboard_${key}`) : tn(label)}<${Impact} schema=${schema} field=${impact} /></label>
-      <p class="note" id=${`${id}-hint`}>${part === "dashboard" ? layoutText(`revDashboardHint_${key}`) : tn(hint)}</p>
+      <p class="note" id=${`${id}-hint`}>${says ?? (part === "dashboard" ? layoutText(`revDashboardHint_${key}`) : tn(hint))}</p>
       ${part === "dashboard" && disclosure ? html`<details class="s-setting-details"><summary>${layoutText("revDetails")}</summary><p class="note"><strong>${tn(label)}</strong> ${tn(hint)}</p></details>` : null}
     </div>
     <input class="s-ui-toggle" id=${id} type="checkbox" checked=${f[key]} disabled=${disabled} aria-describedby=${`${id}-hint`} onChange=${(e) => set(key)(e.target.checked)} />
@@ -1711,7 +1716,8 @@ function WebSection({ ctx, staged, part = "all" }) {
     ${has("dashboard") ? lock(html`<section class="card s-dashboard-features"><h3>${layoutText("dashboardFeatures")}</h3>
       ${toggleRow("log", "webLogTab", "webLogTab", "webLogTabHint", "web.log_tab")}
       ${toggleRow("thinking", "webLogThinking", "webLogThinking", "webLogThinkingHint", "web.log_thinking", false, false)}
-      ${toggleRow("dashboardPreview", "webDashboardPreview", "webDashboardPreview", "webDashboardPreviewHint", "web.dashboard_preview", false, false)}
+      ${toggleRow("dashboardPreview", "webDashboardPreview", "webDashboardPreview", "webDashboardPreviewHint", "web.dashboard_preview", false, false,
+        schema?.dashboard_preview_running === false ? t("settingsPreview.none") : null)}
       ${toggleRow("usagePub", "webUsagePublic", "webUsagePublic", "webUsagePublicHint", "web.usage_report_on_public_link")}
       ${toggleRow("levels", "webOfficeLevels", "webOfficeLevels", "webOfficeLevelsHint", "web.office_levels")}
       ${toggleRow("cdn", "webPreviewCdn", "webPreviewCdn", "webPreviewCdnHint", "web.preview_cdn")}

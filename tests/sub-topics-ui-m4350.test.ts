@@ -10,7 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installDom, MiniEvent, type MiniPage } from "./helpers/mini-dom.js";
+import { fire, installDom, MiniEvent, type MiniPage } from "./helpers/mini-dom.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { subTopicBranch } from "../src/sub-topic.js";
 import { LOG_EVENT_TYPES } from "../src/log-service.js";
@@ -212,11 +212,24 @@ describe("the header and the child's notice", () => {
     expect(pg.root.textContent).toContain("Account for the new agent: CLI default account");
     expect(pg.root.querySelector(".sub-topic-conversion")).toBeTruthy();
     expect(pg.root.querySelector(".check")?.textContent).toContain("examples");
-    const choice = pg.root.querySelector('input[type="checkbox"]') as any;
-    expect(choice).toBeTruthy();
-    expect(choice.disabled).toBe(true);
-    expect(pg.root.textContent).toContain("This CLI can't be locked to read-only yet.");
-    expect(choice.checked).toBeFalsy();
+    expect(pg.root.textContent).not.toContain("Read-only");   // S-1553: not offered where it can't work
+    sub.startStore.set({ open: null });
+  });
+  it("S-1553: Read-only shows only where it works, and never beside an existing folder", async () => {
+    const topic = child("open"), { pg, sub } = await load([parent, topic]);
+    const calls = fetchStub({ "/ui/sub-topics/preview_conversion": { token: "example", title: "Review", profiles: ["minimal"], summary: "Draft",
+      backend: "claude-code", connectors: ["examples"], canReadOnly: true, canReference: true }, "/ui/sub-topics/convert": { ok: true, name: "review" } });
+    sub.subTopicMenuItems(topic.name, topic, [parent, topic]).find((x: any) => x.key === "subTopicConvert").onSelect();
+    await pg.mount(h(sub.SubTopicStartHost, { name: topic.name })); await settle();
+    const text = () => pg.root.textContent as string, folder = () => pg.root.querySelectorAll("select").find((s: any) => s.textContent.includes("Let it use an existing folder")) as any;
+    expect(text()).toContain("It can't change files or run commands.");
+    folder().value = "existing"; fire(folder(), "change"); await settle();
+    expect(text()).not.toContain("Read-only");
+    folder().value = "empty"; fire(folder(), "change"); await settle();
+    const box = pg.root.querySelector('input[type="checkbox"]') as any; box.checked = true; fire(box, "change"); await settle();
+    expect(folder()).toBeUndefined();                          // and the folder choice is gone while Read-only is on, as before
+    fire(pg.root.querySelector(".btn-primary") as any, "click"); await settle();
+    expect(calls.find((c: any) => c.body?.token)?.body).toMatchObject({ readOnly: true, path: "", connectors: [] });
     sub.startStore.set({ open: null });
   });
   it("no open sub-topic: New sub-topic opens the form; some: the chip counts them; a child or a Windows agent: none", async () => {

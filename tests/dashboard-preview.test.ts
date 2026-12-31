@@ -4,7 +4,8 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dashboardPreview, previewList } from "../src/dashboard-preview.js";
+import { dashboardPreview, previewList, previewRunning } from "../src/dashboard-preview.js";
+import { handleSettingsRequest } from "../src/settings-api.js";
 import { WEB_SESSION_COOKIE, isPassiveWebRead } from "../src/web-auth.js";
 import { tokenEpoch, WebSessionStore } from "../src/web-session.js";
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
@@ -55,6 +56,20 @@ describe("dashboard preview", () => {
   it("projects explicit safe fields even for malformed status", () => {
     expect(previewList({ instances: [null, { name: "A", tags: [{ token: "private" }, "team"], status: "private", model: "private" }] }))
       .toEqual([{ name: "A", tags: ["team"], teams: [], status: "unknown", general: false, display_name: "" }]);
+  });
+  it("S-1553: says whether a preview program runs: none registered, one that answers, one left over from a crash", async () => {
+    const none = mkdtempSync(join(tmpdir(), "preview-none-")); cleanup.push(() => rmSync(none, { recursive: true, force: true }));
+    expect(await previewRunning(none)).toBe(false);
+    const f = await fixture(), dir = join(f.file, "..");
+    expect(await previewRunning(dir)).toBe(true);
+    const said = (dataDir: string) => new Promise(resolve => {   // …and Settings is told with the rest of its schema: at once when none is registered
+      handleSettingsRequest({ method: "GET", url: "/api/settings/schema", headers: {} } as any, { setHeader() {}, writeHead() {}, end: (text: string) => resolve(JSON.parse(text).dashboard_preview_running) } as any,
+        new URL("http://127.0.0.1/api/settings/schema"), { fleetConfig: {}, dataDir } as any);
+    });
+    expect([await said(none), await said(dir)]).toEqual([false, true]);
+    f.pin.generation = "c".repeat(64); f.save();               // registered, but what answers there isn't it
+    expect(await previewRunning(dir)).toBe(false);
+    expect(await said(dir)).toBe(false);
   });
   it("allows only exact GET routes on the link and polling never extends a session", () => {
     expect(isPassiveWebRead("GET", "/preview/status")).toBe(true);
