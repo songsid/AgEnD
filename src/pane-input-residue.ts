@@ -76,6 +76,14 @@ export function pastedTextSignature(formatted: string): string {
 }
 
 /**
+ * S-1613: the last 24 non-space characters of a text of several lines. One taller than the pane leaves the screen from its
+ * top once the CLI took it: its beginning is gone at the first look, its end stands right above the box.
+ */
+export function pastedTextEnd(formatted: string): string | undefined {
+  return /\S\s*\n\s*\S/.test(formatted) ? formatted.replace(/\s+/g, "").slice(-24) : undefined;
+}
+
+/**
  * True when the text we just pasted is still sitting in the input area — i.e.
  * the Enter did not submit it. Positive evidence requires the CURRENT prompt
  * input to consist only of the payload (or its visible prefix). Merely finding

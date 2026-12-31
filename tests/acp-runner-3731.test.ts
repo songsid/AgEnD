@@ -141,6 +141,16 @@ describe("a turn through the IPC socket", () => {
     expect([prompts[0]!.includes("HANDOVER-FIRST"), prompts[1]!.includes("wake up"), taken]).toEqual([true, true, 1]);
   });
 
+  it("S-1613: before the handover is given it hears whether the stored session was opened again", async () => {
+    const h = await boot();
+    await h.runner.pause("operator");
+    const heard: boolean[] = [];
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => {}, launched: resumed => { heard.push(resumed); } });
+    h.fleet.send(person("wake up"));
+    await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 8000, "both turns");
+    expect([heard.at(-1), h.runner.isNewSession]).toEqual([!h.runner.isNewSession, h.runner.isNewSession]);
+  });
+
   it("S-1599: a message never goes ahead of a handover the agent refused: it is told failed, and the next one tries both again", async () => {
     const h = await boot();
     await h.runner.pause("operator");
@@ -157,6 +167,23 @@ describe("a turn through the IPC socket", () => {
     await until(() => prompted(h.state).length === 2 && h.runner.getInstanceState() === "idle", 8000, "both turns");
     const [first, second] = prompted(h.state);
     expect([first, second!.includes("now it works"), second!.includes("too early"), taken]).toEqual(["HANDOVER-FIRST", true, false, 1]);
+  });
+
+  it("S-1613: refused a second time, the message goes without the handover, which then lapses; a refused message lapses nothing", async () => {
+    const h = await boot();
+    let taken = 0, lapsed = 0, all = true;
+    const prompt = h.adapter.prompt.bind(h.adapter);
+    h.adapter.prompt = async (text: string) => { if (all || text === "HANDOVER-FIRST") throw new Error("refused"); return prompt(text); };
+    h.runner.setSwitchHandover({ text: "HANDOVER-FIRST", accept: () => { taken++; }, lapse: () => { lapsed++; } });
+    for (const n of [1, 2]) {
+      h.fleet.send(person("not yet", `msg-${n}`));
+      await until(() => (h.events.message_failed ?? []).length === n, 8000, "the message to be told failed");
+    }
+    expect([taken, lapsed]).toEqual([0, 0]);
+    all = false;
+    h.fleet.send(person("this one goes", "msg-3"));
+    await until(() => prompted(h.state).length === 1 && h.runner.getInstanceState() === "idle", 8000, "its turn");
+    expect([prompted(h.state)[0]!.includes("this one goes"), taken, lapsed, h.events.message_failed!.length]).toEqual([true, 0, 1, 2]);
   });
 
   it("S-1599: another agent's message waits in the outbox while the handover is refused", async () => {

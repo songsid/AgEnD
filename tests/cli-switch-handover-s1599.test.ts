@@ -15,13 +15,15 @@ import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecy
 import type { InstanceConfig } from "../src/types.js";
 
 const boots: Array<{ handover: { text: string; accept(): void } | null }> = [];
-let takes = true, dies = false;
+let takes = true, dies = false, resumes = true, opens: string | null | undefined;   // opens: the conversation a CLI that can say so came up in
 vi.mock("../src/daemon.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../src/daemon.js")>();
   class NoLaunchDaemon extends mod.Daemon {
     override async start(): Promise<void> {
+      const spawn = this as unknown as { beginSpawn(): void; endSpawn(): void }; spawn.beginSpawn(); spawn.endSpawn();   // what every launch forgets of the one before
       if (dies) throw new Error("the CLI did not start");
-      const handover = (this as unknown as { switchHandover: { text: string; accept(): void } | null }).switchHandover;
+      const handover = (this as unknown as { switchHandover: { text: string; accept(): void; launched?(resumed: boolean, id?: string | null): void } | null }).switchHandover;
+      handover?.launched?.(resumes, opens);                                     // as the real one asks, once its CLI is up
       boots.push({ handover });
       if (takes) handover?.accept();
     }
@@ -31,7 +33,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
 });
 
 let home: string, savedHome: string | undefined;
-beforeEach(() => { savedHome = process.env.AGEND_HOME; home = mkdtempSync(join(tmpdir(), "agend-s1599-")); process.env.AGEND_HOME = home; boots.length = 0; takes = true; dies = false; });
+beforeEach(() => { savedHome = process.env.AGEND_HOME; home = mkdtempSync(join(tmpdir(), "agend-s1599-")); process.env.AGEND_HOME = home; boots.length = 0; takes = true; dies = false; resumes = true; opens = undefined; });
 afterEach(() => {
   if (savedHome === undefined) delete process.env.AGEND_HOME; else process.env.AGEND_HOME = savedHome;
   rmSync(home, { recursive: true, force: true }); vi.restoreAllMocks();
@@ -113,7 +115,7 @@ describe("S-1599: when a handover is due", () => {
     expect(await a.start(config("codex"))).toBeNull();
   });
 
-  it("a start that fails after the new CLI came up still leaves it due; back on the old CLI there is nothing to tell", async () => {
+  it("a start that fails after the new CLI came up still leaves it due", async () => {
     const a = agend();
     await a.start(config("claude-code"));
     dies = true;
@@ -121,10 +123,280 @@ describe("S-1599: when a handover is due", () => {
     writeFileSync(join(dir(), "session-id.backend"), "codex");           // it owned the session before the start failed
     dies = false;
     expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
-    dies = true;
-    await expect(a.start(config("grok"))).rejects.toThrow("did not start");
-    dies = false;
-    expect(await a.start(config("codex"))).toBeNull();
+  });
+
+  describe("S-1613: the start on the new CLI fails and the agent goes back", () => {
+    const at = (file: string) => join(dir(), file), saved = (file: string) => existsSync(at(file)) ? readFileSync(at(file), "utf8") : null;
+    const fresh = () => writeFileSync(at("crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));   // what a switch asks for
+    const wentOn = (tried: string, on = "Claude Code") => `[system:handover]\nYou still run on ${on}: the change to ${tried} was not completed. Your conversation goes on.\n\nDo NOT reply to this message: wait for the next one.`;
+    const full = (tried: string, on = "Claude Code") => `You still run on ${on}: the change to ${tried} was not completed. The earlier conversation did not carry over, so this is a new session.`;
+    /** A start that fails, as the real one leaves the folder: the mark is read, another CLI's session is set aside. */
+    const fail = async (a: ReturnType<typeof agend>, c: InstanceConfig) => {
+      dies = true;
+      await expect(a.start(c)).rejects.toThrow("did not start");
+      dies = false;
+      for (const file of ["crash-state.json", "session-id"]) rmSync(at(file), { force: true });
+    };
+    const on = async (a: ReturnType<typeof agend>, c: InstanceConfig, id = "conv-1") => {
+      await a.start(c);
+      writeFileSync(at("session-id"), id); writeFileSync(at("session-id.backend"), c.backend!);
+      a.say("user", "remember the blue folder");
+    };
+
+    it("it goes on with exactly its conversation and is told in one line, once; the switch's fresh start no longer holds", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      await fail(a, config("codex"));
+      fresh(); takes = false;
+      expect(await a.start(config("claude-code"))).toBe(wentOn("Codex"));
+      expect([saved("session-id"), saved("session-id.backend"), freshAsked()]).toEqual(["conv-1", "claude-code", false]);
+      expect([a.lifecycle.wentOn("worker"), await a.lifecycle.handoverChars("worker")]).toEqual([true, 0]);
+      takes = true;                                                      // still due: the same line
+      expect(await a.start(config("claude-code"))).toBe(wentOn("Codex"));
+      expect([await a.start(config("claude-code")), a.lifecycle.wentOn("worker")]).toEqual([null, false]);
+    });
+
+    it("it comes up in a new conversation all the same: the whole handover, and that stays so", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      await fail(a, config("codex"));
+      resumes = false; takes = false;
+      const text = await a.start(config("claude-code"));
+      expect(text).toContain(full("Codex"));
+      expect(text).toContain("hanna: remember the blue folder");
+      resumes = true; takes = true;                                      // the next start resumes that new conversation, not the old one
+      expect(await a.start(config("claude-code"))).toContain(full("Codex"));
+      expect(await a.start(config("claude-code"))).toBeNull();
+    });
+
+    it("a conversation that then can't be opened is not put back a second time", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      await fail(a, config("codex"));
+      await fail(a, config("claude-code"));                              // the daemon set it aside
+      resumes = false;
+      expect(await a.start(config("claude-code"))).toContain(full("Codex"));
+      expect(saved("session-id")).toBeNull();
+    });
+
+    it("two failed changes in a row name the last one and keep the first conversation; a change that works is an ordinary one", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      for (const cli of ["codex", "grok"]) await fail(a, config(cli));
+      expect(await agend().start(config("claude-code"))).toBe(wentOn("Grok"));
+      expect(saved("session-id")).toBe("conv-1");
+      expect(await a.start(config("codex"))).toContain("You now run on Codex instead of Claude Code.");
+      expect(await a.start(config("codex"))).toBeNull();
+      expect(readFileSync(at(LAST_LAUNCH_FILE), "utf8")).not.toMatch(/"(?:kept|tried|moving|back|owes)"|conv-1/);
+    });
+
+    it("the new CLI came up and its start failed afterwards: still no change", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      await fail(a, config("codex"));
+      writeFileSync(at("session-id.backend"), "codex"); const later = new Date(Date.now() + 60_000); utimesSync(at("session-id.backend"), later, later);
+      expect(await a.start(config("claude-code"))).toBe(wentOn("Codex"));
+      expect([saved("session-id"), saved("session-id.backend")]).toEqual(["conv-1", "claude-code"]);
+    });
+
+    it("through Settings' \"Change runtime / CLI\", which moves the saved session away before the start", async () => {
+      const a = agend();
+      await on(a, config("claude-code"));
+      const host = (a.fm.agentRuntimeChanges() as unknown as { host: { fresh(name: string, id: string): () => void } }).host;
+      host.fresh("worker", "00000000-0000-4000-8000-000000000001");
+      expect(saved("session-id")).toBeNull();
+      await fail(a, config("codex"));
+      host.fresh("worker", "00000000-0000-4000-8000-000000000002");
+      expect(await a.start(config("claude-code"))).toBe(wentOn("Codex"));
+      expect(saved("session-id")).toBe("conv-1");
+    });
+
+    it.each<[string, string, { elsewhere?: boolean; twin?: boolean; id?: null }]>([
+      ["no conversation was saved", "claude-code", { id: null }],
+      ["in another folder", "claude-code", { elsewhere: true }],
+      ["a CLI that finds conversations by folder, with another agent of it in that folder", "grok", { twin: true }],
+      ["Codex, last seen in none", "codex", {}],
+    ])("not where that isn't safe: %s", async (_why, cli, { elsewhere, twin, id }) => {
+      const a = agend(), name = { grok: "Grok", codex: "Codex" }[cli] ?? "Claude Code";
+      if (twin) (a.fm.fleetConfig!.instances as Record<string, InstanceConfig>).twin = config(cli);
+      await on(a, config(cli)); if (id === null) rmSync(at("session-id"));
+      await fail(a, config("opencode"));
+      resumes = false;
+      expect(await a.start(config(cli, elsewhere ? { working_directory: home } : {}))).toContain(full("OpenCode", name));
+      expect([freshAsked(), saved("session-id")]).toEqual([true, null]);
+    });
+
+    it("Kiro: under the same account only, and by AgEnD's own record of whose conversation it is", async () => {
+      const { fm } = agend();
+      mkdirSync(dir(), { recursive: true });
+      const start = async (c: InstanceConfig, up = true) => { const s = await fm.prepareSwitchHandover("worker", c, c.backend!); rmSync(at("crash-state.json"), { force: true }); if (up) { s.handover?.accept(); s.up(); } return s.handover?.text ?? null; };
+      await start(config("kiro-cli")); await start(config("codex"), false);
+      expect(await start(config("kiro-cli"), false)).toContain(full("Codex", "Kiro"));      // no record: it may be another agent's
+      expect(await start(config("kiro-cli", account("kiro-cli", "second")))).toContain(full("Codex", "Kiro"));
+    });
+
+    const thread = "019fa7a4-0000-7000-8000-000000000001", another = "019fa7a4-0000-7000-8000-000000000002";
+    /** A conversation of this folder, as Codex saves it. */
+    const rollout = (id: string) => {
+      const sessions = join(dir(), "codex-home", "sessions", "2026", "12", "31"); mkdirSync(sessions, { recursive: true }); mkdirSync(join(home, "work"), { recursive: true });
+      const file = join(sessions, `rollout-2026-12-31T10-00-00-${id}.jsonl`);
+      writeFileSync(file, JSON.stringify({ type: "session_meta", payload: { id, cwd: join(home, "work"), originator: "codex-tui", source: "cli" } }) + "\n");
+      return file;
+    };
+    /** Codex 0.177.1 idle in the conversation `id`, as it paints it. AgEnD's own look at the screen reads the id: nobody hands it over. */
+    const shows = async (a: ReturnType<typeof agend>, id: string, copyMode = false) => {
+      const daemon = a.lifecycle.daemons.get("worker") as unknown as Record<string, unknown> & { captureAndEvaluateInstanceState(reason: string): Promise<void> };
+      const pane = readFileSync(join(import.meta.dirname, "fixtures/codex-0.177.1-idle-thread.pane.txt"), "utf8").replace(thread, id);
+      Object.assign(daemon, { tmux: { paneInMode: async () => copyMode, capturePane: async () => pane, getWindowId: () => "@1" }, instanceStateMonitorActive: true, instanceStateMachine: {}, observeInteractionPane: () => false });
+      await daemon.captureAndEvaluateInstanceState("initial");
+    };
+
+    it("Codex: the conversation AgEnD last saw it in, asked for by its id, that one or none", async () => {
+      const a = agend(); rollout(thread); opens = thread;
+      await a.start(config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: thread, only: true });
+      expect(freshAsked()).toBe(false);
+    });
+
+    it("Codex: that conversation is gone, and another one of the folder is there: a new one, with the whole handover", async () => {
+      const a = agend(); const file = rollout(thread); rollout(another);
+      await on(a, config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      rmSync(file);
+      expect((a.fm as unknown as { backendGoesOn(n: string, b: string): boolean }).backendGoesOn("worker", "codex")).toBe(false);
+      resumes = false;
+      const text = await a.start(config("codex"));
+      expect(text).toContain(full("Claude Code", "Codex")); expect(text).toContain("hanna: remember the blue folder");
+      expect([saved("codex-resume-next.json"), freshAsked()]).toEqual([null, true]);
+    });
+
+    it.each([["another conversation", another], ["none", null]])("Codex came up in %s after all: the whole handover, now and at the next start", async (_what, opened) => {
+      const a = agend(); rollout(thread);
+      await on(a, config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      opens = opened; takes = false;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+      expect(a.lifecycle.wentOn("worker")).toBe(false);
+      takes = true;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+    });
+
+    it("Codex: the line not taken, and the next start opens another conversation: then it doesn't claim to go on", async () => {
+      const a = agend(); rollout(thread); opens = thread;
+      await on(a, config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      takes = false;
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      opens = another; takes = true;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+    });
+
+    it("Codex: the conversation it moved to is the one it goes on with, not the one it started in", async () => {
+      const a = agend(); rollout(thread); rollout(another); opens = another;
+      await a.start(config("codex")); await shows(a, thread); await shows(a, another);
+      await fail(a, config("claude-code"));
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: another });
+    });
+
+    it.each(["at the start", "through Settings", "with the return not up yet"])("Codex: back after a failed change, the line not taken, then moved in the terminal; a second change fails: %s", async how => {
+      const a = agend(); rollout(thread); rollout(another); opens = thread;
+      await on(a, config("codex")); await shows(a, thread);
+      await fail(a, config("claude-code"));
+      if (how === "with the return not up yet") await fail(a, config("codex"));   // it never opened anything: still the first one
+      else {
+        takes = false;
+        expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+        await shows(a, another);                                                  // `/resume` in the terminal, before any message
+      }
+      const last = how === "with the return not up yet" ? thread : another;
+      if (how === "through Settings") (a.fm.agentRuntimeChanges() as unknown as { host: { fresh(name: string, id: string): () => void } }).host.fresh("worker", "00000000-0000-4000-8000-000000000003");
+      rmSync(at("codex-resume-next.json"), { force: true });
+      await fail(a, config("claude-code"));
+      opens = last; takes = true;
+      expect(await a.start(config("codex"))).toBe(wentOn("Claude Code", "Codex"));
+      expect(JSON.parse(saved("codex-resume-next.json")!)).toMatchObject({ id: last, only: true });
+    });
+
+    it("Codex: one from an earlier launch, or read off a screen a person scrolled back, is not taken for its own", async () => {
+      const a = agend(); rollout(thread);
+      await a.start(config("codex")); await shows(a, thread);
+      await a.start(config("claude-code")); await a.start(config("codex"));    // really moved away and back: a new conversation, not shown yet
+      await shows(a, thread, true);
+      await fail(a, config("claude-code")); resumes = false;
+      expect(await a.start(config("codex"))).toContain(full("Claude Code", "Codex"));
+      expect(saved("codex-resume-next.json")).toBeNull();
+    });
+
+    it("an ACP agent: its own saved session, and only while it still runs over ACP", async () => {
+      const a = agend(), acp = (cli: string) => config(cli, { cli_adapter: "acp" } as Partial<InstanceConfig>);
+      const { fm } = a;
+      const up = async (c: InstanceConfig) => { const s = await fm.prepareSwitchHandover("worker", c, c.backend!); s.handover?.accept(); s.up(); return s.handover?.text ?? null; };
+      mkdirSync(dir(), { recursive: true });
+      await up(acp("grok")); writeFileSync(at("acp-session-id"), "acp-1");
+      await fm.prepareSwitchHandover("worker", acp("antigravity"), "antigravity");
+      expect(saved("acp-session-id")).toBeNull();
+      expect(await up(acp("grok"))).toBe(wentOn("Antigravity", "Grok"));
+      expect([saved("acp-session-id"), freshAsked()]).toEqual(["acp-1", false]);
+      await fm.prepareSwitchHandover("worker", acp("antigravity"), "antigravity");
+      expect(await up(config("grok"))).toContain(full("Antigravity", "Grok"));             // back in a terminal: that conversation is not there
+      expect([saved("acp-session-id"), freshAsked()]).toEqual([null, true]);
+    });
+
+    // Seen in a real round: the start itself ends well although the CLI is gone, and AgEnD even calls the agent ready.
+    it.each(["gone", "accept", "lapse"] as const)("the start went through, but its CLI has ended or waits for a sign-in: %s", async then => {
+      mkdirSync(dir(), { recursive: true });
+      const { fm } = agend(), at = (f: string) => join(dir(), f), record = () => JSON.parse(readFileSync(at(LAST_LAUNCH_FILE), "utf8"));
+      (await fm.prepareSwitchHandover("worker", config("claude-code"), "claude-code")).up();
+      writeFileSync(at("session-id"), "conv-1"); writeFileSync(at("session-id.backend"), "claude-code");
+      const forget = vi.spyOn(fm as unknown as { forgetClaudeConversation(name: string): void }, "forgetClaudeConversation").mockImplementation(() => { expect(record().launch.backend).toBe("codex"); });
+      const s = await fm.prepareSwitchHandover("worker", config("codex"), "codex");
+      rmSync(at("session-id")); s.up(false);
+      expect([record().launch.backend, record().moving, forget.mock.calls.length]).toEqual(["claude-code", true, 0]);
+      if (then === "gone") {
+        expect((await fm.prepareSwitchHandover("worker", config("claude-code"), "claude-code")).handover?.text).toContain("Your conversation goes on.");
+        expect(readFileSync(at("session-id"), "utf8")).toBe("conv-1");
+      } else {                                                                             // signed in, or started again: now it is up
+        s.handover![then](); s.handover!.lapse();
+        expect([record().launch.backend, record().moving, forget.mock.calls.length]).toEqual(["codex", undefined, 1]);
+      }
+    });
+
+    it("/backend knows beforehand whether it will", async () => {
+      const a = agend(), says = (cli: string) => (a.fm as unknown as { backendGoesOn(n: string, b: string): boolean }).backendGoesOn("worker", cli);
+      await on(a, config("claude-code"));
+      expect([says("claude-code"), says("codex")]).toEqual([false, false]);
+      await fail(a, config("codex"));
+      expect([says("claude-code"), says("codex"), says("grok")]).toEqual([true, false, false]);
+      const other = a.fm.fleetConfig!.instances as Record<string, InstanceConfig>, was = other.worker!;
+      other.worker = { ...was, working_directory: home };                // it would begin a new one there: today's words
+      expect(says("claude-code")).toBe(false);
+      other.worker = was;
+      delete other.worker;                                               // a room's agent: its folder and accounts are its room's
+      (a.fm as unknown as { classicChannels: unknown }).classicChannels = { getAll: () => [{ instanceName: "worker" }] };
+      const place = vi.spyOn(a.fm as unknown as { classicWorkspaceDir(n: string): string }, "classicWorkspaceDir").mockReturnValue(join(home, "work"));
+      expect(says("claude-code")).toBe(true);
+      place.mockReturnValue(join(home, "elsewhere"));
+      expect(says("claude-code")).toBe(false);
+      (a.fm as unknown as { classicChannels: unknown }).classicChannels = null; other.worker = was;
+      await a.start(config("claude-code"));
+      expect(says("claude-code")).toBe(false);
+    });
+  });
+
+  it("S-1613: an ACP agent takes an old terminal CLI's name off the saved session, so file times can't bring it back", async () => {
+    const a = agend(), owner = join(dir(), "session-id.backend");
+    await a.start(config("claude-code"));
+    writeFileSync(owner, "claude-code");
+    await a.start(config("grok"));
+    expect(readFileSync(owner, "utf8")).toBe("grok");
+    const later = new Date(Date.now() + 5 * 60_000); utimesSync(owner, later, later);   // a copy of the folder that reset the times
+    expect(await a.start(config("grok"))).toBeNull();
+    rmSync(owner);
+    await a.start(config("grok"));
+    expect(existsSync(owner)).toBe(false);                               // and none is made up
   });
 
   it("an older AgEnD ran in between and changed the CLI: its record of the session's owner counts, when it is newer", async () => {
@@ -132,7 +404,7 @@ describe("S-1599: when a handover is due", () => {
     await a.start(config("claude-code"));
     writeFileSync(owner, "codex"); utimesSync(owner, at(-5), at(-5));
     expect(await a.start(config("claude-code"))).toBeNull();
-    utimesSync(owner, at(5), at(5));
+    writeFileSync(owner, "codex"); utimesSync(owner, at(5), at(5));
     expect(await a.start(config("claude-code"))).toContain("You now run on Claude Code instead of Codex.");
   });
 

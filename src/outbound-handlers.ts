@@ -1251,13 +1251,11 @@ async function armCodexResume(ctx: OutboundContext, name: string, id: string): P
   if (!inst) return `Instance '${name}' is not a fleet instance; resume_session_id applies to fleet instances only.`;
   if (effectiveBackendForTarget(ctx, name) !== "codex") return `resume_session_id applies to codex instances only; '${name}' is not one.`;
   const { join } = await import("node:path");
-  const { existsSync, writeFileSync } = await import("node:fs");
-  const { CodexBackend, CODEX_RESUME_NEXT_FILE } = await import("./backend/codex.js");
+  const { writeFileSync } = await import("node:fs");
+  const { codexSessionsDirOf, CODEX_RESUME_NEXT_FILE } = await import("./backend/codex.js");
   const { checkResumeId } = await import("./backend/codex-session-lookup.js");
   const instanceDir = join(ctx.dataDir, "instances", name);
-  // The sessions this instance's codex reads: its home's (normally a link to the shared ones), else the shared ones.
-  const homes = [join(instanceDir, "codex-home"), CodexBackend.shortHomeFor(instanceDir), process.env.CODEX_HOME?.trim() || join(homedir(), ".codex")];
-  const sessionsDir = homes.map(h => join(h, "sessions")).find(p => existsSync(p));
+  const sessionsDir = codexSessionsDirOf(instanceDir);
   if (!sessionsDir) return `No codex sessions found for '${name}'.`;
   const check = checkResumeId(sessionsDir, inst.working_directory, id);
   if (!check.ok) {
@@ -2045,7 +2043,7 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
         name,
         applied: patch,
         restarted: true,
-        ...(backendSwitched ? { backend_switched: true, ...(profileSwitched ? { credential_profile_switched: true } : {}), conversation_carried_over: false, handover_chars: handoverChars } : {}),
+        ...(backendSwitched ? { backend_switched: true, ...(profileSwitched ? { credential_profile_switched: true } : {}), conversation_carried_over: ctx.lifecycle.wentOn?.(name) === true, handover_chars: handoverChars } : {}),
         ...(profileSwitched && !backendSwitched
           ? {
               credential_profile_switched: true,

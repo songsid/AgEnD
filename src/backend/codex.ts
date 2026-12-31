@@ -1088,6 +1088,11 @@ function codexUnboxedResumeLoading(rows: string[]): boolean {
  * resume_session_id, validated there) into the instance directory and consumed by that launch.
  */
 export const CODEX_RESUME_NEXT_FILE = "codex-resume-next.json";
+/** The sessions this instance's codex reads: its home's (normally a link to the shared ones), else the shared ones. */
+export function codexSessionsDirOf(instanceDir: string): string | undefined {
+  return [join(instanceDir, "codex-home"), codexShortHomeFor(instanceDir), process.env.CODEX_HOME?.trim() || join(homedir(), ".codex")]
+    .map(home => join(home, "sessions")).find(dir => existsSync(dir));
+}
 /**
  * M-2266: the conversation the last launch was told to resume (auto or one-shot). The next launch asks codex's
  * database whether that resume took (codex records the thread as it opens it); if it did not, that launch starts
@@ -2232,11 +2237,14 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
         this.launchWarning = t("codex.resume_failed", config.workingDirectory, attempt!);
       } else if (oneShot) {
         // M-2266: validated when it was asked for (restart_instance); checked again now, as the rollout may have moved.
-        const check = checkResumeId(sessionsDir, config.workingDirectory, oneShot);
+        const check = checkResumeId(sessionsDir, config.workingDirectory, oneShot.id);
         if (check.ok) cmd = resumeBy(check.rollout.id, t("codex.resume_oneshot", config.workingDirectory, check.rollout.id), check.rollout.bytes, check.rollout.path);
-        else {
+        else if (oneShot.only) {   // back after a change that failed: its own conversation or a new one, with the whole handover
+          cmd = `${this.binaryPath} ${approvalFlag}`;
+          this.launchWarning = t("codex.resume_failed", config.workingDirectory, oneShot.id);
+        } else {
           cmd = this.plannedCommand(config, approvalFlag, sessionsDir, resumeBy);
-          this.launchWarning = [t("codex.resume_oneshot_invalid", config.workingDirectory, oneShot, check.reason), this.launchWarning].filter(Boolean).join("\n");
+          this.launchWarning = [t("codex.resume_oneshot_invalid", config.workingDirectory, oneShot.id, check.reason), this.launchWarning].filter(Boolean).join("\n");
         }
       } else {
         cmd = this.plannedCommand(config, approvalFlag, sessionsDir, resumeBy);
@@ -2884,18 +2892,20 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   }
 
   /** M-2266: read and remove a JSON `{ id }` file in the instance directory; the id, or null. */
-  private takeIdFile(name: string): string | null {
+  private takeIdFile(name: string): string | null { return this.takeResumeFile(name)?.id ?? null; }
+  /** `only` (S-1613): this conversation or a new one, never another of the folder. */
+  private takeResumeFile(name: string): { id: string; only: boolean } | null {
     const path = join(this.instanceDir, name);
-    let id: string | null = null;
+    let found: { id: string; only: boolean } | null = null;
     try {
-      const v = JSON.parse(readFileSync(path, "utf-8")) as { id?: unknown };
-      if (typeof v.id === "string" && /^[0-9a-f-]{36}$/i.test(v.id)) id = v.id;
+      const v = JSON.parse(readFileSync(path, "utf-8")) as { id?: unknown; only?: unknown };
+      if (typeof v.id === "string" && /^[0-9a-f-]{36}$/i.test(v.id)) found = { id: v.id, only: v.only === true };
     } catch { /* absent or unreadable */ }
     try { unlinkSync(path); } catch { /* absent */ }
-    return id;
+    return found;
   }
   private takeResumeAttempt(): string | null { return this.takeIdFile(CODEX_RESUME_ATTEMPT_FILE); }
-  private takeResumeNext(): string | null { return this.takeIdFile(CODEX_RESUME_NEXT_FILE); }
+  private takeResumeNext(): { id: string; only: boolean } | null { return this.takeResumeFile(CODEX_RESUME_NEXT_FILE); }
   /** M-2266: conversations an auto-resume tried and codex could not open; never auto-picked again. */
   private failedResumes(): Set<string> {
     try {

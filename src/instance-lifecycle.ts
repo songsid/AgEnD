@@ -431,7 +431,7 @@ export interface LifecycleContext {
   onDaemonReady?(name: string, daemonBootId: string): void;
   configureClassicRestriction?(name: string, daemon: Daemon): void;
   /** S-1599: the handover this start owes the agent (null: it carries on), `up` once its CLI runs, and whether it was made for this config. */
-  prepareSwitchHandover?(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }>;
+  prepareSwitchHandover?(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(running?: boolean): void; current(config: InstanceConfig): boolean }>;
   /** L supplies C/D while preparing a replacement, before native binding or any startup. */
   configureRequestContextBeforeStart?(name: string, daemon: Daemon, config: InstanceConfig, preparation?: RequestContextStartPreparation): void;
   classicSubTopicParent?(name: string): InstanceConfig | undefined;
@@ -2730,7 +2730,7 @@ export class InstanceLifecycle {
     }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);
-    switched?.up();
+    switched?.up(daemon.switchedCliUp);
     if (switched?.handover) this.handovers.set(name, { handover: switched.handover, waitMs: adapter.id === "acp" ? 10_000 : 0 }); else this.handovers.delete(name);
     nativePublished=!!native;
     credentialPublished = true; credentialHold?.published();
@@ -2888,8 +2888,10 @@ export class InstanceLifecycle {
   private readonly handovers = new Map<string, { handover: SwitchHandover; waitMs: number }>();
   async handoverChars(name: string): Promise<number> {
     const given = this.daemons.has(name) ? this.handovers.get(name) : undefined;
-    return given && await given.handover.taken(given.waitMs) ? given.handover.text.length : 0;
+    return given && await given.handover.taken(given.waitMs) && !given.handover.wentOn ? given.handover.text.length : 0;
   }
+  /** S-1613: back on its CLI after a change that failed, the agent went on with its conversation. */
+  wentOn(name: string): boolean { return this.daemons.has(name) && this.handovers.get(name)?.handover.wentOn === true; }
 
   async wake(
     name: string,

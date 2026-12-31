@@ -288,9 +288,50 @@ describe("other ways a conversation changes", () => {
     const now = readConversationRecord(r.instance)!; writeConversationRecord(r.instance, { ...now, due: [...now.due, { id: OTHER, what: "may-be-missing" }] }); fm.daemons.get("worker").emit("claude_conversation_started"); expect(readConversationRecord(r.instance)!.due).toMatchObject([{ what: "copy-failed" }]); ack(true); expect(heard(fm)).toEqual([expect.stringContaining(LEFT), expect.stringContaining("may be missing")]); expect(readConversationRecord(r.instance)!.due).toEqual([]);
   });
   it("a launch that is given an id (a CLI repair, a safeguard recovery) follows the record all the same", async () => { const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("x"); r.put("before", FIRST, OTHER); fm.daemons.get("worker").cliRepairSessionId = OTHER; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id: SID }); });
+  /** A start on Codex, up to its CLI. A CLI that fails leaves the folder as the real daemon does: the mark read, Claude's session set aside. */
+  const onCodex = async (r: Awaited<ReturnType<typeof rig>>, fails: boolean) => {
+    const fm = r.boot("before");
+    vi.mocked(Daemon.prototype.start).mockImplementationOnce(async function (this: any) { for (const f of ["crash-state.json", "session-id"]) rmSync(join(this.instanceDir, f), { force: true }); if (fails) throw Error("Codex did not start"); });
+    const started = fm.startInstance("worker", { ...fm.fleetConfig.instances.worker, backend: "codex" }, false);
+    if (fails) await expect(started).rejects.toThrow("Codex did not start"); else await started;
+  };
   it("moved to another CLI and back: a new conversation, never the one from before", async () => {
-    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); writeConversationRecord(r.instance, { ...readConversationRecord(r.instance)!, due: [{ id: OTHER, what: "may-be-missing" }] }); const fm = r.boot("before"), other = { ...fm.fleetConfig.instances.worker, backend: "codex" }; vi.spyOn(fm.lifecycle, "start").mockRejectedValueOnce(Error("not started in this test")); await expect(fm.startInstance("worker", other, false)).rejects.toThrow("not started in this test");
+    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); writeConversationRecord(r.instance, { ...readConversationRecord(r.instance)!, due: [{ id: OTHER, what: "may-be-missing" }] }); await onCodex(r, false);
     expect(readConversationRecord(r.instance)).toMatchObject({ own: null, next: "new", launch: null, due: [] }); const home = r.boot("before"); await r.start(home); expect(heard(home)).toEqual([]); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID);
+  });
+  it("S-1613: the other CLI never started: back on Claude it goes on, in place or under another account, and is told in one line", async () => {
+    for (const to of ["before", "after"]) {
+      const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockClear().mockImplementation(() => {});
+      const r = await rig(); await r.start(r.boot("before")); const now = r.says("on Claude"); await onCodex(r, true);
+      expect(readConversationRecord(r.instance)).toMatchObject({ own: { id: SID }, launch: null });
+      const fm = r.boot(to); fm.writeFreshStartMarker("worker"); await r.start(fm);          // the mark every change of CLI sets
+      expect(r.last()).toMatchObject({ account: to, resume: true, id: SID }); expect(r.read(to)).toBe(now);
+      expect((given.mock.calls.at(-1)![0] as { text: string }).text).toContain("You still run on Claude Code: the change to Codex was not completed. Your conversation goes on.");
+      expect(heard(fm)).toEqual([]);
+    }
+  });
+  it("S-1613: the change was stopped before its start got to the handover (a sign-in being renewed): back on Claude it goes on all the same", async () => {
+    const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); const now = r.says("on Claude"), claude = fm.fleetConfig.instances.worker;
+    // As /backend does it while the agent runs: the new CLI is saved, the old one stopped, a fresh start asked for, then the start.
+    await fm.stopInstance("worker"); fm.fleetConfig.instances.worker = { ...claude, backend: "codex" }; fm.writeFreshStartMarker("worker");
+    vi.spyOn(fm, "admitCredentialUse").mockRejectedValueOnce(Error("Codex sign-in renewal has not exited"));
+    await expect(r.start(fm)).rejects.toThrow("Codex sign-in renewal has not exited"); expect(freshStartAsked(r.instance)).toBe(true);
+    fm.fleetConfig.instances.worker = claude; fm.writeFreshStartMarker("worker"); await r.start(fm);
+    expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(r.read("before")).toBe(now);
+    expect((given.mock.calls.at(-1)![0] as { text: string }).text).toContain("the change to Codex was not completed. Your conversation goes on.");
+    expect(readConversationRecord(r.instance)).toMatchObject({ own: { id: SID }, next: "resume" });
+  });
+  it("S-1613: a fresh start on the same CLI is still one: nothing was changed, so nothing goes on and no handover is due", async () => {
+    const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
+    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("on Claude"); await fm.stopInstance("worker"); given.mockClear();
+    fm.writeFreshStartMarker("worker"); await r.start(fm); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); expect(given).not.toHaveBeenCalled();
+  });
+  it("S-1613: cleared before the change that failed, there is nothing to go on with: a new one, with the whole handover", async () => {
+    const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {});
+    const r = await rig(); await r.start(r.boot("before")); r.says("on Claude"); r.put("before", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await onCodex(r, true);
+    await r.start(r.boot("before")); expect(r.last().resume).toBe(false); expect([SID, OTHER]).not.toContain(r.last().id);
+    expect((given.mock.calls.at(-1)![0] as { text: string }).text).toContain("The earlier conversation did not carry over, so this is a new session.");
   });
   it("gone, or not readable now: a new one, and the chat hears which", async () => {
     const r = await rig(); await r.start(r.boot("before")); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); await r.start(r.boot("before")); expect(r.last().resume).toBe(false);
