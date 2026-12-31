@@ -2166,6 +2166,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   }
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
+  /** M-5996: Codex's own words for a saved session that is not there (its program text, 0.180.0; seen live with #2963). */
+  resumeMissingPattern(): RegExp { return /No saved session found with ID\s+[0-9a-f]{8}-[0-9a-f-]{27}\./; }
+
   buildCommand(config: CliBackendConfig): string {
     this.resumedRollout = null;
     this.lastKnownModel = config.model?.trim() || null;

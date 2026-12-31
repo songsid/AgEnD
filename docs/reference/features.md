@@ -39,7 +39,7 @@ When a CLI process crashes, the daemon's health check detects the dead tmux wind
 1. **Snapshot** — collects recent user messages, tool activity, and statusline data into `rotation-state.json`
 2. **Process cleanup** — kills the entire process tree (CLI + MCP server) via process group signal, and kills any orphan MCP server via PID file
 3. **Resume attempt** — tries `--resume` to restore the full conversation history
-4. **Fallback** — if resume fails, spawns a fresh session and injects the snapshot as context. After repeated failed resumes the previous conversation is set aside in the instance's folder (not deleted), and AgEnD says in the instance's topic and in General that its context is lost, also during a planned restart. A ClassicBot's notice goes to General only. The event is on the Log tab and sent to webhooks as `context_lost` (#749).
+4. **A failed resume** — a start that cannot resume is tried again. If the CLI itself says that the conversation does not exist, a fresh session starts with the snapshot as context (webhook event `context_lost`). After three starts without that proof the instance stops and its conversation is kept: AgEnD asks in General, or in Needs you on a web-only fleet, with **Try again** and **New conversation**. The event is on the Log tab and sent to webhooks as `resume_held`.
 5. **Backoff** — exponential backoff on repeated crashes; 3+ crashes in a 5-minute sliding window pauses respawn
 
 A session is stopped after two positively attributed **self-caused** CLI OOMs. Being the kernel's victim alone is not enough: an unconstrained global report must show the victim's anonymous RSS is at least 50% of RAM and twice the next-largest task's RSS. Shared cgroup or incomplete evidence never counts. Collateral OOMs preserve the session, reset the self-OOM streak and recover through the shared spawn gate once memory pressure clears, without consuming the rapid-crash budget. Unknown causes keep the ordinary bounded crash budget and, when it is exhausted, offer Resume/Fresh with “out of memory, cause unclear”, without a self-OOM stop. General and Needs you show the evidence and offer **Resume** or **Fresh session**; both preserve the old transcript. The stop persists across restarts, but old victim-only stops are released on upgrade with a log entry. Foreign, symlinked or unreadable evidence remains refused honestly. Attribution currently requires an owned Claude Code session on Linux and a readable kernel journal. Per-instance memory caps are not introduced.
@@ -704,7 +704,7 @@ defaults:
       events: ["*"]
 ```
 
-The names must match exactly. The events are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `context_lost`, `cost_warning`, `cost_limit`, `model_failover`, `model_recovered`, `schedule_deferred`. `"*"` sends them all.
+The names must match exactly. The events are `hang`, `mcp_died`, `pty_error`, `pty_recovered`, `context_lost`, `resume_held`, `cost_warning`, `cost_limit`, `model_failover`, `model_recovered`, `schedule_deferred`. `"*"` sends them all.
 
 ## Discord adapter
 

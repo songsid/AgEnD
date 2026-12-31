@@ -45,6 +45,8 @@ export interface NonceButtonEntry {
   hubFleetUpdate?: import("../hub/member/updates.js").MemberUpdateNotice;
   sessionOomRetry?: SessionOomRetry;
   confirmationCurrent?: () => boolean;
+  /** M-5996: asked because the conversation could not be resumed after repeated starts. */
+  resumeHeld?: true;
   confirmationAdmin?: (userId: string) => boolean;
   confirmationStop?: (name: string, begin: () => Promise<unknown>) => Promise<void>;
   requesterUserId?: string;
@@ -183,7 +185,7 @@ export interface PostNonceButtonPromptOptions {
   deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
   /** M-5654: what the chat message shows, when that differs from the dashboard's `message` and `choices`. */
   chat?: Pick<NonNullable<NonceButtonEntry["chat"]>, "view" | "move">;
-  extra?: Pick<NonceButtonEntry, "contactChange" | "needsAction" | "policyOffer" | "policySave" | "contactTicketId" | "roomRuleRevision" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+  extra?: Pick<NonceButtonEntry, "contactChange" | "needsAction" | "policyOffer" | "policySave" | "contactTicketId" | "roomRuleRevision" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "resumeHeld" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
   timeoutMs?: number;
   /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
   webInput?: { action: string; label: string } | null;

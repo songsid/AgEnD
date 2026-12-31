@@ -1,9 +1,8 @@
 /**
  * #749 items 2 and 3.
  *
- * 2. The daemon's `context_lost` (it gave up resuming after repeated failed starts and began a fresh conversation,
- *    #737) had no listener: the only trace was an error line in daemon.log. The real InstanceLifecycle handler is
- *    driven here with an inert topic, log and webhook.
+ * 2. The daemon gave up on a conversation and nobody was told. Since M-5996 it keeps the conversation and asks:
+ *    the real InstanceLifecycle handler is driven here with an inert card, log and webhook.
  * 3. deriveSpawnConcurrency was fed `os.cpus().length` — the host's cores, not the container's or the systemd slice's
  *    quota. effectiveCpuCount reads the cgroup quota; it is driven with a fake /proc and /sys.
  */
@@ -26,6 +25,7 @@ const { effectiveCpuCount, cgroupCpuQuota } = await import("../src/cpu-quota.js"
 function lifecycle(opts: { classic?: boolean; planned?: boolean; general?: string | null } = {}) {
   const notifyInstanceTopic = vi.fn(() => true);
   const insert = vi.fn();
+  const notifyResumeHeld = vi.fn(async () => {});
   const webhookEmit = vi.fn();
   const general = opts.general === undefined ? "general" : opts.general;
   const instances: Record<string, Record<string, unknown>> = { worker: { backend: "claude-code" } };
@@ -37,67 +37,54 @@ function lifecycle(opts: { classic?: boolean; planned?: boolean; general?: strin
     isPlannedRestart: () => opts.planned === true,
     stormSuppressed: () => true,
     isClassicInstance: (n: string) => opts.classic === true && n === "worker",
-    notifyInstanceTopic,
+    notifyInstanceTopic, notifyResumeHeld,
     webhookEmit, clearCancelButton() {}, checkModelFailover() {}, setTopicIcon() {},
     restartSingleInstance: vi.fn(async () => {}),
   } as unknown as LifecycleContext);
   const daemon = Object.assign(new EventEmitter(), { requestPauseWhenIdle() {} });
-  lc.attachContextLostHandler("worker", daemon as never);
-  return { daemon, notifyInstanceTopic, insert, webhookEmit };
+  lc.attachResumeHeldHandler("worker", daemon as never);
+  return { daemon, notifyResumeHeld, notifyInstanceTopic, insert, webhookEmit };
 }
 
-describe("context_lost reaches the user (#749 item 2)", () => {
-  it("posts in the instance's topic and in General, logs it, and fires the webhook", () => {
-    const { daemon, notifyInstanceTopic, insert, webhookEmit } = lifecycle();
-    daemon.emit("context_lost", "worker", "resume_repeatedly_failed", 3);
-    expect(notifyInstanceTopic).toHaveBeenCalledWith("worker", t("inst.context_lost", "worker", "3"));
-    expect(notifyInstanceTopic).toHaveBeenCalledWith("general", t("inst.context_lost_general", "worker", "3"));
-    expect(notifyInstanceTopic).toHaveBeenCalledTimes(2);
-    expect(insert).toHaveBeenCalledWith("worker", "context_lost", { reason: "resume_repeatedly_failed", attempts: 3 });
-    expect(webhookEmit).toHaveBeenCalledWith("context_lost", "worker", { reason: "resume_repeatedly_failed", attempts: 3 });
-    expect(t("inst.context_lost", "worker", "3")).toMatch(/worker.*fresh.*3/);
+describe("M-5996: a conversation that cannot be resumed reaches the user (#749 item 2)", () => {
+  it("asks, logs it, and fires the webhook, also in a planned restart or a storm window", () => {
+    const { daemon, notifyResumeHeld, insert, webhookEmit } = lifecycle({ planned: true });
+    daemon.emit("resume_held", "worker", 3);
+    expect(notifyResumeHeld).toHaveBeenCalledWith("worker", 3);
+    expect(insert).toHaveBeenCalledWith("worker", "resume_held", { attempts: 3 });
+    expect(webhookEmit).toHaveBeenCalledWith("resume_held", "worker", { attempts: 3 });
   });
 
-  it("is not swallowed by a planned restart or a storm window — a restart is when people expect continuity", () => {
-    const { daemon, notifyInstanceTopic } = lifecycle({ planned: true });
-    daemon.emit("context_lost", "worker", "resume_repeatedly_failed", 3);
-    expect(notifyInstanceTopic).toHaveBeenCalledTimes(2);
+  it("a conversation that no longer exists: logged, sent to webhooks and said in the agent's chat, and nobody is asked", () => {
+    const { daemon, notifyResumeHeld, notifyInstanceTopic, insert, webhookEmit } = lifecycle();
+    daemon.emit("context_lost", "worker", "cli_reported_no_conversation", true);
+    expect(notifyInstanceTopic).toHaveBeenCalledExactlyOnceWith("worker", t("conversation.gone"));
+    expect(insert).toHaveBeenCalledWith("worker", "context_lost", { reason: "cli_reported_no_conversation" });
+    expect(webhookEmit).toHaveBeenCalledWith("context_lost", "worker", { reason: "cli_reported_no_conversation" });
+    expect(notifyResumeHeld).not.toHaveBeenCalled();
   });
 
-  it("a ClassicBot's notice goes to General only, never to the end user's chat", () => {
-    const { daemon, notifyInstanceTopic } = lifecycle({ classic: true });
-    daemon.emit("context_lost", "worker", "resume_repeatedly_failed", 3);
-    expect(notifyInstanceTopic).toHaveBeenCalledTimes(1);
-    expect(notifyInstanceTopic).toHaveBeenCalledWith("general", t("inst.context_lost_general", "worker", "3"));
+  it("Claude's own record says it in the chat, so it is not said twice", () => {
+    const { daemon, notifyInstanceTopic, webhookEmit } = lifecycle();
+    daemon.emit("context_lost", "worker", "cli_reported_no_conversation", false);
+    expect(notifyInstanceTopic).not.toHaveBeenCalled();
+    expect(webhookEmit).toHaveBeenCalledOnce();
   });
 
-  it("General losing its own context gets one notice, not two", () => {
-    const { daemon, notifyInstanceTopic } = lifecycle({ general: "worker" });
-    daemon.emit("context_lost", "worker", "resume_repeatedly_failed", 3);
-    expect(notifyInstanceTopic).toHaveBeenCalledTimes(1);
-    expect(notifyInstanceTopic).toHaveBeenCalledWith("worker", t("inst.context_lost", "worker", "3"));
-  });
-
-  it("no General configured: the instance's own topic still hears it", () => {
-    const { daemon, notifyInstanceTopic } = lifecycle({ general: null });
-    daemon.emit("context_lost", "worker", "resume_repeatedly_failed");
-    expect(notifyInstanceTopic).toHaveBeenCalledTimes(1);
-    expect(notifyInstanceTopic).toHaveBeenCalledWith("worker", t("inst.context_lost", "worker", "?"));
-  });
-
-  it("is attached before Daemon.start — the startup spawn is where the escape hatch fires", () => {
-    // attachIncidentHandlers runs only after start() resolves; a listener there would miss every fleet-start loss.
+  it("is attached before Daemon.start — a start is where it happens", () => {
     const src = readFileSync(new URL("../src/instance-lifecycle.ts", import.meta.url), "utf8");
-    const attach = src.indexOf("this.attachContextLostHandler(name, daemon);");
+    const attach = src.indexOf("this.attachResumeHeldHandler(name, daemon);");
     const start = src.indexOf("await InstanceLifecycle.startOrDispose(daemon, name");
     expect(attach).toBeGreaterThan(0);
     expect(start).toBeGreaterThan(attach);
   });
 
-  it("shows on the Log tab", () => {
-    expect(LOG_EVENT_TYPES.has("context_lost")).toBe(true);
+  it("shows on the Log tab, and the older rows keep their name", () => {
     const panel = readFileSync(new URL("../src/ui/panel-log.js", import.meta.url), "utf8");
-    expect(panel.match(/ev_context_lost:/g)).toHaveLength(2);
+    for (const e of ["resume_held", "context_lost"]) {
+      expect(LOG_EVENT_TYPES.has(e)).toBe(true);
+      expect(panel.match(new RegExp(`ev_${e}:`, "g"))).toHaveLength(2);
+    }
   });
 });
 

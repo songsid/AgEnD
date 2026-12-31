@@ -260,7 +260,7 @@ defaults:
         Authorization: "Bearer token"
 ```
 
-會送出的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`cost_warning`、`cost_limit`、`schedule_deferred`、`model_failover`、`model_recovered` 和 `context_lost`（instance 沒帶著對話重新開始）。`events: ["*"]` 訂閱全部。
+會送出的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`cost_warning`、`cost_limit`、`schedule_deferred`、`model_failover`、`model_recovered`、`context_lost`（舊對話已不存在，因此開始新對話）和 `resume_held`（instance 無法接續對話而停止）。`events: ["*"]` 訂閱全部。
 
 ## 憑證 profile
 

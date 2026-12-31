@@ -22,8 +22,9 @@ import { Daemon } from "../src/daemon.js";
 import type { Logger } from "../src/logger.js";
 import { ClaudeCodeBackend, claudeBackgroundWorkExitActive } from "../src/backend/claude-code.js";
 import { MuseBackend } from "../src/backend/muse.js";
+import { CodexBackend } from "../src/backend/codex.js";
 import { outboundHandlers, type OutboundContext } from "../src/outbound-handlers.js";
-import type { CliBackend } from "../src/backend/types.js";
+import { ResumeHeldError, type CliBackend } from "../src/backend/types.js";
 import type { TmuxManager } from "../src/tmux-manager.js";
 
 /** A stand-in with only the members this test's path touches (see resume-timeout-keeps-session). */
@@ -72,7 +73,7 @@ function arm(d: AnyDaemon, opts: { paneText?: string; alive?: boolean; backend?:
 }
 
 describe("(b) the unproven-failure count survives a restart", () => {
-  it("three starts, three Daemon objects: the third gives up and starts fresh (it used to say 1/3 forever)", async () => {
+  it("three starts, three Daemon objects: the third stops and asks (it used to say 1/3 forever)", async () => {
     writeFileSync(join(dir, "session-id"), "conv-1");
     const messages: string[] = [];
     for (let start = 1; start <= 2; start++) {
@@ -87,12 +88,12 @@ describe("(b) the unproven-failure count survives a restart", () => {
     expect(sessionId()).toBe("conv-1");
     const third = makeDaemon();
     arm(third);
-    const lost = vi.fn();
-    third.on("context_lost", lost);
-    await expect(third["spawnClaudeWindow"]()).rejects.toThrow(/failed to start after retry/);
-    expect(sessionId()).toBeNull();
-    expect(setAside()).toHaveLength(1);
-    expect(lost).toHaveBeenCalledWith("switch-test", "resume_repeatedly_failed", 3);
+    const held = vi.fn();
+    third.on("resume_held", held);
+    await expect(third["spawnClaudeWindow"]()).rejects.toBeInstanceOf(ResumeHeldError);
+    expect(sessionId(), "M-5996: kept until a person decides").toBe("conv-1");
+    expect(setAside()).toHaveLength(0);
+    expect(held).toHaveBeenCalledWith("switch-test", 3);
   });
 
   it("a different session id starts the count again", async () => {
@@ -125,10 +126,25 @@ describe("(a) each backend's own words prove a session is gone", () => {
     const muse = new MuseBackend(dir);
     arm(d, { paneText: MUSE_SAYS, backend: { resumeMissingPattern: () => muse.resumeMissingPattern() } });
     const lost = vi.fn();
-    d.on("context_lost", lost);
+    d.on("resume_held", lost);
     await expect(d["spawnClaudeWindow"]()).rejects.toThrow(/failed to start after retry/);
     expect(setAside()).toHaveLength(1);
     expect(lost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["claude-code", "No conversation found with session ID: 4f1c1d6e-0000-4000-8000-000000000001", () => ClaudeCodeBackend.prototype.resumeMissingPattern.call(null)],
+    ["codex", "ERROR: No saved session found with ID 4f1c1d6e-0000-4000-8000-000000000001. Run `codex resume` without an ID to choose from existing sessions.", () => CodexBackend.prototype.resumeMissingPattern.call(null)],
+  ] as const)("M-5996: %s says that the conversation does not exist — a new one starts at once, nobody is asked", async (backend, says, pattern) => {
+    writeFileSync(join(dir, "session-id"), "4f1c1d6e-0000-4000-8000-000000000001");
+    const d = makeDaemon(backend);
+    const commands = arm(d, { paneText: says, backend: { resumeMissingPattern: pattern } });
+    const held = vi.fn();
+    d.on("resume_held", held);
+    await expect(d["spawnClaudeWindow"]()).rejects.toThrow(/failed to start after retry/);
+    expect(commands.at(-1)).toBe("fresh");
+    expect(setAside()).toHaveLength(1);
+    expect(held).not.toHaveBeenCalled();
   });
 
   it("each pattern matches only its own CLI's words", () => {

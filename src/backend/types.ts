@@ -77,6 +77,11 @@ export class ResumeBlockedError extends UnsupportedCliError {
   constructor(message: string, readonly remedy: string) { super(message); this.name = "ResumeBlockedError"; }
 }
 
+/** M-5996: repeated starts could not resume the conversation. It is kept, and a person decides between another try and a new one. */
+export class ResumeHeldError extends ResumeBlockedError {
+  constructor(message: string, readonly attempts: number) { super(message, ""); this.name = "ResumeHeldError"; }
+}
+
 /** See CliBackend.agentSwitch. */
 export interface BackendAgentSwitch {
   agent: string;

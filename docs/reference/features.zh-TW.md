@@ -39,7 +39,7 @@ CLI 程序當掉時，daemon 的健康檢查會發現 tmux 視窗已經不在，
 1. **快照** — 把最近的使用者訊息、工具活動和狀態列資料收集到 `rotation-state.json`
 2. **清理程序** — 用 process group 訊號結束整棵程序樹（CLI 加上 MCP server），並依 PID 檔結束任何殘留的 MCP server
 3. **嘗試 resume** — 用 `--resume` 恢復完整的對話歷史
-4. **退而求其次** — resume 失敗時，開一個全新的 session，並把快照當作 context 注入。多次 resume 失敗後，先前的對話會移到 instance 資料夾保留（不會刪除），AgEnD 會在該 instance 的 topic 和 General 說明它的 context 已遺失，計畫內的重啟也一樣。ClassicBot 的通知只送到 General。這個事件會出現在紀錄分頁，webhook 也會收到 `context_lost`（#749）。
+4. **resume 失敗** — 無法 resume 的啟動會再試一次。如果 CLI 自己說對話不存在，就開一個全新的 session，並把快照當作 context 注入（webhook 事件 `context_lost`）。沒有這個證明而連續三次啟動失敗時，instance 會停止並保留對話：AgEnD 會在 General 詢問（只有網頁的 Fleet 則在「等你處理」），可選「再試一次」或「開新對話」。這個事件會出現在紀錄分頁，webhook 也會收到 `resume_held`。
 5. **退避** — 反覆當機時採指數退避；5 分鐘滑動視窗內當機 3 次以上就暫停重啟
 
 同一工作階段的 CLI 兩次確認為記憶體不足的主要來源時，才會停止自動恢復。單純被核心選為終止對象並不足夠：未受限的全域 OOM 紀錄必須顯示，其匿名記憶體至少佔 RAM 的 50%，且至少為下一個最大程序 RSS 的兩倍。共用 cgroup 或證據不完整時不會累計。被其他程序波及時，會保留工作階段、重設自身 OOM 次數，等記憶體壓力解除後經共用啟動閘門恢復，也不消耗快速當機的重試預算。歸因不明時仍受一般當機重試上限約束；達到上限時會說明「記憶體不足，原因不明」，提供「繼續」與「新的工作階段」，不會寫入自身 OOM 停止紀錄。General 與「需要你」會顯示證據，提供「繼續」或「新的工作階段」；兩者都保留舊對話紀錄。停止紀錄會跨重啟保留，但升級時會解除舊有僅能證明受害者身分的紀錄並寫入日誌。非本人擁有、符號連結或無法安全讀取的紀錄仍會拒絕。目前歸因需要 Linux 上可確認工作階段的 Claude Code 與可讀的核心日誌；此變更不新增個別 Agent 的記憶體上限。
@@ -668,7 +668,7 @@ defaults:
       events: ["*"]
 ```
 
-名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
+名稱必須完全相同。可用的事件有 `hang`、`mcp_died`、`pty_error`、`pty_recovered`、`context_lost`、`resume_held`、`cost_warning`、`cost_limit`、`model_failover`、`model_recovered`、`schedule_deferred`。`"*"` 會送出全部事件。
 
 ## Discord adapter
 
