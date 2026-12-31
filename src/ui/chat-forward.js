@@ -19,6 +19,8 @@ register("chatForward", {
     left: "Not sent along: {0}", textOnly: "This agent can only take text. The files weren't sent.",
     goneMessage: "That message is no longer here.", guests: "Guests of this agent can read it too.",
     noCommands: "A note can't start with /.", failed: "Couldn't forward it: {0}",
+    whyFile: "the file could not be stored", whyGone: "this agent is no longer here", whyClosing: "this sub-topic is writing its conclusion", whyArchived: "this sub-topic is archived, reopen it first",
+    whyAdmin: "only an administrator can forward", whyLocal: "this agent only takes messages from an administrator on the local dashboard",
   },
   "zh-TW": {
     menu: "轉傳", title: "轉傳訊息", find: "尋找 Agent", to: "傳給：{0}", note: "加上說明（選填）", send: "傳送", cancel: "取消",
@@ -26,6 +28,8 @@ register("chatForward", {
     left: "沒有一起傳送：{0}", textOnly: "這個 Agent 只能收文字，檔案沒有傳送。",
     goneMessage: "這則訊息已經不在了。", guests: "這個 Agent 的訪客也看得到。",
     noCommands: "說明不能以 / 開頭。", failed: "無法轉傳：{0}",
+    whyFile: "檔案無法儲存", whyGone: "這個 Agent 已經不在了", whyClosing: "這個子主題正在收尾", whyArchived: "這個子主題已封存，請先重新開啟",
+    whyAdmin: "只有管理員可以轉傳", whyLocal: "這個 Agent 只接受管理員從本機儀表板傳送的訊息",
   },
 });
 const { dotLabel, dotState, InstanceAvatar, namesOf } = nav;   // sidebarSnapshot is newer: a tab opened before it offers no Forward (M-4548)
@@ -37,6 +41,25 @@ export const forwardStore = createStore({ open: null });
 export const openForward = (from, row) => forwardStore.set({ open: { from, row } });
 const close = () => forwardStore.set({ open: null });
 
+const WHY = { forward_file: "whyFile", forward_admin_only: "whyAdmin", forward_local_admin: "whyLocal", sub_topic_closing: "whyClosing", sub_topic_archived: "whyArchived" };
+/**
+ * What the dialog says when it didn't go, in the page's language: the server's own English is never shown. The reasons an
+ * ordinary send has are the chat's words; `general_hold` comes in the Fleet's language; any other is "That did not work".
+ */
+export function whyNot(r, status) {
+  const why = typeof r?.reason === "string" ? r.reason : typeof r?.code === "string" ? r.code : "";
+  if (why === "forward_gone") return f("goneMessage");
+  if (why === "forward_no_commands") return f("noCommands");
+  if (Object.hasOwn(WHY, why)) return f("failed", f(WHY[why]));
+  if (why === "no_connection") return f("failed", t("chat.sendNoConnection"));
+  if (why === "general_hold" && typeof r.error === "string") return f("failed", r.error);
+  if (why === "machine_limit") {
+    const holders = (Array.isArray(r.holders) ? r.holders : []).filter((h) => typeof h?.name === "string").map((h) => (h.unknown ? t("chat.machineLimitUnknown", h.name) : h.name)).join(", ");
+    return f("failed", t("chat.sendFailure_machine_limit", String(r.limit ?? "?"), holders || "?"));
+  }
+  const key = `chat.sendFailure_${why}`, said = why ? t(key) : key;
+  return f("failed", said !== key ? said : status === 404 ? f("whyGone") : t("app.failed"));
+}
 /** A stored message of a person or an agent; never a status line, or one that asks for a secret or a decision. The Fleet decides again. */
 export const mayForward = (x) => !guestPage() && typeof nav.sidebarSnapshot === "function" && !!x && (x.role === "agent" || x.role === "user") && !x.secretRequest && !x.secretAsk && !x.contactTicket && !x.outgoing && !x.kept
   && /^[0-9a-f]{1,32}-\d{1,15}$/.test(msgKey(x));
@@ -78,16 +101,15 @@ function ForwardDialog({ from, row }) {
     setBusy(true); setError("");
     // One id for one message to one agent: pressing Send again after a lost answer never sends it twice.
     const key = `${to}\n${note}`; if (attempt.current.key !== key) attempt.current = { key, id: newId() };
-    let r = null, ok = false;
+    let r = null, ok = false, status = 0;
     try {
       const res = await fetch("/ui/send", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ instance: to, message: note, forward: { instance: from, boot: row.boot, id: row.id }, clientId: attempt.current.id }) });
-      r = await res.json().catch(() => null); ok = res.ok && r?.sent !== false && !r?.error;
-    } catch { r = { error: t("chat.sendNoConnection") }; }
+      status = res.status; r = await res.json().catch(() => null); ok = res.ok && r?.sent !== false && !r?.error;
+    } catch { r = { reason: "no_connection" }; }
     if (!ok) {
       if (!live.current) return;
-      const known = typeof r?.reason === "string" ? `chat.sendFailure_${r.reason}` : "", said = known ? t(known) : "";
-      setBusy(false); setError(r?.reason === "forward_gone" ? f("goneMessage") : f("failed", (said && said !== known ? said : r?.error) || t("app.failed")));
+      setBusy(false); setError(whyNot(r, status));
       return;
     }
     close();

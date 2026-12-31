@@ -7334,7 +7334,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene, steer: steerAsked, forward: toForward } = parsed.data;
       // M-5992: forwarding is an administrator's, for now, and a message of its own kind: no reply, no files of its own, no scene.
       if (toForward) {
-        if (guestRequestOf(req) || !adminAdmissionOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)) { json(res, 403, { error: "forward_admin_only" }); return; }
+        if (guestRequestOf(req) || !adminAdmissionOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)) { json(res, 403, { error: "forward_admin_only", reason: "forward_admin_only" }); return; }
         if (attachments.length || replyTo || fromScene || toForward.instance === instance) { json(res, 400, { error: "invalid_request" }); return; }
         if (/^\s*\//.test(given)) { json(res, 400, { error: "forward_no_commands", reason: "forward_no_commands" }); return; }   // a note never runs a command
       }
@@ -7386,14 +7386,14 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const native = isWindowsInstance(assigned);
       if (linux) {
         if (gatewayRequestContext(req) || !nativeCliAuthorization(req, new URL(req.url ?? "/", "http://localhost"), ctx) || guestRequestOf(req)) {
-          json(res, 403, { error: "admin_required" }); return;
+          json(res, 403, { error: "admin_required", ...(toForward ? { reason: "forward_local_admin" } : {}) }); return;
         }
         if (attachments.length || room || replyTo || /^\s*\//.test(typed)) {
           json(res, 400, { error: "invalid_request" }); return;
         }
       }
       if (native && !nativeCliAuthorization(req,new URL(req.url ?? "/","http://localhost"),ctx)) {
-        json(res,403,{error:"Windows runtime requires an administrator on the local dashboard"});return;
+        json(res,403,{error:"Windows runtime requires an administrator on the local dashboard",...(toForward?{reason:"forward_local_admin"}:{})});return;
       }
       if (native && attachments.length) {json(res,400,{error:"Attachments are not supported by this runtime yet"});return;}
       // #1920 step 2b: a guest writes only to an in-scope instance, while guests may chat, and never a command.
@@ -7444,7 +7444,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       }
       const locationHold = ctx.generalLocationDeliveryHold?.(instance);
       if (locationHold) {
-        if (source) { json(res, 409, { error: locationHold }); return; }   // nothing is kept of a forward that didn't go
+        if (source) { json(res, 409, { error: locationHold, reason: "general_hold" }); return; }   // nothing is kept of a forward that didn't go
         const messageId = newWebMessageId(), ts = new Date().toISOString();
         // Settle this client ID as answered. A Retry after reconnect must never queue its old input.
         acceptedId = messageId;
@@ -7472,10 +7472,10 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const limits = uploadLimits(ctx.fleetConfig?.web, { publicLink: gatewayRequestContext(req) !== undefined });
         const copied = await copyForwardFiles(ctx.webFiles, source.row, instance, inboxOf(getAgendHome(), instance), limits)
           .catch((err: Error) => { ctx.logger.error({ err: err.message, instance }, "A forwarded file could not be stored"); return null; });
-        if (!copied) { json(res, 500, { error: "the file could not be stored" }); return; }
+        if (!copied) { json(res, 500, { error: "the file could not be stored", reason: "forward_file" }); return; }
         if (res.destroyed) { ctx.webFiles.discardUnsent(copied.entries); return; }
         const taken = copied.entries.length ? ctx.webFiles.takeForMessage(instance, copied.entries.map(e => e.id)) : { ok: true as const, entries: [] };
-        if (!taken.ok) { ctx.webFiles.discardUnsent(copied.entries); json(res, 400, { error: taken.error }); return; }
+        if (!taken.ok) { ctx.webFiles.discardUnsent(copied.entries); json(res, 400, { error: taken.error, reason: "forward_file" }); return; }
         files = taken.entries; forwardGone = copied.gone;
       } else if (textOnly) forwardGone = source!.row.attachments!.map(a => a.name);
       const inbound = source ? forwardedInbound(typed, [forwardedOf(source)], person.name) : null;

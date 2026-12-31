@@ -95,7 +95,7 @@ describe("/ui/send with forward", () => {
   it("refused, nothing delivered: a guest, a status line, a secret request, one that is gone, the same chat, a command as the note, extras", async () => {
     const got = delivering(), admin = session("admin"), row = said("docs", { sender: "docs", role: "agent", text: "hi", channel: true });
     vi.spyOn(fm, "guestScope").mockReturnValue(new Set(["docs", "b"])); fm.fleetConfig.web = { guests: { enabled: true } };
-    expect((await send(session("guest", ALICE), { message: "x", forward: at(row) })).status).toBe(403); delete fm.fleetConfig.web;
+    expect(await send(session("guest", ALICE), { message: "x", forward: at(row) })).toMatchObject({ status: 403, body: { reason: "forward_admin_only" } }); delete fm.fleetConfig.web;
     const status = said("docs", { sender: "AgEnD", role: "status", text: "started" }), secret = said("docs", { sender: "docs", role: "agent", text: "a key please" }); secret.secretRequest = { id: "x" };
     for (const [forward, code] of [[at(status), 409], [at(secret), 409], [{ ...at(row), id: 999_999 }, 409], [{ ...at(row), instance: "nobody" }, 409], [{ ...at(row), text: "forged" }, 400]] as const) expect((await send(admin, { forward })).status, JSON.stringify(forward)).toBe(code);
     expect((await raw("/ui/send", admin, { instance: "docs", message: "", forward: at(row) })).status).toBe(400);
@@ -137,7 +137,7 @@ describe("the files", () => {
     const got = delivering(), { row } = withFiles(), blocked = join(home, "a-file"); writeFileSync(blocked, "x"); const open = vi.spyOn(fm.webFiles, "open");
     await expect(copyForwardFiles(fm.webFiles, row, "b", join(blocked, "inbox"), { maxFileBytes: 1e6, maxTotalBytes: 1e6 })).rejects.toThrow(); const { fd } = open.mock.results[0]!.value as { fd: number }; expect(() => fstatSync(fd)).toThrow(/EBADF/);
     const inbox = join(home, "workspaces", "b"); rmSync(inbox, { recursive: true, force: true }); writeFileSync(inbox, "x");
-    try { const r = await send(session("admin"), { message: "n", forward: at(row) }); expect([r.status, r.body.error]).toEqual([500, "the file could not be stored"]); expect(got).toEqual([]); } finally { rmSync(inbox); }
+    try { const r = await send(session("admin"), { message: "n", forward: at(row) }); expect([r.status, r.body.error, r.body.reason]).toEqual([500, "the file could not be stored", "forward_file"]); expect(got).toEqual([]); } finally { rmSync(inbox); }
     expect((await send(session("admin"), { message: "n", forward: at(row) })).status).toBe(200);
   });
   it("not delivered: the copies go, and a second try makes its own", async () => {

@@ -46,9 +46,20 @@ describe("the chooser", () => {
     const d = await open(); expect(d.q(".fwd-send").disabled).toBe(true); expect(d.q(".fwd-to")).toBeNull(); await d.pick("c"); expect(d.q(".fwd-send").disabled).toBe(false); expect(d.q(".fwd-to").textContent).toBe("To: Docs helper"); expect(d.pg.root.querySelectorAll(".fwd-check")).toHaveLength(1); await d.type(".fwd-find", "nobody"); expect(d.q(".fwd-to").textContent).toBe("To: Docs helper"); await d.type(".fwd-find", ""); await d.type(".fwd-note textarea", "look"); await d.press();
     expect(d.sent).toEqual([{ instance: "c", message: "look", forward: { instance: "a", boot: "ab12", id: 1 }, clientId: expect.stringMatching(/^[0-9a-f]{32}$/) }]); expect(d.q(".fwd-dlg")).toBeNull(); expect(d.toasts()).toEqual(["Forwarded to Docs helper"]);
   });
+  it.each(["en", "zh-TW"] as const)("why it didn't go is said in the page's language, never in the server's own words (%s)", async (lang) => {
+    const { m } = await open({ lang }), zh = lang === "zh-TW", raw = "SERVER ENGLISH", say = (r: any, status = 400) => m.whyNot(r, status), lead = zh ? "無法轉傳：" : "Couldn't forward it: ";
+    for (const [r, status, en, tw] of [
+      [{ reason: "forward_file" }, 500, "the file could not be stored", "檔案無法儲存"], [{}, 404, "this agent is no longer here", "這個 Agent 已經不在了"], [{ code: "sub_topic_closing" }, 409, "this sub-topic is writing its conclusion", "這個子主題正在收尾"],
+      [{ code: "sub_topic_archived" }, 409, "this sub-topic is archived, reopen it first", "這個子主題已封存，請先重新開啟"], [{ reason: "forward_admin_only" }, 403, "only an administrator can forward", "只有管理員可以轉傳"],
+      [{ reason: "forward_local_admin" }, 403, "this agent only takes messages from an administrator on the local dashboard", "這個 Agent 只接受管理員從本機儀表板傳送的訊息"], [{ reason: "no_connection" }, 0, "it did not reach AgEnD — check the connection", "沒有送到 AgEnD，請檢查網路連線"],
+      [{}, 400, "That did not work — try again.", "沒有成功，請再試一次。"], [{ reason: "constructor" }, 400, "That did not work — try again.", "沒有成功，請再試一次。"],
+    ] as const) expect(say({ error: raw, ...r }, status), JSON.stringify(r)).toBe(lead + (zh ? tw : en));
+    for (const reason of ["wake_capacity", "wake_credentials", "wake_timeout", "instance_stopped", "delivery_unavailable", "delivery_changed", "machine_limit"]) { const said = say({ error: raw, reason, limit: 5, holders: [{ name: "b" }, { name: "c", unknown: true }] }, 503); expect(said.startsWith(lead)).toBe(true); expect(said).not.toMatch(/SERVER|sendFailure|\{\d\}/); if (reason === "machine_limit") expect(said).toMatch(/5.*b, c/); if (zh) expect(said).toMatch(/[\u4e00-\u9fff]{4}/); }
+    expect(say({ error: "General 的電腦離線", reason: "general_hold" }, 409)).toBe(`${lead}General 的電腦離線`); expect(say(null, 502)).not.toContain("undefined"); expect(say({ reason: "forward_gone" }, 409)).toBe(zh ? "這則訊息已經不在了。" : "That message is no longer here."); expect(say({ reason: "forward_no_commands" })).toBe(zh ? "說明不能以 / 開頭。" : "A note can't start with /.");
+  });
   it("a failure keeps the dialog and the note; the same message again has the same id, another agent or note a new one", async () => {
     let n = 0; const d = await open({ answer: () => (++n < 4 ? { status: 503, body: { error: "The instance went away" } } : { status: 200, body: { sent: true } }) }); await d.pick("c"); await d.type(".fwd-note textarea", "look"); await d.press();
-    expect(d.q(".feedback.error").textContent).toBe("Couldn't forward it: The instance went away"); expect(d.q(".fwd-note textarea").value).toBe("look"); await d.press(); await d.pick("b"); await d.press(); await d.type(".fwd-note textarea", "look here"); await d.press();
+    expect(d.q(".feedback.error").textContent).toBe("Couldn't forward it: That did not work — try again."); expect(d.q(".fwd-note textarea").value).toBe("look"); await d.press(); await d.pick("b"); await d.press(); await d.type(".fwd-note textarea", "look here"); await d.press();
     const ids = d.sent.map((s) => s.clientId); expect(ids[1]).toBe(ids[0]); expect(new Set(ids).size).toBe(3); expect(d.q(".fwd-dlg")).toBeNull();
   });
   it("the message is gone; a note that is a command; files that didn't go", async () => {
