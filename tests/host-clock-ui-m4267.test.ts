@@ -1,7 +1,7 @@
 /**
  * M-4267: Settings' "The AgEnD computer's clock" card. It says whether automatic time sync is on and how far this computer's
  * clock is from the Hub and from Windows; Sync time now only where this process may set the clock (else the command to
- * run with sudo, to copy); the offsets before and after a sync. Not on the public link, and only where the server says
+ * run with sudo, to copy); the offsets before and after a sync. Over the public link only for a verified administrator on the fixed one (#6243), and only where the server says
  * the row exists (Linux).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,13 +53,25 @@ describe("The AgEnD computer's clock", () => {
     expect(p.root.querySelector("[data-clock-manual] code")?.textContent).toBe("sudo hwclock -s");
     expect(text(p)).toContain("To set the time, run this on the AgEnD computer:");
   });
-  it("nothing over the public link, nor where the server has no row (native Windows, macOS)", async () => {
+  it("nothing over the temporary public link, nor where the server has no row (native Windows, macOS)", async () => {
     const calls = serve(view());
     const link = await mount({ host_clock: true }, true);
     expect(link.root.querySelector("[data-host-clock]")).toBeNull();
     await link.unmount(); link.restore(); pages.splice(pages.indexOf(link), 1);
     expect((await mount({})).root.querySelector("[data-host-clock]")).toBeNull();
     expect(calls).toEqual([]);
+  });
+  it("over the fixed link: for a verified administrator the row; for one who isn't, why, and Authorize this browser (#6243)", async () => {
+    const calls = serve(view()), base = globalThis.fetch; let fixedLink = "verified";
+    globalThis.fetch = vi.fn(async (url: string, init: any) => url === "/ui/authorization"
+      ? { ok: true, status: 200, json: async () => fixedLink === "verified" ? { state: "verified", until: Date.now() + 60_000, fixedLink } : { state: "none", reason: "not_authorized", fixedLink } } : base(url, init)) as any;
+    const { resetWebAuthorization } = await import("/assets/web-authorize.js" as string);
+    const open = async () => { resetWebAuthorization(); const p = page(); pages.push(p); p.document.body.dataset.publicLink = "1"; p.document.body.dataset.fixedLink = fixedLink;
+      await p.mount(h(HostClockSettings, { ctx: { schema: { host_clock: true } } })); await settle(10); return p; };
+    const yes = await open(); expect(yes.root.querySelector("[data-clock-sync]")).not.toBeNull(); expect(searchSettings("clock", { host_clock: true }).some((e: any) => e.id === "host.clock")).toBe(true);
+    await yes.unmount(); yes.restore(); pages.splice(pages.indexOf(yes), 1); calls.length = 0; fixedLink = "admin";
+    const no = await open(); expect(no.root.querySelector("[data-host-clock]")).toBeNull(); expect(calls).toEqual([]);
+    expect(text(no)).toContain("The AgEnD computer's clock"); expect(text(no)).toContain("only a verified administrator can use this"); expect(text(no)).toContain("Authorize this browser");
   });
   it("Sync time now: the confirmed write, then the step and the offsets before and after", async () => {
     const calls = serve(view({ hubMs: 61_400 }), { status: 200, body: { ok: true, method: "hwclock", stepMs: 61_000, before: { hubMs: 61_400, windowsMs: 61_000 }, after: { hubMs: 400, windowsMs: 0 } } });

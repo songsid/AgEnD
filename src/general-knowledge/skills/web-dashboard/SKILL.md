@@ -81,9 +81,12 @@ AI accounts, installing and updating CLIs, updating AgEnD, an agent's Files & ch
 activity steps (and **Show thinking** when it is on). Two technical limits stay: no live stream on a temporary link (the
 page polls; the fixed address streams for an admin session, at most 8 at once) and 95 MB a file. Guests and read-only sessions are unchanged.
 Refused over any public link, for an admin too: **Personal assistant** tokens, pasting or removing a saved Claude
-credential, **The AgEnD computer's clock**, **Test Room**, and downloading the Windows Runtime package or copying its
-install command. Fixed link only, for a verified admin: **Get a token for me** (it can
-replace a saved credential), AgEnD connectors, and setting up a Hub, its directory and addresses.
+credential, **Test Room**, and downloading the Windows Runtime package or copying its
+install command. Fixed link only, for an admin: **Finish setup**, **Identity card upload limits** and the Hub's
+**Group permissions** row. Fixed link only, for a verified admin: **Get a token for me** (it can
+replace a saved credential), AgEnD connectors, setting up a Hub, its directory and addresses, **The AgEnD computer's clock**
+(**Sync time now** too), **Recent failed sign-ins** and **Revoke other devices' authorization**. An admin whose browser isn't
+verified sees why there, with **Authorize this browser**.
 HTML previews work over a public link through a second tunnel
 of their own (`web.preview_on_public_link`, default on). With a fixed hostname, **Preview address**
 (`web.public_link.preview_hostname`) puts them on a second route of the same tunnel instead: Cloudflare → the

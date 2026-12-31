@@ -154,8 +154,8 @@ describe("Settings → AgEnD connectors over the public link (M-4291: the server
       const { pg, calls } = await overLink(language, answer);
       const text = pg.root.textContent;
       expect(text).toContain(language === "en"
-        ? "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard."
-        : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。");
+        ? "AgEnD connectors can be viewed and changed on the AgEnD computer's own dashboard, or by a verified administrator over the fixed public link."
+        : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更，或由已驗證的管理員透過固定連結操作。");
       expect(text).not.toContain(language === "en" ? "That didn't work" : "操作失敗");
       expect(pg.root.querySelectorAll("button").length).toBe(0);
       expect(pg.root.querySelector("[role=alert]")).toBeNull();

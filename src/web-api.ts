@@ -890,6 +890,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   officeTell?(instance: string, person: string, kind: "pat" | "feed"): boolean;
   /** M-5487: setup's last step, the first agent's answer (setup-check.ts). */
   setupCheck?(): import("./setup-check.js").SetupCheck;
+  /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
+  verifiedLinkAdmin?(req: IncomingMessage): boolean;
   /** M-4350 PR 2: the sub-topic lifecycle (sub-topic-controller.ts). */
   subTopics?(): import("./sub-topic-controller.js").SubTopicController;
   /** #2636: Office share links (office-share-service.ts): the open ones, making and ending one. */
@@ -4345,12 +4347,12 @@ export function handleWebRequest(
   }
 
   // M-5487 / M-5771: setup's guide & last step. GET says how far it is; POST asks the first agent for its answer (or joins the ask under
-  // way). For this computer's admin — `agend quickstart` with the host token, or the dashboard — never over the public link.
+  // way). For an admin — `agend quickstart` with the host token, or the dashboard; #6243: over the fixed public link too, never the temporary.
   // POST …/later puts the dashboard's card away for good on this computer (Settings keeps the way back).
   // POST …/dismiss hides the post-answer "What General can do" starter panel for good. `lang` words the line for the page that asks.
   if ((path === "/ui/setup-check" && (method === "GET" || method === "POST")) || ((path === "/ui/setup-check/later" || path === "/ui/setup-check/dismiss") && method === "POST")) {
     req.resume();
-    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req) || gatewayRequestContext(req) && gatewayRequestContext(req)?.named !== true) { json(res, 403, { error: "admin_only" }); return true; }
     const check = ctx.setupCheck?.();
     if (!check) { json(res, 404, { error: "setup check is not available" }); return true; }
     if (path.endsWith("/later")) { check.later(); statusChanged(ctx); }   // every open page, and one reloaded right away, knows it at once
@@ -5017,8 +5019,8 @@ export function handleWebRequest(
   }
 
   // ── #3008: connections from outside (a web-only fleet) ──
-  // GET /ui/outside: the state (any admin; over the outside link too, read-only). What changes it is an admin's, over a
-  // direct connection (the fleet asks the live session each time; the public link refuses these routes outright):
+  // GET /ui/outside: the state (any admin; over the outside link too). What changes it is an admin's (the fleet asks the live
+  // session each time, and which of these a link may use):
   // POST /ui/outside/enroll (a new secret, shown once; AGEND-122: {code} — the current one — while the owner's stricter
   // option is on and this is not the AgEnD computer), POST /ui/outside/enroll/confirm {code}, POST /ui/outside/remove
   // ({code} likewise), POST /ui/outside/strict {on, code?} (your own "ask for my code" switch) and POST /ui/outside/switch {on} — the
@@ -5154,8 +5156,8 @@ export function handleWebRequest(
     })().catch(() => { try { json(res, 500, { error: "not_logged" }); } catch { /* already answered */ } });
     return true;
   }
-  // S-120 (D2a): POST /ui/public-link/close — 「立即關閉公開連結」 in Settings → 存取與安全 → 總覽. An admin session on this
-  // fleet's own listener only: never over the public link itself (the gateway does not route it; refused here too), never
+  // S-120 (D2a): POST /ui/public-link/close — 「立即關閉公開連結」 in Settings → 存取與安全 → 總覽. An admin session,
+  // over the public link too (M-3278), never
   // a guest, a read-only session or the CLI's header token. It only closes — nothing here opens a link — the way the chat
   // menu's 確定關閉 does (its remembered owner forgotten, so auto_open never reopens a deliberate close). A web-only fleet's
   // outside link is the owner's switch on this computer (#3008): 409 outside_link, left open.
@@ -5426,7 +5428,8 @@ export function handleWebRequest(
     res.setHeader("Cache-Control", "no-store");
     if (method === "GET") {
       if (!ctx.webSessionAuthorization) { json(res, 404, { error: "not available" }); return true; }
-      json(res, 200, ctx.webSessionAuthorization(judge()));
+      const fixedLink = fixedLinkMark(req, ctx);   // #6243: what the page's own mark said at load, now
+      json(res, 200, { ...ctx.webSessionAuthorization(judge()), ...(fixedLink ? { fixedLink } : {}) });
       return true;
     }
     if (!ctx.requestSessionAuthorization) { json(res, 404, { error: "not available" }); return true; }
@@ -7769,6 +7772,8 @@ export interface AppShellContext {
   readonly ownerCss?: OwnerCssStore;
   readonly webToken?: string | null;
   readonly webSessions?: WebApiContext["webSessions"];
+  /** #6243: this request is a verified admin's over the fixed public link (FleetManager.verifiedLinkAdmin). */
+  verifiedLinkAdmin?(req: IncomingMessage): boolean;
   /** #1920 phase 3: a guest's page says who it is signed in as (its web name and platform), for its "Guest" chip. */
   guestBadge?(owner: WebAccount): { name: string; platform: string };
   /** M-4320 (#5053): the signing person's display name, for owner-bound token records (not the device label). */
@@ -7959,6 +7964,16 @@ function linkAdminPage(req: IncomingMessage, ctx: AppShellContext, viewer: Prefs
   const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), ctx.webToken ?? null, ctx.webSessions, { touch: false });
   return v.kind === "allow" && v.via === "session" && v.session.tier === "admin";
 }
+/**
+ * #6243: an admin session over the fixed public link, and whether this browser is a verified admin's now (null: neither). Only
+ * what the page shows: every item behind it asks the same check (FleetManager.verifiedLinkAdmin) again itself.
+ */
+function fixedLinkMark(req: IncomingMessage, ctx: Pick<AppShellContext, "webToken" | "webSessions" | "verifiedLinkAdmin">): "verified" | "admin" | null {
+  if (gatewayRequestContext(req)?.named !== true) return null;
+  const v = evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), ctx.webToken ?? null, ctx.webSessions, { touch: false });
+  if (v.kind !== "allow" || v.via !== "session" || v.session.tier !== "admin") return null;
+  return ctx.verifiedLinkAdmin?.(req) === true ? "verified" : "admin";
+}
 function shellHtmlTag(ctx: AppShellContext, mode: AppShellMode, viewer: PrefsViewer | null): string {
   if (mode !== "full" || !ctx.webPrefs) return '<html lang="en">';
   const view = prefsView(ctx.webPrefs, viewer, ctx.fleetConfig?.teams);
@@ -7994,7 +8009,7 @@ export function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string
   };
   const member = hubModeOf(config).member && (!gatewayRequestContext(req) || linkAdmin()) ? ' data-hub="member"' : "";
   // #3298 S-89 (leader, #3372 N2): Settings → Hub's Group permissions row only when this fleet's own Hub has them composed —
-  // learned in this process, never by reading a Hub session across origins. Never over the public link.
+  // learned in this process, never by reading a Hub session across origins. #6243: over the fixed public link too, for its admin.
   let groups = false;
   try { groups = ctx.hubGroupPermissions?.() === true; } catch { groups = false; }
   // M-4292: `setup` is the AgEnD computer's own host session, or (over the fixed link only) its verified admin —
@@ -8005,7 +8020,7 @@ export function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string
     const owner = ctx.hubSetupSession?.(req) as { overLink?: unknown } | null | undefined;
     setup = !!owner && (!gatewayRequestContext(req) || !!owner.overLink);
   } catch { /* unavailable authority never offers setup */ }
-  return member + (groups && !gatewayRequestContext(req) ? ' data-hub-groups="1"' : "")
+  return member + (groups && (!gatewayRequestContext(req) || gatewayRequestContext(req)?.named === true && linkAdmin()) ? ' data-hub-groups="1"' : "")
     + (setup ? ' data-hub-setup="1"' : "")
     + (setup && typeof ctx.hubDirectorySettings === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-directory-settings="1"' : "")
@@ -8069,6 +8084,7 @@ function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShell
     // #1589: the public link shows attachments as downloads only (no inline text or media) — M-3278: except to an admin
     // session (data-link-media="1"), which plays them in the page as on the dashboard reached directly.
     + `${gatewayRequestContext(req) ? ' data-public-link="1"' : ""}${gatewayRequestContext(req) && linkAdminPage(req, ctx, viewer) ? ' data-link-media="1"' : ""}`
+    + `${viewer?.guest ? "" : (mark => mark ? ` data-fixed-link="${mark}"` : "")(fixedLinkMark(req, ctx))}`
     // #2478: search is offered over the public link unless web.search.public_link is false (the page then shows no entry).
     + `${gatewayRequestContext(req) && ctx.fleetConfig?.web?.search?.public_link === false ? ' data-search-link="0"' : ""}`
     // AgEnD Hub P1 (docs/design/hub-ui-client.md): the Hub's marks — only when a switch is on, never on a guest's page.

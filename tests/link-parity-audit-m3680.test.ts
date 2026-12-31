@@ -6,11 +6,10 @@
  *     the list fails here until someone decides (route it, or name the reason).
  *  2. Needs you's "Try again" on held Hub work (M-3632), the one admin route the audit found missing besides the contact
  *     routes (#4433): routed, an admin session's over the link, refused to a read-only session there.
- * Found but kept (each by its own earlier decision, listed for the user): Claude credentials stay on this computer
- * (credential_local_verified_required); the Hub host owner's setup surfaces (M-3278; M-4292: now routed on the fixed link only, for a verified admin); a web-only
- * fleet's outside switch and strict mode (#3008, host-only); a settings change that opens a link is never confirmed over
- * a link; the runtime installer files. AgEnD connectors (M-4291): routed on the fixed link only, for a verified admin
- * (the temporary link answers 404; public-web-gateway.ts, connectorsOverLink). PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
+ * Kept off for now, each named below with why: Claude credentials, whose Hub account agents recognize and the private pane folder
+ * (#6243 opens them for a verified admin on the fixed link; each change there takes its own names off this list). Routed on the
+ * fixed link only (the temporary one answers 404): the Hub host owner's setup (M-4292), AgEnD connectors (M-4291), and #6243's
+ * first-use guide, failed sign-ins and clock (isFixedLinkRoute). PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
  * M-3278 and saved over the link in web-offices-api.test.ts; the comment that said otherwise is corrected.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -27,9 +26,6 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 const NAMED: Record<string, string> = {
   "/ui/permission": "#3731 ACP permission answer: a fleet admin's on the dashboard reached directly only (refused for a gateway request and a guest)",
   "/ui/send-now": "#3731 ACP Send now: never over the public link (refused for a gateway request, as /ui/permission)",
-  "/ui/setup-check": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
-  "/ui/setup-check/later": "M-5487 \"Finish setup\": this computer's own admin on the dashboard reached directly only (never the public link; the route refuses a gateway request)",
-  "/ui/setup-check/dismiss": "M-5771 first-use guide: dismiss the post-answer starter panel on this computer's own admin dashboard only (never the public link; the route refuses a gateway request)",
   "/ui/scene-sessions/x/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions/x/close": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
@@ -52,13 +48,11 @@ const NAMED: Record<string, string> = {
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
   "/api/settings/hub/account-recognition": "M-5947 whose Hub account agents recognize: this Fleet's own dashboard only (the route and its confirmation refuse the link)",
-  "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
   "/api/settings/local-pane-root": "Switches the Windows persistent-terminal private folder on this PC, a local security change. Like the Runtime installer (M-3278), it's done on this computer's dashboard only.",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
   "/auth/device-loginx": "a new device's own sign-in; over the link it signs in with the authenticator's code (#3061)",
-  "/auth/signin-failures": "Failed sign-ins include source IP addresses. Only admins on the local dashboard may see them (#5951).",
   "/ui/api/contact-authorizations${s ": "template with a query: GET /ui/api/contact-authorizations is routed (#4433)",
   "/ui/chat": "a page address (the shell)",
   "/ui/claude-credentials": "Claude credentials: this computer only, verified admin (credential_local_verified_required)",

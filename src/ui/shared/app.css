@@ -1945,7 +1945,7 @@ img.amb-p { object-fit: contain; }
 .webauth-chip .webauth-ok { color: var(--ok); }
 .webauth-chip .btn-sm { min-height: 24px; }
 /* M-3710 (#4447 review): Needs you's Authorize this browser is a full touch target on a phone. */
-@media (pointer: coarse), (max-width: 479px) { .contact-verify-need .webauth-chip .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
+@media (pointer: coarse), (max-width: 479px) { .contact-verify-need .webauth-chip .btn-sm, .s-link-gate .webauth-chip .btn-sm { min-height: var(--tap); min-width: var(--tap); } }
 /* M-3864 R6 (#4583): Permissions / Authorizations when a verified administrator is needed: the line, this browser's
    authorize line, then Try again, stacked with room between them; touch-sized on a phone as the Needs you line is. */
 .contact-verify { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }

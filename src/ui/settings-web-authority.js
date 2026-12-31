@@ -17,6 +17,7 @@ import { resetWebAuthorization } from "/assets/web-authorize.js";
 import "./settings-strings.js";
 import { layoutText } from "./settings-layout.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { LinkRefusal, linkKind } from "./settings-link-gate.js";
 import "./settings-revoke-strings.js";   // the revoke card's own words: a file of its own (PR #3553 review: a retained settings-access-strings.js would lack them)
 import "./settings-access-strings.js";   // revAuthorityBriefWeb / revAuthorityEnabledWeb / revAuthorityRule: an older settings-layout.js from a tab that visited Fleet first lacks them (#3061)
 
@@ -124,5 +125,5 @@ export function WebAuthorityCard({ ctx, staged, disabled = false }) {
         : html`<p class="note" id="vaSessionsNone">${tn("vaSessionsNone")}</p>`}
     </fieldset>
     <div class="save-row s-authority-revoke"><button type="button" class="btn btn-danger" id="vaRevoke" disabled=${disabled || !canRevoke} aria-describedby=${canRevoke ? undefined : "vaRevokeWhy"} onClick=${revoke}>${tn("vaRevokeOthers")}</button>
-      ${canRevoke ? null : html`<p class="note" id="vaRevokeWhy">${tn("vaRevokeOwnerOnly")}</p>`}</div>`);
+      ${canRevoke ? null : linkKind() ? html`<div id="vaRevokeWhy"><${LinkRefusal} onVerified=${load} /></div>` : html`<p class="note" id="vaRevokeWhy">${tn("vaRevokeOwnerOnly")}</p>`}</div>`);
 }
