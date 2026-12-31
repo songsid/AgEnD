@@ -147,6 +147,7 @@ import { CLI_RUNTIME_SWITCH, cliRunningVersion, cliSwitchAllowed, type CliSwitch
 import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
 import { SNAPSHOT_END } from "./session-openings.js";
+import { maskSecrets } from "./log-steps.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -17247,6 +17248,18 @@ export class Daemon extends EventEmitter {
     } catch { /* best effort */ }
   }
 
+  /**
+   * M-5996: why a start failed, before its pane is cleared away. A CLI that ended by itself leaves its exit code and its last words
+   * only there: two switches failed ten times, and nothing said why. For the log only; never fails a start.
+   */
+  private async logFailedStart(kind: "resume" | "fresh", attempt: number): Promise<void> {
+    try {
+      const status = await this.tmux?.getPaneStatus?.(), output = await this.capturePaneOutput();
+      const lastOutput = paneTail(output)?.replace(/[^\s()<>"']+@[^\s()<>"']+/g, "<mail>");
+      this.logger.warn({ kind, attempt, ended: status ? !status.alive : null, exitCode: status?.exitCode ?? null, lastOutput: lastOutput ? maskSecrets(lastOutput) : null }, "The CLI did not come up — its exit code and last output");
+    } catch (err) { this.logger.debug({ err: (err as Error).message }, "The failed start could not be looked at"); }
+  }
+
   private async spawnClaudeWindow(): Promise<boolean> {
     if (this.nativePaneLifecycle) throw Error("Native panes never enter local resume/fresh fallback");
     this.assertSessionOomAdmission();
@@ -17287,6 +17300,7 @@ export class Daemon extends EventEmitter {
       await this.failStartupIfBackendUnreachable();
       this.startupAdmission?.();
       if (this.backend.retriesResumeOnStartupFailure?.() !== false) {
+        await this.logFailedStart("resume", 1); this.startupAdmission?.();
         this.logger.warn("Resume startup failed — retrying resume once before abandoning the session");
         await this.killProcessTree("SIGTERM", "spawn: clearing the previous CLI process");
       this.startupAdmission?.();
@@ -17304,6 +17318,7 @@ export class Daemon extends EventEmitter {
     }
 
     if (!alive) {
+      await this.logFailedStart(attemptedResume ? "resume" : "fresh", attemptedResume && this.backend.retriesResumeOnStartupFailure?.() !== false ? 2 : 1); this.startupAdmission?.();
       // The session may only be abandoned on positive proof that there is
       // nothing to resume. Running out of budget is not proof: on a loaded host
       // a healthy cold start misses the same deadline as a broken session, and
@@ -17377,6 +17392,7 @@ export class Daemon extends EventEmitter {
       const retryAlive = await this.trySpawn(false, this.startupBudgetFor(false));
       this.startupAdmission?.();
       if (!retryAlive) {
+        await this.logFailedStart("fresh", 2); this.startupAdmission?.();
         await this.killProcessTree("SIGTERM", "spawn: clearing the previous CLI process");
       this.startupAdmission?.();
         await this.tmux!.killWindow();
