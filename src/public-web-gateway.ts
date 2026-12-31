@@ -233,11 +233,10 @@ export function isPublicMuseDoorSettingsRoute(method: string, path: string): boo
 }
 /**
  * #6243: Settings items an admin has over the fixed link as on the AgEnD computer, and nobody over the temporary one (404
- * before dispatch). The handlers decide who: an admin session for the first-use guide and the identity card's upload limits,
- * a verified admin for the failed sign-ins and the clock (FleetManager.verifiedLinkAdmin).
+ * before dispatch). The handlers decide who: an admin session for the first-use guide, a verified admin for the failed
+ * sign-ins and the clock (FleetManager.verifiedLinkAdmin).
  */
 export function isFixedLinkRoute(method: string, path: string): boolean {
-  if (path === "/api/settings/fleet/appearance") return method === "GET" || method === "PUT";
   if (method === "GET") return path === "/auth/signin-failures" || path === "/api/settings/host-clock" || path === "/ui/setup-check";
   return method === "POST" && (path === "/api/settings/host-clock/sync" || /^\/ui\/setup-check(?:\/(?:later|dismiss))?$/.test(path));
 }
@@ -274,11 +273,12 @@ function isPublicSettingsRoute(method: string, path: string): boolean {
   if (isPublicPrivilegedSettingsRoute(method, path)) return true;
   if (method === "GET" && /^\/api\/settings\/pending(?:\/[0-9a-f]{32})?$/.test(path)) return true;
   if (method === "DELETE" && /^\/api\/settings\/pending\/[0-9a-f]{32}$/.test(path)) return true;
-  // M-3278 (decision 7933bf90, part 3): Access & security's Guests and Web authority, "Retry now" and the
+  // M-3278 (decision 7933bf90, part 3): Access & security's Guests and Web authority, Look's limits, "Retry now" and the
   // fixed address's test and (M-3814) its preview address's check — an admin session's over the link as anywhere (the
   // handlers admit an admin only).
-  if (method === "GET" && /^\/api\/settings\/(?:guests|guests\/people|web-authority|chat-archive)$/.test(path)) return true;   // M-3281: chat-archive
+  if (method === "GET" && /^\/api\/settings\/(?:guests|guests\/people|web-authority|fleet\/appearance|chat-archive)$/.test(path)) return true;   // M-3281: chat-archive
   if (method === "POST" && /^\/api\/settings\/(?:guests\/send-code|guests\/revoke|guests\/lookup-discord|guests\/telegram-invite|guests\/telegram-invite\/cancel|web-authority\/revoke|public-link\/test|public-link\/preview-test|connections\/[^/]+\/retry)$/.test(path)) return true;
+  if (method === "PUT" && path === "/api/settings/fleet/appearance") return true;
   // M-3278 (decision 7933bf90): "Apply now" and the authenticator's confirmation of one's own pending change. The fleet
   // decides who may (settingsSelfConfirmation / settingsCodeSession, by web authority); before, this list refused them
   // before the handler — which says "over a link too" (AGEND-122).

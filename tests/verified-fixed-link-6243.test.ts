@@ -244,7 +244,7 @@ describe("the first-use guide and the route list", () => {
     expect((await b.call("PUT", LIMITS, lower)).status).toBe(200); expect(kib()).toBe(512);
   });
   it("the gateway passes these routes on the fixed address and answers 404 on the temporary one before anything runs", async () => {
-    const routes = [["GET", LIMITS], ["PUT", LIMITS], ["GET", FAILURES], ["GET", CLOCK], ["POST", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check"], ["POST", "/ui/setup-check"], ["POST", "/ui/setup-check/later"], ["POST", "/ui/setup-check/dismiss"]] as const;
+    const routes = [["GET", FAILURES], ["GET", CLOCK], ["POST", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check"], ["POST", "/ui/setup-check"], ["POST", "/ui/setup-check/later"], ["POST", "/ui/setup-check/dismiss"]] as const;
     let callback!: (req: unknown, res: unknown) => void; const dispatch = vi.fn();
     const server: any = Object.assign(new EventEmitter(), { setTimeout: vi.fn(), listen: (_p: number, _h: string, cb: () => void) => cb(), address: () => ({ port: 1 }), close() {}, closeAllConnections() {} });
     const g = createPublicWebGateway({ hostname: HOST, exposureId: EXPOSURE, isCurrent: () => true, isOpen: () => true, dispatch, create: ((cb: any) => { callback = cb; return server; }) as never });
@@ -256,6 +256,6 @@ describe("the first-use guide and the route list", () => {
     expect(dispatch).not.toHaveBeenCalled();
     g.setHost(HOST); for (const [m, p] of routes) call(HOST, m, p);
     expect(dispatch).toHaveBeenCalledTimes(routes.length);
-    for (const [m, p] of [["POST", LIMITS], ["POST", FAILURES], ["DELETE", CLOCK], ["GET", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check/later"], ["POST", "/ui/setup-check/other"]] as const) expect([m, p, isFixedLinkRoute(m, p)]).toEqual([m, p, false]);
+    for (const [m, p] of [["GET", LIMITS], ["PUT", LIMITS], ["POST", FAILURES], ["DELETE", CLOCK], ["GET", HOST_CLOCK_SYNC_PATH], ["GET", "/ui/setup-check/later"], ["POST", "/ui/setup-check/other"]] as const) expect([m, p, isFixedLinkRoute(m, p)]).toEqual([m, p, false]);
   });
 });
