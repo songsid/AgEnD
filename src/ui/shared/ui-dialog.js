@@ -5,6 +5,7 @@
 import { html, useEffect, useLayoutEffect, useRef } from "./app-html.js";
 import { Icon } from "./ui-icons.js";
 import { t } from "./app-i18n.js";
+import { onBackdropPress } from "./backdrop-press.js";
 
 /**
  * <${Dialog} title="Create task" onClose=${…} actions=${html`…`}>…body…</${Dialog}>
@@ -35,11 +36,9 @@ export function Dialog({ title, onClose, actions, children, busy = false, wide =
     if (!d) return undefined;
     // Esc: the browser fires "cancel"; we close through the parent so its state stays the truth.
     const onCancel = (e) => { e.preventDefault(); if (!busyRef.current) onClose(); };
-    // A click on the backdrop lands on the <dialog> element itself, outside its inner box.
-    const onClick = (e) => { if (e.target === d && !busyRef.current) onClose(); };
+    const offBackdrop = onBackdropPress(d, () => { if (!busyRef.current) onClose(); });
     d.addEventListener("cancel", onCancel);
-    d.addEventListener("click", onClick);
-    return () => { d.removeEventListener("cancel", onCancel); d.removeEventListener("click", onClick); };
+    return () => { d.removeEventListener("cancel", onCancel); offBackdrop(); };
   }, [onClose]);
   return html`<dialog data-trust="dialog" ref=${ref} class=${`dlg${wide ? " dlg-wide" : ""}${drawer ? " dlg-drawer" : ""}${cls ? ` ${cls}` : ""}`} aria-label=${label || title}>
     <div class="dlg-box" tabindex="-1">
