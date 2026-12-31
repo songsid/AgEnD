@@ -22,7 +22,8 @@ import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import type { z } from "zod";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance } from "./general-instance.js";
-import { resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
+import { broadcastAllRefusal, mayAddressFleet, resolveToolSet, toolSetGrantRefusal } from "./tool-permissions.js";
+import { instanceTeams } from "./team-membership.js";
 import { DEFAULT_MAX_CROSS_INSTANCE_MESSAGE_BYTES, DEFAULT_LIST_INSTANCES_OUTPUT_BUDGET, MAX_INSTANCE_LOG_LINES, getEffectiveInstanceDefaults, primaryChannel } from "./config.js";
 import { t } from "./locale.js";
 import type { InteractionSnapshot } from "./backend/types.js";
@@ -2369,6 +2370,11 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
   if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
   if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
+  // M-5963: judged on the agent whose connection this is, not on the session name it sends.
+  if (all && !mayAddressFleet(ctx.fleetConfig?.instances[meta.instanceName], meta.instanceName, isGeneralInstance(ctx.fleetConfig, meta.instanceName))) {
+    respond(null, broadcastAllRefusal(instanceTeams(ctx.fleetConfig?.teams, meta.instanceName)));
+    return;
+  }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
