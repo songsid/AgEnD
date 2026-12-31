@@ -14856,7 +14856,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * M-5982: a private code or a card proves the account on the chat app that delivered it. The connection must still be of that
    * app in fleet.yaml: its id may have been given to the other one meanwhile, where the same number is another account.
    */
-  private proofStillOf(adapterId: string, app: WebChatApp | undefined): boolean {
+  proofStillOf(adapterId: string, app: WebChatApp | undefined): boolean {
     return app !== undefined && this.configuredApp(adapterId) === app;
   }
 

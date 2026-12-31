@@ -97,6 +97,8 @@ export interface AuthApiContext {
   confirmGuestPublicWebLogin?(info: { label: string; handle: string; account: { adapterId: string; userId: string }; exposureId: string }, current: () => boolean): Promise<void>;
   /** #1920 step 4: a guest code's account may still sign in (guests on, something in scope, not an admin). */
   guestSignInAllowed?(account: { adapterId: string; userId: string }): boolean;
+  /** M-5982: this connection is, in fleet.yaml now, of the chat app that delivered the private code or card. */
+  proofStillOf(adapterId: string, app: WebChatApp | undefined): boolean;
   readonly logger: Logger;
   /** Told after every successful sign-in, so the operator can be shown one they did not make. */
   confirmPublicWebLogin?(info: { label: string; handle: string; owner: LoginCodeOwner }, isCurrent: () => boolean): Promise<void>;
@@ -745,6 +747,13 @@ export function handleAuthRequest(
       // (guest sign-in turned off, the account made an admin or out of scope since the code went out: refused).
       if (result.tier === "guest" && (!result.recipient || !ctx.guestSignInAllowed?.(result.recipient))) {
         ctx.webSigninFailures?.record(req, "code", "guest");
+        json(res, 401, { error: LOGIN_REFUSED_MESSAGE });
+        return;
+      }
+      // M-5982: a private code signs in the account it was sent to, on the chat app that sent it. Its connection removed, or
+      // its id given to the other app since: the same number is another account there, so there is no sign-in at all.
+      if (result.private && (!result.recipient || !ctx.proofStillOf(result.recipient.adapterId, result.app))) {
+        ctx.webSigninFailures?.record(req, "code", "invalid");
         json(res, 401, { error: LOGIN_REFUSED_MESSAGE });
         return;
       }

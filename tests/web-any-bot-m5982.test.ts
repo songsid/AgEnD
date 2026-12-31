@@ -147,11 +147,19 @@ describe("the chat app its account confirmed through stays with the authorizatio
     const id = sendDirect.mock.calls[0]![2].choices[0].id as string;
     return () => h.s.sessionAuthorizationRequests().handleCallback({ callbackData: id, userId: "7", chatId: "7", messageId: "dm1", ack: vi.fn() }, "one");
   }
+  /** A new process reads the card from disk. Its expiry as a whole number: one with a fraction is not read back. */
+  const restart = (h: Rig, edit = (raw: string) => raw) => {
+    const path = join(h.dir, "web-authorization-cards.json"), kept = JSON.parse(edit(readFileSync(path, "utf8")));
+    kept.cards[0].expiresAtWall = Math.floor(kept.cards[0].expiresAtWall);
+    writeFileSync(path, JSON.stringify(kept));
+    h.s.authorizationRequests = null;
+    expect(h.s.sessionAuthorizationRequests().pending(kept.cards[0].handle)).not.toBeNull();
+  };
   const moveId = (h: Rig) => { h.s.fleetConfig.channels = [channel("one", "telegram", ["7"]), h.channels[1], h.channels[2]]; };
   it.each([[false], [true]])("a card sent on Discord, confirmed after the bot's id went to Telegram (AgEnD restarted meanwhile: %s): refused", async restarted => {
     const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who);
     expect(JSON.parse(readFileSync(join(h.dir, "web-authorization-cards.json"), "utf8")).cards[0].owner).toEqual({ ...BOSS, app: "discord" });
-    if (restarted) h.s.authorizationRequests = null;       // a new process reads the card from disk
+    if (restarted) restart(h);
     moveId(h);
     await confirm();
     expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
@@ -159,14 +167,13 @@ describe("the chat app its account confirmed through stays with the authorizatio
   });
   it("the same card with the bot unchanged, after a restart too: verified", async () => {
     const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who);
-    h.s.authorizationRequests = null;
+    restart(h);
     await confirm();
     expect([judge(h, who, "first"), judge(h, who, "second")]).toEqual([null, null]);
   });
   it("a card that names no app (sent by the version before) is refused", async () => {
-    const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who), path = join(h.dir, "web-authorization-cards.json");
-    writeFileSync(path, readFileSync(path, "utf8").replace(',"app":"discord"', ""));
-    h.s.authorizationRequests = null;
+    const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who);
+    restart(h, raw => raw.replace(',"app":"discord"', ""));
     await confirm();
     expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
   });

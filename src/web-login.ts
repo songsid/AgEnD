@@ -92,7 +92,7 @@ export type LoginRedeemResult =
   | { readonly kind: "ok"; readonly tier: SessionTier; readonly owner?: LoginCodeOwner; readonly recipient?: LoginCodeRecipient; readonly host?: true;
     /** M-3277: an admin code AgEnD delivered privately to that account (see issue's `private`). */
     readonly private?: true;
-    /** M-5982: the chat app that delivered it. Its sign-in is verified only while its connection is still of that app. */
+    /** M-5982: the chat app that delivered it. It signs in only while its connection is still of that app. */
     readonly app?: WebChatApp }
   /** Wrong, expired, spent, or none issued — deliberately indistinguishable. */
   | { readonly kind: "invalid" }

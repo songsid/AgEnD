@@ -287,8 +287,8 @@ describe("a guest's /web: its private code signs it in verified as its account (
     const late = rig(), code = await late.web();
     late.s.fleetConfig = { ...late.s.fleetConfig, channel: other, channels: [other] };
     vi.spyOn(late.s, "guestSignInAllowed").mockReturnValue(true);
-    const signed = await late.signIn(code);
-    expect([signed.status, late.kind(signed.rec), late.notices().length]).toEqual([200, "none", 0]);
+    expect((await late.signIn(code)).status).toBe(401);
+    expect([late.s.webSessions.list(undefined, () => true).length, late.notices().length]).toEqual([0, 0]);
   });
   it("M-5982: a card sent before the bot left fleet.yaml gives no grant, and no new card is sent", async () => {
     const { h, rec, request, press } = await guestCard();
