@@ -1,5 +1,5 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
-import { beginsNew, cleared, closeLaunch, findConversation, freshStartAsked, goesOn, placeOf, planStart, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Notice, type Place } from "./claude-conversation.js";
+import { cleared, closeLaunch, decideStart, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -17399,18 +17399,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const before = record.launch ?? record.own;
     record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
-    const plan = freshStartAsked(instanceDir) ? null : planStart(accounts, record, place);
-    let copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null = null, reason: string | undefined;
-    const left = record.own?.account ?? null;
-    if (!plan) record = cleared(record, record.due);   // the daemon uses the mark up
-    else if (plan.kind === "resume") record = goesOn(record, record.own!);
-    else if (plan.kind === "new") { record = beginsNew(record, place, plan.why); reason = plan.why === "gone" ? "the conversation could no longer be found" : plan.why === "unreadable" ? "the conversation could not be opened" : undefined; }
-    else {
-      const result = await this.copyClaudeConversation(name, plan.from, plan.to, workingDirectory);
-      if (result.carried) { copied = result; record = goesOn(record, plan.to); } else { reason = result.reason; record = beginsNew(record, place, "copy-failed"); }
-    }
+    const started = await decideStart(accounts, record, place, freshStartAsked(instanceDir), (from, to) => this.copyClaudeConversation(name, from, to, workingDirectory)), { left, copied, reason } = started;
+    record = started.record;
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
-    if (kept || record.own || record.due || record.line) writeConversationRecord(instanceDir, record);
+    if (kept || record.own || record.due.length || record.line) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { place, left, copied, ...(reason ? { reason } : {}) });
     if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
   }
@@ -17418,7 +17410,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** On another CLI the agent works on without it: back on Claude later, it begins a new one, as its other CLIs do. */
   private forgetClaudeConversation(name: string): void {
     const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir);
-    if (record?.own || record?.launch) writeConversationRecord(instanceDir, { ...cleared(record), launch: null });
+    // What was due is about a conversation it no longer has: on its way back to Claude it would be old news.
+    if (record?.own || record?.launch || record?.due.length) writeConversationRecord(instanceDir, { ...cleared(record), launch: null, due: [] });
   }
 
   private async copyClaudeConversation(name: string, from: Conversation, to: Conversation, workingDirectory: string): Promise<CarryResult> {
@@ -17467,24 +17460,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** Notices on their way to a chat: a second launch meanwhile doesn't send the same one again. */
   private readonly conversationNoticesOut = new Set<string>();
   /**
-   * After a start: what its chat has to hear about the conversation, once. The record keeps it until the chat has taken it, so
-   * one that was refused is said after the next launch.
+   * After a launch: what its chat has to hear about the conversation, each once and in order. The record keeps each until the chat
+   * has taken it, so one that was refused is said after the next launch.
    */
   sayConversationNotice(name: string): void {
-    const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir), launch = record?.launch, due = record?.due;
-    if (!due || !launch || this.conversationNoticesOut.has(name)) return;
-    this.conversationNoticesOut.add(name); let open = true;
+    const record = readConversationRecord(this.getInstanceDir(name)), launch = record?.launch;
+    if (launch) for (const notice of record.due) this.sendConversationNotice(name, notice, launch);
+  }
+  private sendConversationNotice(name: string, notice: Due, launch: Place): void {
+    const key = [name, notice.what, notice.about ?? ""].join("\n"), instanceDir = this.getInstanceDir(name);
+    if (this.conversationNoticesOut.has(key)) return;
+    this.conversationNoticesOut.add(key); let open = true;
     const done = (taken: boolean) => {
       if (!open) return;
-      open = false; this.conversationNoticesOut.delete(name);
-      if (!taken) { this.logger.warn({ name, notice: due }, "The chat did not take a notice about the conversation; it is said after the next launch"); return; }
-      // The agent went on meanwhile: only this notice is used up, not what has become due since.
-      const now = readConversationRecord(instanceDir);
-      if (now?.due === due && now.about === record.about) {
-        try { writeConversationRecord(instanceDir, said(now, launch)); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
-      } else if (now?.due) this.sayConversationNotice(name);
+      open = false; this.conversationNoticesOut.delete(key);
+      if (!taken) { this.logger.warn({ name, notice: notice.what }, "The chat did not take a notice about the conversation; it is said after the next launch"); return; }
+      const now = readConversationRecord(instanceDir);   // the agent went on meanwhile: only this notice is used up
+      if (now) try { const next = said(now, notice, launch); writeConversationRecord(instanceDir, next); if (next.due.some((d) => !now.due.some((x) => x.what === d.what && x.about === d.about))) this.sayConversationNotice(name); } catch (err) { this.logger.warn({ name, err: (err as Error).message }, "Could not note that the chat was told"); }
     };
-    try { if (!this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[due]), undefined, done)) done(false); }
+    try { if (!this.notifyInstanceTopic(name, t(CONVERSATION_NOTICE[notice.what]), undefined, done)) done(false); }
     catch (err) { this.logger.warn({ name, err: (err as Error).message }, "A notice about the conversation could not be sent"); done(false); }
   }
 
