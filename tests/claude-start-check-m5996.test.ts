@@ -70,6 +70,17 @@ describe("the sign-in check before a start", () => {
     expect(calls()).toBe(1);
   });
 
+  it("settings that change between the two tries refuse too", () => {
+    // The first check gives no answer, and its settings change once AgEnD has looked at them again.
+    const f = join(root, "profile", "settings.json"), real = performance.now.bind(performance), current = vi.spyOn(performance, "now");
+    let calledAfterFirst = 0;
+    current.mockImplementation(() => { if (calls() === 1 && !calledAfterFirst++) writeFileSync(f, '{"model":"other"}'); return real(); });
+    answers({ raw: "" }, { out: IN });
+    try { expect(prove()).toBe("settings-changed"); } finally { current.mockRestore(); }
+    expect(calledAfterFirst).toBeGreaterThan(0);
+    expect(calls()).toBe(2);
+  });
+
   it("settings that may change the sign-in refuse before any check", () => {
     writeFileSync(join(root, "profile", "settings.json"), '{"apiKeyHelper":"x"}');
     answers({ out: IN });
