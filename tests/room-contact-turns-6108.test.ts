@@ -19,10 +19,10 @@ function fixture() {
     },
     consumed: () => false,
   };
-  function input(person: string, instance = key.instance) {
+  function input(person: string, instance = key.instance, extra: { forward?: "bare" | "with_comment"; tier?: "admin" | "guest" } = {}) {
     const receipt = createHumanReceipt(db, { targetInstance: instance, originalBody: "Sample", managerBootId: "boot",
-      inputKind: "fleet_inbound", origin: { platform: "discord", adapter_id: "demo", user_id: person,
-        username: "Example", platform_message_id: "sample", ingress: "message" } });
+      inputKind: "fleet_inbound", ...(extra.tier ? { platformTier: extra.tier } : {}), origin: { platform: "discord", adapter_id: "demo", user_id: person,
+        username: "Example", platform_message_id: "sample", ingress: "message", ...(extra.forward ? { forward: extra.forward } : {}) } });
     const row = bindHumanReceipt(db, receipt.receipt_id, instance, "owner", "wire", "boot");
     return { id: row.receipt_id, settle(mode = "idle_submit") {
       expect(settleHumanReceipt(db, row.receipt_id, instance, "owner", { receipt_id: row.receipt_id,
@@ -135,4 +135,23 @@ it("a queued receipt cannot age out or carry an earlier empty reading across a w
   expect(ledger.people(second, evidence)).toBeNull();
   expect(ledger.confirmedIdle(second, evidence, () => true)).toBe(true);
   expect(ledger.fence(key).turn).toBe(second.turn + 1);
+});
+
+it("a forward with nothing typed neither gives an administrator's turn nor takes it away (M-5992)", () => {
+  type One = { who?: string; forward?: "bare" | "with_comment"; tier?: "admin" | "guest" };
+  const turn = (...inputs: One[]) => {
+    const { ledger, evidence, input } = fixture(); let at = key as ReturnType<typeof ledger.submit>;
+    for (const { who = "a", ...extra } of inputs) { const row = input(who, key.instance, extra); at = ledger.submit(key, row.id); row.settle(); }
+    return ledger.writers(at, evidence, () => true)?.map(w => [w.person.userId, w.admin]);
+  };
+  const forward: One = { forward: "bare", tier: "admin" }, typed: One = { tier: "admin" }, ordinary: One = { tier: "guest" };
+  expect(turn(typed)).toEqual([["a", true]]);
+  expect(turn(forward)).toEqual([["a", false]]);                                         // nobody typed anything
+  expect(turn(forward, forward)).toEqual([["a", false]]);
+  expect(turn(forward, typed)).toEqual([["a", true]]);                                  // the comment, a message of its own
+  expect(turn(typed, forward)).toEqual([["a", true]]);
+  expect(turn({ forward: "with_comment", tier: "admin" })).toEqual([["a", true]]);
+  expect(turn(ordinary, forward, typed)).toEqual([["a", false]]);                       // as before: every input that was typed must prove it
+  expect(turn(typed, forward, ordinary)).toEqual([["a", false]]);
+  expect(turn({ ...forward, who: "b" }, typed)).toEqual([["b", false], ["a", true]]);    // another person's forward stays theirs
 });

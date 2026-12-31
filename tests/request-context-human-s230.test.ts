@@ -221,3 +221,8 @@ it("the actual Draining human-control facade passes an admitted old-parent steer
  expect(m.sendHumanControl("worker",{type:"steer",content:"synthetic new independent work"},f.native,"synthetic new independent work")).toBe(true);
  expect(send).toHaveBeenCalledTimes(1);expect(f.box.listPending()).toHaveLength(2);
 });
+
+it("a forward with nothing typed starts its sender's own turn, while its receipt authorizes nothing (M-5992: contact rules go by the person)",()=>{
+ const f=rig(),r=f.capture({...f.native,forward:"bare"});expect(r.context).toMatchObject({ingress:"owner",initiatingActor:{kind:"person",platform:"discord",userId:"demo-person"}});
+ expect(JSON.parse(r.receipt.authority_json!)).toEqual({kind:"none",actor:null,authority_epoch:0});expect(f.box.requestContextHumans.read(r.receipt.receipt_id)?.context).toEqual(r.context);
+});

@@ -156,7 +156,8 @@ export class RoomContactTurns {
   }
 
   /** Keep the exemption separate from the serializable contact identity. Every input by that
-   * account must prove the same privilege. A later admin message cannot upgrade earlier input. */
+   * account must prove the same privilege. A later admin message cannot upgrade earlier input. A forward with nothing typed
+   * (M-5992) neither gives the privilege nor takes it away: its comment is a message of its own, and that one counts. */
   writers(key: RoomFence, evidence: RoomEvidence, currentAdmin?: (authority: HumanAuthority, person: ContactPerson) => boolean) {
     return this.readWriters(key, evidence, currentAdmin);
   }
@@ -174,7 +175,7 @@ export class RoomContactTurns {
       if (!state || state.uncertain) return null;
       const rows = this.readInputs(key, evidence, undefined, waiting);
       if (!rows?.length) return null;
-      const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>();
+      const people = new Map<string, { person: ContactPerson; admin: boolean; receivedAt?: string }>(), typed = new Set<string>();
       for (const row of rows) {
         const origin = storedOrigin(row);
         if (!origin) return null;
@@ -185,7 +186,8 @@ export class RoomContactTurns {
         if (origin.platform !== "web" && (origin.platform !== person.platform ||
             origin.user_id !== person.userId || origin.adapter_id !== person.adapterId)) return null;
         const proof = receiptAuthority(origin, row.authority_json);
-        const admin = people.get(id)?.admin !== false && proof.tier === "admin"
+        const said = origin.forward !== "bare", before = typed.has(id) ? people.get(id)!.admin : undefined;
+        const admin = !said ? before === true : before !== false && proof.tier === "admin"
           && (origin.platform === "web" ? proof.kind === "web-verified"
             : proof.kind === "platform" && origin.platform === person.platform)
           && proof.actor !== null && proof.actor.user_id === person.userId && proof.actor.adapter_id === person.adapterId
@@ -193,6 +195,7 @@ export class RoomContactTurns {
         const first = people.get(id)?.receivedAt;
         const receivedAt = Number.isFinite(Date.parse(row.created_at)) && (!first || Date.parse(row.created_at) < Date.parse(first))
           ? row.created_at : first;
+        if (said) typed.add(id);
         people.set(id, { person, admin, receivedAt });
       }
       return [...people.values()];

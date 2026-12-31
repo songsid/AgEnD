@@ -1,5 +1,6 @@
 import { unlinkSync } from "node:fs";
 import { transcribe } from "../stt.js";
+import { quotedLines } from "../forwarded-message.js";
 import type { InboundMessage, ChannelAdapter } from "./types.js";
 
 export interface AttachmentResult {
@@ -57,7 +58,9 @@ export async function processAttachments(
     if (localPath && groqKey) {
       try {
         const result = await transcribe(localPath, groqKey);
-        text = text ? `${text}\n\n[Voice message] ${result.text}` : `[Voice message] ${result.text}`;
+        // M-5992: a forwarded recording is not the sender speaking: its words are quoted as the forward's are.
+        const said = msg.forwarded?.length ? `[Forwarded voice message]\n${quotedLines(result.text)}` : `[Voice message] ${result.text}`;
+        text = text ? `${text}\n\n${said}` : said;
         logger.info({ ...(logPrefix ? { context: logPrefix } : {}), transcription: result.text.slice(0, 80) }, "Voice transcribed");
         try { unlinkSync(localPath); } catch { /* ignore */ }
         transcribed = true;
