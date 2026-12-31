@@ -47,7 +47,7 @@ class World {
   turn(text: string) { return JSON.stringify({ type: "user", timestamp: new Date(Date.parse("2026-12-31T00:00:00Z") + ++this.n * 1000).toISOString(), message: { role: "user", content: text } }) + "\n"; }
   giveUp() { if (!this.current) return; this.retired.push(...this.current.words); this.current = null; const l = this.left.at(-1); if (l && l.back === undefined) l.end ??= this.now; }
 
-  during(d: During) {
+  during(d: During): void {
     this.now++; const l = this.launch;
     if (d === "work in a new conversation, then its file can't be read") { if (this.record.own?.id === l.id) return this.during("nothing"); this.put(l, this.turn(`HIDDEN${++this.n}.`)); this.status = { launch: l.launch, id: l.id }; this.lock(l); this.lost.push(this.now); this.opened = null; return; }
     if (d === "work") {
@@ -119,8 +119,8 @@ class World {
   }
 }
 
-/** Every pair with every pair of starts, the chats taking turns; AGEND_ALL_PAIRS=1: with every chat. */
-const ALL = process.env.AGEND_ALL_PAIRS === "1";
+/** Every pair with every pair of starts, the chats taking turns. With every chat: `vitest run --mode all-pairs <this file>`. */
+const ALL = (import.meta as { env?: { MODE?: string } }).env?.MODE === "all-pairs";
 it.each(DURING)("first %s, then anything, with any two starts", async (first) => {
   const wrong: string[] = []; let sequences = 0, turn = DURING.indexOf(first);
   for (const s1 of START) for (const second of DURING) for (const s2 of START) for (const chat of ALL ? CHAT : [CHAT[turn++ % CHAT.length]!]) {
