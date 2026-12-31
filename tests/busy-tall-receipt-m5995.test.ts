@@ -36,8 +36,13 @@ interface Case {
   after?: (s: State, cli: Cli) => string;
   /** The scrollback; by default the whole message above the CLI's screen. */
   history?: (s: State, cli: Cli) => string;
-  /** AgEnD delivers this message again: the same marker may already stand in the scrollback. */
+  /** AgEnD delivers this message again (a sign-in failure swallowed it): its marker may already stand on the screen or above it. */
   again?: boolean;
+  /** The agent is idle: an ordinary delivery instead of a hand-off to a busy one. */
+  idle?: boolean;
+  /** Where a first copy of it stands already, and whether the CLI took the second one. */
+  old?: "above the screen" | "on the screen" | "nowhere";
+  taken?: boolean;
   /** Runs at each scrollback read. */
   onHistory?: (daemon: any, s: State) => void;
 }
@@ -61,13 +66,16 @@ async function send(cli: Cli, c: Case = {}) {
     restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { max_age_hours: 0, grace_period_ms: 600_000 } } as any,
     dir, false, (cli === "codex" ? new CodexBackend(dir) : new ClaudeCodeBackend(dir)) as any, undefined, log);
   open.push({ root, outbox, daemon });
-  const s: State = { wire: "", enters: 0, idled: false, looks: 0 }, screens = SCREENS[cli];
+  const s: State = { wire: "", enters: 0, idled: !!c.idle, looks: 0 }, screens = SCREENS[cli];
+  let marker = "";
+  const first = () => `${marker}\n[user:person@tg#42] line 1\nPlease run /login\n`;
+  const above = () => `${c.old === "nowhere" ? "" : first()}${s.enters && c.taken ? `${s.wire}\n` : ""}${now()}`;
   const now = () => s.idled ? screens.idle : screens.busy, tail = () => s.wire.split("\n").slice(-20).join("\n");
-  const screen = () => !s.enters ? now() : c.after ? c.after(s, cli) : `${tail()}\n${now()}`;
+  const screen = () => c.old ? `${c.old === "on the screen" ? first() : ""}${s.enters && c.taken ? `${tail()}\n` : ""}${now()}` : !s.enters ? now() : c.after ? c.after(s, cli) : `${tail()}\n${now()}`;
   const tmux = {
     getWindowId: () => "@private", getPaneInputMode: async () => "raw", isWindowAlive: async () => true,
     capturePane: vi.fn(async () => screen()),
-    capturePaneWithHistory: vi.fn(async () => { s.looks++; c.onHistory?.(daemon, s); return s.wire ? (c.history ?? ((x: State) => `${x.wire}\n${screens.idle}`))(s, cli) : screen(); }),
+    capturePaneWithHistory: vi.fn(async () => { s.looks++; c.onHistory?.(daemon, s); return c.old ? above() : s.wire ? (c.history ?? ((x: State) => `${x.wire}\n${screens.idle}`))(s, cli) : screen(); }),
     pasteBuffer: vi.fn(async (wire: string) => { s.wire = wire; return true; }),
     sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter") s.enters++; return true; }),
     getLastPasteError: () => null, isLastPasteFailureRecoverable: () => false, getLastSendSpecialKeyError: () => null,
@@ -76,7 +84,7 @@ async function send(cli: Cli, c: Case = {}) {
   vi.spyOn(daemon, "wake").mockResolvedValue(undefined);
   vi.spyOn(daemon, "probeBlockingDialog").mockResolvedValue({ state: "clear" });
   vi.spyOn(daemon, "waitForInputTransientToClear").mockResolvedValue(true);
-  vi.spyOn(daemon, "paneReadinessForDelivery").mockResolvedValue("busy");
+  vi.spyOn(daemon, "paneReadinessForDelivery").mockResolvedValue(c.idle ? "ready" : "busy");
   vi.spyOn(daemon, "waitForPaneReadyForDelivery").mockResolvedValue(true);
   vi.spyOn(daemon, "hasPositiveDeliveryInput").mockResolvedValue(true);
   vi.spyOn(daemon, "markTurnStarted").mockImplementation(() => {});
@@ -87,8 +95,11 @@ async function send(cli: Cli, c: Case = {}) {
     deliveryEpochs: new Map(), lastDeliveryAt: new Map(), ipcWaitTails: new Map(),
     lifecycle: { daemons: new Map([["worker", daemon]]), epochOf: () => 0, isPaused: () => false },
     instanceIpcClients: new Map([["worker", { connected: true, send: vi.fn((p: any) => {
+      marker = `[hid:${p.meta.verification_id}]`;
       if (c.again) vi.spyOn(daemon, "redeliveryStillOurs").mockReturnValue(true);
-      daemon.pushChannelMessage(p.content, c.again ? { ...p.meta, handoff_redelivery: "kept-1", handoff_redeliveries: "1" } : p.meta, undefined, p.delivery_epoch); return true; }) }]]),
+      // As redeliverSignInHeld sends it: without the receipt's binding, but still with its marker.
+      const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, human_prepare_token: _t, ...bare } = p.meta;
+      daemon.pushChannelMessage(p.content, c.again ? { ...bare, handoff_redelivery: "kept-1", handoff_redeliveries: "1", signin_held_at: "1798700000000" } : p.meta, undefined, p.delivery_epoch); return true; }) }]]),
   });
   const payload = { type: "fleet_inbound", content: BODY, meta: { message_id: "900", chat_id: "room", user: "person", user_id: "42", source: "telegram", adapter_id: "bot-one" } };
   await fm.deliverHumanToInstance("worker", payload, person, BODY);
@@ -127,16 +138,23 @@ describe("M-5995: a tall message from a person, just as the agent's turn ends", 
     expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
   });
-  it.each(CLIS)("%s: a message delivered again: a copy of its marker in the scrollback may be the first one and proves nothing", async cli => {
-    const r = await send(cli, { again: true });
-    expect(r.s.wire).not.toBe(""); expect(r.s.looks).toBe(0);
-    expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
-    once(r);
-  });
   it.each(CLIS)("%s: the window was replaced during the look: the new window proves nothing", async cli => {
     const r = await send(cli, { onHistory: (daemon, s) => { if (s.wire) daemon.spawnGeneration++; } });
     expect(r.s.looks).toBeGreaterThan(0);
     expect(r.row.state).not.toBe("delivered"); expect(r.row.proof_tag).toBeNull(); expect(r.confirmed).not.toHaveBeenCalled();
     once(r);
+  });
+});
+
+describe("S-1723: a message AgEnD delivers again carries the same marker as its first copy", () => {
+  const paths = CLIS.flatMap(cli => [true, false].map(idle => [cli, idle ? "an idle agent" : "a busy one", idle] as const));
+  it.each(paths.flatMap(p => (["above the screen", "on the screen"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: the first copy still stands %s and the second paste was lost: no tick, nothing sent again by this", async (cli, _to, old, idle) => {
+    const r = await send(cli, { again: true, idle, old, taken: false });
+    expect(r.s.wire).toContain("[hid:");
+    expect(r.confirmed).not.toHaveBeenCalled(); expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
+  });
+  it.each(paths.flatMap(p => (["above the screen", "nowhere"] as const).map(old => [p[0], p[1], old, p[2]] as const)))("%s, %s: a first copy %s, and the second one was taken: it counts", async (cli, _to, old, idle) => {
+    const r = await send(cli, { again: true, idle, old, taken: true });
+    expect(r.confirmed).toHaveBeenCalledTimes(1); once(r);
   });
 });
