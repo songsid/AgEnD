@@ -175,6 +175,16 @@ describe("what it opens on the web, through each bot", () => {
     expect(click.mock.calls[0]![3]!.authority!.kind).toBe(kind);
     expect(run.mock.calls[0]![1].authority!.kind).toBe(kind);
   });
+  it("a card is told which chat app the browser was verified through, and none for one from before AgEnD kept it", async () => {
+    const h = rig(), who = signIn(h), old = signIn(h, BOSS, false), now = Date.now();
+    h.s.sessionAuthorizationStore().authorize(old.record.handle, BOSS, now, h.s.webAuthorityState().epoch, now + 48 * HOUR);
+    h.s.adapters.set("one", { id: "one", type: "discord" });
+    const shown = vi.spyOn(h.fm, "projectWebPrompts").mockReturnValue([]);
+    for (const w of [who, old]) await web(h, "POST", "/ui/prompt", w, { instance: "second", nonce: "a".repeat(32), action: "opt-1" });
+    const seen = shown.mock.calls.map(c => c[0]);
+    expect(seen).toMatchObject([{ actor: { adapterId: "one", userId: "7" }, signInApp: "discord" }, { actor: { adapterId: "one", userId: "7" } }]);
+    expect(seen[1]).not.toHaveProperty("signInApp");
+  });
   it.each(["first", "second"])("the Secrets page of %s: list, save, level, Hub reception and delete", async instance => {
     const h = rig(), who = signIn(h), list = () => web(h, "GET", "/ui/secrets?instance=" + instance, who);
     const post = async (path: string, body: object) => (await web(h, "POST", "/ui/secrets" + path, who, { instance, ...body })).status;

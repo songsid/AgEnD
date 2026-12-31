@@ -114,7 +114,7 @@ export interface NonceButtonEntry {
   /** card-answer only (#2675): the card it offers, as it was read — what is asked and the rows the buttons name. */
   remoteCard?: { dashboardOnly?: true; approval?: true; identity: string; kind: RemoteCard["kind"]; options: Array<{ n: number; title: string }>; requiresAdmin?: boolean; ownerAdapterId?: string; humanOnly?: boolean; policyRecourse?: true;
     /** A dashboard-only sub-topic card still belongs to the parent's chat connection. */
-    dashboardAudience?: (actor: import("../contact-auth-types.js").ContactPerson | null) => boolean;
+    dashboardAudience?: (viewer: import("./web.js").WebPromptViewer) => boolean;
     /** #3731: an ACP agent's permission request (`RemoteQuestionCard.acpPermission`): listed in Needs you as a permission, not a question. */
     acpPermission?: true };
   /** M-5654: the prompt's message in chat can show another step (a confirm step, a page) without answering it. */

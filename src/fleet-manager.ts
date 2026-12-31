@@ -153,6 +153,7 @@ import type { RoomContactContext } from "./room-contact-flow.js";
 import type { RoomFence, RoomLaunch } from "./room-contact-turns.js";
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
+import type { WebPromptViewer } from "./prompts/web.js";
 import { contactPersonKey, normalizeContactPersonKey, ORIGIN_CONCLUSION_WAITING, ORIGIN_WAITING, RESTRICTED_ACP_ROOM, RESTRICTED_ACP_SUB_TOPIC, RestrictedOverAcpError, type ContactRequest } from "./contact-auth-store.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
@@ -29510,6 +29511,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return { ok: true, ...authorized };
   }
 
+  /** M-5982 (web-api): the chat app this session's account confirmed through; undefined for an authorization that names none. */
+  webSignInApp(handle: string): WebChatApp | undefined { return this.sessionAuthorizationStore()?.get(handle)?.app; }
+
   /** M-3651 (auth-api's /auth/session): until when this guest session is verified as its account now; null when it is not. */
   guestVerifiedUntil(req: IncomingMessage, session: SessionRecord): number | null {
     if (session.tier !== "guest") return null;
@@ -31000,7 +31004,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A session folder is private, including its path. Only a verified administrator on
     // the dashboard can answer. Nothing is posted to a room or accepted as a typed reply.
     const reference = card.kind === "question" && card.identity.startsWith("claude-reference:");
-    const referenceAudience = (actor: ContactPerson | null) => {
+    const referenceAudience = ({ actor }: WebPromptViewer) => {
       if (!actor) return false;
       // contactActor supplies the verified host operator on a web-only Fleet. There is no chat adapter to look up.
       if (actor.platform === "host") return this.isWebOnlyFleet()
@@ -31017,13 +31021,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // loadConfig replaces every config object. Pin the child generation and parent, not object identity.
     const parentName = child?.parent, childNonce = child?.agent_nonce;
     const childKey = subTopicKeyOf(subTopicOf(child));
-    const dashboardAudience = (actor: ContactPerson | null) => {
+    const dashboardAudience = ({ actor, signInApp }: WebPromptViewer) => {
       const live = this.fleetConfig?.instances[instanceName];
       if (!live || live.parent !== parentName || live.agent_nonce !== childNonce || !childKey
           || subTopicKeyOf(subTopicOf(live)) !== childKey) return false;
       const world = this.subTopicCardWorld(instanceName);
       return !!actor && !!world && world.id === ownerId && (!owner || world === owner)
-        && this.sameChatApp(actor.adapterId, world.id) && actor.platform === world.adapter.type
+        && (actor.adapterId === world.id || (signInApp === actor.platform && this.sameChatApp(actor.adapterId, world.id)))
+        && actor.platform === world.adapter.type
         && (requiresAdmin ? this.isFleetAdmin(actor.userId, world.id) : world.accessManager.isAllowed(actor.userId));
     };
     const place = ownPlace ?? (reference || privateDashboard || acp || sub
@@ -31171,7 +31176,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const action = remoteCardAction(claimed.action.replace(/^yes-/, "opt-"), this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
     const verified = () => this.webPromptClicks.has(data)
-      && claimed.entry.remoteCard?.dashboardAudience?.(this.verifiedPromptActor(data)) === true;
+      && claimed.entry.remoteCard?.dashboardAudience?.(this.verifiedPromptViewer(data)) === true;
     const outcome = await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked, verified });
     if (claimed.entry.remoteCard?.identity.startsWith("claude-reference:") && outcome.outcome !== "answered") {
       this.webPromptClaims.delete(data);

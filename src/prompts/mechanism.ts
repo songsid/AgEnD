@@ -761,7 +761,7 @@ export abstract class PromptMechanism {
       return { kind: "status", status: "settings", platform, instance: entry.instanceName, nonce, expiresAt: entry.deadline, since: entry.createdAt ?? 0 };
     }
     if (!entry.web) return undefined;
-    if (entry.remoteCard?.dashboardAudience && !entry.remoteCard.dashboardAudience(actor)) return undefined;
+    if (entry.remoteCard?.dashboardAudience && !entry.remoteCard.dashboardAudience(viewer)) return undefined;
     if (entry.policySave || entry.remoteCard?.humanOnly || entry.adapterId !== "web") {
       if (!actor) return undefined;
       if (entry.policySave) {
@@ -801,8 +801,12 @@ export abstract class PromptMechanism {
     return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
+  protected verifiedPromptViewer(data: AdapterCallbackData): WebPromptViewer {
+    return this.webPromptViewers.get(data)?.() ?? { actor: null };
+  }
+
   protected verifiedPromptActor(data: AdapterCallbackData): ContactPerson | null {
-    return this.webPromptViewers.get(data)?.()?.actor ?? null;
+    return this.verifiedPromptViewer(data).actor;
   }
 
   async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: 200 | 400 | 403 | 409; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }> {

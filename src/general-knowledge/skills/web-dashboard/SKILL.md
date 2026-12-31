@@ -170,7 +170,7 @@ account.
   DMs are closed, or Telegram's `/start web` DM) makes the browser **Verified** at once, with no card. The same DM gets
   "*browser* signed in with the code sent to you, and is verified until …" with **Not me**, which signs that browser
   out. With no DM, General gets one line with no details: `/web revoke` if it wasn't you.
-- **Which agents it counts for.** Those of every bot on the same chat app, whichever bot the admin signed in through; never those on the other chat app.
+- **Which agents it counts for.** Those of every bot on the same chat app, whichever bot the admin signed in through; never for what the admin sends to agents on the other one. A receipt that an agent forwards keeps its authority wherever it is read.
   A browser verified before this update counts only for its sign-in bot's agents until the admin signs in with `/web` again.
 - **A guest's private /web code** makes the guest's browser verified as that account, for identity only. The
   same DM gets "*browser* signed in as a guest … verified as you until …" with **Not me**, and the session menu says

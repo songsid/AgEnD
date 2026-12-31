@@ -123,15 +123,16 @@ describe("sub-topic CLI prompts", () => {
     h.cfg.channels.push({ ...h.channel, id: "tg", type: "telegram" });
     await h.fm.postRemoteCard("worker", permission());
     const { nonce } = h.currentPrompt();
-    const telegram = { actor: { userId: "owner-admin", adapterId: "tg", platform: "telegram", label: "x" } };
-    for (const viewer of [h.viewer("other-admin", "other"), telegram, { actor: { ...telegram.actor, platform: "discord" } }]) {
+    const telegram = { actor: { userId: "owner-admin", adapterId: "tg", platform: "telegram", label: "x" }, signInApp: "telegram" };
+    const sibling = (userId = "owner-admin") => ({ ...h.viewer(userId, "other"), signInApp: "discord" as const });
+    // The third: verified before AgEnD kept the chat app, so it counts for its own sign-in bot only.
+    for (const viewer of [sibling("other-admin"), telegram, h.viewer("owner-admin", "other"), { ...telegram, actor: { ...telegram.actor, platform: "discord" } }]) {
       expect(h.fm.projectWebPrompts(viewer as any)).toEqual([]);
       expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", () => viewer as any)).status).toBe(409);
     }
     expect(h.keys).toEqual([]);
-    const sibling = () => h.viewer("owner-admin", "other");
     expect(h.fm.projectWebPrompts(sibling())).toMatchObject([{ nonce }]);
-    expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", sibling)).status).toBe(200);
+    expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1", undefined, true, undefined, "", () => sibling())).status).toBe(200);
     expect(h.keys).toEqual(["Enter"]);
   });
 
