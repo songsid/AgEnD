@@ -196,8 +196,8 @@ export class SessionAuthorizationRequests {
 
   /**
    * M-4333: bring back the live cards a previous run left (FleetManager calls this once its adapters are up; any use
-   * before that does it first). A pending card keeps the time it had left; one whose time ran out while AgEnD was down
-   * is marked expired, and a confirmed one whose authorization ended is marked ended.
+   * before that does it first). A pending card keeps the time it had left, never more than a new card's (M-6002: the
+   * host's clock may have been set back meanwhile); one whose time ran out while AgEnD was down is marked expired, and a confirmed one whose authorization ended is marked ended.
    */
   restore(): void {
     if (this.restored) return;
@@ -208,7 +208,7 @@ export class SessionAuthorizationRequests {
     for (const p of cards) {
       if (this.byNonce.has(p.nonce)) continue;
       const c: Card = { ...(p.guestNotice ? { guestNotice: true } : {}), nonce: p.nonce, handle: p.handle, owner: { ...p.owner }, label: p.label, peer: p.peer, state: p.state, where: { ...p.where },
-        expiresAt: this.deps.now() + Math.max(0, (p.expiresAtWall ?? wall) - wall), ...(p.until !== undefined ? { until: p.until } : {}) };
+        expiresAt: this.deps.now() + Math.min(AUTHORIZATION_CARD_TTL_MS, Math.max(0, (p.expiresAtWall ?? wall) - wall)), ...(p.until !== undefined ? { until: p.until } : {}) };
       this.byNonce.set(c.nonce, c);
       if (c.state === "pending") {
         if (this.pendingByHandle.get(c.handle)?.state === "pending") { this.byNonce.delete(c.nonce); continue; }

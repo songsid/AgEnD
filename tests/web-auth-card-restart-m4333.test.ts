@@ -112,6 +112,25 @@ describe("a pending card after a restart", () => {
     expect(after.authorized).toEqual([H]);
     expect(disk.cards).toEqual([expect.objectContaining({ state: "confirmed" })]);
   });
+  it.each([["an hour", 3_600_000], ["a year", 365 * 86_400_000]])("M-6002: the host's clock set back by %s across the restart: five minutes at most, then it expires", async (_name, back) => {
+    vi.useFakeTimers();
+    const dir = mkdtempSync(join(tmpdir(), "agend-m6002-")); dirs.push(dir);
+    const path = join(dir, "cards.json"), clock = clockAt(), store = () => ({ store: fileAuthorizationCardStore(path, { warn: vi.fn() }) });
+    const before = rig({ cards: [] }, clock, store());
+    await ask(before);
+    clock.mono += 60_000; clock.wall += 60_000;
+    restart(clock, -back);
+    const after = rig({ cards: [] }, clock, store());
+    after.r.restore();
+    expect(after.r.pending(H)).toEqual({ expiresInMs: AUTHORIZATION_CARD_TTL_MS });
+    // What is kept for the next restart is capped too.
+    expect(JSON.parse(readFileSync(path, "utf8")).cards[0].expiresAtWall).toBe(clock.wall + AUTHORIZATION_CARD_TTL_MS);
+    clock.mono += AUTHORIZATION_CARD_TTL_MS; clock.wall += AUTHORIZATION_CARD_TTL_MS;
+    await vi.advanceTimersByTimeAsync(AUTHORIZATION_CARD_TTL_MS);
+    expect(after.edits).toEqual([{ text: "EXPIRED", choices: [] }]);
+    expect(await after.press(before.sent[0]!.choices[0]!)).toHaveBeenCalledWith("SPENT");
+    expect(after.authorized).toEqual([]);
+  });
   it("Not me still signs the session out", async () => {
     const disk = { cards: [] as PersistedAuthorizationCard[] }, clock = clockAt();
     const before = rig(disk, clock);

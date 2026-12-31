@@ -692,6 +692,12 @@ interface PaneEvidence {
   busyInputReachesTurn: boolean;
 }
 
+/** S-1723: how often a message's `value` and its `end` are shown outside the box, and its lead marker as taken (readTakenMarkers). */
+interface MarkerCopies { payload: number; endings: number; taken: number }
+const NO_COPIES: MarkerCopies = { payload: 0, endings: 0, taken: 0 }, UNCOUNTED: MarkerCopies = { payload: Infinity, endings: Infinity, taken: Infinity };
+/** Scrollback lines a look for a repeated message reads, and the more that are read before its paste: a taller window shows older lines. */
+const COPY_LOOK_LINES = 300, COPY_BASELINE_LINES = 400;
+
 /**
  * How this message can be recognised on screen, and whether that mark could
  * belong to any other message. `unique` is what lets evidence be attributed to
@@ -708,6 +714,12 @@ interface SubmissionSignature {
    */
   takenMarker?: string;
   requireTakenMarker?: boolean;
+  /**
+   * S-1723: the copies that stood on the screen and in the scrollback, together, before a paste of a message AgEnD delivers
+   * again: its first copy carries the same markers, so only one more than that is this paste. The screen alone proves nothing
+   * then: a redraw or resize can bring the first copy back onto it. Absent: a first delivery, none can be there.
+   */
+  earlier?: MarkerCopies;
   /**
    * #5068: set by a busy hand-off into a reader that counts queue entries (muse), once the box showed THIS paste before
    * the Enter: whether a queue entry is that paste. Without it a new entry in such a queue proves nothing.
@@ -14032,7 +14044,7 @@ export class Daemon extends EventEmitter {
       if (!prompt || !bottomRowIsReady(history, prompt)) return "unknown";
       if (inputShowsPastedText(inputAreaText(history, prompt) ?? "", signature.value)
         || pasteLeftInInput(history, prompt, formatted)) return "stranded";
-      if (countOccurrences(history.replace(/\s+/g, ""), signature.value) > 0) return "submitted";
+      if (this.copiesShown(history, signature).payload > (signature.earlier?.payload ?? 0)) return "submitted";
     } catch { /* missing history cannot establish a verdict */ }
     return "unknown";
   }
@@ -14727,6 +14739,7 @@ export class Daemon extends EventEmitter {
       // Read the pane BEFORE writing to it, so the submission check can require
       // evidence this paste ADDED rather than evidence that was already there.
       const pasteBaseline = await this.capturePaneEvidence(signature);
+      if (verdict.trackHandoff?.id || (durableAttempt?.attemptNo ?? 1) > 1) signature.earlier = await this.earlierCopies(signature);
       // Every attempt, retries included: a stop or respawn during a recovery wait ends it unwritten.
       // After a durable begin, the caller's abort path owns the row; only an attempt with no begin may be redone.
       if (stillCurrent && !stillCurrent()) { verdict.fenced = !verdict.durableBeginCommitted; return false; }
@@ -15210,10 +15223,8 @@ export class Daemon extends EventEmitter {
         // into if it treated "not confirmed" as one state.
         // M-5995: the turn had just ended, so the CLI took the text at once, with no queue to see, and a text taller than the
         // screen has pushed its own marker off it. That is an idle submission, so it gets the same second look: the scrollback,
-        // for this marker, under the same judge, with an empty box. Only this window and this start of the CLI count. Never for
-        // a message AgEnD delivers again: its first copy carries the same marker and may still be up there.
-        const deliveredAgain = !!verdict.trackHandoff?.id || (durableAttempt?.attemptNo ?? 1) > 1;
-        const settled = signature.unique && this.structuredInputEvidence() && !deliveredAgain
+        // for this marker, under the same judge, with an empty box. Only this window and this start of the CLI count.
+        const settled = signature.unique && this.structuredInputEvidence()
           ? await this.lateCodexSubmissionProof(signature, pasteBaseline, false, () => this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite, true)
           : await this.confirmSubmitted(signature, pasteBaseline);
         if (settled === "submitted") {
@@ -15634,10 +15645,18 @@ export class Daemon extends EventEmitter {
     let pane: string | null = null;
     try { pane = await this.tmux.capturePane(); } catch { /* the transcript may still say */ }
     if (owned && !owned()) return "unproven";
+    // S-1723: a message delivered again is judged on the screen for its box and queue only; its marker counts on this wider look.
+    let wide: string | null = null;
+    if (signature.earlier && pane !== null) {
+      try { wide = await this.tmux.capturePaneWithHistory(COPY_LOOK_LINES); } catch { /* the transcript may still say */ }
+      if (owned && !owned()) return "unproven";
+    }
     if (signature.transcript?.validate && !await signature.transcript.validate()) return "unproven";
     if (owned && !owned()) return "unproven";
-    const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline);
+    const onPane = pane === null ? "unproven" : this.judgeSubmission(pane, signature, baseline, signature.earlier ? UNCOUNTED : NO_COPIES);
     if (onPane === "submitted") return onPane;
+    if (wide !== null && onPane !== "stranded" && this.boxShownEmpty(wide)
+      && this.judgeSubmission(wide, signature, baseline && { ...baseline, queued: Infinity }, signature.earlier) === "submitted") return this.submittedProof();
     // Only the initial live viewport can prove the transition. Never use scrollback,
     // a retry, or this fallback for a human receipt. A draft or queue vetoes it.
     if (workingSubmit && pane && onPane === "unproven" && workingSubmit()) {
@@ -15751,7 +15770,7 @@ export class Daemon extends EventEmitter {
    * reads. One judge for both, so a history read cannot vouch for what the live one refuses: an unreadable box, or our
    * text still in it (#1353 review).
    */
-  private judgeSubmission(pane: string, signature: SubmissionSignature, baseline: PaneEvidence | null): SubmitProof {
+  private judgeSubmission(pane: string, signature: SubmissionSignature, baseline: PaneEvidence | null, earlier: MarkerCopies = NO_COPIES): SubmitProof {
 
     // Without a way to tell the input row from the transcript, "the text is on
     // screen" cannot distinguish submitted from stranded — that ambiguity IS
@@ -15813,7 +15832,7 @@ export class Daemon extends EventEmitter {
     //    M-3098: this delivery's own lead marker shown as TAKEN above the box — a Grok echo's first row, or its queue.
     //    Grok cuts an echo to three rows, so the trailing message_id never shows after Enter; the marker always does.
     //    Placed after the strand checks: text of ours still in the box (or its collapsed paste) outranks it.
-    if (signature.takenMarker && after.inputReadable && this.backend?.readTakenMarkers?.(pane).includes(signature.takenMarker)) {
+    if (signature.takenMarker && after.inputReadable && this.copiesShown(pane, signature).taken > earlier.taken) {
       signature.humanPositive?.("unique-id-pane");
       return this.submittedProof();
     }
@@ -15826,8 +15845,9 @@ export class Daemon extends EventEmitter {
     //    message can carry this delivery's message_id, so finding it outside
     //    the input row is proof in itself — which also means a momentary
     //    failure to read the pane BEFORE pasting cannot turn a delivered
-    //    message into a re-paste.
-    if (signature.unique && after.payload > 0) {
+    //    message into a re-paste. A message delivered again is the exception:
+    //    its first copy may be there, so it takes one more (`earlier`, S-1723).
+    if (signature.unique && after.payload > earlier.payload) {
       if (after.inputReadable) signature.humanPositive?.("unique-id-pane");
       return this.submittedProof();
     }
@@ -15841,7 +15861,7 @@ export class Daemon extends EventEmitter {
       // A queue is new only against a box that was read before the paste (a reader backend): an unreadable baseline
       // says nothing about whether the queue was already there.
       if (after.queued > baseline.queued && (!this.backend?.readInputRow || baseline.inputReadable) && this.queueGrowthIsOurs(baseline, after, signature)) return this.submittedProof();
-      if (this.textGrew(after, baseline)) return this.submittedProof();
+      if (this.textGrew(after, { ...baseline, payload: Math.max(baseline.payload, earlier.payload), endings: Math.max(baseline.endings ?? 0, earlier.endings) })) return this.submittedProof();
       // 4. Nothing new of ours anywhere: the paste was swallowed by a redraw.
       return "unproven";
     }
@@ -15852,6 +15872,38 @@ export class Daemon extends EventEmitter {
     // missing instead of inventing a verdict.
     this.logger.warn("Could not read the pane before pasting — this delivery cannot be verified either way");
     return "unverifiable";
+  }
+
+  /** S-1723: this message's markers on one capture. */
+  private copiesShown(pane: string, signature: SubmissionSignature): MarkerCopies {
+    const { payload, endings = 0 } = this.paneEvidence(pane, signature);
+    return { payload, endings,
+      taken: signature.takenMarker ? this.backend?.readTakenMarkers?.(pane).filter(m => m === signature.takenMarker).length ?? 0 : 0 };
+  }
+
+  /**
+   * S-1723: the copies that stand there before a message is pasted once more. A capture without its input box is a screen half
+   * drawn, and a copy missing on it says nothing: another look, and still none means not known, so that nothing counts later.
+   */
+  private async earlierCopies(signature: SubmissionSignature): Promise<MarkerCopies> {
+    for (let look = 1; ; look++) {
+      try {
+        const pane = await this.tmux!.capturePaneWithHistory(COPY_BASELINE_LINES);
+        if (this.paneEvidence(pane, signature).inputReadable) return this.copiesShown(pane, signature);
+      } catch { /* as good as unreadable */ }
+      if (look >= BASELINE_CAPTURE_ATTEMPTS) return UNCOUNTED;
+      await new Promise(r => setTimeout(r, BASELINE_CAPTURE_RETRY_MS));
+    }
+  }
+
+  /**
+   * S-1723: the box of this capture holds no text: ours can't be in it with only its end showing while an older frame further up
+   * has its first line. A queue below or above the box is no text in it.
+   */
+  private boxShownEmpty(pane: string): boolean {
+    if (!this.backend?.readInputRow) return !this.structuredInputEvidence() || this.continuationBoxFree(pane);
+    const box = this.backend.readInputRow(pane);
+    return !!box && box.text === "" && box.collapsedPastes === 0;
   }
 
   /** Only positive echo/queue evidence may turn an ambiguous Codex write into ✅. */
@@ -15868,7 +15920,7 @@ export class Daemon extends EventEmitter {
       // still on screen; only a strand that survives the bounded repaint
       // window proves that Enter was swallowed.
       if (proof === "submitted" || (proof === "stranded" && !waitThroughStranded)) return proof;
-      if (signature.unique && this.tmux?.capturePaneWithHistory) {
+      if (signature.unique && !signature.earlier && this.tmux?.capturePaneWithHistory) {   // confirmSubmitted did, for a repeated one
         try {
           // Scrollback can hold the echo the viewport lost — but it is judged exactly like the viewport: a box that
           // cannot be read, or that still holds our text, is never upgraded by an echo further up.
