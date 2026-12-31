@@ -13,6 +13,12 @@ export interface PaneStatus { alive: boolean; exitCode?: number; pid?: number }
 export interface PaneOutputEvent { paneId: string; windowId?: string; at: number }
 export type PaneOutputEventName = `output:${string}`;
 
+/**
+ * M-5999: `dead`: the program ended, its window still shows its exit code and last output. `gone`: tmux answered, and the window is not there.
+ * `unknown`: no answer that proves anything (a slow or cut read), so never a reason to call the program ended.
+ */
+export type WindowState = "alive" | "dead" | "gone" | "unknown";
+
 export interface Pane {
   getLastInputDiagnostic?(): PaneInputDiagnostic | null;
   /** M-5063: leave the backend's faint input-box text (a prompt suggestion) out of plain captures. */
@@ -29,6 +35,8 @@ export interface Pane {
   windowGone?(error: unknown): boolean;
   setRemainOnExit(): Promise<void>;
   getPaneStatus(): Promise<PaneStatus | null>;
+  /** M-5999: what became of the program in this window. Optional: a pane without it is judged by getPaneStatus alone, never as "gone". */
+  windowState?(): Promise<WindowState>;
   getWindowGeometry(): Promise<PaneSize & { mode: string }>;
   /**
    * M-5671: make the window this many rows for a while; null puts the configured size back. False: the window did not
