@@ -1,6 +1,7 @@
 /** S-1535: every Hub administrator is told once, at the top of Administration, that the audit log has a record of its own now. */
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { scrollFrame } from "./helpers/scroll-frame.js";
 import { fire } from "./helpers/mini-dom.js";
 import { offences } from "./helpers/hub-vocabulary.js";
 
@@ -52,12 +53,15 @@ it("says nothing without a notice", async () => {
 it("somebody who isn't a Hub administrator never asks", async () => {
   const manager = await admin({ admin: false, started: { id: 7 } }); await settle(40); expect(manager.box()).toBeFalsy(); expect(manager.c.auditRecordNotices).not.toHaveBeenCalled();
 });
-it("opens the audit log and brings it into view, each time it is pressed", async () => {
+it.each([["short", 900], ["long", 4_000]])("opens the audit log and brings it to the top, each time it is pressed, and the top bar stays (a %s list)", async (_, content) => {
   const me = { realm: "corp", objectId: "a" }, view = { policy: null, permissions: [], root: me, actor: me, management: ["hub.admin", "audit.view"], personLabels: [], rootSelfUsed: true };
   const a = await admin({ started: { id: 7 }, view }); await until(a.box); fire(a.button("Open audit log"), "click");
   await until(() => a.tab() === "Permissions" && a.c.roles.mock.calls.length); expect(a.p.window.location.search).toBe("?view=audit"); expect(a.box()).toBeTruthy();
   await until(() => a.p.document.querySelector('[data-hub-roles-css="1"]')); fire(a.p.document.querySelector('[data-hub-roles-css="1"]')!, "load");
-  const times = () => a.scrolled.filter(name => name === "hub-role-top").length; await until(times); const once = times(); fire(a.button("Open audit log"), "click"); await until(() => times() > once);
+  await until(() => a.p.root.querySelector(".hub-role-top")); const page = scrollFrame(a.p, ".hub-role-top", { place: 700, content }), there = Math.min(700 - 16, content - 792);
+  await until(() => page.body.scrollTop === there);
+  fire(a.p.document as any, "wheel"); page.body.scrollTop = 0; fire(a.button("Open audit log"), "click"); await until(() => page.body.scrollTop === there);
+  expect(a.scrolled, "only the page's body moves").not.toContain("hub-role-top");
 });
 it("has no button for the audit log on a Hub without that page", async () => {
   const without = await admin({ roles: false, started: { id: 7 } }); await until(without.box); expect(without.button("Open audit log")).toBeFalsy(); expect(without.button("Got it")).toBeTruthy();

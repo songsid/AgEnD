@@ -197,7 +197,6 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-audit-started h2 { margin: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semibold); }
 .hub-audit-started p { margin: var(--s-1) 0 0; color: var(--text-2); font-size: var(--fs-sm); text-wrap: pretty; }
 .hub-audit-started code { overflow-wrap: anywhere; }
-.hub-admin-col .hub-role-top { scroll-margin-top: var(--s-4); }   /* where Open audit log scrolls to */
 .hub-audit-started-go { flex: none; display: flex; flex-direction: column; gap: var(--s-2); }
 .hub-audit-started .hub-audit-started-go > .btn { width: 100%; white-space: nowrap; }   /* both as wide as the longer one */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {

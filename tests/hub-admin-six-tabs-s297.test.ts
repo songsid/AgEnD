@@ -9,6 +9,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { changelogEntry } from "./helpers/changelog-entry.js";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { scrollFrame } from "./helpers/scroll-frame.js";
 import { fire } from "./helpers/mini-dom.js";
 
 let panel: any, clients: any, words: any;
@@ -103,31 +104,28 @@ describe("S-297 each card on the tab that owns it", () => {
   it.each(["features", "ai-apps"])("#5877: ?view=%s opens Features; ?view=ai-apps brings the AI apps card into view", async (view) => {
     const a = await admin({ view });
     expect(a.tabs().find(([, on]) => on)).toEqual(["Features", true]);
-    await until(() => a.p.root.querySelector("#hub-admin-ai-apps"));
-    if (view === "ai-apps") { await until(() => a.scrolled.includes("hub-admin-ai-apps")); expect(a.scrolled).toContain("hub-admin-ai-apps"); }
-    else { await settle(80); expect(a.scrolled).not.toContain("hub-admin-ai-apps"); }
+    await until(() => a.p.root.querySelector("#hub-admin-ai-apps")); const page = scrollFrame(a.p, "#hub-admin-ai-apps", { place: 900, content: 3_000 });
+    if (view === "ai-apps") await until(() => page.below() === 16);
+    else { await settle(80); expect(page.body.scrollTop).toBe(0); }
   });
   it("#5877: the card is brought back while the cards above it load and push it away, until the person does something", async () => {
-    const a = await admin({ view: "ai-apps" }), times = () => a.scrolled.filter((id) => id === "hub-admin-ai-apps").length;
-    await until(() => times() === 1); await new Promise((r) => setTimeout(r, 120));
-    expect(times(), "it stays put: once").toBe(1);
-    const el = a.p.root.querySelector("#hub-admin-ai-apps") as any; let top = 300;
-    el.getBoundingClientRect = () => ({ top }); el.scrollIntoView = () => { a.scrolled.push("hub-admin-ai-apps"); top = 0; };
-    await until(() => times() === 2); expect(times(), "pushed down: once more").toBe(2);
-    // S-1535: the page was too short to bring it to the top; more came in below it.
-    top = 200; el.scrollIntoView = () => { a.scrolled.push("hub-admin-ai-apps"); top = 200; }; await until(() => times() === 3);
-    Object.defineProperty(el.parentElement, "scrollHeight", { configurable: true, value: 9_000 });
-    await until(() => times() === 4); await new Promise((r) => setTimeout(r, 150)); expect(times(), "the page grew: once more").toBe(4);
-    fire(a.p.document as any, "wheel"); top = 500; await new Promise((r) => setTimeout(r, 200));
-    expect(times(), "the person scrolled: left alone").toBe(4);
+    const a = await admin({ view: "ai-apps" }); await until(() => a.p.root.querySelector("#hub-admin-ai-apps"));
+    const page = scrollFrame(a.p, "#hub-admin-ai-apps", { place: 900, content: 3_000 }); await until(() => page.below() === 16);
+    page.at.place = 1_300; await until(() => page.below() === 16);
+    // S-1535: a page too short to bring it to the top, until more comes in below it.
+    page.at.content = 1_500; page.body.scrollTop = 0; await until(() => page.body.scrollTop === 1_500 - 792); page.at.content = 3_000; await until(() => page.below() === 16);
+    expect(a.scrolled, "the frames around the page's body never move").not.toContain("hub-admin-ai-apps");
+    fire(a.p.document as any, "wheel"); const left = page.body.scrollTop; page.at.place = 1_600; await new Promise((r) => setTimeout(r, 200));
+    expect(page.body.scrollTop, "the person scrolled: left alone").toBe(left);
   });
   it.each(["this-hub", "email"])("This Hub (?view=%s): the Hub, how long a sign-in lasts and email; ?view=email brings Email into view", async (view) => {
     const a = await admin({ view });
     await until(() => called(a.c, ["thisHub", "sessionLimits", "emailAdmin"]).length === 3);
     expect(a.tabs().find(([, on]) => on)).toEqual(["This Hub", true]);
     expect(called(a.c, ["roomCreators", "personalAgentSettings", "aiAppsSettings"])).toEqual([]);
-    if (view === "email") await until(() => a.scrolled.includes("hub-admin-email"));
-    else expect(a.scrolled).not.toContain("hub-admin-email");
+    const page = scrollFrame(a.p, "#hub-admin-email", { place: 900, content: 3_000 });
+    if (view === "email") await until(() => page.below() === 16);
+    else { await settle(80); expect(page.body.scrollTop).toBe(0); }
   });
 });
 
