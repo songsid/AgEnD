@@ -118,9 +118,10 @@ export function leftBehind(instanceDir: string, now: Launch, startsFresh = false
   if (last.backend !== now.backend || !!last.windows !== !!now.windows) return { from: last, moved: true };
   if (record.tried) return { from: last, moved: !!record.moving, tried: record.tried, ...(record.back ? { back: true } : {}) };
   const otherAccount = last.profile !== undefined && now.profile !== undefined && last.profile !== now.profile;
-  // Kiro keeps its conversations beside the login. Claude Code's are copied along, and the switch asks for a fresh start when that failed.
+  // Kiro keeps its conversations beside the login. Claude Code's are copied along, and the start says when that failed (HandoverSources.conversation).
   if (otherAccount && credentialSwitchStartsFresh(now.backend) && (startsFresh || !credentialSwitchCarriesConversation(now.backend))) return { from: last, moved: false };
-  return record.owes ? { from: record.owes, moved: false } : null;
+  const owes = record.owes;   // back on what the note was about: nothing to tell
+  return owes && !(owes.backend === now.backend && !!owes.windows === !!now.windows && (owes.profile ?? null) === (now.profile ?? null)) ? { from: owes, moved: false } : null;
 }
 
 export interface HandoverCard { readonly code: string; readonly title: string; readonly status: string }
@@ -272,14 +273,21 @@ export interface HandoverSources {
   chatFile(): string | null;
   /** The conversation the CLI itself showed AgEnD last, where AgEnD saves no id of its own (Codex). */
   shown?(from: Launch): string | null;
+  /**
+   * M-5961: what this start has decided about a Claude conversation, which it takes along itself: "along" from another account,
+   * "left" behind against its will. Null: neither, a `/clear` for one.
+   */
+  conversation?(): "along" | "left" | null;
 }
 
 /** At a start: the note this agent is owed, with the fresh start it needs; null when it carries on where it was. */
 export async function dueHandover(name: string, instanceDir: string, now: Launch, sources: HandoverSources): Promise<SwitchHandover | null> {
-  const left = leftBehind(instanceDir, now, freshStartAsked(instanceDir));
-  if (!left) return null;
-  const { from, tried } = left;
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
+  const claude = now.backend === "claude-code" ? sources.conversation?.() ?? null : null;
+  const left = leftBehind(instanceDir, now, claude === "left" || freshStartAsked(instanceDir));
+  // It came along after all: a note still due would be wrong now, but for the one line after a change that failed.
+  if (!left || claude === "along" && !left.moved && !left.back) return null;
+  const { from, tried } = left;
   if (left.moved) {
     const kept = readRecord(instanceDir, now.cwd)?.kept ?? keep(instanceDir, from, attempt(() => sources.shown?.(from) ?? null, null));
     startFresh(instanceDir);

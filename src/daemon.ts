@@ -1,3 +1,6 @@
+import { selectedGeneralHostSession } from "./general-binding.js";
+import { isSharedCredentialProfile } from "./backend/credential-profile.js";
+import { cleared, closeLaunch, findConversation, goesOn, noteLaunch, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -147,6 +150,7 @@ import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
   consumeInFlightTurnMarker,
+  peekInFlightTurnMarker,
   decideTurnResume,
   normalizeResumeBackend,
   readResumeFingerprint,
@@ -7112,7 +7116,7 @@ export class Daemon extends EventEmitter {
           preserveExactBytes: true,
           // #1690: our own /model holds every other delivery from its write on — before the lock is released, so a steer
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
-          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
+          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset === "clear") this.noteClaudeCleared(); if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
           ...(notifyWritten ? { beforePaneWrite: takeCheckpoint, ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)
@@ -17256,12 +17260,14 @@ export class Daemon extends EventEmitter {
     // A crash-loop-resume boot should attempt resume even though skipResume is false:
     // bootCrashLoopResume set at boot means we had a crash loop but try resume first.
     const priorHold = this.safeguardHold;
-    const attemptedResume = !this.skipResume && !this.config.conversion_reference;
+    let attemptedResume = !this.skipResume && !this.config.conversion_reference;
     // A resume launch may get a longer budget than a fresh one (kiro: the
     // conversation must come back from the backend before anything paints).
     const resumeBudget = attemptedResume ? this.startupBudgetFor(true) : undefined;
     let alive = await this.trySpawn(false, resumeBudget);
       this.startupAdmission?.();
+    // M-5961: a Claude launch follows the conversation record. What was launched counts from here on, not what was expected.
+    if (this.claudePlace() && this.backend.launchedConversation?.() === "fresh") attemptedResume = false;
 
     if (!alive && attemptedResume) {
       // Resume failed. Before abandoning the session:
@@ -17418,6 +17424,7 @@ export class Daemon extends EventEmitter {
     // Use the actual launch mode (a retained General can override skipResume).
     if (priorHold && this.backend.launchedConversation?.() === "fresh") this.releaseObsoleteSafeguard(priorHold);
     this.skipResume = false; // CLI started successfully — reset for next spawn
+    if (this.claudePlace()) this.emit("claude_conversation_started");   // M-5961: what the chat has to hear, also after a wake or a respawn in this process
     // OpenCode 2 allocates its --session id in memory before launch; persist it
     // as soon as startup succeeds so a SIGKILL, OOM or reboot before stop or
     // idle never orphans the conversation (M-4535).
@@ -18402,6 +18409,7 @@ export class Daemon extends EventEmitter {
     // the CLI its own (full) filter instead of the fleet's.
     admit();
     // M-5434: and lowers its own CPU priority, so that the agent's work never makes AgEnD itself wait for a core.
+    launchConfig = await this.withClaudeConversation(launchConfig); admit();
     const cmd = coredumpFilterLaunchPrefix() + agentPriorityLaunchPrefix(this.config.cpu_priority) + `${envPrefix} ` + this.backend!.buildCommand(launchConfig);
     this.launchSelection = { model: launchConfig.model };
     // Every launched command re-arms the passive-transient check, including a
@@ -18951,6 +18959,48 @@ export class Daemon extends EventEmitter {
     this.publishWorkingState("process");
   }
 
+  /** M-5961: where this agent's Claude keeps its conversation: the account it is launched on, and its folder. Null: not a Claude CLI of this computer. */
+  private claudePlace(): Place | null {
+    if (this.nativePaneLifecycle || this.backendKey() !== "claude-code" || !this.backend?.modelObservationLaunch || !this.config.working_directory) return null;
+    const options = this.config.backend_options?.["claude-code"];
+    return placeOf(isSharedCredentialProfile(options?.credential_profile) ? null : resolveCredentialProfile(options) ?? null, this.config.working_directory);
+  }
+
+  /**
+   * M-5961: every launch follows the agent's own conversation record and writes itself into it first; if it can't, nothing is
+   * launched. The CLI before this one has stopped: what it left is settled now, before anything is forgotten.
+   */
+  private async withClaudeConversation(config: CliBackendConfig): Promise<CliBackendConfig> {
+    const place = this.claudePlace(), launch = this.backend?.modelObservationLaunch?.().id;
+    if (!place || !launch) return config;
+    const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
+    let record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
+    record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(this.instanceDir));
+    const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
+    if (general) record = goesOn(record, { ...place, id: general });
+    else if (config.skipResume || config.conversionReference || this.config.conversion_reference) record = cleared(record, record.due);
+    const noted = noteLaunch(accounts, record, launch, place);
+    writeConversationRecord(this.instanceDir, noted.record);
+    this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
+    return { ...config, claudeConversation: { id: noted.launch.id, resume: !noted.launch.began } };
+  }
+
+  /** M-5961: AgEnD's own /clear reached the CLI. */
+  private noteClaudeCleared(): void {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (launch && record) try { writeConversationRecord(this.instanceDir, switchedByAgend(record, launch)); } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); }
+  }
+
+  /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
+  private checkpointClaudeConversation(): void {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (!launch || !record) return;
+    try {
+      const now = settle({ dataDir: getAgendHome() }, record, launch, readStatusLine(this.instanceDir));
+      if (now !== record && JSON.stringify(now) !== JSON.stringify(record)) writeConversationRecord(this.instanceDir, now);
+    } catch (err) { this.logger.warn({ err: (err as Error).message }, "The conversation record could not be kept up to date; the next start settles it"); }
+  }
+
   private saveSessionId(): void {
     if (this.nativePaneLifecycle) {
       try { this.nativePaneLifecycle.checkpointSession(); this.ownedWorkingSession = this.backend?.getSessionId() ?? null;
@@ -18958,6 +19008,7 @@ export class Daemon extends EventEmitter {
       catch (err) { this.logger.warn({ err }, "Native conversation checkpoint is unconfirmed"); }
       return;
     }
+    this.checkpointClaudeConversation();
     // When a resume failure has forced a fresh start, don't persist the stale id
     // back from statusline.json — that would re-arm --continue and re-loop.
     if (this.skipResume) return;

@@ -2001,6 +2001,10 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
       note: signInPauseLifted
         ? `Instance is paused; its sign-in pause was for the previous login, so it is now an ordinary pause and the next message wakes it with the new ${backendSwitched ? "backend" : "backend_options"}.`
         : `Instance is ${status}; the new ${backendSwitched ? "backend" : "backend_options"} apply when it next starts.`,
+      // M-5961: what becomes of the conversation, so that this answer is not taken for a clean switch.
+      ...(profileSwitched && !backendSwitched && credentialSwitchCarriesConversation(backendAfter)
+        ? { conversation_note: "The conversation is still under the previous account. AgEnD copies it to the new one right before the next start and resumes it there. If that can't be done, a new conversation begins, the agent's chat says so, and the earlier one is kept." }
+        : profileSwitched && credentialSwitchStartsFresh(backendAfter) ? { conversation_note: "This CLI's conversation doesn't move with the account: the next start may begin a new one." } : {}),
       ...(signInPauseLifted ? { sign_in_pause_lifted: true } : {}),
     });
     return;
@@ -2050,7 +2054,8 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
               // happen when the agent reaches for it.
               conversation_carried_over: carried || !switchLosesConversation,
               ...(carried
-                ? { conversation_note: "The conversation was copied into the new profile and resumed there (the old profile keeps its own copy). The switch does not by itself make the prompt cache cold: within the same cache scope (organization, and workspace where the provider isolates them) an unchanged model and prompt prefix are usually reused. The next reply may rebuild it (one slower, full-price turn) when the scope, the model or the profile's settings differ, or the cache has expired." }
+                ? carry?.result?.carried && carry.result.inPlace ? { conversation_note: "The agent went on with its conversation, which was already under this profile. Nothing was copied." }
+                : { conversation_note: "The conversation was copied into the new profile and resumed there (the old profile keeps its own copy). The switch does not by itself make the prompt cache cold: within the same cache scope (organization, and workspace where the provider isolates them) an unchanged model and prompt prefix are usually reused. The next reply may rebuild it (one slower, full-price turn) when the scope, the model or the profile's settings differ, or the cache has expired." }
                 : switchLosesConversation
                 ? { handover_chars: handoverChars, ...(carry?.result && !carry.result.carried ? { carry_failed: carry.result.reason } : {}) }
                 : { conversation_note: `${backendAfter} keeps its history outside the login, so it is shared across profiles; switching back to a profile returns to the same history.` }),

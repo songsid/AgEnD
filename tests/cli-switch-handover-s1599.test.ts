@@ -388,7 +388,13 @@ describe("S-1599: when a handover is due", () => {
     await start(config("claude-code")); consumed();
     expect(await start(config("claude-code", account("claude-code", "second")))).toBeNull();
     writeFileSync(join(dir(), "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));   // switchConversation: not carried
-    expect(await start(config("claude-code"))).toContain('You now use the default account instead of the account "second".');
+    expect(await start(config("claude-code"))).toContain('You now use the default account instead of the account "second".'); consumed();
+    // M-5961: the start takes a Claude conversation along itself and says what became of it, without the marker (claude-paused-account-carry-m5961).
+    const decided = (d: { copied: object | null; reason?: string }) => (fm as unknown as { claudeStarts: Map<string, object> }).claudeStarts.set("worker", d);
+    decided({ copied: { bytes: 1, ms: 1, replacedOlderCopy: false } }); expect(await start(config("claude-code", account("claude-code", "second")))).toBeNull();
+    decided({ copied: null }); expect(await start(config("claude-code"))).toBeNull();   // nothing to take along: cleared before
+    decided({ copied: null, reason: "copy failed" }); expect(await start(config("claude-code", account("claude-code", "second")))).toContain('You now use the account "second" instead of the default account.');
+    await start(config("codex")); consumed(); decided({ copied: { bytes: 1, ms: 1, replacedOlderCopy: false } }); expect(await start(config("claude-code"))).toContain("You now run on Claude Code instead of Codex.");   // another CLI comes first
   });
 
   it("an ACP agent's saved session is set aside: the other CLI never loads it", async () => {

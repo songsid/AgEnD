@@ -791,6 +791,21 @@ export function claudeSessionResumable(transcript: string): boolean {
   return lastTranscriptEntry(transcript, '"user"', e => e.type === "user" && e.isSidechain !== true
     && !!e.message && typeof e.message === "object" ? true : undefined) === true;
 }
+/**
+ * M-5961: the last thing said in this conversation: an answer, or a person's own message, and when. Null: nothing was. Claude
+ * 2.1.356 and 2.1.358 begin the file of a `/clear` with "user" entries for the command itself (measured), and write
+ * bookkeeping with a time of its own: neither is anything said. "unreadable": its last part was read and doesn't say.
+ */
+export function claudeLastSaid(transcript: string): { at: number | null } | null | "unreadable" {
+  return lastTranscriptEntry(transcript, '"role"', e => {
+    const message = e.message as { role?: unknown; content?: unknown } | undefined;
+    if (e.isSidechain === true || e.isMeta === true || !message || typeof message !== "object" || e.type !== "assistant" && e.type !== "user") return undefined;
+    const text = e.type === "assistant" ? null : typeof message.content === "string" ? message.content : Array.isArray(message.content) && message.content.length === 1 && (message.content[0] as { type?: unknown })?.type === "text" ? String((message.content[0] as { text?: unknown }).text) : null;
+    if (text !== null && /^\s*<(?:command-name|command-message|local-command-)/.test(text)) return undefined;
+    const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
+    return { at: Number.isFinite(at) ? at : null };
+  });
+}
 /** The release that added `-n, --name` (2.1.75's cli.js has no such option; 2.1.76's has it). */
 const CLAUDE_NAME_SINCE = [2, 1, 76] as const;
 /**
@@ -3237,7 +3252,17 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     const projects = join(claudeConfigDirFor(profileDir), "projects", claudeProjectKey(config.workingDirectory));
     const named = (transcript: string | null) => claudeSessionNameArg(config, this.instanceDir, this.binaryPath, transcript);
     let sessionName: string | null;
-    if (retainedGeneral) {
+    if (config.claudeConversation) {
+      const { id, resume } = config.claudeConversation, path = join(projects, `${id}.jsonl`);
+      if (retainedGeneral) {
+        try { if (!resume || id !== retainedGeneral || !lstatSync(path).isFile()) throw Error("not its saved conversation"); }
+        catch { throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed")); }
+      }
+      this.launchConversation = resume ? "own" : "fresh";
+      const flag = resume ? "--resume" : "--session-id";
+      cmd += ` ${flag} ${shellQuote(id)}`; args.push(flag, id);
+      sessionName = named(resume ? path : null);
+    } else if (retainedGeneral) {
       const path = join(projects, `${retainedGeneral}.jsonl`);
       try { if (!lstatSync(path).isFile()) throw Error("not regular"); }
       catch { throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed")); }

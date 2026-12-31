@@ -61,10 +61,7 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
   { why: "#5269: shared OpenCode executable names, major-specific version parsers and the shared UI mark", files: {
     "src/backend-availability.ts": 1, "src/backend/opencode2-probe.ts": 1, "src/ui/cli-picker.js": 1,
   } },
-  { why: "fleet-manager.ts: Windows General workspaces, Kiro-only paths, effort and display switches, and its backend tables", files: {
-    // S-1613: the two CLIs whose saved id is certainly this agent's own, also where it shares its folder with another agent of that CLI.
-    "src/fleet-manager.ts": 11,
-  } },
+  { why: "fleet-manager.ts: Windows General workspaces, Kiro-only paths, effort and display switches, and its backend tables", files: { "src/fleet-manager.ts": 10 } },
   // M-3522: the instructions file each CLI reads, moved out of fleet-manager.ts (one table, used there and by the Details size card).
   { why: "the project instructions file each CLI reads from its working directory", files: { "src/instruction-file-sizes.ts": 1 } },
   { why: "execution modes (#3731): which backends can run over ACP, one table keyed by CLI id that the config loader reads (that file imports nothing, so it cannot ask the registry)", files: { "src/adapters/config.ts": 2 } },
