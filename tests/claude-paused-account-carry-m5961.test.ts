@@ -156,6 +156,35 @@ describe("when it can't be taken along", () => {
     const first = r.boot("after"); vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("signed out"); }); await expect(r.start(first)).rejects.toThrow("signed out"); expect(first.notice).not.toHaveBeenCalled();
     const second = r.boot("after"); await r.start(second); began(r); expect(second.notice).toHaveBeenCalledTimes(1); const third = r.boot("after"); await r.start(third); expect(third.notice).not.toHaveBeenCalled();
   });
+  /** The real Daemon.start uses the mark up first, and only then can fail. */
+  const failsAfterMark = () => vi.mocked(Daemon.prototype.start).mockImplementationOnce(async function (this: any) { rmSync(join(this.instanceDir, "crash-state.json")); throw Error("CLI did not start"); });
+  it("the start fails after it used up the mark, with an older copy in place: the next one still begins anew, and says it once", async () => {
+    const r = await rig(); await r.start(r.boot("before")); await r.start(r.boot("after")); r.put("after", FIRST + LATER);
+    const copy = vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValue({ carried: false, reason: "not enough free space" });
+    for (let i = 0; i < 2; i++) { const fm = r.boot("before"); failsAfterMark(); await expect(r.start(fm)).rejects.toThrow("CLI did not start"); expect(fm.notice).not.toHaveBeenCalled(); }
+    const fm = r.boot("before"); await r.start(fm); began(r); expect(fm.notice).toHaveBeenCalledTimes(1); expect(copy).toHaveBeenCalledTimes(1); expect(r.read("before")).toBe(FIRST);
+    const again = r.boot("before"); await r.start(again); began(r); expect(again.notice).not.toHaveBeenCalled();   // no new conversation has an id yet: still not the older one
+    writeFileSync(join(r.instance, "session-id"), OTHER); r.put("before", said("the new one", "2026-12-31T09:00:00.000Z"), OTHER); await r.start(r.boot("before")); expect(readClaudeLastAccount(r.instance)?.leftBehind?.over).toBe(true);
+    writeFileSync(join(r.instance, "session-id"), SID); await r.start(r.boot("before")); resumed(r, "before");   // chosen by a person later: theirs to choose
+  });
+  it("switched back to the account it stayed under: it goes on there, whether or not that start had begun", async () => {
+    for (const early of [true, false]) {
+      const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(credentialProfileHome(r.dir, "claude-code", "after"), "projects"), "not a folder"); const fm = r.boot("after");
+      if (early) { vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("signed out"); }); await expect(r.start(fm)).rejects.toThrow(); } else await r.start(fm);
+      const back = r.boot("before"); await r.start(back); resumed(r, "before"); expect(back.notice).not.toHaveBeenCalled(); expect(readClaudeLastAccount(r.instance)?.leftBehind).toBeUndefined();
+    }
+  });
+  it("on to a third account after a failed copy: taken from where it stayed, not the older copy in between", async () => {
+    const r = await rig(); await r.start(r.boot("before")); await r.start(r.boot("after")); r.put("after", FIRST + LATER);
+    vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValueOnce({ carried: false, reason: "not enough free space" }); failsAfterMark(); await expect(r.start(r.boot("before"))).rejects.toThrow("CLI did not start");
+    const fm = r.boot("third"); await r.start(fm); resumed(r, "third"); expect(r.read("third")).toBe(FIRST + LATER); expect(fm.notice).not.toHaveBeenCalled(); expect(readClaudeLastAccount(r.instance)?.leftBehind).toBeUndefined();   // it is here now: nothing to say
+  });
+  it("a damaged entry about an earlier conversation is ignored, and the start goes on", async () => {
+    const r = await rig(); await r.start(r.boot("before"));
+    for (const leftBehind of [{ sessionId: SID }, { sessionId: SID, profiles: "x", at: "" }, { sessionId: SID, profiles: ["../x"], at: "" }, { sessionId: "../x", profiles: [null], at: "" }, null, 7]) {
+      writeFileSync(join(r.instance, "claude-last-account.json"), JSON.stringify({ profile: "before", workingDirectory: r.work, leftBehind })); const fm = r.boot("before"); await r.start(fm); resumed(r, "before"); expect(fm.notice).not.toHaveBeenCalled();
+    }
+  });
   it("a switch on a running agent whose copy fails says it too", async () => {
     const r = await rig(), fm = r.boot("before"); await r.start(fm); writeFileSync(join(credentialProfileHome(r.dir, "claude-code", "after"), "projects"), "not a folder"); await r.save(fm, "after"); began(r); expect(fm.notice).toHaveBeenCalledTimes(1);
   });

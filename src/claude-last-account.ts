@@ -17,19 +17,22 @@ export interface ClaudeLastAccount {
   /** null: the shared login. */
   profile: string | null;
   workingDirectory: string;
-  /** A conversation that could not be taken along: where it still is. `said`: the agent's chat has been told. */
-  leftBehind?: { sessionId: string; profiles: Array<string | null>; at: string; said?: true };
+  /** A conversation that could not be taken along: where it still is. `said`: the agent's chat has been told. `over`: a new one has begun since. */
+  leftBehind?: { sessionId: string; profiles: Array<string | null>; at: string; said?: true; over?: true };
 }
 /** `ambiguous`: it is under more than one other account, and which copy is the latest can't be told. */
 export type ClaudeCarrySource = { sessionId: string; from: string | null; ambiguous?: undefined } | { sessionId: string; ambiguous: Array<string | null> };
 const FILE = "claude-last-account.json", SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const small = (path: string): string | null => { try { const st = lstatSync(path); return st.isFile() && st.size <= 16_384 ? readFileSync(path, "utf8") : null; } catch { return null; } };
 
+const isAccount = (v: unknown): v is string | null => v === null || typeof v === "string" && isCredentialProfileName(v) && !isSharedCredentialProfile(v);
 export function readClaudeLastAccount(instanceDir: string): ClaudeLastAccount | null {
   try {
     const v = JSON.parse(small(join(instanceDir, FILE)) ?? "null") as ClaudeLastAccount | null;
-    if (!v || !(v.profile === null || typeof v.profile === "string" && isCredentialProfileName(v.profile) && !isSharedCredentialProfile(v.profile)) || typeof v.workingDirectory !== "string" || !v.workingDirectory) return null;
-    return v;
+    if (!v || !isAccount(v.profile) || typeof v.workingDirectory !== "string" || !v.workingDirectory) return null;
+    const l = v.leftBehind as ClaudeLastAccount["leftBehind"] | null, ok = !!l && typeof l.sessionId === "string" && SESSION_ID.test(l.sessionId) && typeof l.at === "string"
+      && Array.isArray(l.profiles) && l.profiles.length > 0 && l.profiles.every(isAccount);
+    return { profile: v.profile, workingDirectory: v.workingDirectory, ...(ok ? { leftBehind: { sessionId: l.sessionId, profiles: l.profiles, at: l.at, ...(l.said === true ? { said: true as const } : {}), ...(l.over === true ? { over: true as const } : {}) } } : {}) };
   } catch { return null; }
 }
 export function writeClaudeLastAccount(instanceDir: string, value: ClaudeLastAccount): void {
@@ -45,6 +48,17 @@ export function claudeSessionOf(instanceDir: string): string | null {
 /** A start that will not resume (a fresh start was asked for, or the session is broken) has nothing to take along. */
 export function startsWithoutResume(instanceDir: string): boolean {
   try { return startsFresh(JSON.parse(small(join(instanceDir, "crash-state.json")) ?? "null") as CrashState | null); } catch { return false; }
+}
+/**
+ * What a conversation that stayed behind means for a start on `to`. The mark for a fresh start is used up as the agent's
+ * process begins, so a start that then fails leaves nothing but the record: until a new conversation has begun, the next
+ * start is still to begin one ("fresh"), never to go on with an older copy it finds. Back on an account that has it, it
+ * goes on there ("home").
+ */
+export function leftBehindAtStart(instanceDir: string, to: string | null, workingDirectory: string): "home" | "fresh" | null {
+  const last = readClaudeLastAccount(instanceDir), left = last?.leftBehind;
+  if (!left || left.over || last.workingDirectory !== workingDirectory || claudeSessionOf(instanceDir) !== left.sessionId) return null;
+  return left.profiles.includes(to) ? "home" : last.profile === to ? "fresh" : null;
 }
 export function claudeTranscriptIn(dataDir: string, profile: string | null, workingDirectory: string, sessionId: string): string | null {
   const path = join(claudeConfigDirFor(profile ? credentialProfileHome(dataDir, "claude-code", profile) : null), "projects", claudeProjectKey(workingDirectory), `${sessionId}.jsonl`);
@@ -63,7 +77,12 @@ export async function claudeAccountToCarryFrom(o: { dataDir: string; instanceDir
   const has = (profile: string | null) => claudeTranscriptIn(o.dataDir, profile, o.workingDirectory, sessionId);
   const last = readClaudeLastAccount(o.instanceDir);
   // Another folder is another conversation, whatever the account.
-  if (last) return last.workingDirectory === o.workingDirectory && last.profile !== o.to && has(last.profile) ? { from: last.profile, sessionId } : null;
+  if (last) {
+    if (last.workingDirectory !== o.workingDirectory || last.profile === o.to) return null;
+    // It never got to the recorded account: it is still where it stayed, and a copy found there is an older one.
+    const left = last.leftBehind, at = left && !left.over && left.sessionId === sessionId ? left.profiles.filter((p) => p !== o.to && has(p)) : has(last.profile) ? [last.profile] : [];
+    return at.length > 1 ? { ambiguous: at, sessionId } : at.length ? { from: at[0]!, sessionId } : null;
+  }
   if (has(o.to)) return null;
   let names: string[] = [];
   try { names = readdirSync(join(o.dataDir, "credential-profiles", "claude-code"), { withFileTypes: true }).filter((e) => e.isDirectory() && isCredentialProfileName(e.name) && !isSharedCredentialProfile(e.name)).map((e) => e.name); } catch { /* no accounts of its own */ }
