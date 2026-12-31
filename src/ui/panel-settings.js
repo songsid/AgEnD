@@ -899,9 +899,9 @@ export function makeCtx(data, setData, stage, unstage, reload, reloadLive, alive
       else if (res.body && res.body.held) toast(res.body.message);
       await reloadLive();
     },
-    async startStop(name, running) {
+    async startStop(name, running, inst) {
       if (running) {
-        const confirmed = await confirmStopAgent(name);
+        const confirmed = await confirmStopAgent(shortName(name, inst));   // as its row names it
         if (!confirmed || !alive()) return;
       }
       const res = await api(running ? `/stop/${encodeURIComponent(name)}` : `/api/instance/${encodeURIComponent(name)}/start`, { method: "POST" }).catch(() => ({ ok: false, body: {} }));
@@ -983,7 +983,7 @@ function Agents({ ctx, search, clearSearch, openDialog }) {
             ${st === "paused" ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "wake", () => ctx.pauseWake(name, "wake"))}>${label("wake", tn("wake"))}</button>` : null}
             ${["stopped", "crashed"].includes(st) ? html`<button type="button" class="btn btn-sm" disabled=${working} onClick=${() => run(name, "startStop", () => ctx.startStop(name, false))}>${label("startStop", tn("start"))}</button>` : null}
             <${Menu} cls="s-agent-menu" fit=${true} label=${t("app.more")} items=${[
-              st === "running" ? { key: "stop", label: label("startStop", tn("stopAgentMenu")), hint: tn("stopAgentHint"), title: tn("stopAgentHint"), icon: "stop", itemClass: "s-agent-stop", disabled: working, onSelect: () => run(name, "startStop", () => ctx.startStop(name, true)) } : null,
+              st === "running" ? { key: "stop", label: label("startStop", tn("stopAgentMenu")), hint: tn("stopAgentHint"), title: tn("stopAgentHint"), icon: "stop", itemClass: "s-agent-stop", disabled: working, onSelect: () => run(name, "startStop", () => ctx.startStop(name, true, inst)) } : null,
               { key: "delete", label: tn("deleteAgentMenu"), icon: "trash", danger: true, divider: st === "running", disabled: working, onSelect: () => ctx.deleteAgent(name) },
             ]} />
           </span>

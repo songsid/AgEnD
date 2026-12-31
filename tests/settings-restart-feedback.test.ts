@@ -339,6 +339,18 @@ describe("Start / Stop / Pause / Wake show that they are working and cannot be r
     expect((await stopItem("alpha")).disabled).toBe(false);
   });
 
+  it("the Stop question names the agent as its row does (S-1552)", async () => {
+    withAgents(() => ok({}));
+    const work = script;
+    script = (path, method) => path === "/api/settings/fleet/raw" ? ok({ defaults: {}, instances: { alpha: { working_directory: "/tmp/a", display_name: "Alpha Writer" } } }) : work(path, method);
+    (globalThis as any).confirm = vi.fn(() => false);
+    await mountSettings();
+    await vi.waitFor(() => expect(row("Alpha Writer")).toBeDefined());
+    await press(await stopItem("Alpha Writer"));
+    await settle();
+    expect((globalThis as any).confirm).toHaveBeenCalledWith("Stop Alpha Writer? This interrupts any work in progress.");
+  });
+
   it("disables the pressed agent's buttons and labels the pressed one while the request is in flight", async () => {
     let release!: () => void; const gate = new Promise<void>(r => { release = r; });
     withAgents(async () => { await gate; return ok({}); });
