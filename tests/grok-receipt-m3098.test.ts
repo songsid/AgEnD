@@ -125,9 +125,8 @@ describe("the delivery path, end to end on the recorded frames", () => {
     expect(taken.ok).toBe(true); expect(taken.sent).toEqual(["Enter"]);
   });
   it.each(VERSIONS)("%s: S-1723: the box missing in the look before the paste: the same echo, read afterwards, is no new one", async v => {
-    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 1, boxMissing: 99 })).ok).toBe(false);
-    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 1, boxMissing: 1 })).ok).toBe(false);
-    expect((await write(v, "15-short-after-8s", SHORT, { echoes: 2, boxMissing: 1 })).ok).toBe(true);
+    const at = (echoes: number, boxMissing: number) => write(v, "15-short-after-8s", SHORT, { echoes, boxMissing }).then(r => r.ok);
+    expect(await Promise.all([at(1, 99), at(1, 1), at(2, 1)])).toEqual([false, false, true]);
   });
 });
 
