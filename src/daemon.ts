@@ -18594,10 +18594,13 @@ export class Daemon extends EventEmitter {
     await (createdPane ? this.controlClient?.registerWindow(windowId, createdPane) : this.controlClient?.registerWindow(windowId));
     this.bindInstanceStateOutputListener(windowId);
     // M-5999: the CLI is over before the wait is. A stop or pause closes the window too: that is a cancelled launch, never a failed one.
-    const over = async (wait: Promise<unknown>): Promise<boolean> => {
-      if (!await this.endedDuring(wait)) return false;
+    const notCancelled = () => {
       admit();
       if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while its CLI was starting");
+    };
+    const over = async (wait: Promise<unknown>): Promise<boolean> => {
+      if (!await this.endedDuring(wait)) return false;
+      notCancelled();
       return true;
     };
     if (this.controlClient) {
@@ -18624,7 +18627,9 @@ export class Daemon extends EventEmitter {
     // but a startup crash would already be caught by waitForOutput/waitForIdle above.
     // Wait for a person outside the shared spawn gate. Never send startup dismissal keys to this menu.
     if (backendConfig.conversionReference) return true;
-    return this.finishStartupScan(STARTUP_DIALOG_BUDGET_MS);
+    const up = await this.finishStartupScan(STARTUP_DIALOG_BUDGET_MS);
+    if (!up) notCancelled();
+    return up;
   }
 
   /**
@@ -18716,6 +18721,17 @@ export class Daemon extends EventEmitter {
     const ownerFence = this.launchFenceEpoch;
     const owned = () => !this.deliveryWritesStopping && this.tmux === ownerTmux
       && this.spawnGeneration === ownerSpawn && this.launchFenceEpoch === ownerFence;
+    /**
+     * M-5999: false once the CLI is over, null while it is not known to be. A CLI that ended leaves a readable screen: an old prompt on it is
+     * not a ready one, and its last words are not a slow start. Over because this launch was replaced or stopped: retired, as below.
+     */
+    const verdictIfOver = async (): Promise<boolean | null> => {
+      if (!await this.cliEnded()) return null;
+      this.startupAdmission?.();
+      if (owned()) return false;
+      this.logger.info("Startup dialog scan superseded by a newer launch, pause or stop — retiring without answering");
+      return true;
+    };
     do {
       this.startupAdmission?.();
       attempts++;
@@ -18736,10 +18752,14 @@ export class Daemon extends EventEmitter {
         this.logger.debug({ err, captureFailures }, "capture-pane failed during the startup dialog scan — retrying");
         // Only a POSITIVE dead pane ends the scan; an unanswerable liveness
         // query is the same transient trouble and must not clear the session.
-        if (await this.cliEnded()) return false;
+        const verdict = await verdictIfOver();
+        if (verdict !== null) return verdict;
         await sleep();
         continue;
       }
+      // Asked after every screen that was read, before anything on it is believed or answered.
+      const verdict = await verdictIfOver();
+      if (verdict !== null) return verdict;
       try {
         // Some TUIs expose a real-looking input row before they accept Enter.
         // This phase clears by itself: never send a key, and let its structural
@@ -18868,7 +18888,8 @@ export class Daemon extends EventEmitter {
             } else {
               await new Promise(r => setTimeout(r, Math.min(3_000, renderWait)));
             }
-            if (await this.cliEnded()) return false;
+            const verdict = await verdictIfOver();
+            if (verdict !== null) return verdict;
             matched = true;
             break;
           }
@@ -18939,11 +18960,15 @@ export class Daemon extends EventEmitter {
         this.startupAdmission?.();
         // Key sends / isWindowAlive failing: same rule — log, retry within the budget.
         this.logger.warn({ err }, "startup dialog scan step failed — retrying");
-        if (await this.cliEnded()) return false;
+        const verdict = await verdictIfOver();
+        if (verdict !== null) return verdict;
       }
       await sleep();
     } while (remaining() > 0);
-    // Budget exhausted. Never silently: say which way it went.
+    // Budget exhausted: whatever is on screen, a CLI that is over is not a ready one.
+    const verdict = await verdictIfOver();
+    if (verdict !== null) return verdict;
+    // Never silently: say which way it went.
     if (lastTransient) {
       this.logger.warn({ description: lastTransient.description, attempts, budgetMs },
         "Startup scan exhausted while CLI input was still unavailable — retaining the delivery guard");

@@ -124,6 +124,49 @@ describe("a start whose CLI is over", () => {
     expect(ms).toBeLessThan(3_000);
   });
 
+  /** Alive when the scan begins and over from the nth question on, while its last screen can still be read. */
+  function dying(screen: string, aliveFor: number, end: WindowState = "dead"): AnyDaemon {
+    let asked = 0;
+    const d = starting(() => ++asked > aliveFor ? end : "alive");
+    d.tmux.capturePane = vi.fn(async () => screen);
+    d.tmux.sendSpecialKey = vi.fn(async () => true); d.tmux.sendKeys = vi.fn(async () => true);
+    return d;
+  }
+
+  it.each([
+    ["an old prompt", "❯ "],
+    ["its last words", "Error: something went wrong\nPane is dead (status 1)"],
+    ["nothing", ""],
+  ])("a CLI that ends after the first check, with %s still readable: failed within seconds, never ready", async (_n, screen) => {
+    for (const aliveFor of [1, 2]) {
+      const d = dying(screen, aliveFor), { v, ms } = await timed(d["finishStartupScan"](30_000));
+      expect(v, `alive for ${aliveFor}`).toBe(false);
+      expect(ms).toBeLessThan(3_000);
+    }
+  });
+
+  it("a question on the last screen of a CLI that is over gets no key", async () => {
+    const d = dying("Trust the files here?\n❯ 1. Yes", 1);
+    d.backend.getStartupDialogs = () => [{ pattern: /Trust the files/, keys: ["Enter"], description: "a question" }];
+    expect((await timed(d["finishStartupScan"](30_000))).v).toBe(false);
+    expect(d.tmux.sendSpecialKey).not.toHaveBeenCalled();
+    expect(d.tmux.sendKeys).not.toHaveBeenCalled();
+  });
+
+  it("a CLI that lives is ready as before, and no answer about it changes nothing", async () => {
+    for (const state of ["alive", "unknown"] as const) expect((await timed(dying("❯ ", 1, state)["finishStartupScan"](30_000))).v).toBe(true);
+  });
+
+  it("stopped during the scan: a cancelled start, not a failed one", async () => {
+    const d = dying("Error: bye", 3);
+    const really = d.tmux.windowState;
+    d.tmux.windowState = vi.fn(async () => { const s = await really(); if (s === "dead") d["launchFenceEpoch"]++; return s; });
+    d.controlClient.waitForOutput = vi.fn(async () => true); d.controlClient.waitForIdle = vi.fn(async () => true);
+    const { v, e } = await timed(d["trySpawnInsideGate"](false, 60_000));
+    expect(v === false, "never reported as a CLI that failed to start").toBe(false);
+    if (e) expect(String(e)).toMatch(/Launch cancelled/);
+  });
+
   it("the log waits a moment for an exit code that tmux does not know yet", async () => {
     const d = starting(() => "dead"), warn = vi.fn();
     d.logger = { warn, debug: vi.fn(), info: vi.fn(), error: vi.fn() };
