@@ -4,11 +4,11 @@ import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { offences } from "./helpers/hub-vocabulary.js";
 
-let panel: any, clients: any, words: any, roles: any;
+let panel: any, clients: any, words: any, roles: any, nav: any;
 const pages: AppPage[] = [];
 beforeAll(async () => {
   const p = page();
-  panel = await import("/ui/js/panel-hub.js"); clients = await import("/ui/js/hub-client.js"); words = await import("/assets/app-i18n.js"); roles = await import("/ui/js/hub-roles.js"); await import("/ui/js/hub-audit-notice.js");
+  panel = await import("/ui/js/panel-hub.js"); clients = await import("/ui/js/hub-client.js"); words = await import("/assets/app-i18n.js"); roles = await import("/ui/js/hub-roles.js"); nav = await import("/assets/app-nav.js"); await import("/ui/js/hub-audit-notice.js");
   p.restore();
 });
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } panel.resetHubSession(); clients.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -22,6 +22,7 @@ async function admin(o: { lang?: string; admin?: boolean; roles?: boolean; start
     adminOverview: async () => ({ ok: true, fleets: [], pairings: [], permissions: ["fleets.manage"] }), thisHubV1: true, thisHub: no, sessionLimits: no, groupPolicyV1: true, groupPolicy: no, roleSettingsV1: o.roles !== false, roles: vi.fn(no),
     auditRecordNotices: vi.fn(async () => ({ ok: true, notices: [], ...(o.started ? { started: o.started } : {}) })), auditRecordNoticeSeen: vi.fn(o.seen ?? (async () => ({ ok: true }))) };
   clients.setHubClient(c); vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ ok: false, code: "unavailable" }) })));
+  nav.startRouter((globalThis as any).window ?? globalThis);   // as the app shell does at boot
   await p.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "admin" } })); await settle(40);
   const box = () => p.root.querySelector(".hub-audit-started") as any, button = (label: string) => [...(box()?.querySelectorAll("button") ?? [])].find((b: any) => b.textContent.trim() === label) as any;
   return { p, c, box, button, tab: () => (p.root.querySelector('.hub-admin-tab[aria-current="page"]') as any)?.textContent };
@@ -43,13 +44,17 @@ it("stays when it couldn't be put away", async () => {
   const a = await admin({ started: { id: 7 }, seen: async () => ({ ok: false, code: "unavailable" }) }); await until(a.box);
   fire(a.button("Got it"), "click"); await settle(20); expect(a.box()).toBeTruthy(); expect(a.button("Got it").disabled).toBeFalsy();
 });
-it("says nothing without a notice, and somebody who isn't a Hub administrator never asks", async () => {
+it("says nothing without a notice", async () => {
   const none = await admin(); await until(() => none.c.auditRecordNotices.mock.calls.length); await settle(20); expect(none.box()).toBeFalsy();
+});
+it("somebody who isn't a Hub administrator never asks", async () => {
   const manager = await admin({ admin: false, started: { id: 7 } }); await settle(40); expect(manager.box()).toBeFalsy(); expect(manager.c.auditRecordNotices).not.toHaveBeenCalled();
 });
-it("opens the audit log, and has no button for it on a Hub without that page", async () => {
+it("opens the audit log", async () => {
   const a = await admin({ started: { id: 7 } }); await until(a.box); fire(a.button("Open audit log"), "click");
   await until(() => a.tab() === "Permissions" && a.c.roles.mock.calls.length); expect(a.p.window.location.search).toBe("?view=audit"); expect(a.box()).toBeTruthy();
+});
+it("has no button for the audit log on a Hub without that page", async () => {
   const without = await admin({ roles: false, started: { id: 7 } }); await until(without.box); expect(without.button("Open audit log")).toBeFalsy(); expect(without.button("Got it")).toBeTruthy();
 });
 it("the roles page starts on the audit log when asked, and goes back to it when asked again", async () => {
@@ -57,7 +62,7 @@ it("the roles page starts on the audit log when asked, and goes back to it when 
   const me = { realm: "corp", objectId: "a" }, view = { policy: { roles: [], assignments: [], denies: [], rolesActive: true, state: "enabled", realm: "corp", generation: "g", revision: 1 }, permissions: [], root: me, actor: me, management: ["hub.admin", "roles.assign", "audit.view"], personLabels: [], rootSelfUsed: true };
   const client = { roles: async () => ({ ok: true, view }), roleAudit: async () => ({ ok: true, rows: [], nextCursor: null }) };
   const on = () => (p.root.querySelector('[role=tab][aria-selected="true"]') as any)?.textContent;
-  await p.mount(h(roles.HubRoles, { client, start: "audit:1" })); await until(on); expect(on()).toBe("Audit log");
+  await p.mount(h(roles.HubRoles, { client, start: "audit:1" })); await settle(15); fire(p.document.querySelector('[data-hub-roles-css="1"]')!, "load"); await until(on); expect(on()).toBe("Audit log");
   fire([...p.root.querySelectorAll("[role=tab]")].find((e: any) => e.textContent === "People") as any, "click"); await until(() => on() === "People");
   await p.mount(h(roles.HubRoles, { client, start: "audit:2" })); await until(() => on() === "Audit log");
 });
