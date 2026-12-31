@@ -237,6 +237,7 @@ describe("Details (Q1 = B)", () => {
     expect(calls.filter(c => c.startsWith("POST"))).toEqual([]);
     expect(asked).toEqual(["Stop web-dev? This interrupts any work in progress."]);
     // It names the agent as this page's title does.
+    const { applyStatus } = await import("/assets/app-store.js");
     applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, display_name: "Web Builder" } : i) }); await settle(4);
     answer = true;
     await choose(pg, "Stop agent");

@@ -148,7 +148,7 @@ function DetailsView({ name, inst, navKey, exec, awaiting }) {
     else toast(t(verb === "start" ? "chat.started" : verb === "stop" ? "chat.stoppedInst" : "chat.restarted", name));
   });
   // S-1552: asked first, as in Settings. The page may have moved to another agent while the question was open.
-  const stopAgent = async () => { if (await confirmStopAgent(shown) && lease.current()) await lifecycle("stop"); };
+  const stopAgent = async () => { if (await confirmStopAgent(shownName(inst, name)) && lease.current()) await lifecycle("stop"); };
   const pauseWake = (verb) => act(verb, async () => {
     const res = await api(`/api/settings/instances/${encodeURIComponent(name)}/${verb}`, { method: "POST" }).catch(() => ({ ok: false, body: {} }));
     if (!res.ok) toast((res.body && res.body.error) || t("chat.dActionFailed"), false);
