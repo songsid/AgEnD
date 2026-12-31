@@ -14,6 +14,7 @@ import yaml from "js-yaml";
 import * as scratch from "./helpers/fleet-scratch-dir.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { Daemon } from "../src/daemon.js";
+import { IpcServer } from "../src/channel/ipc-bridge.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
@@ -23,6 +24,7 @@ import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
 
+const realStart = Daemon.prototype.start;
 const rigs: Array<{ dir: string; fm: any }> = [];
 afterEach(async () => {
   try { for (const { dir, fm } of rigs.splice(0)) { fm.memoryPressure?.stop(); fm.spawnGate.shutdown(); fm.stormWindow.shutdown(); await scratch.removeFleetDir(dir, fm); } }
@@ -156,8 +158,14 @@ describe("when it can't be taken along", () => {
     const first = r.boot("after"); vi.mocked(Daemon.prototype.start).mockImplementationOnce(async () => { throw Error("signed out"); }); await expect(r.start(first)).rejects.toThrow("signed out"); expect(first.notice).not.toHaveBeenCalled();
     const second = r.boot("after"); await r.start(second); began(r); expect(second.notice).toHaveBeenCalledTimes(1); const third = r.boot("after"); await r.start(third); expect(third.notice).not.toHaveBeenCalled();
   });
-  /** The real Daemon.start uses the mark up first, and only then can fail. */
-  const failsAfterMark = () => vi.mocked(Daemon.prototype.start).mockImplementationOnce(async function (this: any) { rmSync(join(this.instanceDir, "crash-state.json")); throw Error("CLI did not start"); });
+  /** The real Daemon.start: it reads the mark and uses it up, then fails at its next step, before any CLI. */
+  const failsAfterMark = () => {
+    vi.spyOn(IpcServer.prototype, "listen").mockRejectedValueOnce(Error("CLI did not start")); vi.spyOn(Daemon.prototype, "abortStartup").mockResolvedValue(undefined);
+    vi.mocked(Daemon.prototype.start).mockImplementationOnce(async function (this: Daemon) {
+      const mark = join((this as any).instanceDir, "crash-state.json"); expect(existsSync(mark)).toBe(true);
+      try { await realStart.call(this); } finally { expect(existsSync(mark)).toBe(false); expect((this as any).skipResume).toBe(true); }
+    });
+  };
   it("the start fails after it used up the mark, with an older copy in place: the next one still begins anew, and says it once", async () => {
     const r = await rig(); await r.start(r.boot("before")); await r.start(r.boot("after")); r.put("after", FIRST + LATER);
     const copy = vi.spyOn(carryModule, "carryClaudeConversation").mockResolvedValue({ carried: false, reason: "not enough free space" });
