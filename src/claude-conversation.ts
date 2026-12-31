@@ -207,8 +207,12 @@ function isLost(a: Accounts, c: Conversation, message: InFlightTurnMarker): bool
   // Later than that, or, without a note, not before it was sent. Where that can't be told, the chat hears it: better once too often.
   return at === null || (before?.tailTimestampMs != null ? at <= before.tailTimestampMs : at < message.armedAt);
 }
-/** AgEnD has typed a `/clear` into this launch: until something shows what came of it, the conversation before it is not certain any more. */
-export const switchedByAgend = (record: ConversationRecord, launch: string): ConversationRecord => record.launch?.launch === launch ? { ...record, launch: { ...record.launch, switched: true } } : record;
+/** AgEnD types a `/clear` into this launch: until something shows what came of it, the conversation before it is not certain any more. `typed` false: it didn't. */
+export function switchedByAgend(record: ConversationRecord, launch: string, typed = true): ConversationRecord {
+  if (record.launch?.launch !== launch || !!record.launch.switched === typed) return record;
+  const { switched, ...note } = record.launch;
+  return { ...record, launch: typed ? { ...note, switched: true } : note };
+}
 
 // ── What a start does ──
 

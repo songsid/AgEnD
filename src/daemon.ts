@@ -7072,6 +7072,7 @@ export class Daemon extends EventEmitter {
         return;
       }
       const verdict: DeliveryVerdict = { reached: false };
+      let clearNoted = false;
       let codexBefore: CodexSwitchBefore | null = null;
       let cliBefore: CliSwitchBefore | null = null;
       try {
@@ -7117,8 +7118,10 @@ export class Daemon extends EventEmitter {
           preserveExactBytes: true,
           // #1690: our own /model holds every other delivery from its write on — before the lock is released, so a steer
           // or /btw waiting on it cannot type into the gap before claude paints "Switch model?" (default cursor: Yes).
-          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset === "clear") this.noteClaudeCleared(); if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
-          ...(notifyWritten ? { beforePaneWrite: takeCheckpoint, ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
+          ...(ownSwitch || notifyWritten || contextReset ? { onPaneWritten: () => { if (contextReset) { this.resetInboundPresentation(); this.resetRoomConversation(); } if (ownSwitch) { this.ownSwitch = ownSwitch; if (currentModelOwner()) modelObserver?.ownIntent(ownSwitch.requested); } tellWritten(true); } } : {}),
+          // M-5961: noted before it is typed. The proof that it arrived can take longer than the CLI lives, and a start meanwhile has to know.
+          ...(contextReset === "clear" || notifyWritten ? { beforePaneWrite: () => { if (contextReset === "clear") clearNoted = this.noteClaudeCleared() || clearNoted; if (notifyWritten) takeCheckpoint(); } } : {}),
+          ...(notifyWritten ? { ...(this.backend?.compactPaneUi?.() ? { lookBeforePaneWrite: lookBefore } : {}) } : {}),
         });
         tellWritten(false);                                                // never written (once told, this says nothing)
         if (delivered) this.finishDurableSubmission(durableAttempt ?? null, verdict);
@@ -7148,6 +7151,8 @@ export class Daemon extends EventEmitter {
         if (ownSwitch) { if (this.ownSwitch === ownSwitch) this.ownSwitch = null; reportSwitch({ outcome: "not_confirmed" }); }
         tellWritten(false);
         return;
+      } finally {
+        if (clearNoted && !verdict.paneWriteStarted) this.noteClaudeCleared(false);   // nothing was typed after all
       }
       if (confirmClear) await this.confirmBackendClearDialog();
       if (ownSwitch) {
@@ -18984,10 +18989,11 @@ export class Daemon extends EventEmitter {
 
   /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
   private claudeKnowsNoConversation = false;
-  /** M-5961: AgEnD's own /clear reached the CLI. */
-  private noteClaudeCleared(): void {
-    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
-    if (launch && record) try { writeConversationRecord(this.instanceDir, switchedByAgend(record, launch)); } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); }
+  /** M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. */
+  private noteClaudeCleared(typed = true): boolean {
+    const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null, next = launch && record ? switchedByAgend(record, launch, typed) : record;
+    if (!next || next === record) return false;
+    try { writeConversationRecord(this.instanceDir, next); return true; } catch (err) { this.logger.warn({ err: (err as Error).message }, "Could not note a /clear in the conversation record"); return false; }
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
