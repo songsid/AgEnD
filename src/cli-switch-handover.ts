@@ -8,11 +8,11 @@
  * records each time it is due and never stored. It stays due (`owes`) until the CLI has taken it.
  */
 import { existsSync, readFileSync, renameSync, statSync } from "node:fs";
-import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { credentialSwitchCarriesConversation, credentialSwitchStartsFresh } from "./backend/credential-profile.js";
+import { execFile } from "./child-process.js";
 import type { OldTranscript } from "./cli-transcripts.js";
 import { escapeInboundBody, escapeInboundField } from "./inbound-presentation.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
