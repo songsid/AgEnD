@@ -773,3 +773,33 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect([t.kb(), t.vars()[0]]).toEqual([true, "490px"]);
   });
 });
+
+describe("S-1616: the Hub's page holds still while an IME composes in its box", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  it("the Hub: a pan while composing: no scroll until the composition ends", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await settle();
+    fire(box, "compositionstart");
+    const before = t.scrolls.length;
+    t.vv.offsetTop = 60; t.vv.emit("scroll"); await wait(1000); await settle();
+    expect([t.scrolls.length - before, t.kb()]).toEqual([0, true]);
+    fire(box, "compositionend"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop]).toEqual([1, 0]);
+  });
+  it("the Hub: a view read tall for a moment mid-composition: its next keys still hold the page, until the IME is done", async () => {
+    const t = await phone({ standalone: true, hub: true });
+    const box = t.pg.root.querySelector("#box") as any;
+    const key = (data: string, inputType = "insertCompositionText") => fire(box, "input", { isComposing: inputType === "insertCompositionText", inputType, data });
+    await t.focus(); t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    fire(box, "compositionstart");
+    t.vv.height = 844; t.vv.emit("resize"); await wait(800); await settle();   // long enough for the composition to be taken for over
+    t.vv.height = 490; t.vv.emit("resize"); await wait(900); await settle();
+    const before = t.scrolls.length;
+    key("ㄐ"); t.vv.offsetTop = 40; t.vv.emit("scroll"); await wait(400); await settle();
+    key("ㄐㄧ"); await wait(400); await settle();
+    expect(t.scrolls.length - before, "no scroll while the IME composes").toBe(0);
+    key("機", "insertFromComposition"); await wait(400); await settle();
+    expect([t.scrolls.length - before, t.vv.offsetTop, t.vars()[0]]).toEqual([1, 0, "490px"]);
+  });
+});

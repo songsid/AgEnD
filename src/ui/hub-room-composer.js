@@ -460,7 +460,7 @@ export function restoreHubDraft(key, draft, since, epoch) {
   draftMarksChanged(true);
   return true;
 }
-export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null, onNamed = null }) {
+export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, draftKey = "", store, detail, reply = null, onReply = () => {}, closed = false, waiting = false, readFailed = false, blockedNote = null, inputRef, insertRef, editRef = null, attach = null, pending = null, canSendEmpty = false, withdraw = null, onNamed = null, imeRef = null }) {
   const saved = useMemo(() => hubDraft(draftKey), [draftKey]);
   const [value, setValue] = useState(() => saved?.text || ""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [pick, setPick] = useState(0);
   // M-3533: the mentions put in the box for a member, where they were put; each edit moves or retires them by its own
@@ -660,7 +660,7 @@ export function RoomComposer({ hidden = false, pane = null, bubbleRef = null, dr
     ${group && value.includes(hroom("mentionAll")) ? html`<p class="note hub-room-allbar" role="status">${allBar(detail)}</p>` : null}
     ${reply ? html`<div class="reply-bar" data-trust="composer" role="status"><span class="reply-text">${reply.sender ? `${reply.sender} · ` : ""}${String(reply.text || "").slice(0, 80)}</span>
       <button type="button" class="icon-btn reply-cancel" title=${hroom("cancel")} aria-label=${hroom("cancel")} onClick=${() => { onReply(null); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button></div>` : null}
-    <${ComposerInput} ids=${pane?.secondary ? { msgIn: "hubSecondMsg", sendBtn: "hubSecondSend", attachBtn: "hubSecondAttach" } : undefined} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
+    <${ComposerInput} imeRef=${imeRef} ids=${pane?.secondary ? { msgIn: "hubSecondMsg", sendBtn: "hubSecondSend", attachBtn: "hubSecondAttach" } : undefined} inputRef=${input} value=${value} attach=${attach} onPaste=${onPaste} held=${waiting} placeholder=${waiting ? (slow && !readFailed ? t("app.loading") : "") : room.assistant ? hroom("composerAssistant") : group ? (short ? hroom("composerShort") : hroom("composer", room.name || "")) : hroom("composerDirect", room.name || "")} onValue=${track} onKeyDown=${onKeyDown}
       controls=${palette ? paletteId : undefined} expanded=${!!palette} activeDescendant=${chosen ? optId(chosen) : undefined}
       stop=${{ hidden: true, disabled: true, title: t("chat.stopReply"), label: t("chat.stopReply"), onClick: () => {} }}
       send=${showsWithdraw

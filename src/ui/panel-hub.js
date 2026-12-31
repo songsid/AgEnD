@@ -1627,7 +1627,7 @@ function HubRoomView({ room: given }) {
   // Uploads still queued when the room is left are not started.
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
-  const input = useRef(null);
+  const input = useRef(null), imeRef = useRef(null);
   useEffect(() => { setTitle(room.exposureName || hw("askTitle")); }, [room.exposureName]);
   // #3226 E: the side panel for this room's HTML pages (the fleet's panel). Its "Reply about this page" / Point at it
   // lines go into this composer; leaving the room closes it.
@@ -1748,13 +1748,13 @@ function HubRoomView({ room: given }) {
         ${frozen ? html`<p class="hub-banner warn" role="status">${paused ? t("hubSharing.pausedChat", name) : hc("frozen", name)}</p>` : null}
         ${!closed ? html`<${QuotaBanner} room=${room} />` : null}
         ${denied && !closed ? html`<div class="hub-banner warn" role="status">${ha("refused")}<div class="n-actions"><button type="button" class="btn btn-sm" onClick=${() => store.refresh()}>${ha("check")}</button></div></div>` : null}
-        ${working ? html`<${HubWorkBar} name=${name} since=${working.since} />` : null}
+        ${working ? html`<${HubWorkBar} imeRef=${imeRef} name=${name} since=${working.since} />` : null}
         ${!closed && !frozen && !denied && !takesFiles ? html`<p class="note hub-files-off" role="status">${hf(pageFiles ? "off" : "reload")}</p>` : null}
         ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
         ${closed ? null : html`<div class="composer-box"><${PendingFiles} files=${files} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
           onAsText=${(key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); }}
           formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />
-          <${ComposerInput} inputRef=${input} value=${draft} placeholder=${hc("composer", name)} onValue=${setDraft}
+          <${ComposerInput} imeRef=${imeRef} inputRef=${input} value=${draft} placeholder=${hc("composer", name)} onValue=${setDraft}
           onKeyDown=${onKeyDown} onPaste=${(e) => { if (!frozen && !denied) pasteToAttach(e, attach); }} attach=${attach}
           stop=${{ hidden: true, disabled: true, title: hc("stop"), label: hc("stop"), onClick: () => {} }}
           send=${{ hidden: false, disabled: (!draft.trim() && !ready) || sending || frozen || denied || uploading, label: hc("send"), onClick: send }} /></div>`}
@@ -1769,9 +1769,9 @@ function HubRoomView({ room: given }) {
   </div>`;
 }
 
-function HubWorkBar({ name, since }) {
+function HubWorkBar({ name, since, imeRef = null }) {
   const [, tick] = useState(0);
-  useEffect(() => everyShown(() => tick((n) => n + 1), 1000), []);
+  useEffect(() => everyShown(() => { if (!imeRef?.current?.()) tick((n) => n + 1); }, 1000), []);   // S-1616: as hub-room-thread.js DirectStatusBar
   const R = globalThis.AgendChatRender;
   return html`<${WorkBarView} kind="working" label=${hc("working", name)} elapsed=${R && since ? R.formatElapsed(Math.max(0, Date.now() - since)) : ""} elapsedTitle=${hc("elapsed")} />`;
 }
