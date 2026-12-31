@@ -19,7 +19,7 @@ beforeEach(() => {
   for (const d of ["state", "work", "profile"]) mkdirSync(join(root, d), { mode: 0o700 });
   vault = new ClaudeCredentialVault(join(root, "state"));
   vault.write("spare", 0, "subscription", actor);
-  const binary = join(root, "claude");
+  const binary = join(root, "stand-in");
   writeFileSync(binary, `#!${process.execPath}
 const fs = require("node:fs"), at = f => require("node:path").join(${JSON.stringify(root)}, f);
 fs.appendFileSync(at("calls"), "x"); const list = JSON.parse(fs.readFileSync(at("answers.json"), "utf8")), n = fs.readFileSync(at("calls"), "utf8").length, a = list[Math.min(n, list.length) - 1];
