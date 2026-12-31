@@ -17,8 +17,9 @@ differently, that is a bug or needs a decision: say so.
   through fleet tools, never through their files or terminals.
 - **Topic**: one agent's chat home. The commands that belong to General work only in General's topic.
 - **Team**: agents grouped for messages and display. Neither a team, nor leading one, nor `reports_to` gives authority.
-- **General**: the fleet's administrator agent. It runs the fleet without extra confirmation, but a fleet admin confirms
-  sensitive config (tokens and access). It proposes contact changes and never confirms them. See `admin`.
+- **General**: the fleet's administrator agent. It carries out admin work for whoever may talk to it in the General topic.
+  It runs the fleet without extra confirmation, but a fleet admin confirms sensitive config (tokens and access). It proposes
+  contact changes and never confirms them. See `admin`.
 - A Windows agent asked for by anyone but General waits for a fleet admin, and that request can't set `tool_set`.
 
 ## Tool set
@@ -34,8 +35,8 @@ The tools an agent may call, checked on every call. A refusal names your tool se
 
 ## People
 
-- **Fleet admin**: a person listed as one in the config. On a web-only fleet it is the **host owner**, the person on the
-  AgEnD computer. Being allowed to chat doesn't make someone an admin.
+- **Fleet admin**: a person listed as one in the config. Admin is granted per person, never per instance. On a web-only
+  fleet it is the **host owner**, the person on the AgEnD computer. Being allowed to chat doesn't make someone an admin.
 - **Guest**: sees only the agents they were given. A Hub administrator or a Hub asker has no authority in the fleet.
 - Never confirm, answer or sign in for a person. What waits for one is in **Needs you**: say what waits and who decides.
 - Opening a public link, pairing a PC and allowing connections from outside are the person's steps. Tell them where.

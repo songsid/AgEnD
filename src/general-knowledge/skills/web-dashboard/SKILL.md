@@ -193,7 +193,7 @@ link** is on (`quick_link`, on by default; `quick_link: false` turns it off). Th
 or "over the temporary public link". When a browser can't be authorized, the line says why (with a link to Settings when the switch, "Only
 the AgEnD computer" or the named-link option is the reason). Settings → Access & security → **Web authority** (`web.verified_authority`, on
 by default) has the switch, **Only the AgEnD computer can authorize** (`loopback_only`), **Also over my named link** (shown
-with a fixed hostname), **Also over the temporary public link**, the hours, the authorized sessions, and **Revoke web authority** (or `/web revoke`). Every change
+with a fixed hostname), **Also over the temporary public link**, the hours, the authorized sessions, and **Revoke web authority** (`/web revoke` ends them too, and signs every browser out). Every change
 there applies at once, except turning a link's option on: a General or the host confirms that, never the browser asking.
 Agents then see an administrator’s authorized browser messages as `@web:v` and check their receipt like a Discord or Telegram message.
 

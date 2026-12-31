@@ -105,7 +105,7 @@ subscription login, a token made with `claude setup-token`, or an Anthropic API 
 - **State:** saving encrypts the value and sends no model request, so it starts unverified. The next normal request that
   succeeds marks it **Verified** with the time. A 401 or 403 shows **Needs replacement**. A network error shows
   **Unknown · request not confirmed** and doesn't mean that the credential is bad.
-- **Usage limits:** a setup-token connection can have its own **usage sign-in** (Linux and Windows). Agents always use the
+- **Usage limits:** a setup-token connection can have its own **Usage sign-in** (Linux and Windows). Agents always use the
   setup-token. Replacing or removing the Default token disconnects it.
 - **Changing one that is in use** lists the agents it affects and needs them idle. Busy, paused or unknown ones refuse the
   change, and failed restarts are listed.
