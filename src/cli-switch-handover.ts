@@ -208,19 +208,20 @@ export async function gitState(cwd: string): Promise<HandoverFacts["git"]> {
 export class SwitchHandover {
   private given = false;
   private lapsed = false;
-  private started = false;
+  private published = false;
+  private running = false;
   private readonly waiting = new Set<() => void>();
   /** `goingOn`: what it is told instead when the CLI really came up in its earlier conversation. */
-  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, private readonly full: string, private readonly tried?: Launch, private goingOn: string | null = null) {}
+  constructor(private readonly instanceDir: string, private readonly now: Launch, readonly from: Launch, private readonly full: string, private readonly tried?: Launch, private goingOn: string | null = null, private whenUp?: () => void) {}
   get text(): string { return this.goingOn ?? this.full; }
   /** The CLI is up in its earlier conversation, and nothing was lost. */
   get wentOn(): boolean { return this.goingOn !== null; }
   /** Asked before it is given: a CLI that came up in a new conversation is owed the whole note, now and later. */
   launched(resumed: boolean): void { if (!resumed) this.goingOn = null; }
   /** The CLI took the note: it isn't due again. */
-  accept(): void { this.given = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
+  accept(): void { this.given = true; this.record(); for (const done of this.waiting) done(); }
   /** The CLI took a message without it: too late to say "this is a new session". It isn't due again. */
-  lapse(): void { this.lapsed = true; if (this.started) this.record(); for (const done of this.waiting) done(); }
+  lapse(): void { this.lapsed = true; this.record(); for (const done of this.waiting) done(); }
   /** Whether the CLI has taken it, waiting at most `ms` (an ACP agent gets it as its first turn, after its start). */
   async taken(ms: number): Promise<boolean> {
     if (this.given || ms <= 0) return this.given;
@@ -229,9 +230,14 @@ export class SwitchHandover {
     clearTimeout(timer); this.waiting.delete(done);
     return this.given;
   }
+  /** The start is through. `running` false: its CLI has ended or waits for a sign-in, so it counts only once it takes something. */
+  up(running = true): void { this.published = true; this.running = running; this.record(); }
   /** The new CLI is up: from here on it is what the agent last ran on. */
-  up(): void { this.started = true; this.record(); }
-  private record(): void { launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true } : {}) }); }
+  private record(): void {
+    if (!this.published || !(this.running || this.given || this.lapsed)) return;
+    launchUp(this.instanceDir, this.now, this.given || this.lapsed ? {} : { owes: this.from, ...(this.tried ? { tried: this.tried } : {}), ...(this.wentOn ? { back: true } : {}) });
+    const first = this.whenUp; this.whenUp = undefined; first?.();
+  }
 }
 
 /**
@@ -278,6 +284,8 @@ export interface HandoverSources {
    * "left" behind against its will. Null: neither, a `/clear` for one.
    */
   conversation?(): "along" | "left" | null;
+  /** The new CLI is up, and the record says so: whatever may only be given up from then on. */
+  up?(): void;
 }
 
 /** At a start: the note this agent is owed, with the fresh start it needs; null when it carries on where it was. */
@@ -299,5 +307,5 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
   const text = handoverText({ name, from, to: now, ...(tried ? { tried } : {}), git, transcript,
     history: attempt(() => sources.history(), []), cards: attempt(() => sources.cards(), []).slice(0, MAX_CARDS),
     soul: here && existsSync(join(now.cwd, "soul.md")), chatFile: here ? attempt(() => sources.chatFile(), null) : null });
-  return new SwitchHandover(instanceDir, now, from, text, tried, tried && left.back ? wentOnText(now, tried) : null);
+  return new SwitchHandover(instanceDir, now, from, text, tried, tried && left.back ? wentOnText(now, tried) : null, () => sources.up?.());
 }

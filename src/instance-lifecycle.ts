@@ -430,7 +430,7 @@ export interface LifecycleContext {
   onDaemonReady?(name: string, daemonBootId: string): void;
   configureClassicRestriction?(name: string, daemon: Daemon): void;
   /** S-1599: the handover this start owes the agent (null: it carries on), `up` once its CLI runs, and whether it was made for this config. */
-  prepareSwitchHandover?(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }>;
+  prepareSwitchHandover?(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(running?: boolean): void; current(config: InstanceConfig): boolean }>;
   /** L supplies C/D while preparing a replacement, before native binding or any startup. */
   configureRequestContextBeforeStart?(name: string, daemon: Daemon, config: InstanceConfig, preparation?: RequestContextStartPreparation): void;
   classicSubTopicParent?(name: string): InstanceConfig | undefined;
@@ -2723,7 +2723,7 @@ export class InstanceLifecycle {
     }
     this.capacityBackoffBaselines.delete(name);
     this.daemons.set(name, daemon);
-    switched?.up();
+    switched?.up(daemon.switchedCliUp);
     if (switched?.handover) this.handovers.set(name, { handover: switched.handover, waitMs: adapter.id === "acp" ? 10_000 : 0 }); else this.handovers.delete(name);
     nativePublished=!!native;
     credentialPublished = true; credentialHold?.published();

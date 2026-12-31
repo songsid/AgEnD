@@ -258,6 +258,25 @@ describe("S-1599: when a handover is due", () => {
       expect([saved("acp-session-id"), freshAsked()]).toEqual([null, true]);
     });
 
+    // Seen in a real round: the start itself ends well although the CLI is gone, and AgEnD even calls the agent ready.
+    it.each(["gone", "accept", "lapse"] as const)("the start went through, but its CLI has ended or waits for a sign-in: %s", async then => {
+      mkdirSync(dir(), { recursive: true });
+      const { fm } = agend(), at = (f: string) => join(dir(), f), record = () => JSON.parse(readFileSync(at(LAST_LAUNCH_FILE), "utf8"));
+      (await fm.prepareSwitchHandover("worker", config("claude-code"), "claude-code")).up();
+      writeFileSync(at("session-id"), "conv-1"); writeFileSync(at("session-id.backend"), "claude-code");
+      const forget = vi.spyOn(fm as unknown as { forgetClaudeConversation(name: string): void }, "forgetClaudeConversation").mockImplementation(() => { expect(record().launch.backend).toBe("codex"); });
+      const s = await fm.prepareSwitchHandover("worker", config("codex"), "codex");
+      rmSync(at("session-id")); s.up(false);
+      expect([record().launch.backend, record().moving, forget.mock.calls.length]).toEqual(["claude-code", true, 0]);
+      if (then === "gone") {
+        expect((await fm.prepareSwitchHandover("worker", config("claude-code"), "claude-code")).handover?.text).toContain("Your conversation goes on.");
+        expect(readFileSync(at("session-id"), "utf8")).toBe("conv-1");
+      } else {                                                                             // signed in, or started again: now it is up
+        s.handover![then](); s.handover!.lapse();
+        expect([record().launch.backend, record().moving, forget.mock.calls.length]).toEqual(["codex", undefined, 1]);
+      }
+    });
+
     it("/backend knows beforehand whether it will", async () => {
       const a = agend(), says = (cli: string) => (a.fm as unknown as { backendGoesOn(n: string, b: string): boolean }).backendGoesOn("worker", cli);
       await on(a, config("claude-code"));

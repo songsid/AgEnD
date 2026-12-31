@@ -3730,6 +3730,8 @@ export class Daemon extends EventEmitter {
   private switchHandover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void } | null = null;
   /** This start tried and the CLI didn't take it (its sign-in screen, say): the next launch of this CLI tries again. */
   private handoverMissed = false;
+  /** Whether the CLI a change moved to really came up: a start also ends well when the CLI is gone or asks for a sign-in. */
+  switchedCliUp = true;
   setSwitchHandover(handover: { readonly text: string; accept(): void; lapse?(): void; launched?(resumed: boolean): void }): void { this.switchHandover = handover; }
 
   /** AGEND-181/197: whether the next launch asks for thinking summaries (web.log_thinking, off by default), read at each spawn. */
@@ -16046,10 +16048,11 @@ export class Daemon extends EventEmitter {
     if (current && !current()) return false;
     // A structural box reader sees the paste in the box until the CLI digests the Enter (claude-code repaints a moment
     // later): give that a bounded window before calling it stranded or lost, as the delivery ladder does.
-    // Codex's box can't be read at all until it is painted again under the submitted text: the same window, for that alone.
+    // Codex draws the submitted text and its box in steps: until both are there, the text is missing or its place unknown.
+    // The same window for those; text still in the box is Entered again at once.
     if (this.backend?.readInputRow || this.backend?.isDeliveryInputReadyPane) {
       const deadline = Date.now() + POST_ENTER_PROOF_WINDOW_MS;
-      while ((this.backend.readInputRow ? proof !== "submitted" : proof === "unverifiable") && Date.now() < deadline) {
+      while ((this.backend.readInputRow ? proof !== "submitted" : proof !== "submitted" && proof !== "stranded") && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, POST_ENTER_PROOF_POLL_MS));
         if (current && !current()) return false;
         proof = await this.confirmSubmitted(signature, baseline);
@@ -16960,6 +16963,10 @@ export class Daemon extends EventEmitter {
     return sent;
   }
 
+  private async atSignInScreen(): Promise<boolean> {
+    try { return this.backend?.signInScreenActive?.(await this.tmux!.capturePane()) === true; } catch { return true; }   // unreadable: not known to be up
+  }
+
   /** S-1599: the handover, before any waiting message (the same lock). Not taken: the CLI's next launch gives it again. */
   private async giveSwitchHandover(): Promise<void> {
     const handover = this.switchHandover, admission = this.startupAdmission;
@@ -16975,7 +16982,11 @@ export class Daemon extends EventEmitter {
       }, admission); });
       admission?.();
     } catch (err) { admission?.(); this.logger.warn({ err: (err as Error).message }, "The handover could not be sent"); }
-    if (!taken) { this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again"); return; }
+    if (!taken) {
+      this.switchedCliUp = await this.paneLiveness() === "alive" && !await this.atSignInScreen();
+      this.handoverMissed = true; this.logger.error("The CLI did not take the handover from before the switch — its next launch gives it again");
+      return;
+    }
     if (this.switchHandover !== handover) return;
     this.handoverMissed = false;
     handover.accept();

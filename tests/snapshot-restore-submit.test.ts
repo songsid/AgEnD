@@ -71,7 +71,9 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     expect([h.paste.mock.calls.length, note.taken]).toEqual([0, 0]);
   }, 15_000);
   // S-1613, seen in a real round: Codex had the handover, but its box wasn't painted again yet when AgEnD looked, once.
-  it.each([[600, 1], [60_000, 0]])("Codex's box is painted again %i ms after Enter: taken %i times, never pasted or entered twice", async (after, taken) => {
+  // In the next round its box was there first, and the text above it only a moment later.
+  const BOX = "› Ask Codex to do anything\n  Context 100% left";
+  it.each([["the text without a box", 600, 1], ["the text without a box", 60_000, 0], ["the box without the text", 600, 1], ["the box without the text", 60_000, 0]])("Codex first draws %s, the rest %i ms after Enter: taken %i times, never pasted or entered twice", async (first, after, taken) => {
     const h = makeDaemon(), note = handover();
     h.daemon.setSwitchHandover(note);
     let entered = 0;
@@ -83,7 +85,7 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     h.daemon.tmux.sendSpecialKey = enter;
     const drawn = h.daemon.tmux.capturePane;
     h.daemon.tmux.capturePane = async () => !entered ? drawn() : Date.now() - entered < after
-      ? `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n› Ask Codex to do anything\n  Context 100% left`;
+      ? first === "the box without the text" ? BOX : `› ${note.text}\n\n\n` : `› ${note.text}\n\n• Noted.\n\n${BOX}`;
     await h.daemon.giveSwitchHandover();
     expect([note.taken, h.daemon.handoverMissed, h.paste.mock.calls.length, enter.mock.calls.length]).toEqual([taken, taken === 0, 1, 1]);
   }, 20_000);
@@ -93,6 +95,15 @@ describe("S-1599: the handover after a switch to another CLI", () => {
     h.daemon.setSwitchHandover(note);
     await h.daemon.giveSwitchHandover();
     expect(h.paste.mock.calls[0]![0]).toBe(`resumed ${resumed}`);
+  }, 15_000);
+  it.each([["it runs, and only the note was missed", { alive: true }, false, true], ["it has ended", { alive: false }, false, false], ["its window is gone", null, false, false], ["it asks for a sign-in", { alive: true }, true, false]])("S-1613: whether the CLI came up at all: %s", async (_what, status, signIn, up) => {
+    const h = makeDaemon(), note = handover();
+    h.daemon.tmux.getPaneStatus = async () => status;
+    h.daemon.backend.signInScreenActive = () => signIn;
+    h.daemon.tmux.pasteBuffer = async () => false;
+    h.daemon.setSwitchHandover(note);
+    await h.daemon.giveSwitchHandover();
+    expect([note.taken, h.daemon.switchedCliUp]).toEqual([0, up]);
   }, 15_000);
   it("missed at the sign-in screen, it goes at the CLI's next launch, before any message", async () => {
     const h = makeDaemon(), note = handover();

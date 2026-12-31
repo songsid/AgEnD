@@ -9462,12 +9462,14 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * S-1599 (#6237): asked at every start, before the CLI is launched. The handover an agent is owed when it starts without
    * its earlier conversation (another CLI, another computer, an account it can't follow), whichever way that was changed.
    */
-  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }> {
+  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(running?: boolean): void; current(config: InstanceConfig): boolean }> {
     const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
     const moving = this.generalMoves(name, config);
     // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
     const limited = this.classicContactRestricted(name);
     this.returnFromFailedChange(name, config, now);
+    // Once another CLI is up: only then is a Claude conversation given up (S-1613), and after the record that says so.
+    const forget = () => { if (backend !== "claude-code") this.forgetClaudeConversation(name); };
     const handover = moving ? null : await dueHandover(name, dir, now, {
       history: () => this.webChatHistory.list(name)
         // A message still waiting is delivered after the note; one that was dropped was never for this agent.
@@ -9490,10 +9492,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // M-5961: what this start has just decided for a Claude agent (prepareClaudeConversation).
       conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? "left" : null; },
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
+      up: forget,
     });
     if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, handover.wentOn ? "Going on with the conversation after a change that was not completed" : "Starting without the earlier conversation — a handover goes first");
-    // The other CLI is up: only now is a Claude conversation given up (S-1613), and after the record that says so.
-    const up = () => { if (handover) handover.up(); else launchUp(dir, now); if (backend !== "claude-code") this.forgetClaudeConversation(name); };
+    const up = (running?: boolean) => { if (handover) return handover.up(running); launchUp(dir, now); forget(); };
     return { handover, up,
       current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
