@@ -15,21 +15,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClassicChannelManager } from "../src/classic-channel-manager.js";
 import { mergeBackendOptions, readClassicBindings } from "../src/classic-bindings.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { emptyRecord, writeConversationRecord } from "../src/claude-conversation.js";
 import { kiroEngineCandidates } from "../src/kiro-engine-status.js";
 import { fetchAllUsage, providersForConfig, setUsageProvidersForTests, withClassicBindings } from "../src/usage/providers.js";
 
 let dir: string;
-/** M-5961: what the Claude start that follows a switch leaves in its record; null: it writes none. Only that says whether the conversation came along. */
-let claudeStart: { account: string; began: boolean } | null = null;
-const started = (fm: FleetManager, name: string) => async () => {
-  const id = "11111111-2222-4333-8444-555555555555";
-  if (claudeStart) writeConversationRecord(fm.getInstanceDir(name), { ...emptyRecord(), launch: { ...claudeStart, folder: "-tmp-room", id, launch: id } });
-  return true;
-};
 const previousHome = process.env.AGEND_HOME;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "agend-1220-")); claudeStart = null;
+  dir = mkdtempSync(join(tmpdir(), "agend-1220-"));
   process.env.AGEND_HOME = dir;
 });
 afterEach(() => {
@@ -223,11 +215,8 @@ function runningDaemon(fm: FleetManager, channel: Record<string, unknown>, defau
     backend_options: mergeBackendOptions(defaults.backend_options, channel.backend_options as any),
     working_directory: join(dir, "workspaces", "classic-codex-bot"),
   };
-  fm.lifecycle.daemons.set("classic-codex-bot", { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched, collectHandoverContext: () => "ROOM-RECORD" } as any);
-  const sent: any[] = [];
-  fm.instanceIpcClients.set("classic-codex-bot", { send: (m: any) => { sent.push(m); return true; } } as any);
+  fm.lifecycle.daemons.set("classic-codex-bot", { applyConfigUpdate: vi.fn(), getConfigSnapshot: () => launched } as any);
   mkdirSync(fm.getInstanceDir("classic-codex-bot"), { recursive: true });   // a running instance has one
-  return sent;
 }
 
 describe("a profile edited in classicBot.yaml takes effect through a restart (the 30s poll)", () => {
@@ -236,10 +225,10 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     const fm = new FleetManager(dir);
     fm.fleetConfig = { defaults, instances: {} } as any;
     fm.classicChannels = manager();
-    const sent = runningDaemon(fm, from, defaults);
+    runningDaemon(fm, from, defaults);
     if (launchedModel) fm.lifecycle.daemons.get("classic-codex-bot")!.launchedModel = () => launchedModel;
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
-    const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockImplementation(started(fm, "classic-codex-bot"));
+    const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockResolvedValue(true);
     // #1753: claude-code's copy itself is claude-carry-1753's; here, whether the switch asks for it, and when.
     const carry = vi.spyOn(fm as any, "switchConversation");
     if ((to.backend ?? from.backend) === "claude-code") carry.mockResolvedValue({ carried: true, sessionId: "s", bytes: 1, ms: 1, replacedOlderCopy: false });
@@ -249,23 +238,8 @@ describe("a profile edited in classicBot.yaml takes effect through a restart (th
     utimesSync(path, future, future);
     await (fm as any).reloadClassicConfigFromDisk();
     const fresh = existsSync(join(fm.getInstanceDir("classic-codex-bot"), "crash-state.json"));
-    return { stop, start, fresh, carry, sent };
+    return { stop, start, fresh, carry };
   }
-
-  const second = { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } };
-  it.each([["went on with it", "second", false, 0], ["began a new one", "second", true, 1], ["runs on a third account", "third", true, 0]] as const)("M-5961: a Claude account change: the start %s", async (_what, account, began, notes) => {
-    claudeStart = { account, began }; const { sent } = await reload({ backend: "claude-code" }, second);
-    await new Promise(resolve => setImmediate(resolve)); expect(sent).toHaveLength(notes); if (notes) expect(sent[0].content).toContain("Your subscription changed from the default login to second.");
-  });
-  it("S-1588: another CLI, or a Kiro account change, gives the new session the record of the latest messages", async () => {
-    const cli = await reload({ backend: "claude-code" }, { backend: "codex" });
-    await vi.waitFor(() => expect(cli.sent).toHaveLength(1));
-    expect(cli.sent[0].content).toContain("You now run on Codex instead of Claude Code.");
-    vi.restoreAllMocks();
-    const kiro = await reload({ backend: "kiro-cli" }, { backend: "kiro-cli", backend_options: { "kiro-cli": { credential_profile: "second" } } });
-    await vi.waitFor(() => expect(kiro.sent).toHaveLength(1));
-    expect(kiro.sent[0].content).toContain("Your subscription changed from the default login to second.");
-  });
 
   it("restarts a room whose launch differs even when the saved model was already updated in memory", async () => {
     const room = { backend: "codex", model: "new-model" };
@@ -364,9 +338,9 @@ describe("SIGHUP / reconcile applies a profile change too (r1 review)", () => {
     const fm = new FleetManager(dir);
     fm.loadConfig(configPath);
     fm.classicChannels = manager();
-    const sent = runningDaemon(fm, opts.classicFrom, fm.fleetConfig!.defaults as any);
+    runningDaemon(fm, opts.classicFrom, fm.fleetConfig!.defaults as any);
     const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
-    const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockImplementation(started(fm, "classic-codex-bot"));
+    const start = vi.spyOn(fm as any, "startClassicInstanceUnattended").mockResolvedValue(true);
     const carry = vi.spyOn(fm as any, "switchConversation");
     if (opts.classicFrom.backend === "claude-code") carry.mockResolvedValue({ carried: true, sessionId: "s", bytes: 1, ms: 1, replacedOlderCopy: false });
     if (opts.classicTo) {
@@ -379,21 +353,12 @@ describe("SIGHUP / reconcile applies a profile change too (r1 review)", () => {
     // The SIGHUP consumed the classicBot.yaml change; the poller must not find another one.
     await (fm as any).reloadClassicConfigFromDisk();
     const fresh = existsSync(join(fm.getInstanceDir("classic-codex-bot"), "crash-state.json"));
-    return { stop, start, fresh, carry, sent };
+    return { stop, start, fresh, carry };
   }
 
-  it.each([["went on with it", false, 0], ["began a new one", true, 1]] as const)("M-5961: a Claude account change on a SIGHUP: the start %s", async (_what, began, notes) => {
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void) => { fn(); return 0 as any; }) as any);
-    claudeStart = { account: "second", began }; const { sent } = await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: "second" } } } });
-    await new Promise(resolve => setImmediate(resolve)); expect(sent).toHaveLength(notes); if (notes) expect(sent[0].content).toContain("ROOM-RECORD");
+  it("S-1588: changed on a SIGHUP, another CLI starts fresh", async () => {
+    expect((await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "codex" } })).fresh).toBe(true);
   });
-  it("S-1588: changed on a SIGHUP, another CLI gives the new session the record of the latest messages", async () => {
-    const { sent, fresh } = await sighup({ classicFrom: { backend: "claude-code" }, classicTo: { backend: "codex" } });
-    expect(fresh).toBe(true);
-    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 6_000 });
-    expect(sent[0].content).toContain("You now run on Codex instead of Claude Code.");
-    expect(sent[0].content).toContain("ROOM-RECORD");
-  }, 15_000);
 
   it("claude-code (#1753): a classicBot.yaml profile-only edit carries the conversation between the stop and the start", async () => {
     const { stop, start, fresh, carry } = await sighup({

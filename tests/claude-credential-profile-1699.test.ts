@@ -291,20 +291,17 @@ describe("#1699: logins and invariant 5 (a switch keeps the conversation — #17
     expect(credentialSwitchStartsFresh("claude-code")).toBe(true);
   });
 
-  function harness(instance: Record<string, unknown>, handover: string) {
-    const delivered: Array<Record<string, unknown>> = [];
-    const daemons = new Map([["worker", { collectHandoverContext: () => handover }]]);
-    const restartSingleInstance = vi.fn(async () => { daemons.delete("worker"); });
+  function harness(instance: Record<string, unknown>) {
+    const restartSingleInstance = vi.fn(async () => {});
     const ctx = {
       dataDir: agendHome,
       fleetConfig: { defaults: {}, instances: { worker: instance } },
       classicChannels: { getAll: () => [] }, saveFleetConfig: vi.fn(), restartSingleInstance,
-      lifecycle: { daemons, isPaused: () => false },
-      instanceIpcClients: new Map([["worker", { send: (m: Record<string, unknown>) => { delivered.push(m); } }]]),
+      lifecycle: { daemons: new Map(), isPaused: () => false }, instanceIpcClients: new Map(),
       getInstanceStatus: () => "running",
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
     } as unknown as OutboundContext;
-    return { ctx, delivered, restartSingleInstance };
+    return { ctx, restartSingleInstance };
   }
   async function update(ctx: OutboundContext, config: unknown) {
     let result: any = null, error: string | undefined;
@@ -316,7 +313,7 @@ describe("#1699: logins and invariant 5 (a switch keeps the conversation — #17
 
   it("switching to a signed-out claude profile is refused with that command; the config stays", async () => {
     const instance: Record<string, unknown> = { working_directory: work, backend: "claude-code" };
-    const h = harness(instance, "");
+    const h = harness(instance);
     const { error } = await update(h.ctx, { backend_options: { "claude-code": { credential_profile: "team" } } });
     expect(error).toContain(`CLAUDE_CONFIG_DIR=${JSON.stringify(profileDir("team"))} claude auth login`);
     expect(error, "#1699 part 2: or from chat").toContain("or from chat: /login claude-code team");
@@ -324,15 +321,11 @@ describe("#1699: logins and invariant 5 (a switch keeps the conversation — #17
     expect(h.restartSingleInstance).not.toHaveBeenCalled();
   });
 
-  it("switching to a signed-in profile asks the restart to carry the conversation (#1753); none carried, it hands the work over", async () => {
+  it("switching to a signed-in profile asks the restart to carry the conversation (#1753)", async () => {
     writeJson(join(profileDir("team"), ".claude.json"), OAUTH);
-    const h = harness({ working_directory: work, backend: "claude-code" }, "Recent user messages:\n- finish the release notes");
+    const h = harness({ working_directory: work, backend: "claude-code" });
     const { result } = await update(h.ctx, { backend_options: { "claude-code": { credential_profile: "team" } } });
-    // The restart here carries nothing (its result stays null), so the switch falls back to today's fresh start + handover.
     expect(h.restartSingleInstance).toHaveBeenCalledWith("worker", { carry: { backend: "claude-code", from: null, to: "team", result: null } });
-    expect(h.delivered).toHaveLength(1);
-    expect(String(h.delivered[0]!.content)).toContain("[system:handover]");
-    expect(String(h.delivered[0]!.content)).toContain("finish the release notes");
     expect(result).toMatchObject({ conversation_carried_over: false });
   }, 10_000);
 });

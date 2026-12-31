@@ -634,10 +634,11 @@ instance 覆寫並繼承 fleet 預設；未繼承具名 profile 時才使用共�
 手動編輯 YAML 後的啟動會套用同一檢查。回到共用登入不受具名 profile 的登入檢查限制。
 
 **切換 running Kiro instance 會開新對話。** 它把登入與對話存於同一個 `data.sqlite3`，
-換 profile 就換了一整份對話集合。AgEnD 該次啟動會跳過 resume，並嘗試用 daemon
-buffer 的近期訊息／活動交接，不搬移 CLI 對話庫。重啟成功後回傳
-`conversation_carried_over: false` 與 `handover_chars`；後者只計經 IPC 送出的脈絡長度，
-不代表已處理，可能為 0。更新未執行的 instance 時，不做此交接，也不回傳這些欄位。
+換 profile 就換了一整份對話集合。AgEnD 該次啟動會跳過 resume，並用自己的紀錄交接
+給新對話（最近 30 則訊息、任務卡，以及到哪裡找更多內容），不搬移 CLI 對話庫。重啟成功後
+回傳 `conversation_carried_over: false` 與 `handover_chars`（這份交接的長度）。0 表示 CLI
+沒有收下。下次啟動會再給一次，除非 CLI 在那之前已經收下其他訊息。未執行的 instance 會在
+下次啟動時收到交接，所以更新時不回傳這些欄位。
 
 ### Codex
 

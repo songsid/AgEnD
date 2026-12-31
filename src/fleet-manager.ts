@@ -494,7 +494,7 @@ import { viewHistory, type ViewHistoryAnswer, type ViewHistoryQuery } from "./vi
 import { WebChatHistory, WEB_CHAT_TEXT_MAX, isWebMessageId, newWebMessageId, webChatFrom, webChatReplyRef, type WebChatAttachment, type WebChatPost, type WebSteerState, type WebChatMessage } from "./web-chat-history.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { WEB_ECHO_COPIES_MAX, WEB_MIRROR_TIMEOUT_MS, webReactionEmoji, webReactionProblem, type WebEchoCopy } from "./web-reactions.js";
-import { WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
+import { WEB_CHAT_FILE, WebChatDiskStore, isSafeInstanceDirName } from "./web-chat-store.js";
 import { WebChatArchive } from "./web-chat-archive.js";
 import { SEEN_USERS_FILE, SeenUsers, WEB_PEOPLE_MAX, resolveMentions, type MentionNames, type MentionQuery, type MentionSource } from "./web-mentions.js";
 import { OPERATOR, WebPrefsStore } from "./web-prefs.js";
@@ -642,7 +642,8 @@ import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-
 import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
 import { claudeUsageSigninDir, claudeUsageSigninEnv, disconnectUsageSignin, keepUsageSigninsAlive, refreshUsageSignin, usagePanelAction, renewUsageSigninNow, resetUsageSigninRetry, USAGE_SIGNIN_CHECK_MS, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
-import { deliverHandover, switchNote, type SwitchNote } from "./cli-switch-handover.js";
+import { dueHandover, recordLaunch, rememberBeforeRuntimeChange, type Launch, type SwitchHandover } from "./cli-switch-handover.js";
+import { oldTranscript } from "./cli-transcripts.js";
 import type { InstanceInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
 import { onlyReportingLinesChanged, reportingLines } from "./reporting-lines.js";
@@ -3421,7 +3422,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       fresh:(name,requestId)=>{
         const dir=this.getInstanceDir(name),moved:Array<[string,string]>=[];
         const restore=()=>{for(const [source,saved] of moved.reverse())if(!existsSync(source)&&existsSync(saved))renameSync(saved,source);};
+        const before=this.fleetConfig?.instances[name];
         try{
+          // S-1599: the next start compares with this, and gives the handover.
+          if(before)rememberBeforeRuntimeChange(dir,this.launchOf(before,before.backend||this.fleetConfig?.defaults?.backend||"claude-code"));
           for(const file of ["session-id","session-id.backend"]){const source=join(dir,file),saved=join(dir,`${file}.runtime-${requestId}`);if(existsSync(source)){if(existsSync(saved))throw Error("Session backup already exists");renameSync(source,saved);moved.push([source,saved]);}}
           return restore;
         }catch(error){restore();throw error;}
@@ -9384,6 +9388,50 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       throw Error("Room identity changed during attachment download");
     }
     return copied.path;
+  }
+
+  /** S-1599: what a start of `config` runs on, as the next start will compare it. */
+  private launchOf(config: InstanceConfig, backend: string): Launch {
+    return { backend, cwd: config.working_directory, profile: credentialHomeSpec(backend) ? instanceCredentialProfile(config, this.fleetConfig?.defaults, backend) : null,
+      ...(isWindowsInstance(config) ? { windows: true } : {}) };
+  }
+
+  /**
+   * S-1599 (#6237): asked at every start, before the CLI is launched. The handover an agent is owed when it starts without
+   * its earlier conversation (another CLI, another computer, an account it can't follow), whichever way that was changed.
+   */
+  async prepareSwitchHandover(name: string, config: InstanceConfig, backend: string): Promise<{ handover: SwitchHandover | null; up(): void; current(config: InstanceConfig): boolean }> {
+    const dir = this.getInstanceDir(name), now = this.launchOf(config, backend);
+    // General's move between the AgEnD computer and Windows keeps a conversation in each place, as its question says.
+    const moving = config.general_topic === true && this.generalBindings().read(name)?.pending?.phase === "selected";
+    // An agent in a room with limits can't open either file, and its people needn't see where this computer keeps things.
+    const limited = this.classicContactRestricted(name);
+    const handover = moving ? null : await dueHandover(name, dir, now, {
+      history: () => this.webChatHistory.list(name)
+        // A message still waiting is delivered after the note; one that was dropped was never for this agent.
+        .filter(m => (m.role === "user" || m.role === "agent") && m.text && !(m.role === "user" && ["queued", "cancelled", "dropped"].includes(m.delivery ?? "")))
+        .map(m => ({ from: m.role === "agent" ? name : m.sender, text: m.text })),
+      cards: () => {
+        const board = this.scheduler?.db.board;
+        if (!board || taskBoardOffIn(this.fleetConfig, name)) return [];
+        const work = board.myWork(name), row = (status: string) => (c: { code: string; title: string }) => ({ code: c.code, title: c.title, status });
+        const active = work.mains.filter(m => ["claimed", "blocked", "review"].includes(m.card.status))
+          .map(m => row(m.card.status === "claimed" ? "in progress" : m.card.status === "review" ? "in review" : "blocked")(m.card));
+        return [...work.doing.map(row("in progress")), ...work.blocked.map(row("blocked")), ...work.review.map(row("in review")), ...active];
+      },
+      // Every CLI but Claude Code finds its conversation by folder: with another agent of that CLI in it, it may not be this one's.
+      transcript: async from => {
+        if (limited || from.backend !== "claude-code" && this.cacheInstances().some(i => i.name !== name && i.backend === from.backend && i.workingDirectory === from.cwd)) return null;
+        const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;
+        return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
+      },
+      // M-5961: what this start has just decided for a Claude agent (prepareClaudeConversation).
+      conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? "left" : null; },
+      chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
+    });
+    if (handover) this.logger.info({ name, from: handover.from.backend, to: backend, chars: handover.text.length }, "Starting without the earlier conversation — a handover goes first");
+    return { handover, up: () => handover ? handover.up() : recordLaunch(dir, now),
+      current: next => { const launch = this.launchOf(next, backend); return launch.cwd === now.cwd && launch.profile === now.profile && launch.windows === now.windows; } };
   }
 
   configureClassicRestriction(name: string, daemon: InstanceRunner): void {
@@ -15824,13 +15872,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // M-2909 (Prism on #3691): an account saved from Settings hands the conversation over like a classicBot.yaml edit
     // (#1753) — read against what it was launched on, before the stop takes that away.
     // #3715: with no daemon (a compensation after its own failed start) there is nothing to stop or hand over.
-    let note: SwitchNote | null = null, carry: { backend: string; to: string | null } | null | undefined;
     if (hasDaemon) {
       const launchedSnapshot = this.daemons.get(instanceName)?.getConfigSnapshot?.();
       const launchedBackend = launchedSnapshot?.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
       const nextBackend = this.classicChannels.getBackendByInstance(instanceName, this.fleetConfig?.defaults?.backend);
       const profileSwitch = this.classicProfileChange(instanceName, launchedBackend !== nextBackend);
-      note = switchNote(this, instanceName, launchedBackend, nextBackend, profileSwitch);   // S-1588
       const launchedIn = launchedSnapshot?.working_directory;
       const stopping = this.stopInstance(instanceName, transition);
       // stop() invalidates synchronously in our transition. Keep only that exact acquisition.
@@ -15839,7 +15885,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (receipt && this.lifecycle.epochOf(instanceName) === receipt.epoch && !this.daemons.has(instanceName)) receipt.daemon = undefined;
       check();
       // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
-      if (profileSwitch.carry) { await this.switchConversation(instanceName, { ...profileSwitch.carry, workingDirectory: launchedIn }); carry = profileSwitch.carry; check(); }
+      if (profileSwitch.carry) { await this.switchConversation(instanceName, { ...profileSwitch.carry, workingDirectory: launchedIn }); check(); }
       else if (profileSwitch.startsFresh || launchedBackend !== nextBackend) this.writeFreshStartMarker(instanceName);
     }
     const stoppedEpoch = this.lifecycle.epochOf(instanceName);
@@ -15854,7 +15900,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       transition, execution,
     );
     check();
-    this.giveHandover(instanceName, note, carry);
   }
 
   /** Reload classicBot.yaml once. Kept callable so the periodic production
@@ -15908,7 +15953,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             "Backend/model/profile changed — restarting",
           );
           const launchedIn = this.daemons.get(ch.instanceName)?.getConfigSnapshot?.()?.working_directory;
-          const note = switchNote(this, ch.instanceName, oldBackends.get(ch.instanceName) ?? newBackend, newBackend, profileSwitch);   // S-1588
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profileCarry) await this.switchConversation(ch.instanceName, { ...profileCarry, workingDirectory: launchedIn });
@@ -15919,7 +15963,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           // unattended helper reads them from it and schedules the delayed
           // retry on failure like every other unattended start.
           await this.startClassicInstanceUnattended(ch, "classic instance after backend/model change");
-          this.giveHandover(ch.instanceName, note, profileCarry);
         } else if (this.daemons.has(ch.instanceName)
           && (oldToolProgress.get(ch.instanceName) !== newToolProgress
             || oldReplyGuard.get(ch.instanceName) !== newReplyGuard)) {
@@ -16038,7 +16081,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (backend === "claude-code" && !windows && config.cli_adapter !== "acp") {
         await this.prepareClaudeConversation(name, config); execution?.assert();
         if (this.lifecycle.epochOf(name) !== epoch || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) throw new SupersededStartError(name);
-      } else if (backend !== "claude-code") this.forgetClaudeConversation(name);
+      } else { this.claudeStarts.delete(name); if (backend !== "claude-code") this.forgetClaudeConversation(name); }
       if(this.prepareRequestContextOwnerRegistration){
         await this.prepareRequestContextOwnerRegistration(name,config);execution?.assert();
         if(this.lifecycle.epochOf(name)!==epoch||(this.explicitStopGeneration.get(name)??0)!==stopGen)throw new SupersededStartError(name);
@@ -17412,22 +17455,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const launch = readConversationRecord(this.getInstanceDir(name))?.launch, start = this.claudeStarts.get(name);
     const login = (account: string | null) => account ? `profile "${account}"` : "the default login";
     if (!launch) return { carried: false, reason: "the agent did not start" };
-    if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}`, elsewhere: true };
+    if (launch.account !== to) return { carried: false, reason: `the restart launched ${login(launch.account)}, not ${login(to)}` };
     if (launch.began) return { carried: false, reason: start?.reason ?? "the agent had no conversation to go on with" };
     return { carried: true, sessionId: launch.id, bytes: start?.copied?.bytes ?? 0, ms: start?.copied?.ms ?? 0, replacedOlderCopy: start?.copied?.replacedOlderCopy ?? false, ...(start?.copied ? {} : { inPlace: true as const }) };
-  }
-
-  /**
-   * S-1588: the note a switch took before the stop, for a conversation that didn't come along. For Claude only the finished
-   * start knows that (M-5961): none when it went on with it, isn't up, or runs on another account than this switch asked for.
-   */
-  private giveHandover(name: string, note: SwitchNote | null, carry: { backend: string; to: string | null } | null | undefined): void {
-    if (!note) return;
-    if (carry?.backend === "claude-code") {
-      const launch = readConversationRecord(this.getInstanceDir(name))?.launch, result = this.claudeCarryResult(name, carry.to);
-      if (!launch || result.carried || result.elsewhere) return;
-    }
-    void deliverHandover(this, name, note.content);
   }
 
   /** Notices on their way to a chat: a second launch meanwhile doesn't send the same one again. */
@@ -39489,13 +39519,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           this.logger.info({ name, ...(profile.changed ? { profileFrom: profile.from, profileTo: profile.to } : {}) }, "Instance config changed — restarting");
           observe?.(name, "restart", "running");
           const cliOf = (c: InstanceConfig) => c.backend ?? this.fleetConfig?.defaults?.backend ?? "claude-code";
-          const note = switchNote(this, name, cliOf(runtimeConfig), cliOf(adoption.config), profile);   // S-1588
           await this.stopInstance(name).catch(() => {});
           if (profile.carry) await this.switchConversation(name, { ...profile.carry, workingDirectory: runtimeConfig.working_directory });
           // S-1588: another CLI starts fresh, as confirmed: Codex, Kiro and Antigravity would resume an old conversation of this folder.
           if (!profile.carry && (profile.startsFresh || cliOf(runtimeConfig) !== cliOf(adoption.config))) this.writeFreshStartMarker(name);
           await this.startInstanceUnattended(name, config, topicMode, "modified instance");
-          this.giveHandover(name, note, profile.carry);
           observe?.(name, "restart", "done");
         } else if (change === "hot") {
           observe?.(name, "hot", "running");
@@ -39535,13 +39563,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             "Classic cold config changed — restarting");
           observe?.(ch.instanceName, "restart", "running");
           const launchedIn = this.daemons.get(ch.instanceName)?.getConfigSnapshot?.()?.working_directory;
-          const note = switchNote(this, ch.instanceName, old.backend, backend, profile);   // S-1588
           await this.stopInstance(ch.instanceName).catch(() => {});
           // #1753: the conversation goes along where it can; otherwise a switch that loses it starts fresh.
           if (profile.carry) await this.switchConversation(ch.instanceName, { ...profile.carry, workingDirectory: launchedIn });
           if (!profile.carry && (profile.startsFresh || old.backend !== backend)) this.writeFreshStartMarker(ch.instanceName);
           await this.startClassicInstanceUnattended(ch, "classic instance after fleet reload");
-          this.giveHandover(ch.instanceName, note, profile.carry);
           observe?.(ch.instanceName, "restart", "done");
           continue;
         }

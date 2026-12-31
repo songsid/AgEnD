@@ -629,12 +629,13 @@ bypasses this named-profile check.
 
 **Switching a running Kiro instance starts a fresh conversation.** Login and
 conversations share one `data.sqlite3`; a different profile has a different set
-of conversations. AgEnD skips resume for that fresh launch and attempts to hand
-over recent messages/activity from daemon buffers, rather than copying the CLI
-store. A successful restart reports `conversation_carried_over: false` and
-`handover_chars`; the latter counts context sent through IPC, not confirmed
-processing, and may be zero. The inactive-instance update path does not run this
-handover or return those fields.
+of conversations. AgEnD skips resume for that fresh launch and gives the new
+session a handover from its own records (the last 30 messages, task cards and
+where to find more), rather than copying the CLI store. A successful restart
+reports `conversation_carried_over: false` and `handover_chars`, the size of that
+handover. 0 means the CLI didn't take it. The next start gives it again, unless
+the CLI has taken a message by then. An inactive instance gets the handover when
+it next starts, so its update doesn't return those fields.
 
 ### Codex
 

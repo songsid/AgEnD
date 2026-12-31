@@ -19,7 +19,6 @@ import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { freshStartAsked, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { peekInFlightTurnMarker } from "../src/turn-resume.js";
-import * as handover from "../src/cli-switch-handover.js";
 import * as carryModule from "../src/backend/claude-carry.js";
 import * as availability from "../src/backend-availability.js";
 import { clearPausedMarker, writePausedMarker } from "../src/pause-marker.js";
@@ -95,11 +94,22 @@ const heard = (fm: any) => fm.notice.mock.calls.map((c: any[]) => String(c[1]));
 const LEFT = "couldn't be taken along", BACK = "The earlier conversation is back";
 
 describe("the account is changed", () => {
-  it("while running, a Settings save: the start does the copy, and only an agent that really lost its conversation is given the handover note", async () => {
-    vi.spyOn(Daemon.prototype, "collectHandoverContext").mockReturnValue("RECORD"); const given = vi.spyOn(handover, "deliverHandover").mockResolvedValue(true);
-    const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); await r.save(fm, "after"); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(given).not.toHaveBeenCalled(); expect(heard(fm)).toEqual([]);
-    failCopy(); await r.save(fm, "third"); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given).toHaveBeenCalledTimes(1); expect(given.mock.calls[0]).toEqual([fm, "worker", expect.stringContaining("the previous conversation did not carry over")]);
-  }, 20_000);
+  /** What a start gives its agent because the conversation didn't come along (S-1599): the text, and `accept` once the CLI took it. */
+  const handovers = () => { const given = vi.spyOn(Daemon.prototype as any, "setSwitchHandover").mockImplementation(() => {}); return { count: () => given.mock.calls.length, last: () => given.mock.calls.at(-1)![0] as { text: string; accept(): void } }; };
+  it("while running, a Settings save: only an agent that really left its conversation gets the handover, and none is due once it came along after all", async () => {
+    const given = handovers(), r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); await r.save(fm, "after"); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(given.count()).toBe(0); expect(heard(fm)).toEqual([]);
+    failCopy(); await r.save(fm, "third"); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given.count()).toBe(1); expect(given.last().text).toContain('You now use the account "third" instead of the account "after".');
+    // The CLI never took it. The next start brings the conversation along: "this is a new session" would be wrong, then and later.
+    for (let i = 0; i < 2; i++) { await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: true, id: SID }); expect(given.count()).toBe(1); }
+  });
+  it("left behind, and the agent already works in the new conversation: the handover stays due until it is taken; a /clear before a switch owes none", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); failCopy(); await r.start(r.boot("after")); expect(given.count()).toBe(1); r.says("in the new one"); const id = r.last().id;
+    await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id }); expect(given.count()).toBe(2); given.last().accept(); await r.start(r.boot("after")); expect(given.count()).toBe(2);
+    r.put("after", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: false }); expect(given.count()).toBe(2);
+  });
+  it("gone under the old account: the switch gives the handover", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); rmSync(r.file("before")); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(given.count()).toBe(1); expect(heard(fm)).toEqual([expect.stringContaining("no longer be found")]);
+  });
   it("while paused, after an AgEnD restart: a Settings save starts nothing, and the next wake goes on with it", async () => {
     const r = await rig(); await r.start(r.boot("before")); const n = r.launches().length; writePausedMarker(r.instance, 1234, "operator"); const fm = r.boot("before"); await r.save(fm, "after"); expect(r.launches()).toHaveLength(n); expect(r.read("after")).toBeNull();
     await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(FIRST); expect(r.read("before")).toBe(FIRST); expect(heard(fm)).toEqual([]);
