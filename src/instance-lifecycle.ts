@@ -2694,7 +2694,9 @@ export class InstanceLifecycle {
     // before the handlers below exist and before this daemon is registered;
     // hold it and deliver it once both are true.
     (daemon as IncidentEventSource).holdStartupIncidents?.();
-    if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined, check);
+    // M-6003: the waits of this start end once it is superseded, so that a stop need not wait for them.
+    daemon.setStartStillWanted?.(check);
+    if (!reference) await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, execution || native ? check : undefined);
     else {
       const post = ({ card }: { card: import("./backend/types.js").RemoteCard }) => {
         if (!card.identity.startsWith("claude-reference:") || !referenceCurrent()) return;
@@ -2706,7 +2708,7 @@ export class InstanceLifecycle {
       this.folderStarts.set(name, daemon);
       daemon.on("remote_card", post);
       daemon.on("remote_card_gone", retire);
-      try { await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, check, check); }
+      try { await InstanceLifecycle.startOrDispose(daemon, name, this.ctx.logger, check); }
       finally {
         daemon.off("remote_card", post);
         daemon.off("remote_card_gone", retire);
@@ -2998,15 +3000,13 @@ export class InstanceLifecycle {
    * surface.
    */
   static async startOrDispose(
-    daemon: { start(admission?: () => void, stillWanted?: () => void): Promise<void>; abortStartup(): Promise<void> },
+    daemon: { start(admission?: () => void): Promise<void>; abortStartup(): Promise<void> },
     name: string,
     logger: Logger,
     admission?: () => void,
-    /** M-6003: throws once the start was superseded, so that its waits end then and a stop need not wait for them. */
-    stillWanted?: () => void,
   ): Promise<void> {
     try {
-      if (admission || stillWanted) await daemon.start(admission, stillWanted); else await daemon.start();
+      if (admission) await daemon.start(admission); else await daemon.start();
     } catch (err) {
       await daemon.abortStartup().catch(abortErr =>
         logger.warn({ err: abortErr, name }, "Failed to dispose a daemon whose start() rejected"));

@@ -190,10 +190,10 @@ describe("a start whose CLI is over", () => {
     it("it is asked for a start only: a later respawn or wake of the same agent has nothing to ask", async () => {
       const d = starting(() => "alive"), wanted = vi.fn();
       d["startAdmitted"] = vi.fn(async () => { expect(d["startStillWanted"]).toBe(wanted); });
-      await d["start"](undefined, wanted);
+      d["setStartStillWanted"](wanted); await d["start"]();
       expect(d["startStillWanted"]).toBeUndefined();
       d["startAdmitted"] = vi.fn(async () => { throw new Error("failed"); });
-      await expect(d["start"](undefined, wanted)).rejects.toThrow("failed");
+      d["setStartStillWanted"](wanted); await expect(d["start"]()).rejects.toThrow("failed");
       expect(d["startStillWanted"]).toBeUndefined();
     });
   });

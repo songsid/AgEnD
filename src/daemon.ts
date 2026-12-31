@@ -4523,8 +4523,10 @@ export class Daemon extends EventEmitter {
    * start, and a CLI that prints nothing kept both waiting for the whole output time. Unlike `startupAdmission`, every start has it.
    */
   private startStillWanted: (() => void) | undefined;
-  async start(admission?: () => void, stillWanted?: () => void): Promise<void> {
-    this.startupAdmission = admission; this.startStillWanted = stillWanted;
+  /** Set before start(), for that start only: start() itself is called as it always was, also through an adapter. */
+  setStartStillWanted(stillWanted: () => void): void { this.startStillWanted = stillWanted; }
+  async start(admission?: () => void): Promise<void> {
+    this.startupAdmission = admission;
     try { admission?.(); await this.startAdmitted(); admission?.(); }
     finally { this.startupAdmission = undefined; this.startStillWanted = undefined; }
   }
