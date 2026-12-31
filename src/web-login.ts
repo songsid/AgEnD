@@ -33,6 +33,7 @@ import {
 } from "./auth/one-time-code.js";
 import { randomBytes } from "node:crypto";
 import type { SessionTier } from "./web-session.js";
+import type { WebChatApp } from "./authority/web-authority.js";
 
 export const LOGIN_CODE_TTL_MS = 5 * 60 * 1000;
 /**
@@ -90,7 +91,9 @@ export interface IssuedLoginCode {
 export type LoginRedeemResult =
   | { readonly kind: "ok"; readonly tier: SessionTier; readonly owner?: LoginCodeOwner; readonly recipient?: LoginCodeRecipient; readonly host?: true;
     /** M-3277: an admin code AgEnD delivered privately to that account (see issue's `private`). */
-    readonly private?: true }
+    readonly private?: true;
+    /** M-5982: the chat app that delivered it. Its sign-in is verified only while its connection is still of that app. */
+    readonly app?: WebChatApp }
   /** Wrong, expired, spent, or none issued — deliberately indistinguishable. */
   | { readonly kind: "invalid" }
   /** The breaker is open. Even a correct code is refused until it closes. */
@@ -107,6 +110,8 @@ interface Outstanding {
   readonly bootstrap?: true;
   /** M-3277: delivered privately to its account (owner or recipient) — the session it makes starts verified. */
   readonly private?: true;
+  /** M-5982: the chat app of the bot that delivers it (see LoginRedeemResult). */
+  readonly app?: WebChatApp;
   readonly code: string;
   readonly expiresAt: number;
   readonly tier: SessionTier;
@@ -161,7 +166,7 @@ export class WebLoginCodes {
    * and the admin session it makes starts verified (auth-api → FleetManager.authorizeSignedInSession). Kept only on an admin
    * code with an account (owner or recipient): a host or guest code never carries it.
    */
-  issue(opts: { tier?: SessionTier; epoch: string; audience?: string; owner?: LoginCodeOwner; recipient?: LoginCodeRecipient; host?: true; bootstrap?: true; private?: true }): IssuedLoginCode {
+  issue(opts: { tier?: SessionTier; epoch: string; audience?: string; owner?: LoginCodeOwner; recipient?: LoginCodeRecipient; host?: true; bootstrap?: true; private?: true; app?: WebChatApp }): IssuedLoginCode {
     const code = this.generate();
     const tier = opts.tier ?? "admin";
     // #2910 D1: a host code is the shell's own: an admin code for this computer, sent to no account.
@@ -177,7 +182,7 @@ export class WebLoginCodes {
     const privately = opts.private === true && tier === "admin" && !host && !!(opts.owner || opts.recipient);
     this.outstanding = { code, expiresAt, tier, epoch: opts.epoch, failures: 0, issuanceId, audience: opts.audience ?? "local", owner: opts.owner,
       ...(host ? { host: true as const } : {}),
-      ...(privately ? { private: true as const } : {}),
+      ...(privately ? { private: true as const, ...(opts.app ? { app: opts.app } : {}) } : {}),
       ...(bootstrap ? { bootstrap: true as const } : {}),
       // #1827: an owner is also who the code went to; a recipient alone is recognition only.
       ...(opts.owner || opts.recipient ? { recipient: opts.recipient ?? { adapterId: opts.owner!.adapterId, userId: opts.owner!.userId, ...(opts.owner!.username ? { username: opts.owner!.username } : {}) } } : {}) };
@@ -251,7 +256,7 @@ export class WebLoginCodes {
       this.outstanding = null;
       this.onEvent("spent");
       return { kind: "ok", tier: active.tier, ...(active.owner ? { owner: active.owner } : {}), ...(active.recipient ? { recipient: active.recipient } : {}), ...(active.host ? { host: true as const } : {}),
-        ...(active.private ? { private: true as const } : {}) };
+        ...(active.private ? { private: true as const, ...(active.app ? { app: active.app } : {}) } : {}) };
     }
 
     // Foreign-audience guesses still compare in constant time and still feed that
@@ -325,7 +330,7 @@ export class GuestLoginCodes {
    * M-3651 `private`: the caller delivers it to that account privately (a DM, or a slash command's ephemeral answer) and
    * withdraws it otherwise — the session it makes starts verified as that account (web-guest, identity only).
    */
-  issue(opts: { epoch: string; recipient: LoginCodeRecipient; audiences?: readonly string[]; private?: true }): IssuedLoginCode | null {
+  issue(opts: { epoch: string; recipient: LoginCodeRecipient; audiences?: readonly string[]; private?: true; app?: WebChatApp }): IssuedLoginCode | null {
     this.prune();
     const k = this.key(opts.recipient);
     if (!this.outstanding.has(k) && this.outstanding.size >= MAX_GUEST_LOGIN_CODES) return null;
@@ -334,7 +339,7 @@ export class GuestLoginCodes {
     const issuanceId = randomBytes(16).toString("hex");
     const audiences = opts.audiences?.length ? [...opts.audiences] : ["local"];
     this.outstanding.set(k, { code, expiresAt, tier: "guest", epoch: opts.epoch, failures: 0, issuanceId, audience: audiences[0]!, audiences, recipient: opts.recipient,
-      ...(opts.private === true ? { private: true as const } : {}) });
+      ...(opts.private === true ? { private: true as const, ...(opts.app ? { app: opts.app } : {}) } : {}) });
     this.onEvent("issued");
     return { display: formatOneTimeCode(code), expiresAt, tier: "guest", issuanceId };
   }
@@ -375,7 +380,7 @@ export class GuestLoginCodes {
     if (!hit) return null;
     this.outstanding.delete(hit[0]);
     this.onEvent("spent");
-    return { kind: "ok", tier: "guest", recipient: hit[1].recipient!, ...(hit[1].private ? { private: true as const } : {}) };
+    return { kind: "ok", tier: "guest", recipient: hit[1].recipient!, ...(hit[1].private ? { private: true as const, ...(hit[1].app ? { app: hit[1].app } : {}) } : {}) };
   }
 
   /**

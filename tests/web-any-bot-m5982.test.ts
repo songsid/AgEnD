@@ -132,10 +132,42 @@ describe("the chat app its account confirmed through stays with the authorizatio
     h.s.fleetConfig.channels = h.channels.slice(1);
     expect(h.s.adminGate("7", "one")).toBe("ok");                       // its running copy still lists the person
     expect(h.s.authorizeWebSession(who.record, "loopback", false)).toEqual({ ok: false, refusal: "not_admin" });
-    h.s.authorizeSignedInSession(who.record, "loopback", false);
+    h.s.authorizeSignedInSession(who.record, "loopback", false, "discord");
     const request = { session: who.record, gateway: false, peer: "loopback" as const };
     expect(await h.s.requestSessionAuthorization(request)).toMatchObject({ ok: false, refusal: "not_admin" });
     expect(h.s.webSessionAuthorization(request)).toEqual({ state: "none", reason: "not_admin" });
+    expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
+  });
+  /** The person asks for a card; the bot "one" sends it to their DM. */
+  async function card(h: Rig, who: Who) {
+    const sendDirect = vi.fn(async (user: string, _text: string, _opts: any) => ({ chatId: user, messageId: "dm1" }));
+    const adapter = { id: "one", type: "discord", sendDirect, editMessage: vi.fn(async () => {}), editMessageRemoveButtons: vi.fn(async () => {}) };
+    h.s.adapters.set("one", adapter);
+    expect(await h.s.requestSessionAuthorization({ session: who.record, gateway: false, peer: "loopback" })).toMatchObject({ ok: true });
+    const id = sendDirect.mock.calls[0]![2].choices[0].id as string;
+    return () => h.s.sessionAuthorizationRequests().handleCallback({ callbackData: id, userId: "7", chatId: "7", messageId: "dm1", ack: vi.fn() }, "one");
+  }
+  const moveId = (h: Rig) => { h.s.fleetConfig.channels = [channel("one", "telegram", ["7"]), h.channels[1], h.channels[2]]; };
+  it.each([[false], [true]])("a card sent on Discord, confirmed after the bot's id went to Telegram (AgEnD restarted meanwhile: %s): refused", async restarted => {
+    const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who);
+    expect(JSON.parse(readFileSync(join(h.dir, "web-authorization-cards.json"), "utf8")).cards[0].owner).toEqual({ ...BOSS, app: "discord" });
+    if (restarted) h.s.authorizationRequests = null;       // a new process reads the card from disk
+    moveId(h);
+    await confirm();
+    expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
+    expect(judge(h, who, "first")).toBe("not_authorized");
+  });
+  it("the same card with the bot unchanged, after a restart too: verified", async () => {
+    const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who);
+    h.s.authorizationRequests = null;
+    await confirm();
+    expect([judge(h, who, "first"), judge(h, who, "second")]).toEqual([null, null]);
+  });
+  it("a card that names no app (sent by the version before) is refused", async () => {
+    const h = rig(), who = signIn(h, BOSS, false), confirm = await card(h, who), path = join(h.dir, "web-authorization-cards.json");
+    writeFileSync(path, readFileSync(path, "utf8").replace(',"app":"discord"', ""));
+    h.s.authorizationRequests = null;
+    await confirm();
     expect(h.s.sessionAuthorizationStore().get(who.record.handle)).toBeNull();
   });
   it("is kept on disk; a record naming anything but a chat app is dropped", () => {

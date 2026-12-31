@@ -225,6 +225,33 @@ describe("a private /web code: the session starts verified, the DM gets the sign
     expect([status, h.verified(rec), h.notices().length]).toEqual([200, "web-verified", 2]);
   });
 
+  // M-5982: the code is proof on the chat app that delivered it, not on whatever app the bot's id is given to before it is typed.
+  it.each([["the menu's", "menu"], ["a slash command's", "slash"], ["a returning device's", "device"]] as const)(
+    "%s code, the bot's id given to the other chat app (same number listed) before it is typed: signed in, never verified", async (_name, how) => {
+      const h = fleet();
+      const menu = async () => {
+        await h.s.topicCommands.handleGeneralCommand({ source: "telegram", adapterId: "owner", chatId: "G", threadId: "T0", userId: "admin", username: "admin", text: "/web", messageId: "in", timestamp: new Date() }, false, "admin", "owner");
+        await h.click("G", "local");
+        return h.codeIn(h.dmsTo("admin").map(c => String(c[1])));
+      };
+      let code: string;
+      if (how === "menu") code = await menu();
+      else if (how === "slash") {
+        await h.s.sendLocalDashboard({ userId: "admin", username: "admin", respond: vi.fn(async () => "eph") }, "owner");
+        code = h.codeIn(h.dmsTo("admin").map(c => String(c[1])));
+      } else {
+        const first = await h.signIn(await menu()), before = h.dmsTo("admin").length;
+        const device = h.s.returningDevices.verify(first.device, "c".repeat(48), tokenEpoch("c".repeat(48)));
+        expect(await h.s.requestReturningCode(device, { surface: "local", label: "Chrome" })).toEqual({ kind: "sent" });
+        code = h.codeIn(h.dmsTo("admin").slice(before).map(c => String(c[1])));
+      }
+      const told = h.notices().length, moved = { ...(h.s.fleetConfig.channels[0]), type: "discord" };
+      h.s.fleetConfig = { ...h.s.fleetConfig, channel: moved, channels: [moved] };
+      const { status, rec } = await h.signIn(code);
+      expect([status, h.verified(rec), h.notices().length]).toEqual([200, "none", told]);
+      expect(h.s.sessionAuthorizationStore().get(rec.handle)).toBeNull();
+    });
+
   it("over the temporary public link (its option on by default): the code by DM, the session verified as a quick_link one", async () => {
     const h = fleet();
     await h.s.topicCommands.handleGeneralCommand({ source: "telegram", adapterId: "owner", chatId: "G", threadId: "T0", userId: "admin", username: "admin", text: "/web", messageId: "in", timestamp: new Date() });

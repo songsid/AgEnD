@@ -276,6 +276,20 @@ describe("a guest's /web: its private code signs it in verified as its account (
       expect(h.kind(rec)).toBe("none");
       expect(h.fm.receiptAuthorityNow(saved, undefined, "worker").kind).toBe("none");
     });
+  it("M-5982: a code or a card sent before the bot's id went to the other chat app verifies nobody there", async () => {
+    const { h, rec, press } = await guestCard();
+    h.s.fleetConfig = { ...h.s.fleetConfig, channel: other, channels: [other] };
+    vi.spyOn(h.s, "guestSignInAllowed").mockReturnValue(true);
+    await press(0);
+    expect(h.s.guestGrants.get(rec)).toBeUndefined();
+    expect(h.adapter.editMessageRemoveButtons.mock.calls.at(-1)!.at(-1)).toContain("it belongs to another bot or chat app.");
+
+    const late = rig(), code = await late.web();
+    late.s.fleetConfig = { ...late.s.fleetConfig, channel: other, channels: [other] };
+    vi.spyOn(late.s, "guestSignInAllowed").mockReturnValue(true);
+    const signed = await late.signIn(code);
+    expect([signed.status, late.kind(signed.rec), late.notices().length]).toEqual([200, "none", 0]);
+  });
   it("M-5982: a card sent before the bot left fleet.yaml gives no grant, and no new card is sent", async () => {
     const { h, rec, request, press } = await guestCard();
     h.s.fleetConfig = { ...h.s.fleetConfig, channel: undefined, channels: [] };

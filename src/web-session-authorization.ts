@@ -21,7 +21,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import type { WebAuthorityRefusal, WebPeer } from "./authority/web-authority.js";
+import type { WebAuthorityRefusal, WebChatApp, WebPeer } from "./authority/web-authority.js";
 
 export const AUTHORIZATION_CARD_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_ASKS_PER_HOUR = 3;
@@ -29,7 +29,8 @@ const HOUR_MS = 3_600_000;
 
 export type AuthorizationAskRefusal = WebAuthorityRefusal | "pending" | "rate_limited" | "dm_unavailable";
 
-export interface AuthorizationOwner { adapterId: string; userId: string }
+/** `app` (M-5982): the chat app a card went out through. Its Confirm counts only while the connection is still of that app. */
+export interface AuthorizationOwner { adapterId: string; userId: string; app?: WebChatApp }
 
 /** M-4333: a live card as kept on disk. Wall-clock times only (a monotonic clock does not survive a restart). */
 export interface PersistedAuthorizationCard {
@@ -65,7 +66,7 @@ function validCard(v: unknown): v is PersistedAuthorizationCard {
   const c = v as Record<string, any>;
   return typeof c.nonce === "string" && /^[0-9a-f]{32}$/.test(c.nonce) && typeof c.handle === "string" && /^[0-9a-f]{16}$/.test(c.handle)
     && !!c.owner && text(c.owner.adapterId, 200) && text(c.owner.userId, 200) && typeof c.label === "string" && c.label.length <= 400
-    && PEERS.includes(c.peer) && !!c.where && text(c.where.chatId, 200) && text(c.where.messageId, 200)
+    && (c.owner.app === undefined || c.owner.app === "discord" || c.owner.app === "telegram") && PEERS.includes(c.peer) && !!c.where && text(c.where.chatId, 200) && text(c.where.messageId, 200)
     && (c.state === "pending" ? time(c.expiresAtWall) : c.state === "confirmed" && time(c.until));
 }
 
@@ -87,7 +88,7 @@ export function fileAuthorizationCardStore(path: string, log: { warn(obj: object
         if (v.v !== 1 || !Array.isArray(v.cards)) return [];
         return v.cards.slice(0, 2 * AUTHORIZATION_CARDS_MAX).filter(validCard).map(c => ({
           ...(c.state === "confirmed" && c.guestNotice === true ? { guestNotice: true as const } : {}),
-          nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId },
+          nonce: c.nonce, handle: c.handle, owner: { adapterId: c.owner.adapterId, userId: c.owner.userId, ...(c.owner.app ? { app: c.owner.app } : {}) },
           label: c.label, peer: c.peer, state: c.state, where: { chatId: c.where.chatId, messageId: c.where.messageId },
           ...(c.state === "pending" ? { expiresAtWall: c.expiresAtWall } : { until: c.until }) }));
       } catch { log.warn({ path }, "Web authorization cards unreadable; none are kept"); return []; }
@@ -157,6 +158,8 @@ export interface SessionAuthorizationDeps {
   maxSessionMs(): number;
   /** The account's DM, with buttons; null when no DM can be sent. */
   sendDirect(owner: AuthorizationOwner, text: string, choices: Array<{ id: string; label: string }>): Promise<{ chatId: string; messageId: string } | null>;
+  /** M-5982: the chat app of the bot that sends to this account now (read just before the card is sent). */
+  sendingApp?(owner: AuthorizationOwner): WebChatApp | undefined;
   /** One line with no details in the account's adapter's General (no DM could be sent). */
   sendGeneralHint(owner: AuthorizationOwner, text: string): Promise<void>;
   /** Edit the card in place: new text, these buttons (none: removed). */
@@ -288,7 +291,8 @@ export class SessionAuthorizationRequests {
     if (used >= AUTHORIZATION_CARDS_MAX) return { ok: false, refusal: "rate_limited", retryAfterMs: AUTHORIZATION_CARD_TTL_MS };
     recent.push(this.deps.now());
     this.asks.set(key, recent);
-    const c: Card = { nonce: randomBytes(16).toString("hex"), handle: input.handle, owner: { ...input.owner }, label: input.label, peer: input.peer,
+    const app = this.deps.sendingApp?.(input.owner);
+    const c: Card = { nonce: randomBytes(16).toString("hex"), handle: input.handle, owner: { ...input.owner, ...(app ? { app } : {}) }, label: input.label, peer: input.peer,
       guestChallenge: input.guestChallenge,
       expiresAt: this.deps.now() + AUTHORIZATION_CARD_TTL_MS, state: "pending", where: null };
     this.byNonce.set(c.nonce, c);

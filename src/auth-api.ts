@@ -56,7 +56,7 @@ import {
   type WebGateRequest,
 } from "./web-auth.js";
 import { csrfTokenFor, labelFromUserAgent, sessionIdHash, tokenEpoch, type SessionRecord, type SessionTier, type WebSessionStore } from "./web-session.js";
-import { classifyWebPeer, type WebPeer } from "./authority/web-authority.js";
+import { classifyWebPeer, type WebChatApp, type WebPeer } from "./authority/web-authority.js";
 import { isWsl } from "./wsl-detect.js";
 import type { GuestLoginCodes, LoginCodeOwner, LoginCodeRecipient, LoginRedeemResult, WebLoginCodes } from "./web-login.js";
 import { buildDeviceCookie, readDeviceCookies, DEVICE_COOKIE, DEVICE_COOKIE_SECURE, type ReturningDevice } from "./web-returning-device.js";
@@ -108,9 +108,10 @@ export interface AuthApiContext {
   authorizeHostSession?(record: SessionRecord, peer: WebPeer): void;
   /**
    * M-3277 (decision 7933bf90): an admin session signed in with a code AgEnD delivered privately to its account starts
-   * verified (§3 judged there; a refusal leaves it unverified), and the account is told with Not me.
+   * verified (§3 judged there; a refusal leaves it unverified), and the account is told with Not me. `app`: the chat app that
+   * delivered the code (M-5982).
    */
-  authorizeSignedInSession?(record: SessionRecord, peer: WebPeer, gateway: boolean): void;
+  authorizeSignedInSession?(record: SessionRecord, peer: WebPeer, gateway: boolean, app: WebChatApp | undefined): void;
   /** M-3651: a guest session verified as its account (web-guest) now — until when; null when it is not. */
   guestVerifiedUntil?(req: IncomingMessage, record: SessionRecord): number | null;
   /** #2910 D5: no Discord or Telegram connection at all — the sign-in page leads with `agend web --code`. */
@@ -797,7 +798,7 @@ export function handleAuthRequest(
         const peer: WebPeer = gateway ? (gateway.named === true ? "named_link" : "quick_link") : classifyWebPeer(req);
         // Read again (activated over a link); one already gone (revoked meanwhile) is not verified, nor told about.
         const live = sessions.authenticate(sessionId, tokenEpoch(token), { touch: false, surface: gateway?.surface, exposureId: gateway?.exposureId });
-        if (live) try { ctx.authorizeSignedInSession?.(live, peer, !!gateway); } catch (err) { ctx.logger.debug({ err }, "signed-in session not verified"); }
+        if (live) try { ctx.authorizeSignedInSession?.(live, peer, !!gateway, result.app); } catch (err) { ctx.logger.debug({ err }, "signed-in session not verified"); }
       }
       try { if (!gateway) ctx.onWebLogin?.({ label, surface: record.surface, tier: record.tier, handle: record.handle, ...(record.owner ? { owner: record.owner } : {}) }); } catch (err) { ctx.logger.debug({ err }, "web sign-in notice failed"); }
       // #1570: a code delivered privately to its owner makes this browser a returning device (a separate cookie; the
