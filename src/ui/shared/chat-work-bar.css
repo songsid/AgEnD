@@ -16,6 +16,14 @@
    Nothing here wraps, and no row's height depends on whether they show. */
 .work-line { position: relative; order: -1; display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .work-line > :is(.work-bar, .chat-meta) { flex: 1 1 auto; min-width: 0; }
+/* The words are as wide as they are, so the light that runs over them while the agent works (chat-motion.css) isn't drawn over
+   the empty middle of a wide row (Lumen, #6252); the time and Stop keep the row's end. */
+.work-line > .work-bar.working > .lbl { flex: 0 1 auto; }
+.work-line > .work-bar.working > .elapsed { margin-inline-start: auto; }
+.work-line > .work-bar.working > .elapsed ~ .btn-stop { margin-inline-start: 0; }
+/* The state's own row is as high as the working bar is (above), a tablet's 44 px included, so the bar's coming moves nothing. */
+.composer-shortcuts { --state-row: 30px; }
+@media (max-width: 899px), (pointer: coarse) { .composer-shortcuts { --state-row: var(--tap, 44px); } }
 .composer-shortcuts:has(> .qr) { position: relative; display: grid; grid-template-columns: minmax(9rem, 1fr) fit-content(19rem); align-items: center; column-gap: var(--s-2); }
 .composer-shortcuts:has(> .qr):has(.subagent-progress) { grid-template-columns: minmax(8rem, 1fr) fit-content(30rem); }
 /* A reply's width doesn't follow the row's: as a share of it, each one shrank as the state came, and moved the next. */
@@ -38,23 +46,28 @@
   .composer-shortcuts .qr-list { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; }
 }
 /* With the context's controls: theirs is the first row, and the state's; the quick replies have the second. */
-.composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: 30px; }
+.composer-shortcuts:has(> .qr):has(> .quick-actions) > :is(.quick-actions, .work-line) { grid-row: 1; min-height: var(--state-row); }
 .composer-shortcuts:has(> .qr):has(> .quick-actions) > .qr { grid-row: 2; grid-column: 1 / -1; }
 /* …on a wide desk all three share one row, as before (not in a split pane, which is half as wide). */
 @media (min-width: 1200px) {
-  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(19rem); }
-  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .qr { grid-row: 1; grid-column: 2; }
-  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu)) { grid-template-columns: auto minmax(6.5rem, 1fr) fit-content(30rem); }
-  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu)) > .work-line { grid-column: 3; }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu, .qr-hint)) { grid-template-columns: auto minmax(9rem, 1fr) fit-content(19rem); }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu, .qr-hint)) > .qr { grid-row: 1; grid-column: 2; }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):has(.subagent-progress):not(:has(.qr-edit, .qr-menu, .qr-hint)) { grid-template-columns: auto minmax(6.5rem, 1fr) fit-content(30rem); }
+  .p-chat:not(.ws-pane .p-chat) .composer-shortcuts:has(> .qr):has(> .quick-actions):not(:has(.qr-edit, .qr-menu, .qr-hint)) > .work-line { grid-column: 3; }
 }
-/* Writing a quick reply takes the whole width: the state is above it, in a row that stays as long as that does. */
-.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .qr { grid-row: 2; grid-column: 1 / -1; }
-.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: 30px; }
+/* Writing a quick reply takes the whole width, and so does the offer to tidy them up, which got narrower whenever the agent
+   worked (the user): the state is above it, in a row that stays as long as that does; beside the context's controls, if any. */
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)) > .qr { grid-row: 2; grid-column: 1 / -1; }
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line { grid-row: 1; grid-column: 1 / -1; min-height: var(--state-row); }
 /* The subagents: a chip on that line; their list opens upward over the messages. */
 .work-line > .subagent-progress { flex: none; min-width: 0; margin: 0; border-radius: var(--r-full); }
 /* Beside quick replies the chip gives way first, down to its name; the state has what it needs, to the pixel. (Shrinking both
    by a flex ratio takes a fraction of a pixel from the state too, enough for "處理…".) */
 .composer-shortcuts:has(> .qr) > .work-line:has(> .subagent-progress) { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, max-content); }
+/* …in a row of its own the chip is as wide as its words, at the end of the row; short of room, it gives way first here too:
+   its counts wrap, and without them it keeps its name (subagent-row.js fitCounts). */
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line:has(> .work-bar) { display: flex; justify-content: flex-end; }
+.composer-shortcuts:has(> .qr :is(.qr-edit, .qr-menu, .qr-hint)):not(:has(> .quick-actions)) > .work-line:has(> .work-bar) > .subagent-progress:not([data-counts="off"]) { flex: 0 1000 auto; }
 /* One line high and wrapping: counts that don't fit whole go to a second line nobody sees, instead of being cut to "1…". */
 .work-line > .subagent-progress > summary { box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 var(--s-3); flex-wrap: wrap; align-content: flex-start; row-gap: 0; white-space: nowrap; font-size: var(--fs-sm); line-height: 28px; overflow: hidden; }
 .work-line > .subagent-progress > summary .note { margin: 0; line-height: 28px; }
