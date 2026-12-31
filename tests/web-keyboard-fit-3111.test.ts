@@ -685,7 +685,7 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
   });
   // What iOS keeps for a home-screen app left with a text field focused is lost for as long as it runs (its candidates): the
   // field is let go. Not in Safari's own tabs, nor on Android, which bring the keyboard back.
-  it.each([["its keyboard up", 490], ["no keyboard raised", 844]] as const)("the Hub, a home-screen app: left with the box focused (%s), the box is let go and its text stays", async (_name, height) => {
+  const leftFocused = async (height: number) => {
     const t = await phone({ standalone: true, hub: true });
     const box = t.pg.root.querySelector("#box") as any; box.value = "a draft";
     await t.focus(); t.vv.height = height; t.vv.emit("resize"); await wait(400); await settle();
@@ -696,7 +696,9 @@ describe("M-5152: a keyboard's gap never outlives the keyboard (back from the ap
     expect([t.kb(), t.vars()[0]]).toEqual([false, null]);
     await t.focus();                                         // a tap takes it again
     expect(t.pg.document.activeElement === box).toBe(true);
-  });
+  };
+  it("the Hub, a home-screen app: left with the box focused, its keyboard up: the box is let go and its text stays", () => leftFocused(490));
+  it("the Hub, a home-screen app: left with the box focused, no keyboard raised: the box is let go and its text stays", () => leftFocused(844));
   it("the Hub, a home-screen app: focused again before it came back: let go on the way back", async () => {
     const t = await phone({ standalone: true, hub: true });
     const box = t.pg.root.querySelector("#box") as any;
