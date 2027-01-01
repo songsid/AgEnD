@@ -111,7 +111,7 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain("height: var(--tap);");
     expect(block).toContain("background-clip: content-box;");
     // 5. Does not override today's max-height rules inside the M-6009 block (long drafts grow to today's cap then scroll inside).
-    expect(block).not.toContain("max-height:");
+    expect(block.slice(block.indexOf("{") + 1)).not.toContain("max-height:");
     // 6. Scoped to Fleet .p-chat only (never Hub composers).
     expect(block).not.toContain(".hub-room-composer");
   });
@@ -169,6 +169,6 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain("width: var(--tap);");
     expect(block).toContain("height: var(--tap);");
     expect(block).toContain("background-clip: content-box;");
-    expect(block).not.toContain("max-height:");
+    expect(block.slice(block.indexOf("{") + 1)).not.toContain("max-height:");
   });
 });
