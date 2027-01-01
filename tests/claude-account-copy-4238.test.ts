@@ -449,7 +449,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
 
     it("Prism on #6274: the same, and the answer failed: not confirmed", async () => {
       vi.useFakeTimers();
-      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, copyFails: true });
+      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, oldCopyInHistory: true, copyFails: true });   // the earlier copy's row is on screen again, no new one
       files(dir, { now: NEW, from: OLD });
       await startupScan(daemon, 30_000);
       await vi.advanceTimersByTimeAsync(25_000);
