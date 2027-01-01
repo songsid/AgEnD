@@ -94,7 +94,8 @@ describe("M-6009: phone slim stack while typing", () => {
     // 2. Thin ~28pt header (status dot + name only, status-text and buttons hidden while keeping dialogs).
     expect(block).toContain("min-height: 28px;");
     expect(block).toContain("order: -1;");
-    expect(block).toContain("> .panel-head .panel-sub .status-text");
+    expect(block).toContain("> .panel-head .panel-sub .status");
+    expect(block).toContain("font-size: 0;");
     expect(block).toContain("> .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch)");
     expect(block).toContain("> .panel-head .panel-actions > :not(.dlg)");
     // 3. Model/focus (.work-line) and quick replies (.qr) hidden while typing in all modes; box holds dock height without moving thread.

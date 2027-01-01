@@ -78,7 +78,7 @@ try {
     await page.locator("#msgIn").tap(); await page.waitForTimeout(200);
     await vv(480); await page.waitForTimeout(1000);                       // the keyboard up, past the focus follow window
     const first = await read();
-    need(first.kb && first.shellH === "480px" && first.pad === "8px", `the keyboard up: kb-open, the shell the view's 480 px, the dock 8 px (${JSON.stringify(first)})`);
+    need(first.kb && first.shellH === "480px" && first.pad === "0px", `the keyboard up: kb-open, the shell the view's 480 px, the dock 0 px (M-6009) (${JSON.stringify(first)})`);
     const seen: any[] = [];
     await page.evaluate(() => (window as any).__writes());
     // An iOS-like keystroke sequence: each key comes with a reading that goes with the next one — the suggestion bar on

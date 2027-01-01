@@ -41,6 +41,7 @@ const INIT = `(() => {
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49131), instances: 3 }), name = fx.instances[1]!.name;
+fx.fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good"]);
 const cases = matrix(process.env.MATRIX ?? "phone-light-en,phone-dark-zh-TW").filter((c) => c.device === "phone");
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
 try {
@@ -58,10 +59,11 @@ try {
       need(!!want && want.side[0] === 0 && want.side[1] === 844 && !!want.foot && want.foot[1] <= 844, `1-plain: the drawer fills the screen, its last row in view (${JSON.stringify(want)})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "1-plain") });
       await page.locator(".sidebar .side-collapse").first().tap(); await page.waitForTimeout(600);
-      // 2-keyboard
-      await page.locator("#msgIn").tap(); await page.waitForTimeout(150); await size(480); await page.waitForTimeout(1000);
-      const up = await page.evaluate(() => { const s = document.querySelector(".shell") as HTMLElement; return { kb: s.classList.contains("kb-open"), height: s.style.height, focused: document.activeElement?.id }; });
-      need(up.kb && up.height === "480px" && up.focused === "msgIn", `2-keyboard: the keyboard is up (${JSON.stringify(up)})`);
+      // 2-keyboard (M-6009 hides header buttons while typing in .composer-box, so open the chat's quick-reply editor input where #sbOpen stays visible)
+      await page.locator(".dock .qr-add").tap(); await page.waitForSelector(".dock .qr-edit textarea", { timeout: 10000 });
+      await page.locator(".dock .qr-edit textarea").tap(); await page.waitForTimeout(150); await size(480); await page.waitForTimeout(1000);
+      const up = await page.evaluate(() => { const s = document.querySelector(".shell") as HTMLElement; return { kb: s.classList.contains("kb-open"), height: s.style.height, focused: document.activeElement?.tagName?.toLowerCase() }; });
+      need(up.kb && up.height === "480px" && up.focused === "textarea", `2-keyboard: the keyboard is up (${JSON.stringify(up)})`);
       await call("__watch"); await page.locator("#sbOpen").tap(); await page.waitForTimeout(150);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-while-it-slides-away") });
       await page.waitForTimeout(250); await size(844); await page.waitForTimeout(1300);

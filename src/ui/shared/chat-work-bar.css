@@ -297,6 +297,18 @@
   .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub .status-text {
     display: none;
   }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub .status,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-sub .status,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub .status {
+    font-size: 0;
+    gap: 0;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub .dot,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-sub .dot,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub .dot {
+    width: 6px;
+    height: 6px;
+  }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-title h1,
   .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-title h1,
   .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-title h1 {
