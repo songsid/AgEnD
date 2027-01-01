@@ -1,6 +1,6 @@
 /**
- * M-6009 (the user, iPhone, v3 thin bar): phone chat slims its chrome while the keyboard is open across every keyboard mode
- * (push, box, chat, native) while leaving keyboard-closed, desktop, tablet, and Hub pages pixel-identical to today.
+ * M-6009 (the user, iPhone, v3 thin bar): phone chat (Fleet and Hub) slims its chrome while the keyboard is open across
+ * every keyboard mode (push, box, chat, native) while leaving keyboard-closed, desktop, and tablet pixel-identical to today.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -177,6 +177,7 @@ describe("M-6009: phone slim stack while typing", () => {
     mounted.push(pg);
     const { fitComposerHeight } = await import("/assets/chat-composer.js" as string);
     const box = pg.document.createElement("div") as any; box.setAttribute("class", "composer-box");
+    box.style.minHeight = "";
     const ta = pg.document.createElement("textarea") as any;
     box.appendChild(ta); pg.document.body.appendChild(box);
     Object.defineProperty(box, "offsetHeight", { configurable: true, get: () => 110 });
@@ -209,8 +210,11 @@ describe("M-6009: phone slim stack while typing", () => {
       get: () => top,
       set: (v: number) => { top = Math.max(0, Math.min(v, totalH - viewH)); },
     });
-    const th = createThread({ scroller, list, isUser: (m: any) => m.role === "user", label: "Bot" });
-    th.render([{ role: "agent", text: "hi", ts: "2027-01-01T00:00:00Z" }], { restore: null });
+    const th = createThread(list, scroller, {
+      t: (k: string) => k, tf: (k: string) => k, isUser: (m: any) => m.role === "user",
+      onJump() {}, onEmpty() {}, setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+    });
+    th.render([{ boot: "b", id: 1, instance: "w", sender: "w", role: "agent", text: "hi", ts: "2027-01-01T00:00:00Z" }], { restore: null });
     expect(top).toBe(totalH - 626);
 
     // 1. Keyboard opens & hides work-line + quick replies: scroller grows to 739 -> browser clamps scrollTop to 2000-739=1261.
