@@ -1441,7 +1441,7 @@ export function createThread(list, scroller, opts) {
     // don't land there.
     const reader = readerActive();
     if (reader) touched();                // the reader's scroll goes on (smooth, momentum): still theirs while it does
-    else if (pinned && !atBottom() && (Math.abs(scroller.scrollHeight - lastView - scroller.scrollTop) <= 1 || scroller.clientHeight > lastView)) toBottom();
+    else if (pinned && !atBottom() && (Math.abs(scroller.scrollHeight - lastView - scroller.scrollTop) <= 1 || (lastView > 0 && scroller.clientHeight > lastView && scroller.scrollTop < lastTop))) toBottom();
     const bottom = nearBottom(), top = scroller.scrollTop;
     // #2087: pinned only at the exact bottom — a reader still wheeling through the last 48 px was pinned there, so
     // the next resize (a picture, a card, the dock) pulled the view the rest of the way down under them. Near the bottom
