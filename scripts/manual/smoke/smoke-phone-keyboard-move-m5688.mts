@@ -108,71 +108,71 @@ try {
       // The app focuses the box as the chat opens; no tap, no keyboard: it must not be lifted.
       const quiet: any = await call("__read"); need(quiet.kb === 844 && quiet.input[1] > 780, `2-box: a chat just opened has its box in its own place (${JSON.stringify([quiet.field, quiet.input, quiet.kb])})`);
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
-      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP + 8) <= 1, `2-box: the box ends 8 px above the keyboard (${JSON.stringify([up.last.input, up.last.kb, up.last.field])})`);
-      // Where the keyboard would have the box: 8 px above its edge once that reaches it, else in its own place.
+      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP) <= 1 && up.last.head[1] < up.before.head[1] && (up.last.input[1] - up.last.input[0]) <= 44, `2-box: slim header + flat box directly on keyboard (0 px gap, M-6009) (${JSON.stringify({ headBefore: up.before.head, headAfter: up.last.head, input: up.last.input, kb: up.last.kb, field: up.last.field })})`);
+      // Where the keyboard would have the box: 0 px on its edge once that reaches it, else in its own place.
       // …and where the longest wait for a frame was, with the tap's own times: a hitch at the first lift is to be seen here (no check).
       const pace = async (d: any) => {
         const gaps = d.seen.map((r: any, i: number) => (i ? [r.ms - d.seen[i - 1].ms, d.seen[i - 1].ms] : [0, 0])).sort((a: number[], b: number[]) => b[0] - a[0]), t: any = await call("__tap");
         return `longest time between two frames ${gaps[0][0]} ms (from ${gaps[0][1]} ms on; the finger down at ${t.from}, focus ${t.focus} and click ${t.click} ms after it)`;
       };
       const glued = async (d: any, what: string) => {
-        const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb - 8))), most = Math.max(...off.map(Math.abs));
+        const off = d.seen.map((r: any) => Math.round(r.input[1] - Math.min(d.before.input[1], r.kb))), most = Math.max(...off.map(Math.abs));
         console.log(`${caseName(c)}: ${what}, ${await pace(d)}, px off the keyboard's edge on the frames it moved: ${off.filter((_: any, i: number) => i && d.seen[i].kb !== d.seen[i - 1].kb).join(" ") || "none"}`);
         need(Math.abs(off.at(-1)!) <= 1, `${what}: the box ends on the keyboard (${off.at(-1)} px off)`);
         need(most <= MOST, `${what}: the box goes with the keyboard's edge, ${MOST} px off at most while it moves (${most} px)`);
       };
       await glued(up, "2-box opening");
-      const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify(down.last.input) === JSON.stringify(up.before.input), `2-box: back in its own place (${JSON.stringify([down.last.input, up.before.input])})`);
+      const down = await during(leave); still(down, "2-box closing"); need(JSON.stringify([down.last.input, down.last.head]) === JSON.stringify([up.before.input, up.before.head]), `2-box: back in its own place (${JSON.stringify({ input: [down.last.input, up.before.input], head: [down.last.head, up.before.head] })})`);
       const again = await during(() => page.locator("#msgIn").tap()); still(again, "2-box opening again"); await glued(again, "2-box opening again");
       const typed = await during(() => page.keyboard.type("one\ntwo\nthree")); await shot("2-box-2-draft");
-      still(typed, "2-box typing"); need(Math.abs(typed.last.input[1] - TOP + 8) <= 1 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
+      still(typed, "2-box typing"); need(Math.abs(typed.last.input[1] - TOP) <= 1 && typed.last.input[0] < again.last.input[0] - 30 && await page.locator("#msgIn").inputValue() === "one\ntwo\nthree", `2-box: a longer draft grows upwards (${JSON.stringify([again.last.input, typed.last.input, again.last.field, await page.locator("#msgIn").inputValue()])})`);
       const file = await during(() => page.locator('.dock input[type="file"]').first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") })); await shot("2-box-3-file");
-      still(file, "2-box adding a file"); need(await page.locator(".composer-box .pending-files").count() === 1 && Math.abs(file.last.input[1] - TOP + 8) <= 1, `2-box: the file is in the box above the keyboard (${JSON.stringify(file.last.input)})`);
+      still(file, "2-box adding a file"); need(await page.locator(".composer-box .pending-files").count() === 1 && Math.abs(file.last.input[1] - TOP) <= 1, `2-box: the file is in the box above the keyboard (${JSON.stringify(file.last.input)})`);
       await leave(); await page.waitForTimeout(900); need(await page.locator("#msgIn").inputValue() === "one\ntwo\nthree" && await page.locator(".composer-box .pending-files").count() === 1, "2-box: draft and file still there with the keyboard gone");
       // 3-filter
       await open(CHAT); await page.waitForSelector("#sbOpen"); await page.waitForTimeout(600); await page.locator("#sbOpen").tap(); await page.waitForTimeout(700);
       const filter = await during(() => page.locator("#filterInput").tap()); await shot("3-filter");
       still(filter, "3-filter"); need(Math.abs(filter.last.input[1] - TOP) <= 1 && filter.last.field === "filterInput", `3-filter: the row is on the keyboard (${JSON.stringify([filter.before.input, filter.last.input, filter.last.field, filter.last.kb])})`);
       await leave(); await page.waitForTimeout(500);
-      // 4-chat
+      // 4-chat (M-6009: thin header ~28 pt, model/quick-reply rows hidden, flat ~40 pt composer directly on keyboard, newest message above it)
       await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
-      // Exactly together at the end. While they move, 4 px with KB_TIGHT=1 (8 in CI): in WebKit one of them is a frame late once,
-      // seen as 2 to 3 px on a single frame, as the move starts or as the phone's own reading of the keyboard comes.
-      const gap = (r: any) => r.input[0] - r.rows.at(-1)[1], bent = go.seen.filter((r, i, all) => Math.abs(gap(r) - gap(go.before)) > (i === all.length - 1 ? 1 : TIGHT ? 4 : 8) || JSON.stringify([r.head, r.shell]) !== JSON.stringify([go.before.head, go.before.shell]));
-      need(bent.length === 0 && Math.abs(go.last.input[1] - TOP + 8) <= 1, `4-chat: messages and box together, header and page still (${bent.length} of ${go.seen.length} frames off, ${JSON.stringify(bent[0] && { ms: bent[0].ms, gap: gap(bent[0]), want: gap(go.before), head: bent[0].head, shell: bent[0].shell })}, box ${JSON.stringify(go.last.input)})`);
+      need(JSON.stringify(go.last.shell) === JSON.stringify(go.before.shell) && go.last.head[1] < go.before.head[1] && Math.abs(go.last.input[1] - TOP) <= 1 && (go.last.input[1] - go.last.input[0]) <= 44, `4-chat: slim header + flat composer on keyboard, page still (${JSON.stringify({ headBefore: go.before.head, headAfter: go.last.head, input: go.last.input, shell: go.last.shell })})`);
       await glued(go, "4-chat opening");
-      need(go.last.rows.at(-1)[1] <= go.last.input[0], `4-chat: the newest message is above the box, not behind it (${JSON.stringify([go.last.rows.at(-1), go.last.input])})`);
+      need(go.last.rows.at(-1)[1] <= go.last.input[0] + 1, `4-chat: the newest message is above the box, not behind it (${JSON.stringify([go.last.rows.at(-1), go.last.input])})`);
       const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
       need(covered, "4-chat: the messages go under the header, not over it");
-      const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows]) === JSON.stringify([go.before.input, go.before.rows]), "4-chat: all back in place");
+      const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows, back.last.head]) === JSON.stringify([go.before.input, go.before.rows, go.before.head]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
       need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, a short chat: its message is between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
       // A reply comes in while the keyboard stays up: first it uses the room, then it is longer than the view. Each time its end is above the box.
       const said = async (text: string) => { fx.fm.emitSseEvent("message", { instance: short, sender: short, role: "agent", text, ts: new Date().toISOString() }); await page.waitForTimeout(700); return await call("__read") as any; };
       for (const [n, text] of [["1", "One line.\n\nAnd another one.\n\n- a\n- b\n- c"], ["2", Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of a longer reply.`).join("\n\n")]] as const) {
         const now = await said(text); await shot(`4-chat-reply-${n}`); const end = now.rows.at(-1);
-        need(now.rows.length === few.last.rows.length + Number(n) && end[1] <= now.input[0] + 1 && (n === "1" || end[1] >= now.input[0] - 120) && Math.abs(now.input[1] - TOP + 8) <= 1,
+        need(now.rows.length === few.last.rows.length + Number(n) && end[1] <= now.input[0] + 1 && (n === "1" || end[1] >= now.input[0] - 120) && Math.abs(now.input[1] - TOP) <= 1,
           `4-chat, reply ${n} at the same keyboard: its end is in view, above the box (${JSON.stringify([now.rows.length, end, now.input])})`);
       }
-      // Reply with quick replies showing (the user, M-5877): no tap on the box, the reply bar makes the dock higher. The box ends
-      // on the keyboard, the newest message above the dock, the bar and the quick replies in view; so too with a longer draft, and with the bar gone.
+      // Reply with quick replies configured (M-5877 + M-6009): no tap on the box, the reply bar makes the dock higher, quick replies stay hidden while typing.
       fx.fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good, publish it", "Show me the difference first", "Run all tests"]);
       await chat(); await page.waitForSelector(".dock .qr-chip");
       const places = async (what: string, bar: boolean) => {
         const at: any = await page.evaluate(() => { const b = (q: string) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
           return { dock: b(".dock"), box: b(".composer-box"), bar: b(".reply-bar"), chips: b(".dock .qr-chip"), head: b(".p-chat .panel-head"), last: [...document.querySelectorAll(".thread .msg")].map((e) => Math.round(e.getBoundingClientRect().bottom)).at(-1), scrolled: scrollY, field: document.activeElement?.id }; });
-        need(at.field === "msgIn" && at.scrolled === 0 && Math.abs(at.box[1] - TOP + 8) <= 1 && at.last <= at.dock[0] + 1 && at.chips[0] >= at.head[1] && at.chips[1] <= at.box[1] && !!at.bar === bar && (!bar || (at.bar[0] >= at.box[0] && at.bar[1] <= at.box[1])), `4-chat, ${what}: the box on the keyboard, the newest message above it (${JSON.stringify(at)})`);
+        const chipsHidden = !at.chips || at.chips[1] - at.chips[0] === 0;
+        need(at.field === "msgIn" && at.scrolled === 0 && Math.abs(at.box[1] - TOP) <= 1 && at.last <= at.dock[0] + 1 && chipsHidden && !!at.bar === bar && (!bar || (at.bar[0] >= at.box[0] && at.bar[1] <= at.box[1])), `4-chat, ${what}: the box on the keyboard, quick replies hidden, newest message above it (${JSON.stringify(at)})`);
       };
       await leave(); await page.evaluate(() => (window as any).__reply(true)); await page.locator(".thread .msg[data-key]").last().focus(); await page.keyboard.press("r"); await page.waitForTimeout(1200);
       await shot("4-chat-reply-bar"); await places("Reply", true);
       await page.keyboard.type("one\ntwo\nthree"); await page.waitForTimeout(400); await shot("4-chat-reply-bar-draft"); await places("Reply with a longer draft", true);
       await page.locator(".reply-cancel").tap(); await page.waitForTimeout(500); await places("the reply taken back", false);
       await page.evaluate(() => (window as any).__reply(false)); await leave(); await page.waitForTimeout(500);
-      // 5-native
-      await pick("native"); await chat(); still(await during(() => page.locator("#msgIn").tap()), "5-native opening"); still(await during(leave), "5-native closing");
-      // 6-push
+      // 5-native (M-6009: shell is never resized by the app; header slims and flat composer sits at the foot, returning on close)
+      await pick("native"); await chat(); const natOpen = await during(() => page.locator("#msgIn").tap());
+      need(JSON.stringify(natOpen.last.shell) === JSON.stringify(natOpen.before.shell) && natOpen.last.head[1] < natOpen.before.head[1] && (natOpen.last.input[1] - natOpen.last.input[0]) <= 44, `5-native opening: shell kept, header slimmed, flat composer (${JSON.stringify({ shell: [natOpen.before.shell, natOpen.last.shell], head: [natOpen.before.head, natOpen.last.head], input: natOpen.last.input })})`);
+      const natClose = await during(leave);
+      need(JSON.stringify([natClose.last.shell, natClose.last.head, natClose.last.input, natClose.last.rows]) === JSON.stringify([natOpen.before.shell, natOpen.before.head, natOpen.before.input, natOpen.before.rows]), `5-native closing: all back in place`);
+      // 6-push (M-6009: page moves up, thin header, flat composer directly on keyboard)
       await pick("push"); await chat(); const push = await during(() => page.locator("#msgIn").tap()); await shot("6-push");
-      need(push.off.length > 0 && push.last.shell[1] === TOP, `6-push: as ever, the page moves up (${push.say})`);
+      need(push.off.length > 0 && push.last.shell[1] === TOP && push.last.head[1] < push.before.head[1] && Math.abs(push.last.input[1] - TOP) <= 1 && (push.last.input[1] - push.last.input[0]) <= 44, `6-push: page moves up with thin header + flat composer on keyboard (${JSON.stringify({ say: push.say, head: [push.before.head, push.last.head], input: push.last.input })})`);
       console.log(`${caseName(c)}: moved frames — box ${up.off.length} of ${up.seen.length}, push ${push.off.length} of ${push.seen.length} (the first at ${push.off[0]?.ms} ms)`);
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await shot("error").catch(() => {}); }

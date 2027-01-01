@@ -2198,6 +2198,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // M-3167: both read live, so a window resized across them redraws (read once, a phone's ring and picker stayed on a
   // desk, unstyled). Between the phone's width and a wide desk the composer has the ring and a short model chip too.
   const narrow = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"), toolsHere = useMedia(COMPOSER_TOOLS_Q);
+  const kbSlim = useStore(shellModule.shellStore, (st) => narrow && !!st.keyboard);
   const stopNow = narrow && busy && !content;
   // A file waiting: what goes is a message with its file, never a command (no palette, no command line). #2855: a guest's
   // palette offers only what it may run on this agent — the table's "anyone" commands (its status frame's `commands`).
@@ -2479,7 +2480,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       <button type="button" class="icon-btn reply-cancel" title=${t("chat.replyCancel")} aria-label=${t("chat.replyCancel")} onClick=${() => { store.clearReply(name); input.current?.focus(); }}><${Icon} name="close" size=${14} /></button>
     </div>` : null}
     ${files.length ? html`<div class="pending-files">${files.map((f, i) => html`<${FileChip} bindings=${bindings} key=${`${f.name}-${i}`} f=${f} i=${i} name=${name} />`)}</div>` : null}
-    <${ComposerInput} inputRef=${input} firstReply=${firstReply} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
+    <${ComposerInput} inputRef=${input} firstReply=${firstReply} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue} rowKey=${kbSlim}
       onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menLive ? menListId : undefined} expanded=${!!palette || refOpen || menLive}
       activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}

@@ -33,6 +33,7 @@ export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/keyboard-move\.js$/,      // what moves when it opens: this browser's choice, the lifted box
   /^src\/ui\/shared\/shell-core\.js$/,         // opening the drawer leaves the text box first
   /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
+  /^src\/ui\/shared\/chat-work-bar\.css$/,     // M-6009: phone keyboard-open thin header, hidden rows, flat composer
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
   /^src\/ui\/shared\/chat-composer\.js$/,      // the composer's box: IME ownership, its height
   /^src\/ui\/shared\/composer-focus\.js$/,     // padding taps around the composer textarea (preventScroll)
@@ -46,7 +47,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/(keyboard-suite|shard)\.mjs$/,           // shard: which case runs in which job
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688|phone-slim-composer-m6009)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -288,6 +289,13 @@ export const CASES = [
     tests: { [T3111]: ["the Hub: a view read tall for a moment mid-composition: its next keys still hold the page, until the IME is done"] },
     smokes: [],
     revert: { file: HUBSHELL, from: "{ composing = e.target; implicitComposing = true; }", to: "{ /* not seen */ }" } },
+  { id: "phone-slim-composer-zero-gap", refs: ["M-6009"], what: "While typing on a phone, the flat composer sits directly on the keyboard bar (0 px gap) and re-measures non-empty drafts when the keyboard opens or closes without touching active IME compositions.",
+    tests: { "tests/phone-slim-composer-m6009.test.ts": [
+      "liftOf sets gap: 0 in box and chat modes so the flat composer sits directly on the keyboard bar",
+      "ComposerInput re-measures a non-empty draft when rowKey toggles on keyboard open/close, and defers while composing",
+    ] },
+    smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
+    revert: { file: "src/ui/shared/keyboard-move.js", from: "const GAP_PX = 0;", to: "const GAP_PX = 8;" } },
 ];
 
 /** The smokes, with the loopback port each boots on in the suite's run (one each). */

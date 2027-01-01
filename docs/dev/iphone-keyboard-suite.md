@@ -86,6 +86,7 @@ docker run --rm --init --ipc=host --memory 3g --user "$(id -u):$(id -g)" -e HOME
 | `holds-tap-composer-padding` | M-5944 | `holdsTap` bypassed `tapQueue` for `[data-composer-focus]` composer padding taps in `box`/`chat` modes, dropping the lift before `click` could refocus. |
 | `hub-unpan-composing-guard` | S-1616, M-5944 | The Hub's shell called `window.scrollTo(0, 0)` while an IME was composing. |
 | `hub-implicit-composition` | S-1616, M-5944 | The Hub's shell took a composition for over when the view read tall for a moment, and scrolled the page at its next keys. |
+| `phone-slim-composer-zero-gap` | M-6009 | While typing on a phone, the flat composer sits directly on the keyboard bar (0 px gap) and re-measures non-empty drafts on keyboard open/close without touching active IME compositions. |
 
 The smokes are `smoke-ime-composition`, `smoke-phone-kb-steady`, `smoke-phone-ime-keyboard-m3244`, `smoke-phone-typing-steady-m3265`, `smoke-phone-keyboard-motion-m3327`, `smoke-phone-kb-gap-back-m5152`, `smoke-phone-drawer-keyboard-m5645` and `smoke-phone-keyboard-move-m5688`. `--list` shows which cases each one covers.
 

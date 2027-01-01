@@ -61,7 +61,7 @@ export function tapsField(field, target) {
 /** Whether the page keeps its size while `field` is typed in. */
 export const keepsPage = (field) => kbMoveStore.get().mode === "native" || !!liftOf(field);
 
-const GAP_PX = 8;                                    // between the message box and the keyboard; the filter row has its own padding
+const GAP_PX = 0;                                    // M-6009: flat phone composer sits directly on the keyboard bar (0 px gap)
 // How an iPhone's keyboard comes, measured frame by frame in the user's screen recordings (iOS 27, 60 frames a second; five
 // openings, and the same in a native app): it starts 80 to 110 ms after the focus ring is seen, which is up to a frame after the tap, and then follows a critically
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.

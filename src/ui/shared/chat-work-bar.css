@@ -236,3 +236,176 @@
 .composer > .composer-attach > .menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1, 4px)); max-width: calc(100vw - var(--s-4, 16px)); }
 @media (pointer: coarse) { .composer > .composer-attach .menu-item { min-height: var(--tap, 44px); } }
 @media (max-width: 899px), (pointer: coarse) { .p-chat .composer > .composer-attach > .icon-btn { width: var(--tap, 44px); height: var(--tap, 44px); } }
+
+/* M-6009 (the user, iPhone, v3 thin bar): while typing on a phone, reclaim chat room across every keyboard mode (push,
+   box, chat, native) while leaving keyboard-closed, desktop, tablet, and Hub pages pixel-identical to today:
+   1. Model/focus (.work-line) and quick-reply (.qr) rows hide while typing and return when the keyboard closes.
+   2. Header (.panel-head) slims to a ~28 pt thin bar with only the status dot and agent name; other buttons hide.
+   3. Composer drops its card frame into a ~40 pt flat edge-to-edge bar sitting directly on the keyboard bar (0 px gap),
+      with 44 px tap targets preserved on every control; long drafts grow upward to today's max height then scroll inside.
+   4. Box mode keeps its meaning: the header overlays the chat so slimming it moves no message, and the held dock keeps
+      the thread stationary while the flat composer floats up and may cover the latest message. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  /* Box mode steady overlay header: identical visual position when closed, 0 px thread shift when slimmed on keyboard open. */
+  html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) { position: relative; }
+  html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }
+  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .thread {
+    padding-top: calc(var(--s-3) + var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+  }
+  html[data-kb-move="box"] .p-chat:has(> .chat-card, > .aw-chat_header):has(> .chat-split > .chat-main) > :is(.chat-card, .aw-chat_header) {
+    margin-top: calc(var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+  }
+  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .focus-strip {
+    top: calc(var(--s-2) + var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+  }
+  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .kept-line {
+    top: calc(var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+  }
+  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) .focus-strip {
+    top: calc(var(--s-2) + 28px + max(0px, env(safe-area-inset-top) - 2px));
+  }
+  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) .kept-line {
+    top: calc(28px + max(0px, env(safe-area-inset-top) - 2px));
+  }
+
+  /* Active phone-chat typing selectors: push/native (focus inside composer), chat (dock lifted), box (dock held + box lifted). */
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head {
+    min-height: 28px;
+    padding-top: max(2px, env(safe-area-inset-top));
+    padding-bottom: 2px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-title,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-title,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-title {
+    min-height: 24px;
+    gap: var(--s-2);
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-sub,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub {
+    order: -1;
+    flex: 0 0 auto;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub > :not(.status),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub .status-text,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-sub > :not(.status),
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-sub .status-text,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub > :not(.status),
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-sub .status-text {
+    display: none;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-title h1,
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-title h1,
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-title h1 {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-actions:not(:has(.dlg)),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-actions > :not(.dlg),
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-actions:not(:has(.dlg)),
+  .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-actions > :not(.dlg),
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-actions:not(:has(.dlg)),
+  .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-actions > :not(.dlg) {
+    display: none !important;
+  }
+
+  /* Hide model/focus and quick-reply rows while typing (push/native/chat collapse height; box hides without moving the thread). */
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-shortcuts > :is(.work-line, .qr),
+  .p-chat .dock[data-kb-lifted] .composer-shortcuts > :is(.work-line, .qr) {
+    display: none;
+  }
+  .p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }
+  .p-chat .dock[data-kb-held] .composer-shortcuts > :is(.work-line, .qr) {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  /* Edge-to-edge dock & 0 px gap directly on the keyboard bar. */
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .dock {
+    padding: 0;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-hit,
+  .p-chat .dock[data-kb-lifted] .composer-hit {
+    padding: 0;
+    margin: 0;
+    gap: 0;
+  }
+  .p-chat .dock[data-kb-lifted] {
+    padding-inline: 0;
+    background: var(--bg);
+  }
+  .p-chat .dock[data-kb-lifted]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 420px;
+    background: var(--bg);
+    pointer-events: none;
+  }
+  .p-chat .dock[data-kb-held] .composer-hit {
+    padding-inline: 0;
+    padding-top: 0;
+    margin-inline: 0;
+    gap: 0;
+  }
+
+  /* Cardless flat ~40 pt single-row composer (grows upward line by line to today's max height then scrolls inside). */
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-box,
+  .p-chat .dock[data-kb-lifted] .composer-box,
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] {
+    background: var(--bg);
+    border-radius: 0;
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    box-shadow: none;
+    overflow: visible;
+  }
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] {
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35);
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer,
+  .p-chat .dock[data-kb-lifted] .composer,
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer {
+    --composer-line: 31px;
+    min-height: 39px;
+    padding: var(--s-1) max(var(--s-2), env(safe-area-inset-right)) var(--s-1) max(var(--s-2), env(safe-area-inset-left));
+    overflow: visible;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer textarea,
+  .p-chat .dock[data-kb-lifted] .composer textarea,
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer textarea {
+    padding-block: calc((31px - var(--lh-md)) / 2);
+    min-height: 31px;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-ph,
+  .p-chat .dock[data-kb-lifted] .composer-ph,
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer-ph {
+    top: calc((31px - var(--lh-md)) / 2);
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > :is(.icon-btn, .btn-send, .btn-stop),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > .composer-attach > .icon-btn,
+  .p-chat .dock[data-kb-lifted] .composer > :is(.icon-btn, .btn-send, .btn-stop),
+  .p-chat .dock[data-kb-lifted] .composer > .composer-attach > .icon-btn,
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer > :is(.icon-btn, .btn-send, .btn-stop),
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer > .composer-attach > .icon-btn {
+    width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
+    min-height: var(--tap);
+    margin-top: -6.5px;
+    margin-bottom: -6.5px;
+    padding: 6px;
+    border: 0;
+    background-clip: content-box;
+  }
+}

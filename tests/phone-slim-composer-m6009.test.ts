@@ -1,0 +1,115 @@
+/**
+ * M-6009 (the user, iPhone, v3 thin bar): phone chat slims its chrome while the keyboard is open across every keyboard mode
+ * (push, box, chat, native) while leaving keyboard-closed, desktop, tablet, and Hub pages pixel-identical to today.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
+
+const barCss = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "chat-work-bar.css"), "utf8");
+const panelChat = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "panel-chat.js"), "utf8");
+
+describe("M-6009: phone slim stack while typing", () => {
+  it("liftOf sets gap: 0 in box and chat modes so the flat composer sits directly on the keyboard bar", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const { liftOf, setKbMove } = await import("/assets/keyboard-move.js" as string);
+    const dock = pg.document.createElement("div"); dock.setAttribute("class", "dock");
+    const box = pg.document.createElement("div"); box.setAttribute("class", "composer-box");
+    const ta = pg.document.createElement("textarea");
+    box.appendChild(ta); dock.appendChild(box); pg.document.body.appendChild(dock);
+
+    setKbMove("box");
+    expect(liftOf(ta)?.gap, "box mode gap is 0").toBe(0);
+    setKbMove("chat");
+    expect(liftOf(ta)?.gap, "chat mode gap is 0").toBe(0);
+    setKbMove("push");
+    expect(liftOf(ta), "push mode does not lift").toBeNull();
+  });
+
+  it("ComposerInput re-measures a non-empty draft when rowKey toggles on keyboard open/close, and defers while composing", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const { ComposerInput } = await import("/assets/chat-composer.js" as string);
+    const { useState } = await import("/assets/app-html.js" as string);
+
+    let setRowKey!: (v: boolean) => void;
+    let measuredH = 44;
+    const Host = () => {
+      const [kb, setKb] = useState(false);
+      setRowKey = setKb;
+      return h(ComposerInput, {
+        value: "hello",
+        placeholder: "Message…",
+        onValue() {},
+        send: { hidden: false, disabled: false, label: "Send", onClick() {} },
+        rowKey: kb,
+      });
+    };
+    await pg.mount(h(Host, {}));
+    await settle(2);
+    const ta = pg.root.querySelector("#msgIn") as any;
+    Object.defineProperty(ta, "scrollHeight", { configurable: true, get: () => measuredH });
+
+    // Initial mount measured at 44px; keyboard opens -> flat composer measures at 31px.
+    measuredH = 31;
+    setRowKey(true);
+    await settle(2);
+    expect(ta.style.height, "re-measured to slim 31px on keyboard open").toBe("31px");
+
+    // Mid-composition rowKey flip must NOT touch style.height until compositionend.
+    fire(ta, "compositionstart", { data: "" });
+    measuredH = 44;
+    setRowKey(false);
+    await settle(2);
+    expect(ta.style.height, "deferred while IME composes").toBe("31px");
+
+    fire(ta, "compositionend", { data: "hello" });
+    await settle(2);
+    expect(ta.style.height, "flushed after compositionend").toBe("44px");
+  });
+
+  it("panel-chat.js passes narrow keyboard state as rowKey to ComposerInput", () => {
+    const src = panelChat();
+    expect(src).toContain("const kbSlim = useStore(shellModule.shellStore, (st) => narrow && !!st.keyboard);");
+    expect(src).toContain("rowKey=${kbSlim}");
+  });
+
+  it("chat-work-bar.css scopes M-6009 thin header, hidden rows, flat 40pt composer (44pt tap targets), and box overlay header to phones only", () => {
+    const css = barCss();
+    const start = css.indexOf("/* M-6009");
+    expect(start).toBeGreaterThan(0);
+    const block = css.slice(start);
+    expect(block).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
+    // 1. Box mode overlay header keeps thread stationary when header slims (chat-main sits inside chat-split).
+    expect(block).toContain('html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }');
+    expect(block).not.toContain(":has(> .chat-main");
+    // 2. Thin ~28pt header (status dot + name only, status-text and buttons hidden while keeping dialogs).
+    expect(block).toContain("min-height: 28px;");
+    expect(block).toContain("order: -1;");
+    expect(block).toContain("> .panel-head .panel-sub .status-text");
+    expect(block).toContain("> .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch)");
+    expect(block).toContain("> .panel-head .panel-actions > :not(.dlg)");
+    // 3. Model/focus (.work-line) and quick replies (.qr) hidden while typing in all modes; box holds dock height without moving thread.
+    expect(block).toContain(".composer-shortcuts > :is(.work-line, .qr)");
+    expect(block).toContain(".p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }");
+    expect(block).toContain("visibility: hidden;");
+    // 4. Flat ~40pt cardless composer directly on keyboard bar (0px gap) with 44px tap targets preserved.
+    expect(block).toContain("border-radius: 0;");
+    expect(block).toContain("--composer-line: 31px;");
+    expect(block).toContain("min-height: 39px;");
+    expect(block).toContain("padding-block: calc((31px - var(--lh-md)) / 2);");
+    expect(block).toContain("width: var(--tap);");
+    expect(block).toContain("height: var(--tap);");
+    expect(block).toContain("background-clip: content-box;");
+    // 5. Does not override today's max-height rules inside the M-6009 block (long drafts grow to today's cap then scroll inside).
+    expect(block).not.toContain("max-height:");
+    // 6. Scoped to Fleet .p-chat only (never Hub composers).
+    expect(block).not.toContain(".hub-room-composer");
+  });
+});
