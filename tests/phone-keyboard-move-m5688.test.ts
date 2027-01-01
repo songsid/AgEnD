@@ -54,22 +54,22 @@ describe("box: only the input box moves", () => {
   it("lifted at the focus, before any reading of the view; the late reading corrects the box; the page never changes its size", async () => {
     const p = await phone("box"), f = p.field("#box");
     await f.focus();
-    expect(p.lifted(), "844 − 43 % estimate: 481 px in view, 8 px above it").toEqual({ on: true, by: `${810 - 481 + 8}px` });
+    expect(p.lifted(), "844 − 43 % estimate: 481 px in view, 0 px gap directly on keyboard (M-6009)").toEqual({ on: true, by: `${810 - 481}px` });
     expect(p.q("#dock").style.height, "the dock keeps its height, so a longer draft moves no message").toBe("104px");
     await settle(); expect(p.state()).toEqual(STILL);
-    await p.view(500); expect([p.lifted().by, p.state()], "iOS's own reading").toEqual([`${810 - 500 + 8}px`, STILL]);
-    await p.wait(900); expect([p.lifted().by, p.state()]).toEqual(["318px", STILL]);
+    await p.view(500); expect([p.lifted().by, p.state()], "iOS's own reading").toEqual([`${810 - 500}px`, STILL]);
+    await p.wait(900); expect([p.lifted().by, p.state()]).toEqual(["310px", STILL]);
     await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
     const up = { from: "translateY(0px)", steps: 61, wait: 110, ms: 350 };
-    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-337px)" }, { ...up, to: "translateY(-318px)" }, { from: "translateY(-318px)", to: "translateY(0px)", steps: 61, wait: 0, ms: 170 }]);
+    expect(p.slides.map((x) => ({ ...x, from: x.from.replace("-0px", "0px"), to: x.to.replace("-0px", "0px") })), "up with the keyboard; the same way to the real height; down with it").toEqual([{ ...up, to: "translateY(-329px)" }, { ...up, to: "translateY(-310px)" }, { from: "translateY(-310px)", to: "translateY(0px)", steps: 61, wait: 0, ms: 170 }]);
   });
   it("the next time it goes straight to where this phone's keyboard was", async () => {
     const p = await phone("box"), f = p.field("#box");
     await f.focus(); await p.view(500); await p.wait(850); await f.leave(); await p.view(844); await p.wait(900);
-    const n = p.slides.length; await f.focus(); expect(p.lifted().by).toBe("318px"); await settle(); await p.view(500); await p.wait(60);
-    expect(p.slides.slice(n).map((x) => x.to), "one way, nothing left to correct").toEqual(["translateY(-318px)"]);
+    const n = p.slides.length; await f.focus(); expect(p.lifted().by).toBe("310px"); await settle(); await p.view(500); await p.wait(60);
+    expect(p.slides.slice(n).map((x) => x.to), "one way, nothing left to correct").toEqual(["translateY(-310px)"]);
   });
   it("one start for the whole opening: when the real height comes, the box goes on from where the keyboard is (it jumped 25 px ahead)", async () => {
     const p = await phone("chat"), f = p.field("#box"), doc = (globalThis as any).document, had = Object.getOwnPropertyDescriptor(doc, "timeline"), line = { currentTime: 5000 };
@@ -86,13 +86,13 @@ describe("box: only the input box moves", () => {
     for (const id of ["#dock", "#latest", "#scroller"]) {
       p.q(id).animate = (frames: any[]) => { said.push(`${id} starts for ${frames.at(-1).transform}`); return { cancel() { said.push(`${id} stopped`); }, onfinish: null, startTime: null, effect: { setKeyframes(next: any[]) { said.push(`${id} goes on to ${next.at(-1).transform}, ${next.length} steps`); } } }; };
     }
-    await f.focus(); await p.wait(60); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} starts for translateY(-337px)`));
-    await p.view(500); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} goes on to translateY(-318px), 61 steps`));
-    expect([p.q("#dock").style["--kb-lift"], p.q("#scroller").style["--kb-lift"]]).toEqual(["318px", "318px"]);
+    await f.focus(); await p.wait(60); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} starts for translateY(-329px)`));
+    await p.view(500); expect(said.splice(0)).toEqual(["#dock", "#latest", "#scroller"].map((id) => `${id} goes on to translateY(-310px), 61 steps`));
+    expect([p.q("#dock").style["--kb-lift"], p.q("#scroller").style["--kb-lift"]]).toEqual(["310px", "310px"]);
   });
   it("typing moves nothing: a few px, a pan, a candidate bar that comes and goes", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.focus(); await p.view(500); await p.wait(850); const n = p.slides.length;
-    for (const [px, top] of [[494, 0], [500, 6], [456, 0], [500, 0]] as const) { await p.view(px, top); expect(p.lifted().by).toBe("318px"); }
+    for (const [px, top] of [[494, 0], [500, 6], [456, 0], [500, 0]] as const) { await p.view(px, top); expect(p.lifted().by).toBe("310px"); }
     expect([p.slides.length, p.state()]).toEqual([n, STILL]);
   });
   it("no keyboard comes (a hardware one): the box goes back to its own place", async () => {
@@ -104,9 +104,9 @@ describe("box: only the input box moves", () => {
       const at = mode === "box" ? "#cbox" : "#dock", p = await phone(mode), f = p.field("#box"); await f.byPage(); await p.wait(60);
       expect([p.lifted(at).on, p.slides.length, p.q("#dock").style.height || null, p.state().still], mode).toEqual([false, 0, null, false]);
       await p.wait(900); expect([p.lifted(at).on, p.slides.length], mode).toEqual([false, 0]);
-      await f.again(); expect(p.lifted(at), `${mode}: at the tap, though no focus event came`).toEqual({ on: true, by: "337px" });
-      await p.view(500); await p.wait(850); expect(p.lifted(at).by).toBe("318px");
-      const n = p.slides.length; await f.again(); await p.wait(60); expect([p.lifted(at).by, p.slides.length], "a tap to place the caret, the keyboard up: nothing").toEqual(["318px", n]);
+      await f.again(); expect(p.lifted(at), `${mode}: at the tap, though no focus event came`).toEqual({ on: true, by: "329px" });
+      await p.view(500); await p.wait(850); expect(p.lifted(at).by).toBe("310px");
+      const n = p.slides.length; await f.again(); await p.wait(60); expect([p.lifted(at).by, p.slides.length], "a tap to place the caret, the keyboard up: nothing").toEqual(["310px", n]);
       await p.pg.unmount(); p.pg.restore(); mounted.pop();
     }
   });
@@ -116,11 +116,11 @@ describe("box: only the input box moves", () => {
     el.setSelectionRange = (a: number, b: number) => { said.push(`caret ${a} ${b}`); };
     const press = () => { fire(el, "pointerdown", T); fire(el, "pointerup", T); const own = !fire(el, "mousedown", { button: 0 }).defaultPrevented; fire(p.q("#dock"), "click"); return own; };
     let behind = 0; p.q("#dock").addEventListener("click", () => { behind++; });
-    expect([press(), said.splice(0), p.lifted()]).toEqual([false, ['focus {"preventScroll":true}', "caret 4 4"], { on: true, by: "337px" }]);
+    expect([press(), said.splice(0), p.lifted()]).toEqual([false, ['focus {"preventScroll":true}', "caret 4 4"], { on: true, by: "329px" }]);
     expect(behind, "its click, on what is behind the moved box, goes no further: there the caret would be cleared").toBe(0);
     await p.view(500); await p.wait(850); expect([press(), said.splice(0)], "the keyboard is up: the browser's own press, its caret").toEqual([true, []]); expect(behind, "and its own click").toBe(1);
     await f.leave(); await p.view(844); await p.wait(950); await f.byPage(); await p.wait(900); expect(p.lifted().on).toBe(false); said.splice(0);
-    expect([press(), said.splice(0), p.lifted()], "focused by the page before").toEqual([false, ["blur", 'focus {"preventScroll":true}'], { on: true, by: "318px" }]);
+    expect([press(), said.splice(0), p.lifted()], "focused by the page before").toEqual([false, ["blur", 'focus {"preventScroll":true}'], { on: true, by: "310px" }]);
   });
   it("as ever and native: the press is the browser's", async () => {
     for (const mode of [null, "native"]) {
@@ -131,14 +131,14 @@ describe("box: only the input box moves", () => {
   });
   it("a keyboard that comes without a tap on the box (Reply in a message's menu): the box follows once its reading comes, without the wait", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.byPage(); await p.wait(60); expect(p.lifted().on).toBe(false);
-    await p.view(500); expect(p.lifted()).toEqual({ on: true, by: "318px" }); expect(p.slides.length).toBe(1);
+    await p.view(500); expect(p.lifted()).toEqual({ on: true, by: "310px" }); expect(p.slides.length).toBe(1);
   });
   it("the box stays the same one: the draft, the focus, and Send under the finger", async () => {
     const p = await phone("box"), f = p.field("#box"), T = { pointerType: "touch" }; f.el.value = "half a sentence";
     await f.focus(); await p.view(500); await p.wait(850);
     expect([p.q("#box") === f.el, f.el.value, (p.pg.root.ownerDocument ?? document).activeElement === f.el]).toEqual([true, "half a sentence", true]);
     const send = p.q("#send"); fire(send, "pointerdown", T); fire(send, "pointerup", T); f.el.blur(); fire(f.el, "focusout"); send.focus();
-    expect(p.lifted().by, "held until the tap's click").toBe("318px"); fire(send, "click"); await p.wait(30); expect(p.lifted().on).toBe(false);
+    expect(p.lifted().by, "held until the tap's click").toBe("310px"); fire(send, "click"); await p.wait(30); expect(p.lifted().on).toBe(false);
   });
   it("the sidebar's filter row is lifted too, and the sidebar keeps its whole height", async () => {
     const p = await phone("box"); p.shell.openDrawer(); await settle(); p.place(p.q(".v-filter"), 779, 60);
@@ -155,10 +155,10 @@ describe("chat: the messages go with the box", () => {
   const by = (p: any, id: string) => p.q(id).style["--kb-lift"] || null;
   it("dock and messages by the same way; the page keeps its size, the dock may grow with the draft", async () => {
     const p = await phone("chat"), f = p.field("#box"); await f.focus();
-    expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), by(p, "#cbox"), p.q("#dock").style.height || null]).toEqual(["337px", "337px", "337px", null, null]);
-    await p.wait(40); await p.view(500); await p.wait(850); expect([by(p, "#dock"), by(p, "#scroller"), p.state()]).toEqual(["318px", "318px", STILL]);
+    expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), by(p, "#cbox"), p.q("#dock").style.height || null]).toEqual(["329px", "329px", "329px", null, null]);
+    await p.wait(40); await p.view(500); await p.wait(850); expect([by(p, "#dock"), by(p, "#scroller"), p.state()]).toEqual(["310px", "310px", STILL]);
     await f.leave(); expect([by(p, "#dock"), by(p, "#scroller"), p.q("#scroller").getAttribute("data-kb-follows")]).toEqual([null, null, null]);
-    expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-337px", "-337px", "-337px", "-318px", "-318px", "-318px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
+    expect(p.slides.map((x) => x.to.replace("-0px", "0px"))).toEqual(["-329px", "-329px", "-329px", "-310px", "-310px", "-310px", "0px", "0px", "0px"].map((y) => `translateY(${y})`));
   });
   // M-5877 (the user, iPhone, this choice: the keyboard over the box's lower edge until it was left): Reply
   // focuses the box with no tap, the phone scrolls the page to it, and the box's place was read just then, once.
@@ -168,19 +168,19 @@ describe("chat: the messages go with the box", () => {
     win.scrollY = 44; p.place(p.q("#cbox"), 810 - 44, 60);
     win.scrollTo = () => { win.scrollY = 0; p.place(p.q("#cbox"), 810, 60); };
     await p.view(500, 44); await p.view(500); await p.wait(200);
-    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["310px", "310px"]);
   });
   it("its place read wrong, for whatever reason: read again once the box has stopped, and put right", async () => {
     const p = await phone("chat"), f = p.field("#box"); await f.byPage(); await p.wait(900);
-    p.place(p.q("#cbox"), 780, 60); const read = p.view(500); expect(by(p, "#dock")).toBe("288px");
+    p.place(p.q("#cbox"), 780, 60); const read = p.view(500); expect(by(p, "#dock")).toBe("280px");
     p.place(p.q("#cbox"), 810, 60); await read; await p.wait(60);                       // in its own place before the slide has ended
-    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["310px", "310px"]);
     const n = p.slides.length; await p.wait(200); expect(p.slides.length, "and then nothing moves any more").toBe(n);
   });
   it("a short chat: the room under its last message is used up first, so its messages stay below the header", async () => {
-    for (const [bottom, lift] of [[640, "237px"], [300, "0px"]] as const) {
+    for (const [bottom, lift] of [[640, "229px"], [300, "0px"]] as const) {
       const p = await phone("chat"); p.q("#thread").getBoundingClientRect = () => ({ bottom: bottom - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) }); await p.field("#box").focus();
-      expect([by(p, "#dock"), by(p, "#scroller")], String(bottom)).toEqual(["337px", lift]);
+      expect([by(p, "#dock"), by(p, "#scroller")], String(bottom)).toEqual(["329px", lift]);
       await p.pg.unmount(); p.pg.restore(); mounted.pop();
     }
   });
@@ -193,13 +193,13 @@ describe("chat: the messages go with the box", () => {
       const list = () => { const el = p.q(".thread"); el.getBoundingClientRect = () => ({ bottom: end - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) }); return el; };
       const grown = async (to: number) => { end = to; for (const e of mine()) e.run(); await settle(); };
       const first = list(); await f.focus(); await p.view(500); await p.wait(850);
-      expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "0px"]);
+      expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["310px", "0px"]);
       expect(mine().map((e) => [e.on.size, e.on.has(first)]), "one watch: the scroller and the list").toEqual([[2, true]]);
-      const n = p.slides.length; await grown(650); expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), p.slides.length], "90 px free now: 228 px, at once").toEqual(["318px", "318px", "228px", n]);
-      await grown(740); expect(by(p, "#scroller"), "no room left: with the box").toBe("318px");
-      await grown(500); expect(by(p, "#scroller"), "a message taken away").toBe("78px");
+      const n = p.slides.length; await grown(650); expect([by(p, "#dock"), by(p, "#latest"), by(p, "#scroller"), p.slides.length], "90 px free now: 220 px, at once").toEqual(["310px", "310px", "220px", n]);
+      await grown(740); expect(by(p, "#scroller"), "no room left: with the box").toBe("310px");
+      await grown(500); expect(by(p, "#scroller"), "a message taken away").toBe("70px");
       const next = g.document.createElement("div"); next.setAttribute("class", "thread"); first.replaceWith(next); list(); await grown(720);
-      expect([by(p, "#scroller"), mine().map((e) => [e.on.size, e.on.has(next)])], "another list in its place").toEqual(["298px", [[2, true]]]);
+      expect([by(p, "#scroller"), mine().map((e) => [e.on.size, e.on.has(next)])], "another list in its place").toEqual(["290px", [[2, true]]]);
       await f.leave(); expect([mine().length, by(p, "#scroller")], "the keyboard gone").toEqual([0, null]);
     } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
   });
@@ -209,8 +209,8 @@ describe("chat: the messages go with the box", () => {
     try {
       const p = await phone("chat"); let end = 300; p.q("#thread").getBoundingClientRect = () => ({ bottom: end - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) });
       await p.field("#box").focus(); await p.wait(60); const n = p.slides.length; expect(by(p, "#scroller")).toBe("0px");
-      end = 700; run(); await settle(); expect(by(p, "#scroller")).toBe("297px");
-      expect(p.slides.slice(n).map((x) => [x.to, x.wait]), "box, Latest button and messages again").toEqual([["translateY(-337px)", 110], ["translateY(-337px)", 110], ["translateY(-297px)", 110]]);
+      end = 700; run(); await settle(); expect(by(p, "#scroller")).toBe("289px");
+      expect(p.slides.slice(n).map((x) => [x.to, x.wait]), "box, Latest button and messages again").toEqual([["translateY(-329px)", 110], ["translateY(-329px)", 110], ["translateY(-289px)", 110]]);
     } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
   });
   it("the sidebar's filter as with box", async () => {
@@ -287,7 +287,7 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
       fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
       const prevented = fire(pad, "mousedown", { button: 0 }).defaultPrevented;
       expect([prevented, said], `${mode} padding`).toEqual([true, ['focus {"preventScroll":true}']]);
-      expect(by(p, mode === "box" ? "#cbox" : "#dock"), `${mode} lifted`).toBe("337px");
+      expect(by(p, mode === "box" ? "#cbox" : "#dock"), `${mode} lifted`).toBe("329px");
       await p.view(500); await p.wait(850);
       // Pressing a control inside the dock is never stolen.
       fire(send, "pointerdown", T); fire(send, "pointerup", T);
@@ -312,7 +312,7 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     expect(p.scrolls, "no scrollTo(0, 0) mid-pan").toEqual([]);
     await p.wait(160);
     expect(p.scrolls, "residual scroll undone once pan settles").toEqual([0]);
-    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["318px", "318px"]);
+    expect([by(p, "#dock"), by(p, "#scroller")]).toEqual(["310px", "310px"]);
     await p.pg.unmount(); p.pg.restore(); mounted.pop();
 
     // push mode non-regression: unpans immediately.
@@ -379,7 +379,7 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     const msg = c.q("#msgText");
     fire(msg, "pointerdown", T); fire(msg, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: c.q("#msg1") }); fire(c.q("#msg1"), "focusin", { relatedTarget: cf.el });
     // Before viewport moves or click arrives, box stays aligned (does not dive early); first viewport resize drops it before click.
-    expect(by(c, "#dock"), "aligned until viewport moves or click fires").toBe("318px");
+    expect(by(c, "#dock"), "aligned until viewport moves or click fires").toBe("310px");
     await c.view(540);
     expect(by(c, "#dock"), "non-interactive tap drops on viewport movement before click").toBe(null);
     fire(msg, "click");
@@ -389,7 +389,7 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     const act = c.q("#msgAct");
     fire(act, "pointerdown", T); fire(act, "pointerup", T); cf.el.blur(); fire(cf.el, "focusout", { relatedTarget: act }); act.focus(); fire(act, "focusin", { relatedTarget: cf.el });
     await c.view(540);
-    expect(by(c, "#dock"), "chat button inside thread still held in tapQueue until click").toBe("318px");
+    expect(by(c, "#dock"), "chat button inside thread still held in tapQueue until click").toBe("310px");
     fire(act, "click"); await c.wait(30);
     expect(by(c, "#dock"), "dropped after click").toBe(null);
     await c.pg.unmount(); c.pg.restore(); mounted.pop();
@@ -411,21 +411,21 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     // 1. Tap order pointerdown -> pointerup -> focusout -> click: stays lifted at focusout, drops synchronously on click.
     await f.focus(); await p.view(500); await p.wait(850);
     fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
-    expect(by(p, "#dock"), "no early dive before click or viewport change").toBe("318px");
+    expect(by(p, "#dock"), "no early dive before click or viewport change").toBe("310px");
     fire(msg, "click");
     expect(by(p, "#dock"), "drops synchronously on click").toBe(null);
 
     // 2. Early focusout on pointerdown -> pointerup releases drop() on finger lift.
     await f.focus(); await p.view(500); await p.wait(850);
     fire(msg, "pointerdown", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
-    expect(by(p, "#dock"), "held while finger is still down").toBe("318px");
+    expect(by(p, "#dock"), "held while finger is still down").toBe("310px");
     fire(msg, "pointerup", T);
     expect(by(p, "#dock"), "drops on pointerup").toBe(null);
 
     // 3. visualViewport scroll change releases drop() before click.
     await f.focus(); await p.view(500, 10); await p.wait(850);
     fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
-    expect(by(p, "#dock")).toBe("318px");
+    expect(by(p, "#dock")).toBe("310px");
     await p.view(500, 0);
     expect(by(p, "#dock"), "drops on viewport scroll movement").toBe(null);
     fire(msg, "click");
@@ -434,10 +434,10 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     await f.focus(); await p.view(500); await p.wait(850);
     const slidesBefore = p.slides.length;
     fire(msg, "pointerdown", T); fire(msg, "pointerup", T); f.el.blur(); fire(f.el, "focusout", { relatedTarget: p.q("#msg1") });
-    expect(by(p, "#dock")).toBe("318px");
+    expect(by(p, "#dock")).toBe("310px");
     await f.focus();
     fire(msg, "click");
-    expect(by(p, "#dock"), "stays lifted after refocus").toBe("318px");
+    expect(by(p, "#dock"), "stays lifted after refocus").toBe("310px");
     expect(p.slides.length, "no close animation fired").toBe(slidesBefore);
 
     // 5. Non-touch blur (e.g. keyboard Done button / Escape) drops at once without waiting for vv.resize.
@@ -554,7 +554,7 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
       fire(f.el, "pointerdown", T); fire(f.el, "pointerup", T);
       f.el.focus(); fire(f.el, "focusin");
       // Synchronously right after focusin (before rAF): --kb-lift is set, data-kb-wait holds translateY(0px) so no 1-frame flash occurs.
-      expect(p.q("#dock").style["--kb-lift"]).toBe("337px");
+      expect(p.q("#dock").style["--kb-lift"]).toBe("329px");
       expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "all lifted/following nodes held at translateY(0px) before rAF").toEqual(["", "", ""]);
       expect(made.length, "WAAPI animation waits for rAF so attach + startTime pin happen together").toBe(0);
       const css = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "app.css"), "utf8");

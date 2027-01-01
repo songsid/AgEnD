@@ -1431,6 +1431,14 @@ export function createThread(list, scroller, opts) {
     rovingNode = at;
   }
 
+  // M-6009: phone keyboard opening collapses chrome above the composer, growing .scroller (clamping scrollTop down)
+  // before a reply bar or composer re-measure slightly shrinks it in the same turn. Scope the growth re-pin strictly
+  // to an active phone keyboard transition so non-keyboard view growth and explicit reveal() jumps never snap back.
+  const kbTransition = () => {
+    const sh = scroller.closest?.(".shell");
+    return !!(sh && (sh.classList?.contains("kb-open") || sh.hasAttribute?.("data-kb-still"))) || !!scroller.parentNode?.querySelector?.(".dock[data-kb-lifted]");
+  };
+
   function onScroll() {
     // #2158: the thread got shorter under a pinned view (text settling on a cold load, a card) and the browser clamped
     // scrollTop to its new end — for the view as tall as it was then; the view got shorter too before WebKit sent that
@@ -1441,7 +1449,7 @@ export function createThread(list, scroller, opts) {
     // don't land there.
     const reader = readerActive();
     if (reader) touched();                // the reader's scroll goes on (smooth, momentum): still theirs while it does
-    else if (pinned && !atBottom() && Math.abs(scroller.scrollHeight - lastView - scroller.scrollTop) <= 1) toBottom();
+    else if (pinned && !atBottom() && (Math.abs(scroller.scrollHeight - lastView - scroller.scrollTop) <= 1 || (kbTransition() && lastView > 0 && scroller.clientHeight > lastView && scroller.scrollTop < lastTop))) toBottom();
     const bottom = nearBottom(), top = scroller.scrollTop;
     // #2087: pinned only at the exact bottom — a reader still wheeling through the last 48 px was pinned there, so
     // the next resize (a picture, a card, the dock) pulled the view the rest of the way down under them. Near the bottom
@@ -1463,7 +1471,10 @@ export function createThread(list, scroller, opts) {
   function reveal(key) {
     if ((fillingGaps || !nodes.has(key)) && msgs.some((x) => msgKey(x) === key)) growAll();     // an older message not drawn yet
     const have = nodes.get(key); if (!have) return false;
+    touched();
     if (typeof have.node.scrollIntoView === "function") have.node.scrollIntoView({ block: "center" });
+    pinned = atBottom();
+    mark();
     have.node.classList.add("flash");
     setTimeout(() => { have.node.classList.remove("flash"); }, 1600);
     return true;

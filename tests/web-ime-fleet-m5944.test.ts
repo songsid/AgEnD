@@ -672,17 +672,17 @@ describe("M-5944: composer-focus, keyboard-move and app-shell skip while composi
 
     box.focus(); fire(box, "focusin"); await settle();
     vv.height = 500; vv.emit("resize"); await settle();
-    expect(sc.style["--kb-lift"]).toBe("138px");
+    expect(sc.style["--kb-lift"]).toBe("130px");
 
     // Wait past FOLLOW_MS (800 ms), then compose and grow thread via ResizeObserver with NO viewport change.
     await new Promise((r) => setTimeout(r, 850));
     fire(box, "compositionstart", { data: "" });
     thBottom = 680;
     for (const cb of roCbs) cb();
-    expect(sc.style["--kb-lift"], "thread refit deferred while composing").toBe("138px");
+    expect(sc.style["--kb-lift"], "thread refit deferred while composing").toBe("130px");
 
     fire(box, "compositionend", { data: "好" });
-    expect(sc.style["--kb-lift"], "deferred thread refit flushed on compositionend after followUntil").toBe("318px");
+    expect(sc.style["--kb-lift"], "deferred thread refit flushed on compositionend after followUntil").toBe("310px");
   });
 
   it("push mode: unpan skips scrollTo while composing, and active compositionupdate keeps imeOpen from dropping .kb-open", async () => {

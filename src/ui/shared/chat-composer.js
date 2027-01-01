@@ -30,8 +30,14 @@ export function fitComposerHeight(el, value, before) {
     if (el.scrollHeight > el.clientHeight) set(Math.min(el.scrollHeight, cap));
     return;
   }
+  // M-6009: hold the enclosing .composer-box height while collapsing el to "auto" for measurement so a sibling pinned
+  // .scroller never briefly grows and clamps scrollTop downward in WebKit (which unpinned chat-thread.js on keyboard open).
+  const box = el.closest?.(".composer-box"), prevMin = box?.style ? box.style.minHeight : "";
+  const lockH = box?.offsetHeight;
+  if (box?.style && lockH > 0) box.style.minHeight = `${lockH}px`;
   el.style.height = "auto";
   set(Math.min(el.scrollHeight, cap));
+  if (box?.style) box.style.minHeight = prevMin;
 }
 
 /**
@@ -108,7 +114,7 @@ const DOUBLE_TAP_MS = 600;
  *   and drop still attach at once (the caller's). Without it, Attach opens the picker directly.
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, notYet = false, firstReply = null, secret = null, imeRef = null }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, notYet = false, firstReply = null, secret = null, imeRef = null, rowKey = undefined }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
   const pickFiles = () => fileIn.current && fileIn.current.click();
   const composing = useRef(false);
@@ -127,6 +133,13 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // fits it instead.
   const remeasure = useRef(false);
   const refit = () => { const el = input.current; if (!el) return; remeasure.current = false; fitComposerHeight(el, el.value, null); fitted.current = el.value; };
+  // M-6009: re-measure a non-empty draft when the phone composer switches between its 60 pt closed card and 40 pt open flat row.
+  const lastRowKey = useRef(rowKey);
+  useLayoutEffect(() => {
+    if (lastRowKey.current === rowKey) return;
+    lastRowKey.current = rowKey;
+    if (composing.current) remeasure.current = true; else refit();
+  }, [rowKey]);
   useEffect(() => {
     if (typeof matchMedia !== "function") return undefined;
     const lists = COMPOSER_ROW_MEDIA.map((q) => matchMedia(q)).filter((m) => m && typeof m.addEventListener === "function");

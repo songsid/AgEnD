@@ -406,3 +406,88 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
 .hub-section-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .hub-section-toggle:hover, .hub-section-toggle:focus-visible { background: var(--surface-2); color: var(--text); }
 .hub-section-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* M-6009 (the user, iPhone, v3 thin bar): Hub chat and room pages match the Fleet chat while typing on a phone:
+   1. Header (.hub-chat-head) slims to a ~28 pt thin bar showing the title only; back, avatar, chips and tools hide.
+   2. Working/status bar (.work-bar) and files-off note hide while typing and return when the keyboard closes.
+   3. Composer drops its card frame into a ~40 pt flat edge-to-edge bar sitting directly on the keyboard bar (0 px gap),
+      preserving 44 px tap targets on every control; long drafts grow upward to today's max height then scroll inside.
+   4. Keyboard closed, desktop and tablet widths remain pixel-identical to today. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head {
+    min-height: 28px;
+    padding-top: max(calc(var(--s-1) / 2), env(safe-area-inset-top));
+    padding-bottom: calc(var(--s-1) / 2);
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head.hub-answer-only-head {
+    padding-block: calc(var(--s-1) / 2);
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head > :is(.hub-back, .hub-av, .tag, .icon-btn, .hub-head-tools, .hub-room-tabs, .hub-room-rail-toggle, .hub-room-menu) {
+    display: none !important;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head .hub-chat-title {
+    min-height: var(--s-6);
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s-2);
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head .hub-chat-title :is(.s, .hub-about-chev) {
+    display: none;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head .hub-chat-title strong {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -webkit-line-clamp: unset;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock :is(.work-bar, .hub-files-off) {
+    display: none;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock {
+    padding: 0;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock > .dock-col {
+    gap: 0;
+  }
+  /* Keep lines outside .composer-box (errors + Retry, lost-files note, muted-chat notice, banners) above the flat bar with side padding. */
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock > .dock-col > :not(.composer-box):not(.composer-row):not(.work-bar):not(.hub-files-off) {
+    order: -1;
+    padding: var(--s-1) max(var(--s-3), env(safe-area-inset-right)) var(--s-1) max(var(--s-3), env(safe-area-inset-left));
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer-box {
+    background: var(--bg);
+    border-radius: 0;
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    box-shadow: none;
+    overflow: visible;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer {
+    --composer-line: 31px;
+    min-height: 39px;
+    padding: var(--s-1) max(var(--s-2), env(safe-area-inset-right)) var(--s-1) max(var(--s-2), env(safe-area-inset-left));
+    overflow: visible;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer textarea {
+    padding-block: calc((var(--composer-line) - var(--lh-md)) / 2);
+    min-height: var(--composer-line);
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer-ph {
+    top: calc((var(--composer-line) - var(--lh-md)) / 2);
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer > :is(.icon-btn, .btn-send, .btn-stop) {
+    width: var(--tap);
+    height: var(--tap);
+    min-width: var(--tap);
+    min-height: var(--tap);
+    margin-block: calc((var(--composer-line) - var(--tap)) / 2);
+    padding: calc((var(--tap) - var(--s-7)) / 2);
+    border: 0;
+    background-clip: content-box;
+  }
+}

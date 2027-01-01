@@ -49,7 +49,12 @@ export function liftOf(field) {
   const { mode } = kbMoveStore.get();
   if ((mode !== "box" && mode !== "chat") || !field?.closest) return null;
   const box = field.closest(".composer-box"), dock = box?.closest(".dock");
-  if (dock) return mode === "chat" ? { host: dock, anchor: box, gap: GAP_PX, hold: null, thread: dock.parentNode?.querySelector?.(".scroller") ?? null, latest: dock.parentNode?.querySelector?.(".jump-dock") ?? null } : { host: box, anchor: box, gap: GAP_PX, hold: dock, thread: null };
+  if (dock) {
+    if (mode === "chat") return { host: dock, anchor: box, gap: GAP_PX, hold: null, thread: dock.parentNode?.querySelector?.(".scroller") ?? null, latest: dock.parentNode?.querySelector?.(".jump-dock") ?? null };
+    const panel = dock.closest?.(".p-chat") ?? null;
+    const head = panel?.querySelector?.(".panel-head") ?? null;
+    return { host: box, anchor: box, gap: GAP_PX, hold: dock, panel, head: head?.parentNode === panel ? head : null, thread: null };
+  }
   const row = field.closest(".sidebar") ? field.closest(".v-filter") : null;
   return row ? { host: row, anchor: row, gap: 0, hold: null, thread: null } : null;
 }
@@ -61,7 +66,7 @@ export function tapsField(field, target) {
 /** Whether the page keeps its size while `field` is typed in. */
 export const keepsPage = (field) => kbMoveStore.get().mode === "native" || !!liftOf(field);
 
-const GAP_PX = 8;                                    // between the message box and the keyboard; the filter row has its own padding
+const GAP_PX = 0;                                    // M-6009: flat phone composer sits directly on the keyboard bar (0 px gap)
 // How an iPhone's keyboard comes, measured frame by frame in the user's screen recordings (iOS 27, 60 frames a second; five
 // openings, and the same in a native app): it starts 80 to 110 ms after the focus ring is seen, which is up to a frame after the tap, and then follows a critically
 // damped spring, (1 + ωt)·e^(−ωt) of its height still to go, ω = 24 a second: off by 1 px of 380 typically, by 4 px at most.
@@ -122,6 +127,7 @@ export function createLift({ isComposing = () => false } = {}) {
     eye?.disconnect(); eye = null; seen = null; deferredRefit = false;
     on.host.removeAttribute("data-kb-lifted"); on.host.style.removeProperty("--kb-lift"); on.host.style.removeProperty("--view-h");
     if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
+    if (on.panel) { on.panel.removeAttribute("data-kb-head-held"); on.panel.style.removeProperty("--kb-head-h"); }
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
@@ -171,6 +177,7 @@ export function createLift({ isComposing = () => false } = {}) {
     // sets .shell height can take 10–15 ms and would shift opened late), and batch all reads before any DOM/style writes.
     const at = first ? clock() : 0;
     const holdH = first && next.hold ? next.hold.getBoundingClientRect().height : null;
+    const headH = first && next.panel && next.head ? next.head.getBoundingClientRect().height : null;
     if (first) {
       stop(); if (on) free();
       on = next; px = 0; chat = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
@@ -186,6 +193,7 @@ export function createLift({ isComposing = () => false } = {}) {
     const room = (want !== px || deferredRefit) && on.thread ? freeRoom() : null;
     // Writes begin here: zero forced reflows after this point.
     if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
+    if (headH != null && headH > 0) { on.panel.style.setProperty("--kb-head-h", `${headH}px`); on.panel.setAttribute("data-kb-head-held", ""); }
     if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
     if (deferredRefit) {
       deferredRefit = false;
