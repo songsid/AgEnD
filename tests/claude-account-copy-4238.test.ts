@@ -470,7 +470,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await startupScan(daemon, 30_000);
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
-    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: ACCOUNT, recorded: true }),
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: "<mail> (Example Org)", recorded: true }),   // M-6008: no address in daemon.log
       "Answered a CLI dialog: claude_account_copied");
     expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
