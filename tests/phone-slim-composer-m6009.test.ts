@@ -12,7 +12,9 @@ const mounted: AppPage[] = [];
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
 
 const barCss = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "chat-work-bar.css"), "utf8");
+const hubCss = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "hub-chat.css"), "utf8");
 const panelChat = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "panel-chat.js"), "utf8");
+const panelHub = () => readFileSync(join(import.meta.dirname, "..", "src", "ui", "panel-hub.js"), "utf8");
 
 describe("M-6009: phone slim stack while typing", () => {
   it("liftOf sets gap: 0 in box and chat modes so the flat composer sits directly on the keyboard bar", async () => {
@@ -103,7 +105,7 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain("border-radius: 0;");
     expect(block).toContain("--composer-line: 31px;");
     expect(block).toContain("min-height: 39px;");
-    expect(block).toContain("padding-block: calc((31px - var(--lh-md)) / 2);");
+    expect(block).toContain("padding-block: calc((var(--composer-line) - var(--lh-md)) / 2);");
     expect(block).toContain("width: var(--tap);");
     expect(block).toContain("height: var(--tap);");
     expect(block).toContain("background-clip: content-box;");
@@ -111,5 +113,61 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).not.toContain("max-height:");
     // 6. Scoped to Fleet .p-chat only (never Hub composers).
     expect(block).not.toContain(".hub-room-composer");
+  });
+
+  it("Hub RoomComposer re-measures a non-empty draft when shellStore.keyboard toggles, and defers while composing", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/hub", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const { shellStore } = await import("/assets/shell-core.js" as string);
+    const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
+    shellStore.set({ keyboard: false });
+
+    const detail = { room: { id: "r1", kind: "group", name: "Ops" }, members: [], settings: {} };
+    const store = { send: async () => ({ ok: true }) };
+    const inputRef = { current: null as any }, insertRef = { current: null };
+    await pg.mount(h(RoomComposer, { draftKey: "room\ntest\nr1", store, detail, inputRef, insertRef }));
+    await settle(2);
+    const ta = pg.root.querySelector("#msgIn") as any;
+    ta.value = "hello hub";
+    fire(ta, "input", { target: ta });
+    await settle(2);
+
+    let measuredH = 31;
+    Object.defineProperty(ta, "scrollHeight", { configurable: true, get: () => measuredH });
+    shellStore.set({ keyboard: true });
+    await settle(2);
+    expect(ta.style.height, "Hub RoomComposer re-measured on keyboard open").toBe("31px");
+
+    fire(ta, "compositionstart", { data: "" });
+    measuredH = 44;
+    shellStore.set({ keyboard: false });
+    await settle(2);
+    expect(ta.style.height, "Hub RoomComposer deferred while composing").toBe("31px");
+
+    fire(ta, "compositionend", { data: "hello hub" });
+    await settle(2);
+    expect(ta.style.height, "Hub RoomComposer flushed after compositionend").toBe("44px");
+  });
+
+  it("panel-hub.js passes narrow keyboard state as rowKey and hub-chat.css scopes M-6009 thin header, hidden rows and flat composer to phone keyboard-open", () => {
+    const src = panelHub();
+    expect(src).toContain("const kbSlim = useStore(shellStore, (st) => !wide && !!st.keyboard);");
+    expect(src).toContain("rowKey=${kbSlim}");
+
+    const css = hubCss();
+    const start = css.indexOf("/* M-6009");
+    expect(start).toBeGreaterThan(0);
+    const block = css.slice(start);
+    expect(block).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
+    expect(block).toContain(".shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head");
+    expect(block).toContain("min-height: 28px;");
+    expect(block).toContain(".hub-dock :is(.work-bar, .hub-files-off)");
+    expect(block).toContain("border-radius: 0;");
+    expect(block).toContain("--composer-line: 31px;");
+    expect(block).toContain("min-height: 39px;");
+    expect(block).toContain("width: var(--tap);");
+    expect(block).toContain("height: var(--tap);");
+    expect(block).toContain("background-clip: content-box;");
+    expect(block).not.toContain("max-height:");
   });
 });

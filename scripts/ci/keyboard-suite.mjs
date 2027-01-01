@@ -33,7 +33,8 @@ export const KEYBOARD_PATHS = [
   /^src\/ui\/shared\/keyboard-move\.js$/,      // what moves when it opens: this browser's choice, the lifted box
   /^src\/ui\/shared\/shell-core\.js$/,         // opening the drawer leaves the text box first
   /^src\/ui\/shared\/app\.css$/,               // kb-open / data-kb-closing / data-kb-left rules, 100dvh, the dock
-  /^src\/ui\/shared\/chat-work-bar\.css$/,     // M-6009: phone keyboard-open thin header, hidden rows, flat composer
+  /^src\/ui\/shared\/chat-work-bar\.css$/,     // M-6009: phone keyboard-open thin header, hidden rows, flat composer (Fleet)
+  /^src\/ui\/shared\/hub-chat\.css$/,          // M-6009: phone keyboard-open thin header, hidden rows, flat composer (Hub)
   /^src\/ui\/app\.html$/,                      // the viewport meta (interactive-widget)
   /^src\/ui\/shared\/chat-composer\.js$/,      // the composer's box: IME ownership, its height
   /^src\/ui\/shared\/composer-focus\.js$/,     // padding taps around the composer textarea (preventScroll)

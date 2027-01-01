@@ -1732,6 +1732,7 @@ function HubRoomView({ room: given }) {
   const info = html`<${HubRoomInfo} room=${room} closed=${closed} denied=${denied} />`;
   // The panel takes the info rail's place while it shows a page (the rail's button brings the rail back).
   const showRail = wide && rail && !panelOpen;
+  const kbSlim = useStore(shellStore, (st) => !wide && !!st.keyboard);
   return html`<div class=${`hub-chat${showRail ? " with-rail" : ""}`} ref=${split}>
     <section class="hub-chat-main" aria-label=${name} ref=${mainRef}>
       ${attach ? html`<${DropOverlay} />` : null}
@@ -1754,7 +1755,7 @@ function HubRoomView({ room: given }) {
         ${closed ? null : html`<div class="composer-box"><${PendingFiles} files=${files} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
           onAsText=${(key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); }}
           formatSize=${(n) => (globalThis.AgendChatRender?.formatSize ? globalThis.AgendChatRender.formatSize(n) : `${n} B`)} />
-          <${ComposerInput} imeRef=${imeRef} inputRef=${input} value=${draft} placeholder=${hc("composer", name)} onValue=${setDraft}
+          <${ComposerInput} imeRef=${imeRef} inputRef=${input} value=${draft} placeholder=${hc("composer", name)} onValue=${setDraft} rowKey=${kbSlim}
           onKeyDown=${onKeyDown} onPaste=${(e) => { if (!frozen && !denied) pasteToAttach(e, attach); }} attach=${attach}
           stop=${{ hidden: true, disabled: true, title: hc("stop"), label: hc("stop"), onClick: () => {} }}
           send=${{ hidden: false, disabled: (!draft.trim() && !ready) || sending || frozen || denied || uploading, label: hc("send"), onClick: send }} /></div>`}

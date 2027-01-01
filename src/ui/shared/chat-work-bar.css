@@ -273,14 +273,14 @@
   .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head,
   .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head {
     min-height: 28px;
-    padding-top: max(2px, env(safe-area-inset-top));
-    padding-bottom: 2px;
+    padding-top: max(calc(var(--s-1) / 2), env(safe-area-inset-top));
+    padding-bottom: calc(var(--s-1) / 2);
     border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-title,
   .p-chat:has(.chat-main > .dock[data-kb-lifted]) > .panel-head .panel-title,
   .p-chat:has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) > .panel-head .panel-title {
-    min-height: 24px;
+    min-height: var(--s-6);
     gap: var(--s-2);
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head .panel-sub,
@@ -371,7 +371,7 @@
     overflow: visible;
   }
   .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] {
-    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.35);
+    box-shadow: var(--shadow-2);
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer,
   .p-chat .dock[data-kb-lifted] .composer,
@@ -384,13 +384,13 @@
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer textarea,
   .p-chat .dock[data-kb-lifted] .composer textarea,
   .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer textarea {
-    padding-block: calc((31px - var(--lh-md)) / 2);
-    min-height: 31px;
+    padding-block: calc((var(--composer-line) - var(--lh-md)) / 2);
+    min-height: var(--composer-line);
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-ph,
   .p-chat .dock[data-kb-lifted] .composer-ph,
   .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer-ph {
-    top: calc((31px - var(--lh-md)) / 2);
+    top: calc((var(--composer-line) - var(--lh-md)) / 2);
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > :is(.icon-btn, .btn-send, .btn-stop),
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > .composer-attach > .icon-btn,
@@ -402,9 +402,8 @@
     height: var(--tap);
     min-width: var(--tap);
     min-height: var(--tap);
-    margin-top: -6.5px;
-    margin-bottom: -6.5px;
-    padding: 6px;
+    margin-block: calc((var(--composer-line) - var(--tap)) / 2);
+    padding: calc((var(--tap) - var(--s-7)) / 2);
     border: 0;
     background-clip: content-box;
   }
