@@ -8,15 +8,17 @@
  * person answers) only when the screen is not consistent enough to act on.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCodeBackend, claudeAccountCopiedNow, claudeAccountOwnerCard, claudeAccountOwnerDialogActive, claudeAccountOwnerState } from "../src/backend/claude-code.js";
 import {
   CLAUDE_ACCOUNT_SWITCH_FILE, CLAUDE_ACCOUNT_SWITCH_TTL_MS, claudeAccountDisplay, readClaudeAccountSwitch, writeClaudeAccountSwitch,
 } from "../src/backend/claude-account-switch.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
+import { copyOfLaunched } from "../src/claude-conversation.js";
 import { Daemon } from "../src/daemon.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
@@ -325,7 +327,7 @@ describe("M-4238 the switch record", () => {
  */
 describe("M-4238 one key per screen through the real daemon", () => {
   const NEXT: Record<string, string> = { "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up", "confirm-up|Enter": "copied" };
-  function rig(opts: { advance: boolean; unrecorded?: true; oldCopyInHistory?: true; copyFails?: true; instant?: true }) {
+  function rig(opts: { advance: boolean; unrecorded?: true; oldCopyInHistory?: true; copyFails?: true; instant?: true; messageWaits?: true; onCopied?: (dir: string) => void }) {
     const dir = scratch();
     writeFileSync(join(dir, "window-id"), "@9");
     if (!opts.unrecorded) writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
@@ -338,12 +340,14 @@ describe("M-4238 one key per screen through the real daemon", () => {
     } as any, dir, false, new ClaudeCodeBackend(dir) as any, undefined, { child: () => logger } as any);
     const state = { screen: "dialog" };
     const keys: string[] = [];
+    // M-6008: a message that waited for the agent is on screen right below Claude's row, before anyone could look.
+    const shown = (name: string) => { const text = (opts.unrecorded ? cross : fixture)(name); return opts.messageWaits && name === "copied" ? text.replace(/(∷ Copied to .*)/, "$1\n\n❯ [from:someone] what did you work on last?\n\n● Looking.") : text; };
     daemon.tmux = {
-      capturePane: vi.fn(async () => (opts.unrecorded ? cross : fixture)(state.screen)),
+      capturePane: vi.fn(async () => shown(state.screen)),
       // M-4417 (Prism #5144): the scrollback — an earlier copy's row above, when the test says so.
       // The old view back on screen is those same rows, not new ones: the scrollback holds the earlier row once.
       capturePaneWithHistory: vi.fn(async () => state.screen === "copied-old-view" ? fixture("copied")
-        : (opts.oldCopyInHistory ? `${fixture("copied")}\n` : "") + (opts.unrecorded ? cross : fixture)(state.screen)),
+        : (opts.oldCopyInHistory ? `${fixture("copied")}\n` : "") + shown(state.screen)),
       isWindowAlive: vi.fn(async () => true),
       sendSpecialKey: vi.fn(async (key: string) => {
         keys.push(key);
@@ -352,7 +356,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
           // Claude prints its success row a moment after the confirming Enter (never at the key), or — the copy failed and
           // the dialog went away — goes back to what was on screen before.
           if (next === "copied" && opts.instant) state.screen = "copied";            // already on screen when the key resolves
-          else if (next === "copied") { state.screen = "blank"; setTimeout(() => { state.screen = opts.copyFails ? "copied-old-view" : "copied"; }, 300); }
+          else if (next === "copied") { state.screen = "blank"; setTimeout(() => { state.screen = opts.copyFails ? "copied-old-view" : "copied"; if (!opts.copyFails) opts.onCopied?.(dir); }, 300); }
           else state.screen = next;
         }
         return true;
@@ -381,6 +385,103 @@ describe("M-4238 one key per screen through the real daemon", () => {
   }
   afterEach(() => vi.useRealTimers());
 
+  describe("M-6008: a message waits below the copy's row", () => {
+    const LAUNCH = "11111111-2222-4333-8444-000000000001", OLD = "11111111-2222-4333-8444-000000000002", NEW = "11111111-2222-4333-8444-000000000003", FOLDER = "-work";
+    let home: string;
+    beforeEach(() => { home = scratch(); vi.stubEnv("AGEND_HOME", home); });
+    afterEach(() => vi.unstubAllEnvs());
+    /** What AgEnD and Claude keep: the launch's conversation, the status line, and the conversation the status line names. */
+    const files = (dir: string, o: { now: string; from?: string; launch?: string; cut?: true }) => {
+      writeFileSync(join(dir, "claude-conversation.json"), JSON.stringify({ v: 1, own: { account: "profile-b", folder: FOLDER, id: OLD }, next: "resume", launch: { account: "profile-b", folder: FOLDER, id: OLD, launch: LAUNCH, began: false }, known: [LAUNCH], due: [] }));
+      writeFileSync(join(dir, "statusline.json"), JSON.stringify({ _agendLaunchId: o.launch ?? LAUNCH, session_id: o.now }));
+      const at = join(credentialProfileHome(home, "claude-code", "profile-b"), "projects", FOLDER); mkdirSync(at, { recursive: true });
+      const row = JSON.stringify({ type: "user", uuid: "u", ...(o.from ? { forkedFrom: { sessionId: o.from, messageUuid: "m" } } : {}) });
+      writeFileSync(join(at, `${o.now}.jsonl`), `{"type":"session-owner"}\n${o.cut ? row.slice(0, -4) : `${row}\n`}`);
+    };
+
+    it("Claude's own record proves the copy, and the Log tab says copied", async () => {
+      vi.useFakeTimers();
+      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, messageWaits: true, onCopied: d => files(d, { now: NEW, from: OLD }) });
+      files(dir, { now: OLD });
+      await startupScan(daemon, 30_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(logged).toHaveLength(1);
+      expect(unconfirmed).toHaveLength(0);
+    });
+
+    it("without it the row alone is still no proof", async () => {
+      vi.useFakeTimers();
+      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, messageWaits: true });
+      files(dir, { now: OLD });
+      await startupScan(daemon, 30_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(logged).toHaveLength(0);
+      expect(unconfirmed).toHaveLength(1);
+    });
+
+    it.each([
+      ["the same conversation", { now: OLD, from: OLD }, false],
+      ["another one that is no copy", { now: NEW }, false],
+      ["a copy of something else", { now: NEW, from: LAUNCH }, false],
+      ["another launch's status line", { now: NEW, from: OLD, launch: NEW }, false],
+      ["a row that is not written to its end", { now: NEW, from: OLD, cut: true as const }, false],
+      ["a copy of this launch's conversation", { now: NEW, from: OLD }, true],
+    ] as const)("%s", (_n, then, proved) => {
+      const dir = scratch();
+      files(dir, { now: OLD });
+      const copied = copyOfLaunched({ dataDir: home }, dir)!;
+      expect(copied()).toBe(false);
+      files(dir, then);
+      expect(copied()).toBe(proved);
+    });
+
+    it("Prism on #6274: a copy the status line named before the last key proves nothing, a copy of that one does", () => {
+      // The record still names the old conversation, while this launch is already in a copy of it.
+      const dir = scratch(), THIRD = "11111111-2222-4333-8444-000000000004";
+      files(dir, { now: NEW, from: OLD });
+      const copied = copyOfLaunched({ dataDir: home }, dir)!;
+      expect(copied(), "nothing has changed since").toBe(false);
+      files(dir, { now: THIRD, from: OLD });
+      expect(copied(), "not a copy of what the launch was in").toBe(false);
+      files(dir, { now: THIRD, from: NEW });
+      expect(copied()).toBe(true);
+    });
+
+    it("Prism on #6274: the same, and the answer failed: not confirmed", async () => {
+      vi.useFakeTimers();
+      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, oldCopyInHistory: true, copyFails: true });   // the earlier copy's row is on screen again, no new one
+      files(dir, { now: NEW, from: OLD });
+      await startupScan(daemon, 30_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(logged).toHaveLength(0);
+      expect(unconfirmed).toHaveLength(1);
+    });
+
+    it.skipIf(process.platform === "win32")("Prism on #6274: a pipe or a link in the conversation's place is no proof, and nothing waits for it", () => {
+      const dir = scratch(); files(dir, { now: OLD });
+      const copied = copyOfLaunched({ dataDir: home }, dir)!, at = join(credentialProfileHome(home, "claude-code", "profile-b"), "projects", FOLDER, `${NEW}.jsonl`);
+      files(dir, { now: NEW, from: OLD }); rmSync(at); execFileSync("mkfifo", [at]);
+      const t = performance.now();
+      expect(copied()).toBe(false);
+      expect(performance.now() - t).toBeLessThan(1_000);
+      rmSync(at); const real = join(home, "elsewhere.jsonl"); writeFileSync(real, `${JSON.stringify({ forkedFrom: { sessionId: OLD } })}\n`); symlinkSync(real, at);
+      expect(copied()).toBe(false);
+    });
+
+    it("no record of a launch: nothing to prove it with", () => { expect(copyOfLaunched({ dataDir: home }, scratch())).toBeNull(); });
+  });
+
+  it("M-6008: daemon.log gets no mail address, the Log tab keeps the account", async () => {
+    vi.useFakeTimers();
+    const { daemon, logged, logger } = rig({ advance: true });
+    await startupScan(daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const line = logger.info.mock.calls.find((c: unknown[]) => String(c[1]).startsWith("Answered a CLI dialog"))!;
+    expect(line[0]).toMatchObject({ account: "<mail> (Example Org)" });
+    expect(JSON.stringify(logger.info.mock.calls) + JSON.stringify(logger.warn.mock.calls)).not.toContain("new-user@example.test");
+    expect(logged[0]).toMatchObject({ detail: { account: ACCOUNT } });
+  });
+
   it("startup: the screen never moves (a lagging frame) — one Down, never a second", async () => {
     vi.useFakeTimers();
     const { daemon, keys } = rig({ advance: false });
@@ -403,7 +504,7 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await startupScan(daemon, 30_000);
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
-    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: ACCOUNT, recorded: true }),
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: "<mail> (Example Org)", recorded: true }),   // M-6008: no address in daemon.log
       "Answered a CLI dialog: claude_account_copied");
     expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: ACCOUNT, from: "profile-a", to: "profile-b", recorded: true } }]);
     expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);

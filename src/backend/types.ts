@@ -493,6 +493,9 @@ export interface RemoteInputCard {
 
 export type RemoteCard = RemoteQuestionCard | RemoteInputCard;
 
+/** What proves a dialog's answer: a new row on the screen, or (M-6008) what the CLI itself wrote down since, bound to the moment before the last key. */
+export interface AnswerProof { count(pane: string): number; newest(pane: string): boolean; written?(): boolean }
+
 /** A dialog that may appear at runtime and needs auto-dismissal via key sequences. */
 export interface RuntimeDialog {
   /** Exclude this hold from generic assistant/automatic prompt handling. */
@@ -541,7 +544,7 @@ export interface RuntimeDialog {
    * then watches for a short while: proof is one MORE such row than the baseline, and `newest` holding on the screen —
    * the key's acceptance, or an old row back in view, is not proof. Only then `dialog_answer_confirmed`. Never runs a key.
    */
-  answerConfirmed?: () => { count(pane: string): number; newest(pane: string): boolean } | null;
+  answerConfirmed?: () => AnswerProof | null;
   /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with

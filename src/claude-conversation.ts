@@ -10,7 +10,7 @@
  * The record, `session-id` and the status line are files the agent can write: every account and id from them is checked, and
  * a path is only ever computed here.
  */
-import { accessSync, closeSync, constants, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { InFlightTurnMarker } from "./turn-resume.js";
@@ -145,6 +145,28 @@ export function readStatusLine(instanceDir: string): StatusLine | null {
     const v = JSON.parse(readFileSync(path, "utf8"));
     return isConversationId(v?._agendLaunchId) && isConversationId(v?.session_id) ? { launch: v._agendLaunchId, id: v.session_id } : null;
   } catch { return null; }
+}
+/**
+ * M-6008: whether the launch that runs now has gone on in a copy of its conversation, by Claude's own files: its status line names another
+ * conversation, and the rows there say that they come from this one (`forkedFrom`). Bound to what the launch is in when this is called:
+ * the record can lag behind, so a status line of this launch decides, and what it names already is no news later (Prism on #6274).
+ */
+export function copyOfLaunched(a: Accounts, instanceDir: string): (() => boolean) | null {
+  const from = readConversationRecord(instanceDir)?.launch;
+  if (!from) return null;
+  const before = readStatusLine(instanceDir), source = before?.launch === from.launch ? before.id : from.id;
+  return () => {
+    const now = readStatusLine(instanceDir);
+    if (!now || now.launch !== from.launch || now.id === source || now.id === before?.id) return false;
+    let fd: number | undefined;
+    try {
+      fd = openSync(conversationPath(a, { account: from.account, folder: from.folder, id: now.id }), constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));   // a pipe in its place must not hold the daemon
+      if (!fstatSync(fd).isFile()) return false;
+      const head = Buffer.alloc(256 * 1024), read = readSync(fd, head, 0, head.length, 0), rows = head.subarray(0, read).toString("utf8").split("\n");
+      rows.pop();   // cut off, or not written to its end
+      return rows.some(l => { try { return JSON.parse(l)?.forkedFrom?.sessionId === source; } catch { return false; } });
+    } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
+  };
 }
 /**
  * `launch`: whose end or checkpoint this is; one that is no longer the current one changes nothing.

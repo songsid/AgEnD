@@ -144,6 +144,9 @@ const COOKIE_HEADER = /\b(?:cookie|set-cookie)\s*:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*
  */
 const COOKIE_FIELD = /(["'](?:set-)?cookies?["']\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*(?:\\)?|'(?:\\.|[^'\\])*(?:\\)?|[^\s,;&}\]\r\n]+)/gi;
 
+/** A person's mail address has no place in a log line (M-5996, M-6008). */
+export function maskMail(text: string): string { return text.replace(/[^\s()<>"']+@[^\s()<>"']+/g, "<mail>"); }
+
 /**
  * Mask secret values in `text` (#1788 review P1: every common way a secret is written, since arguments and results are
  * shown): Cookie / Set-Cookie headers (whole, including folded lines); a private key block; a secret-named JSON field,
