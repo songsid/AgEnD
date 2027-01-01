@@ -134,16 +134,16 @@ try {
       const filter = await during(() => page.locator("#filterInput").tap()); await shot("3-filter");
       still(filter, "3-filter"); need(Math.abs(filter.last.input[1] - TOP) <= 1 && filter.last.field === "filterInput", `3-filter: the row is on the keyboard (${JSON.stringify([filter.before.input, filter.last.input, filter.last.field, filter.last.kb])})`);
       await leave(); await page.waitForTimeout(500);
-      // 4-chat (M-6009: thin header ~28 pt, model/quick-reply rows hidden, flat ~40 pt composer directly on keyboard, newest message above it)
+      // 4-chat (M-6009: thin header ~28 pt, model/quick-reply rows hidden, flat composer directly on keyboard, newest message above it; note CHAT still holds 2-box's 3-line draft)
       await pick("chat"); await chat(); const go = await during(() => page.locator("#msgIn").tap()); await shot("4-chat");
-      need(JSON.stringify(go.last.shell) === JSON.stringify(go.before.shell) && go.last.head[1] < go.before.head[1] && Math.abs(go.last.input[1] - TOP) <= 1 && (go.last.input[1] - go.last.input[0]) <= 44, `4-chat: slim header + flat composer on keyboard, page still (${JSON.stringify({ headBefore: go.before.head, headAfter: go.last.head, input: go.last.input, shell: go.last.shell })})`);
+      need(JSON.stringify(go.last.shell) === JSON.stringify(go.before.shell) && go.last.head[1] < go.before.head[1] && Math.abs(go.last.input[1] - TOP) <= 1 && (go.last.input[1] - go.last.input[0]) < (go.before.input[1] - go.before.input[0]), `4-chat: slim header + flat composer on keyboard, page still (${JSON.stringify({ headBefore: go.before.head, headAfter: go.last.head, inputBefore: go.before.input, input: go.last.input, shell: go.last.shell })})`);
       await glued(go, "4-chat opening");
       need(go.last.rows.at(-1)[1] <= go.last.input[0] + 1, `4-chat: the newest message is above the box, not behind it (${JSON.stringify([go.last.rows.at(-1), go.last.input])})`);
       const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
       need(covered, "4-chat: the messages go under the header, not over it");
       const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows, back.last.head]) === JSON.stringify([go.before.input, go.before.rows, go.before.head]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
-      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]), `4-chat, a short chat: its message is between the header and the box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
+      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]) && (few.last.input[1] - few.last.input[0]) <= 44, `4-chat, a short chat: its message is between the header and the flat box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
       // A reply comes in while the keyboard stays up: first it uses the room, then it is longer than the view. Each time its end is above the box.
       const said = async (text: string) => { fx.fm.emitSseEvent("message", { instance: short, sender: short, role: "agent", text, ts: new Date().toISOString() }); await page.waitForTimeout(700); return await call("__read") as any; };
       for (const [n, text] of [["1", "One line.\n\nAnd another one.\n\n- a\n- b\n- c"], ["2", Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of a longer reply.`).join("\n\n")]] as const) {
@@ -167,12 +167,12 @@ try {
       await page.evaluate(() => (window as any).__reply(false)); await leave(); await page.waitForTimeout(500);
       // 5-native (M-6009: shell is never resized by the app; header slims and flat composer sits at the foot, returning on close)
       await pick("native"); await chat(); const natOpen = await during(() => page.locator("#msgIn").tap());
-      need(JSON.stringify(natOpen.last.shell) === JSON.stringify(natOpen.before.shell) && natOpen.last.head[1] < natOpen.before.head[1] && (natOpen.last.input[1] - natOpen.last.input[0]) <= 44, `5-native opening: shell kept, header slimmed, flat composer (${JSON.stringify({ shell: [natOpen.before.shell, natOpen.last.shell], head: [natOpen.before.head, natOpen.last.head], input: natOpen.last.input })})`);
+      need(JSON.stringify(natOpen.last.shell) === JSON.stringify(natOpen.before.shell) && natOpen.last.head[1] < natOpen.before.head[1] && (natOpen.last.input[1] - natOpen.last.input[0]) < (natOpen.before.input[1] - natOpen.before.input[0]), `5-native opening: shell kept, header slimmed, flat composer (${JSON.stringify({ shell: [natOpen.before.shell, natOpen.last.shell], head: [natOpen.before.head, natOpen.last.head], inputBefore: natOpen.before.input, input: natOpen.last.input })})`);
       const natClose = await during(leave);
       need(JSON.stringify([natClose.last.shell, natClose.last.head, natClose.last.input, natClose.last.rows]) === JSON.stringify([natOpen.before.shell, natOpen.before.head, natOpen.before.input, natOpen.before.rows]), `5-native closing: all back in place`);
       // 6-push (M-6009: page moves up, thin header, flat composer directly on keyboard)
       await pick("push"); await chat(); const push = await during(() => page.locator("#msgIn").tap()); await shot("6-push");
-      need(push.off.length > 0 && push.last.shell[1] === TOP && push.last.head[1] < push.before.head[1] && Math.abs(push.last.input[1] - TOP) <= 1 && (push.last.input[1] - push.last.input[0]) <= 44, `6-push: page moves up with thin header + flat composer on keyboard (${JSON.stringify({ say: push.say, head: [push.before.head, push.last.head], input: push.last.input })})`);
+      need(push.off.length > 0 && push.last.shell[1] === TOP && push.last.head[1] < push.before.head[1] && Math.abs(push.last.input[1] - TOP) <= 1 && (push.last.input[1] - push.last.input[0]) < (push.before.input[1] - push.before.input[0]), `6-push: page moves up with thin header + flat composer on keyboard (${JSON.stringify({ say: push.say, head: [push.before.head, push.last.head], inputBefore: push.before.input, input: push.last.input })})`);
       console.log(`${caseName(c)}: moved frames — box ${up.off.length} of ${up.seen.length}, push ${push.off.length} of ${push.seen.length} (the first at ${push.off[0]?.ms} ms)`);
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await shot("error").catch(() => {}); }

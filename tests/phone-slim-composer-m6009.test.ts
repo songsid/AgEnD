@@ -98,8 +98,8 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain("font-size: 0;");
     expect(block).toContain("> .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch)");
     expect(block).toContain("> .panel-head .panel-actions > :not(.dlg)");
-    // 3. Model/focus (.work-line) and quick replies (.qr) hidden while typing in all modes; box holds dock height without moving thread.
-    expect(block).toContain(".composer-shortcuts > :is(.work-line, .qr)");
+    // 3. Model/focus (.composer-hit > .work-line on phones) and quick replies (.qr) hidden while typing in all modes; box holds dock height without moving thread.
+    expect(block).toContain(":is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr))");
     expect(block).toContain(".p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }");
     expect(block).toContain("visibility: hidden;");
     // 4. Flat ~40pt cardless composer directly on keyboard bar (0px gap) with 44px tap targets preserved.

@@ -250,16 +250,16 @@
   html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) { position: relative; }
   html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }
   html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .thread {
-    padding-top: calc(var(--s-3) + var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+    padding-top: calc(var(--s-3) + var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
   }
   html[data-kb-move="box"] .p-chat:has(> .chat-card, > .aw-chat_header):has(> .chat-split > .chat-main) > :is(.chat-card, .aw-chat_header) {
-    margin-top: calc(var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+    margin-top: calc(var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
   }
   html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .focus-strip {
-    top: calc(var(--s-2) + var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+    top: calc(var(--s-2) + var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
   }
   html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .kept-line {
-    top: calc(var(--tap) + var(--s-1) + max(var(--s-1), env(safe-area-inset-top)));
+    top: calc(var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
   }
   html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) .focus-strip {
     top: calc(var(--s-2) + 28px + max(0px, env(safe-area-inset-top) - 2px));
@@ -328,13 +328,13 @@
     display: none !important;
   }
 
-  /* Hide model/focus and quick-reply rows while typing (push/native/chat collapse height; box hides without moving the thread). */
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-shortcuts > :is(.work-line, .qr),
-  .p-chat .dock[data-kb-lifted] .composer-shortcuts > :is(.work-line, .qr) {
+  /* Hide model/focus (.composer-hit > .work-line on phones) and quick-reply (.qr) rows while typing (push/native/chat collapse height; box hides without moving the thread). */
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)),
+  .p-chat .dock[data-kb-lifted] :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)) {
     display: none;
   }
   .p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }
-  .p-chat .dock[data-kb-held] .composer-shortcuts > :is(.work-line, .qr) {
+  .p-chat .dock[data-kb-held] :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)) {
     position: absolute;
     visibility: hidden;
     pointer-events: none;
