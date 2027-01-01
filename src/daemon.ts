@@ -101,7 +101,7 @@ import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js
 import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
-import type { CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RemoteCard, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
+import type { AnswerProof, CliBackend, CliBackendConfig, ErrorPattern, InputBox, InputDraft, InputUnavailableTransient, InstanceState, InstanceStateSnapshot, RemoteCard, RuntimeDialog, StartupDialog, SteerComposerMode } from "./backend/types.js";
 import { shellQuote, KiroCompatibilityError, UnsupportedCliError, ResumeBlockedError, ResumeHeldError } from "./backend/types.js";
 import type { ChannelAdapter, InboundMessage } from "./channel/types.js";
 import { getTmuxSession } from "./config.js";
@@ -149,7 +149,7 @@ import { runClaudeEffortSession } from "./claude-effort-session.js";
 import { statuslineEffort } from "./topic-commands.js";
 import { SNAPSHOT_END } from "./session-openings.js";
 import { MAX_UNPROVEN_RESUME_FAILURES, RESUME_FAILURES_FILE, noteConversationGone, takeConversationGone } from "./resume-held.js";
-import { maskSecrets } from "./log-steps.js";
+import { maskMail, maskSecrets } from "./log-steps.js";
 import {
   buildResumeContinuation,
   clearInFlightTurnMarker,
@@ -13211,7 +13211,9 @@ export class Daemon extends EventEmitter {
     if (dialog.answerLog) { try { logged = { event: dialog.answerLog.event, detail: dialog.answerLog.detail() }; } catch { logged = { event: dialog.answerLog.event, detail: {} }; } }
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
-      this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
+      // The Log tab keeps the account as it is; daemon.log needs no person's address (M-6008).
+      const shown = Object.fromEntries(Object.entries(logged.detail).map(([k, v]) => [k, typeof v === "string" ? maskMail(v) : v]));
+      this.logger.info({ dialog: dialog.description, ...shown }, `Answered a CLI dialog: ${logged.event}`);
       // M-4417 (Prism #5144): the Log tab records a confirmed copy only after proof against the
       // baseline taken on the answering pane BEFORE its final key (takeAnswerBaseline). No baseline: no proof.
       if (dialog.answerConfirmed) {
@@ -13224,7 +13226,7 @@ export class Daemon extends EventEmitter {
   }
 
   /** M-4417: the proof and its scrollback baseline for the answer whose final key is about to be sent (null: none). */
-  private answerProofBaseline: { dialog: RuntimeDialog; proof: { count(pane: string): number; newest(pane: string): boolean }; baseline: number;
+  private answerProofBaseline: { dialog: RuntimeDialog; proof: AnswerProof; baseline: number;
     tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number } | null = null;
 
   /**
@@ -13235,7 +13237,7 @@ export class Daemon extends EventEmitter {
   private async takeAnswerBaseline(dialog: RuntimeDialog, tmux: NonNullable<Daemon["tmux"]>): Promise<void> {
     this.answerProofBaseline = null;
     if (!dialog.answerConfirmed) return;
-    let proof: { count(pane: string): number; newest(pane: string): boolean } | null = null;
+    let proof: AnswerProof | null = null;
     try { proof = dialog.answerConfirmed() ?? null; } catch { proof = null; }
     if (!proof) return;
     const spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
@@ -13248,7 +13250,7 @@ export class Daemon extends EventEmitter {
   }
 
   private answerUnconfirmed(logged: { event: string; detail: Record<string, unknown> }): void {
-    this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed on screen; nothing is said in the chat");
+    this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed");
     this.emit("dialog_answer_unconfirmed", { name: this.name, event: logged.event, detail: logged.detail });
   }
 
@@ -13256,9 +13258,9 @@ export class Daemon extends EventEmitter {
    * M-4417 (Prism #5144): proof that a logged answer took effect, read only: one more proof row in the scrollback than the
    * baseline taken before its final key, AND the newest of them on screen, within ANSWER_CONFIRM_MS, on the answering
    * pane (its tmux, spawn and launch fence checked again after every capture). Proof → `dialog_answer_confirmed`; none
-   * in time → `dialog_answer_unconfirmed`. A capture that fails is no proof.
+   * in time → `dialog_answer_unconfirmed`. A capture that fails is no proof. Or, where the dialog has one, the CLI's own record (M-6008).
    */
-  private watchAnswerConfirmed(base: { proof: { count(pane: string): number; newest(pane: string): boolean }; baseline: number; tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number },
+  private watchAnswerConfirmed(base: { proof: AnswerProof; baseline: number; tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number },
     logged: { event: string; detail: Record<string, unknown> }): void {
     const { proof, baseline, tmux, spawn, fence } = base, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
     const ours = () => this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
@@ -13270,6 +13272,8 @@ export class Daemon extends EventEmitter {
       if (!ours()) { this.answerUnconfirmed(logged); return; }
       let ok = false;
       try { ok = screen !== null && scroll !== null && proof.count(scroll) > baseline && proof.newest(screen); } catch { ok = false; }
+      // M-6008: a message that was waiting stands below the row at once. What the CLI wrote down proves it without the screen.
+      if (!ok) try { ok = proof.written?.() === true; } catch { ok = false; }
       if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
       if (performance.now() >= until) { this.answerUnconfirmed(logged); return; }
       setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
@@ -17414,7 +17418,7 @@ export class Daemon extends EventEmitter {
       // tmux calls a pane dead once its output closed, and learns the exit code a moment later.
       if (status && !status.alive && status.exitCode === undefined) { await new Promise(r => setTimeout(r, 200)); status = await this.tmux?.getPaneStatus?.() ?? status; }
       const output = await this.capturePaneOutput();
-      const lastOutput = paneTail(output)?.replace(/[^\s()<>"']+@[^\s()<>"']+/g, "<mail>");
+      const tail = paneTail(output), lastOutput = tail && maskMail(tail);
       this.logger.warn({ kind, attempt, ended: status ? !status.alive : await this.cliEnded() || null, exitCode: status?.exitCode ?? null, lastOutput: lastOutput ? maskSecrets(lastOutput) : null }, "The CLI did not come up — its exit code and last output");
     } catch (err) { this.logger.debug({ err: (err as Error).message }, "The failed start could not be looked at"); }
   }

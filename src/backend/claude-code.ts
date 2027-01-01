@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { credentialHomeSpec, credentialProfileHome, prepareCredentialProfileHome, resolveCredentialProfile } from "./credential-profile.js";
 import { getAgendHome } from "../paths.js";
+import { copyOfLaunched } from "../claude-conversation.js";
 import { t } from "../locale.js";
 import { clearClaudeAccountSwitch, readClaudeAccountSwitch } from "./claude-account-switch.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
@@ -1483,7 +1484,8 @@ function claudeAccountCopyEntries(instanceDir: () => string | null, owner: objec
       // on screen — the last non-blank row right above the composer box, so an older copy line or a quote never counts.
       answerConfirmed: () => {
         const account = accountNamed.get(owner);
-        return account ? { count: (pane: string) => claudeAccountCopiedRows(pane, account), newest: (pane: string) => claudeAccountCopiedNow(pane, account) } : null;
+        const dir = instanceDir(), written = dir ? copyOfLaunched({ dataDir: getAgendHome() }, dir) : null;
+        return account ? { count: (pane: string) => claudeAccountCopiedRows(pane, account), newest: (pane: string) => claudeAccountCopiedNow(pane, account), ...(written ? { written } : {}) } : null;
       },
       onAnswered: () => { const dir = instanceDir(); if (dir) clearClaudeAccountSwitch(dir); },
     },
