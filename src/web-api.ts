@@ -5139,7 +5139,7 @@ export function handleWebRequest(
       const a = chatCopyAdmission(req, ctx);
       if (!a) { json(res, 403, { error: "chat_copy_not_offered" }); return; }
       const key = body.on ? ctx.chatCopy!.keyFor(a.sessionId, tokenEpoch(ctx.webToken!)) : {};
-      const cookies = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner, !body.on);
+      const cookies = chatCopyOffCookies(a.cookie, { publicLink: a.link, secure: isSecureRequest(req), host: req.headers.host }, a.session.owner, !body.on);
       if (!key || !cookies) { json(res, 500, { error: "chat_copy_not_saved" }); return; }
       addCookies(res, cookies);
       json(res, 200, { offered: true, on: body.on, ...key });
@@ -8312,7 +8312,7 @@ function chatCopyAdmission(req: IncomingMessage, ctx: ChatCopyContext): { sessio
   const sessionId = readSessionCookies(req as unknown as WebGateRequest, token).find((c) => sessionIdHash(c) === v.session.idHash);
   if (!sessionId) return null;
   const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
-  return { sessionId, session: v.session, cookie, link: !!link, off: chatCopyOff(cookie, !!link, v.session.owner) };
+  return { sessionId, session: v.session, cookie, link: !!link, off: chatCopyOff(cookie, !!link, v.session.owner, req.headers.host) };
 }
 type ChatCopyContext = Pick<AppShellContext, "webToken" | "webSessions" | "fleetConfig" | "chatCopy">;
 /** Beside a cookie this answer already carries: the gate may have just given the browser its session cookie under the current name (fleet-manager.ts). */
@@ -8326,7 +8326,7 @@ function chatCopyMark(req: IncomingMessage, res: ServerResponse, ctx: ChatCopyCo
     const a = chatCopyAdmission(req, ctx);
     if (!a) return "";
     if (a.off) {
-      const renewed = chatCopyOffRenewal(a.cookie, { publicLink: a.link, secure: isSecureRequest(req) }, a.session.owner);
+      const renewed = chatCopyOffRenewal(a.cookie, { publicLink: a.link, secure: isSecureRequest(req), host: req.headers.host }, a.session.owner);
       if (renewed.length) addCookies(res, renewed);            // the choice lasts for as long as the person comes back
       return ' data-chat-copy="off"';
     }

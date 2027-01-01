@@ -9,7 +9,9 @@
  * - **The choice**: the copy is on until the person turns it off. That is a cookie of this browser, where the copy itself would be, and each account that
  *   turned it off here has its own: an answer never carries anybody else's choice, so none can bring an old one back. So the next person does not inherit it, nobody else's sign-in ends it, and there is no list on the server that could be
  *   unreadable, full, restored from before, or tied to a sign-in's records. It goes only when the person turns the copy on, or the browser's cookies go.
- *   It is per browser and address, as the copy is. Cookies don't know ports: two Fleets on one host name share it, so on in one is on in the other.
+ *   It is per browser and address, as the copy is. Cookies don't know ports, so the tag holds the host and port the browser asked for (M-5455): two Fleets
+ *   on one host name keep separate choices. A cookie from before that has the account alone in its tag: it still says off at every port of its host, until each
+ *   address has its own (its next page sets it) or the person turns the copy on at one of them.
  *
  * `web-chat-copy.json` {version: 1, secret, tokenEpoch}, mode 0600. No secret, a damaged one or a file that can't be read is always safe: another key, so
  * older copies are unreadable and the page starts a new one. While a new secret can't be saved there is no key at all.
@@ -31,37 +33,45 @@ const OFF_MAX_AGE_S = 400 * 24 * 60 * 60;
 /** A page sets it anew only when it is this old, so that hardly any page's answer carries it: one that arrives late could undo the person turning it on. */
 export const OFF_RENEW_DAYS = 30;
 type Account = { readonly adapterId: string; readonly userId: string } | undefined;
-type At = { publicLink: boolean; secure: boolean };
-/** Whose choice: the account, or the one operator every sign-in without an account is. */
-const tagOf = (o: Account): string => createHash("sha256").update(`agend-chat-copy-off-v1\0${o ? `${o.adapterId}\0${o.userId}` : ""}`).digest("hex").slice(0, 16);
+/** `host`: the request's Host header, port and all. Without one there is only the tag from before M-5455. */
+type At = { publicLink: boolean; secure: boolean; host?: string };
+/** Whose choice, and where: the account (or the one operator every sign-in without an account is) and the address. Without an address: the tag from before M-5455. */
+const tagOf = (o: Account, host = ""): string => createHash("sha256")
+  .update(`agend-chat-copy-off-v${host ? 2 : 1}\0${host ? `${host.toLowerCase()}\0` : ""}${o ? `${o.adapterId}\0${o.userId}` : ""}`).digest("hex").slice(0, 16);
 
-/** This account's cookies in the request, by name. Over the public link only the `__Host-` one counts, as for the device cookie. */
-function ownCookies(cookieHeader: string | undefined, publicLink: boolean, account: Account): Map<string, string> {
-  const tag = tagOf(account), names = new Set([`${CHAT_COPY_OFF_COOKIE_SECURE}_${tag}`, ...(publicLink ? [] : [`${CHAT_COPY_OFF_COOKIE}_${tag}`])]), own = new Map<string, string>();
+/** This account's cookies with this tag in the request, by name. Over the public link only the `__Host-` one counts, as for the device cookie. */
+function tagged(cookieHeader: string | undefined, publicLink: boolean, tag: string): Map<string, string> {
+  const names = new Set([`${CHAT_COPY_OFF_COOKIE_SECURE}_${tag}`, ...(publicLink ? [] : [`${CHAT_COPY_OFF_COOKIE}_${tag}`])]), own = new Map<string, string>();
   for (const part of (cookieHeader ?? "").split(";")) {
     const eq = part.indexOf("="), name = part.slice(0, Math.max(0, eq)).trim();
     if (names.has(name)) own.set(name, part.slice(eq + 1).trim());
   }
   return own;
 }
-/** Whether this account turned the copy off in this browser. Whatever the cookie's value is: it is there. */
-export function chatCopyOff(cookieHeader: string | undefined, publicLink: boolean, account: Account): boolean { return ownCookies(cookieHeader, publicLink, account).size > 0; }
+/** This account's cookies for this address, and all that count here: also those from before M-5455. */
+function ownCookies(cookieHeader: string | undefined, publicLink: boolean, account: Account, host?: string): { here: Map<string, string>; all: Map<string, string> } {
+  const here = tagged(cookieHeader, publicLink, tagOf(account, host));
+  return { here, all: host ? new Map([...here, ...tagged(cookieHeader, publicLink, tagOf(account))]) : here };
+}
+/** Whether this account turned the copy off in this browser at this address. Whatever the cookie's value is: it is there. */
+export function chatCopyOff(cookieHeader: string | undefined, publicLink: boolean, account: Account, host?: string): boolean { return ownCookies(cookieHeader, publicLink, account, host).all.size > 0; }
 /**
  * The cookies that say so from now on, or no longer. Only this account's. Null: it can't be turned on from here, because the browser also sends the `__Host-`
  * one and only an https answer can delete that (http://localhost after https://localhost; a proxy that no longer says https): it would be off again at once.
  */
 export function chatCopyOffCookies(cookieHeader: string | undefined, at: At, account: Account, off: boolean, now = Date.now()): string[] | null {
-  const secure = at.secure || at.publicLink, own = [...ownCookies(cookieHeader, at.publicLink, account).keys()];
+  // Off is said for this address alone; on also takes the one from before M-5455 away, which would say off here again.
+  const secure = at.secure || at.publicLink, found = ownCookies(cookieHeader, at.publicLink, account, at.host), own = [...(off ? found.here : found.all).keys()];
   if (!off && !secure && own.some((n) => n.startsWith("__Host-"))) return null;
   // Also where the browser has it from before under the other name (the same address without https); a page without https can't set the `__Host-` one.
-  return [...new Set([`${secure ? CHAT_COPY_OFF_COOKIE_SECURE : CHAT_COPY_OFF_COOKIE}_${tagOf(account)}`, ...own.filter((n) => secure || !n.startsWith("__Host-"))])]
+  return [...new Set([`${secure ? CHAT_COPY_OFF_COOKIE_SECURE : CHAT_COPY_OFF_COOKIE}_${tagOf(account, at.host)}`, ...own.filter((n) => secure || !n.startsWith("__Host-"))])]
     .map((name) => [`${name}=${off ? Math.floor(now / DAY_MS) : ""}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${off ? OFF_MAX_AGE_S : 0}`, ...(name.startsWith("__Host-") ? ["Secure"] : [])].join("; "));
 }
-/** What a page's answer sets while it is off: nothing, or the same choice for another 400 days when it is OFF_RENEW_DAYS old. */
+/** What a page's answer sets while it is off: nothing, or the same choice for another 400 days when it is OFF_RENEW_DAYS old, or known only from before M-5455. */
 export function chatCopyOffRenewal(cookieHeader: string | undefined, at: At, account: Account, now = Date.now()): string[] {
-  const own = ownCookies(cookieHeader, at.publicLink, account), today = Math.floor(now / DAY_MS);
-  const fresh = own.size > 0 && [...own.values()].every((v) => /^\d{1,6}$/.test(v) && today - Number(v) >= 0 && today - Number(v) < OFF_RENEW_DAYS);
-  return own.size === 0 || fresh ? [] : chatCopyOffCookies(cookieHeader, at, account, true, now) ?? [];
+  const { here, all } = ownCookies(cookieHeader, at.publicLink, account, at.host), today = Math.floor(now / DAY_MS);
+  const fresh = here.size > 0 && [...here.values()].every((v) => /^\d{1,6}$/.test(v) && today - Number(v) >= 0 && today - Number(v) < OFF_RENEW_DAYS);
+  return all.size === 0 || fresh ? [] : chatCopyOffCookies(cookieHeader, at, account, true, now) ?? [];
 }
 
 // ── The key ──
