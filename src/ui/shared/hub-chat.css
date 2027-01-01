@@ -454,6 +454,11 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
   .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock > .dock-col {
     gap: 0;
   }
+  /* Keep lines outside .composer-box (errors + Retry, lost-files note, muted-chat notice, banners) above the flat bar with side padding. */
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock > .dock-col > :not(.composer-box):not(.composer-row):not(.work-bar):not(.hub-files-off) {
+    order: -1;
+    padding: var(--s-1) max(var(--s-3), env(safe-area-inset-right)) var(--s-1) max(var(--s-3), env(safe-area-inset-left));
+  }
   .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer-box {
     background: var(--bg);
     border-radius: 0;

@@ -88,9 +88,12 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(start).toBeGreaterThan(0);
     const block = css.slice(start);
     expect(block).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
-    // 1. Box mode overlay header keeps thread stationary when header slims (chat-main sits inside chat-split).
-    expect(block).toContain('html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }');
+    // 1. Box mode steady overlay header: normal flow when closed (never covers Start button/pre-thread controls or
+    // double-pads chat-card + chat_header widget); reserves measured closed height once on .p-chat only while lifted.
+    expect(block).toContain('html[data-kb-move="box"] .p-chat[data-kb-head-held] { position: relative; padding-top: var(--kb-head-h, 0); }');
+    expect(block).toContain('html[data-kb-move="box"] .p-chat[data-kb-head-held] > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }');
     expect(block).not.toContain(":has(> .chat-main");
+    expect(block).not.toContain(":is(.chat-card, .aw-chat_header)");
     // 2. Thin ~28pt header (status dot + name only, status-text and buttons hidden while keeping dialogs).
     expect(block).toContain("min-height: 28px;");
     expect(block).toContain("order: -1;");
@@ -163,6 +166,8 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain(".shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head");
     expect(block).toContain("min-height: 28px;");
     expect(block).toContain(".hub-dock :is(.work-bar, .hub-files-off)");
+    expect(block).toContain(".hub-dock > .dock-col > :not(.composer-box):not(.composer-row):not(.work-bar):not(.hub-files-off)");
+    expect(block).toContain("order: -1;");
     expect(block).toContain("border-radius: 0;");
     expect(block).toContain("--composer-line: 31px;");
     expect(block).toContain("min-height: 39px;");
@@ -193,14 +198,15 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(box.style.minHeight, "box minHeight restored after measure").toBe("");
   });
 
-  it("chat-thread stays pinned when keyboard-open chrome collapse grows .scroller (clamping scrollTop) then Reply partially shrinks it before onScroll", async () => {
+  it("chat-thread stays pinned when keyboard-open chrome collapse grows .scroller (clamping scrollTop) then Reply partially shrinks it before onScroll, and leaves non-keyboard growth alone", async () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
     mounted.push(pg);
     await import("/assets/chat-render.js" as string);
     const { createThread } = await import("/assets/chat-thread.js" as string);
+    const shell = pg.document.createElement("div") as any; shell.setAttribute("class", "shell");
     const scroller = pg.document.createElement("div") as any;
     const list = pg.document.createElement("div") as any;
-    scroller.appendChild(list); pg.document.body.appendChild(scroller);
+    scroller.appendChild(list); shell.appendChild(scroller); pg.document.body.appendChild(shell);
     let viewH = 626, top = 0;
     const totalH = 2000;
     Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => viewH });
@@ -217,11 +223,126 @@ describe("M-6009: phone slim stack while typing", () => {
     th.render([{ boot: "b", id: 1, instance: "w", sender: "w", role: "agent", text: "hi", ts: "2027-01-01T00:00:00Z" }], { restore: null });
     expect(top).toBe(totalH - 626);
 
-    // 1. Keyboard opens & hides work-line + quick replies: scroller grows to 739 -> browser clamps scrollTop to 2000-739=1261.
+    // 1. Keyboard opens (.shell.kb-open) & hides work-line + quick replies: scroller grows to 739 -> browser clamps scrollTop to 2000-739=1261.
     // 2. Reply bar renders in the same turn before onScroll: scroller shrinks to 687 (still > lastView 626), scrollTop stays 1261.
+    shell.classList.add("kb-open");
     viewH = 687;
     top = totalH - 739;
     th.onScroll();
-    expect(top, "re-pinned to bottom of 687px scroller instead of unpinning").toBe(totalH - 687);
+    expect(top, "re-pinned to bottom of 687px scroller during keyboard open").toBe(totalH - 687);
+
+    // 3. Outside keyboard transition (keyboard closed): view growth does NOT snap an unrelated jump back to bottom.
+    shell.classList.remove("kb-open");
+    viewH = 740;
+    top = 400;
+    th.onScroll();
+    expect(top, "non-keyboard view growth does not snap back to bottom").toBe(400);
+  });
+
+  it("chat-thread explicit reveal() stays at the jumped row even after view growth during keyboard open with no recent pointer input", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    await import("/assets/chat-render.js" as string);
+    const { createThread } = await import("/assets/chat-thread.js" as string);
+    const shell = pg.document.createElement("div") as any; shell.setAttribute("class", "shell kb-open");
+    const scroller = pg.document.createElement("div") as any;
+    const list = pg.document.createElement("div") as any;
+    scroller.appendChild(list); shell.appendChild(scroller); pg.document.body.appendChild(shell);
+    let viewH = 626, top = 0;
+    const totalH = 2000;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => viewH });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => totalH });
+    Object.defineProperty(scroller, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => { top = Math.max(0, Math.min(v, totalH - viewH)); },
+    });
+    const th = createThread(list, scroller, {
+      t: (k: string) => k, tf: (k: string) => k, isUser: (m: any) => m.role === "user",
+      onJump() {}, onEmpty() {}, setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+    });
+    th.render([
+      { boot: "b", id: 1, instance: "w", sender: "w", role: "agent", text: "older", ts: "2027-01-01T00:00:00Z" },
+      { boot: "b", id: 2, instance: "w", sender: "w", role: "agent", text: "latest", ts: "2027-01-01T00:01:00Z" },
+    ], { restore: null });
+    expect(top, "starts pinned at bottom (1374)").toBe(totalH - 626);
+
+    // View grows from 626 to 687 while keyboard is open, then explicit reveal() centers the older row at 400 before scroll fires (no pointer input).
+    viewH = 687;
+    const olderNode = list.querySelector('[data-key="b-1"]') as any;
+    expect(olderNode, "older message node rendered").toBeTruthy();
+    olderNode.scrollIntoView = () => { top = 400; };
+    expect(th.reveal("b-1"), "reveal succeeds").toBe(true);
+    th.onScroll();
+    expect(top, "explicit reveal stays at 400 instead of snapping back to 1313").toBe(400);
+  });
+
+  it("box mode reserves header space once on .p-chat only while lifted: stopped native pane Start control and chat-card + chat_header widget layouts both stay clear closed and open", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const { createLift, liftOf, setKbMove } = await import("/assets/keyboard-move.js" as string);
+    setKbMove("box");
+
+    const buildPanel = (opts: { card?: boolean; widget?: boolean; preThreadControl?: boolean; headH: number }) => {
+      const panel = pg.document.createElement("div") as any; panel.setAttribute("class", "panel p-chat");
+      const head = pg.document.createElement("header") as any; head.setAttribute("class", "panel-head");
+      head.getBoundingClientRect = () => ({ top: 0, bottom: opts.headH, height: opts.headH, left: 0, right: 390, width: 390 });
+      panel.appendChild(head);
+      let card: any = null, widget: any = null, startBtn: any = null;
+      if (opts.card) { card = pg.document.createElement("div"); card.setAttribute("class", "chat-card"); panel.appendChild(card); }
+      if (opts.widget) { widget = pg.document.createElement("div"); widget.setAttribute("class", "aw-chat_header"); panel.appendChild(widget); }
+      const split = pg.document.createElement("div") as any; split.setAttribute("class", "chat-split");
+      const main = pg.document.createElement("div") as any; main.setAttribute("class", "chat-main");
+      if (opts.preThreadControl) {
+        startBtn = pg.document.createElement("button"); startBtn.setAttribute("class", "native-pane-recovery-start");
+        main.appendChild(startBtn);
+      }
+      const scroller = pg.document.createElement("div") as any; scroller.setAttribute("class", "scroller");
+      const dock = pg.document.createElement("div") as any; dock.setAttribute("class", "dock");
+      dock.getBoundingClientRect = () => ({ top: 700, bottom: 844, height: 144, left: 0, right: 390, width: 390 });
+      const box = pg.document.createElement("div") as any; box.setAttribute("class", "composer-box");
+      box.getBoundingClientRect = () => ({ top: 780, bottom: 836, height: 56, left: 8, right: 382, width: 374 });
+      const ta = pg.document.createElement("textarea") as any;
+      box.appendChild(ta); dock.appendChild(box);
+      main.appendChild(scroller); main.appendChild(dock); split.appendChild(main); panel.appendChild(split);
+      pg.document.body.appendChild(panel);
+      return { panel, head, card, widget, startBtn, dock, box, ta };
+    };
+
+    const headVar = (el: any) => el.style["--kb-head-h"] ?? "";
+    // Layout 1 (P2): no card/widget, pre-thread control (stopped native pane Start button) before .scroller.
+    const nativePane = buildPanel({ preThreadControl: true, headH: 48 });
+    // Keyboard closed: normal flow — .panel-head is NOT held/absolute, so Start button sits below it.
+    expect(nativePane.panel.hasAttribute("data-kb-head-held"), "closed native pane stays in normal flow").toBe(false);
+    expect(headVar(nativePane.panel), "no closed padding reservation").toBe("");
+    // Keyboard open: header space reserved ONCE on .p-chat before .chat-split (above Start button and .scroller).
+    const lift1 = createLift();
+    const target1 = liftOf(nativePane.ta);
+    expect(target1?.panel).toBe(nativePane.panel);
+    expect(target1?.head).toBe(nativePane.head);
+    lift1.raise(target1, 480, 364, true);
+    expect(nativePane.panel.hasAttribute("data-kb-head-held"), "open reserves header space once on .p-chat").toBe(true);
+    expect(headVar(nativePane.panel), "exact measured closed header height held").toBe("48px");
+    expect(nativePane.dock.hasAttribute("data-kb-held"), "dock height held simultaneously").toBe(true);
+    // Keyboard closed again: restored cleanly to normal flow.
+    lift1.drop(true);
+    expect(nativePane.panel.hasAttribute("data-kb-head-held"), "released on close").toBe(false);
+    expect(headVar(nativePane.panel), "css var cleared on close").toBe("");
+
+    // Layout 2 (P3): both .chat-card and .aw-chat_header widget present.
+    const cardAndWidget = buildPanel({ card: true, widget: true, headH: 52 });
+    expect(cardAndWidget.panel.hasAttribute("data-kb-head-held"), "closed card+widget stays in normal flow").toBe(false);
+    expect(cardAndWidget.card.style.marginTop || "", "no per-card margin hack").toBe("");
+    expect(cardAndWidget.widget.style.marginTop || "", "no per-widget margin hack").toBe("");
+    const lift2 = createLift();
+    lift2.raise(liftOf(cardAndWidget.ta), 480, 364, true);
+    expect(cardAndWidget.panel.hasAttribute("data-kb-head-held"), "open card+widget reserves space once on .p-chat").toBe(true);
+    expect(headVar(cardAndWidget.panel), "exact measured header height held once").toBe("52px");
+    expect(cardAndWidget.card.style.marginTop || "", "card gets no extra margin when open").toBe("");
+    expect(cardAndWidget.widget.style.marginTop || "", "widget gets no extra margin when open").toBe("");
+    lift2.drop(true);
+    expect(cardAndWidget.panel.hasAttribute("data-kb-head-held"), "card+widget released on close").toBe(false);
+    expect(headVar(cardAndWidget.panel), "card+widget css var cleared on close").toBe("");
+    setKbMove("push");
   });
 });

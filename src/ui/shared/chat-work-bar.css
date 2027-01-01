@@ -238,35 +238,18 @@
 @media (max-width: 899px), (pointer: coarse) { .p-chat .composer > .composer-attach > .icon-btn { width: var(--tap, 44px); height: var(--tap, 44px); } }
 
 /* M-6009 (the user, iPhone, v3 thin bar): while typing on a phone, reclaim chat room across every keyboard mode (push,
-   box, chat, native) while leaving keyboard-closed, desktop, tablet, and Hub pages pixel-identical to today:
+   box, chat, native) while leaving keyboard-closed, desktop, and tablet pixel-identical to today:
    1. Model/focus (.work-line) and quick-reply (.qr) rows hide while typing and return when the keyboard closes.
    2. Header (.panel-head) slims to a ~28 pt thin bar with only the status dot and agent name; other buttons hide.
    3. Composer drops its card frame into a ~40 pt flat edge-to-edge bar sitting directly on the keyboard bar (0 px gap),
       with 44 px tap targets preserved on every control; long drafts grow upward to today's max height then scroll inside.
-   4. Box mode keeps its meaning: the header overlays the chat so slimming it moves no message, and the held dock keeps
-      the thread stationary while the flat composer floats up and may cover the latest message. */
+   4. Box mode keeps its meaning: the header stays in normal flow while closed (never covering pre-thread controls or
+      double-padding cards/widgets), then holds its measured closed height once on .p-chat while lifted so slimming it
+      moves nothing, and the held dock keeps the thread stationary while the flat composer floats up. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
-  /* Box mode steady overlay header: identical visual position when closed, 0 px thread shift when slimmed on keyboard open. */
-  html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) { position: relative; }
-  html[data-kb-move="box"] .p-chat:has(> .chat-split > .chat-main) > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }
-  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .thread {
-    padding-top: calc(var(--s-3) + var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
-  }
-  html[data-kb-move="box"] .p-chat:has(> .chat-card, > .aw-chat_header):has(> .chat-split > .chat-main) > :is(.chat-card, .aw-chat_header) {
-    margin-top: calc(var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
-  }
-  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .focus-strip {
-    top: calc(var(--s-2) + var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
-  }
-  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(> .chat-split > .chat-main) .kept-line {
-    top: calc(var(--tap) + max(var(--s-1), env(safe-area-inset-top)));
-  }
-  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) .focus-strip {
-    top: calc(var(--s-2) + 28px + max(0px, env(safe-area-inset-top) - 2px));
-  }
-  html[data-kb-move="box"] .p-chat:not(:has(> .chat-card, > .aw-chat_header)):has(.chat-main > .dock[data-kb-held] .composer-box[data-kb-lifted]) .kept-line {
-    top: calc(28px + max(0px, env(safe-area-inset-top) - 2px));
-  }
+  /* Box mode steady overlay header: normal flow while closed; reserves measured closed height once on .p-chat while lifted. */
+  html[data-kb-move="box"] .p-chat[data-kb-head-held] { position: relative; padding-top: var(--kb-head-h, 0); }
+  html[data-kb-move="box"] .p-chat[data-kb-head-held] > .panel-head { position: absolute; top: 0; left: 0; right: 0; z-index: 25; }
 
   /* Active phone-chat typing selectors: push/native (focus inside composer), chat (dock lifted), box (dock held + box lifted). */
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) > .panel-head,
