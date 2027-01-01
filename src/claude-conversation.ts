@@ -148,21 +148,23 @@ export function readStatusLine(instanceDir: string): StatusLine | null {
 }
 /**
  * M-6008: whether the launch that runs now has gone on in a copy of its conversation, by Claude's own files: its status line names another
- * conversation, and the rows there say that they come from this one (`forkedFrom`). Bound to what the launch is in when this is called.
+ * conversation, and the rows there say that they come from this one (`forkedFrom`). Bound to what the launch is in when this is called:
+ * the record can lag behind, so a status line of this launch decides, and what it names already is no news later (Prism on #6274).
  */
 export function copyOfLaunched(a: Accounts, instanceDir: string): (() => boolean) | null {
   const from = readConversationRecord(instanceDir)?.launch;
   if (!from) return null;
+  const before = readStatusLine(instanceDir), source = before?.launch === from.launch ? before.id : from.id;
   return () => {
     const now = readStatusLine(instanceDir);
-    if (!now || now.launch !== from.launch || now.id === from.id) return false;
+    if (!now || now.launch !== from.launch || now.id === source || now.id === before?.id) return false;
     let fd: number | undefined;
     try {
-      fd = openSync(conversationPath(a, { account: from.account, folder: from.folder, id: now.id }), constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(conversationPath(a, { account: from.account, folder: from.folder, id: now.id }), constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));   // a pipe in its place must not hold the daemon
       if (!fstatSync(fd).isFile()) return false;
       const head = Buffer.alloc(256 * 1024), read = readSync(fd, head, 0, head.length, 0), rows = head.subarray(0, read).toString("utf8").split("\n");
       rows.pop();   // cut off, or not written to its end
-      return rows.some(l => { try { return JSON.parse(l)?.forkedFrom?.sessionId === from.id; } catch { return false; } });
+      return rows.some(l => { try { return JSON.parse(l)?.forkedFrom?.sessionId === source; } catch { return false; } });
     } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
   };
 }

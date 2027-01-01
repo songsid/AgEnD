@@ -8,7 +8,8 @@
  * person answers) only when the screen is not consistent enough to act on.
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -432,6 +433,39 @@ describe("M-4238 one key per screen through the real daemon", () => {
       expect(copied()).toBe(false);
       files(dir, then);
       expect(copied()).toBe(proved);
+    });
+
+    it("Prism on #6274: a copy the status line named before the last key proves nothing, a copy of that one does", () => {
+      // The record still names the old conversation, while this launch is already in a copy of it.
+      const dir = scratch(), THIRD = "11111111-2222-4333-8444-000000000004";
+      files(dir, { now: NEW, from: OLD });
+      const copied = copyOfLaunched({ dataDir: home }, dir)!;
+      expect(copied(), "nothing has changed since").toBe(false);
+      files(dir, { now: THIRD, from: OLD });
+      expect(copied(), "not a copy of what the launch was in").toBe(false);
+      files(dir, { now: THIRD, from: NEW });
+      expect(copied()).toBe(true);
+    });
+
+    it("Prism on #6274: the same, and the answer failed: not confirmed", async () => {
+      vi.useFakeTimers();
+      const { daemon, dir, logged, unconfirmed } = rig({ advance: true, copyFails: true });
+      files(dir, { now: NEW, from: OLD });
+      await startupScan(daemon, 30_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(logged).toHaveLength(0);
+      expect(unconfirmed).toHaveLength(1);
+    });
+
+    it.skipIf(process.platform === "win32")("Prism on #6274: a pipe or a link in the conversation's place is no proof, and nothing waits for it", () => {
+      const dir = scratch(); files(dir, { now: OLD });
+      const copied = copyOfLaunched({ dataDir: home }, dir)!, at = join(credentialProfileHome(home, "claude-code", "profile-b"), "projects", FOLDER, `${NEW}.jsonl`);
+      files(dir, { now: NEW, from: OLD }); rmSync(at); execFileSync("mkfifo", [at]);
+      const t = performance.now();
+      expect(copied()).toBe(false);
+      expect(performance.now() - t).toBeLessThan(1_000);
+      rmSync(at); const real = join(home, "elsewhere.jsonl"); writeFileSync(real, `${JSON.stringify({ forkedFrom: { sessionId: OLD } })}\n`); symlinkSync(real, at);
+      expect(copied()).toBe(false);
     });
 
     it("no record of a launch: nothing to prove it with", () => { expect(copyOfLaunched({ dataDir: home }, scratch())).toBeNull(); });
