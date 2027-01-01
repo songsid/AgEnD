@@ -30,8 +30,14 @@ export function fitComposerHeight(el, value, before) {
     if (el.scrollHeight > el.clientHeight) set(Math.min(el.scrollHeight, cap));
     return;
   }
+  // M-6009: hold the enclosing .composer-box height while collapsing el to "auto" for measurement so a sibling pinned
+  // .scroller never briefly grows and clamps scrollTop downward in WebKit (which unpinned chat-thread.js on keyboard open).
+  const box = el.closest?.(".composer-box"), prevMin = box?.style ? box.style.minHeight : "";
+  const lockH = box?.offsetHeight;
+  if (box?.style && lockH > 0) box.style.minHeight = `${lockH}px`;
   el.style.height = "auto";
   set(Math.min(el.scrollHeight, cap));
+  if (box?.style) box.style.minHeight = prevMin;
 }
 
 /**

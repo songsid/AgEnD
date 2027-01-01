@@ -171,4 +171,53 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain("background-clip: content-box;");
     expect(block.slice(block.indexOf("{") + 1)).not.toContain("max-height:");
   });
+
+  it("fitComposerHeight locks .composer-box minHeight during auto re-measure so sibling .scroller never bounces in WebKit", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const { fitComposerHeight } = await import("/assets/chat-composer.js" as string);
+    const box = pg.document.createElement("div") as any; box.setAttribute("class", "composer-box");
+    const ta = pg.document.createElement("textarea") as any;
+    box.appendChild(ta); pg.document.body.appendChild(box);
+    Object.defineProperty(box, "offsetHeight", { configurable: true, get: () => 110 });
+    let minDuringAuto = "";
+    Object.defineProperty(ta, "scrollHeight", {
+      configurable: true,
+      get: () => { minDuringAuto = box.style.minHeight; return 79; },
+    });
+    ta.style.height = "92px";
+    fitComposerHeight(ta, "one\ntwo\nthree");
+    expect(minDuringAuto, "box minHeight held while measuring auto").toBe("110px");
+    expect(ta.style.height, "measured height applied").toBe("79px");
+    expect(box.style.minHeight, "box minHeight restored after measure").toBe("");
+  });
+
+  it("chat-thread stays pinned when keyboard-open chrome collapse grows .scroller (clamping scrollTop) then Reply partially shrinks it before onScroll", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    await import("/assets/chat-render.js" as string);
+    const { createThread } = await import("/assets/chat-thread.js" as string);
+    const scroller = pg.document.createElement("div") as any;
+    const list = pg.document.createElement("div") as any;
+    scroller.appendChild(list); pg.document.body.appendChild(scroller);
+    let viewH = 626, top = 0;
+    const totalH = 2000;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => viewH });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => totalH });
+    Object.defineProperty(scroller, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => { top = Math.max(0, Math.min(v, totalH - viewH)); },
+    });
+    const th = createThread({ scroller, list, isUser: (m: any) => m.role === "user", label: "Bot" });
+    th.render([{ role: "agent", text: "hi", ts: "2027-01-01T00:00:00Z" }], { restore: null });
+    expect(top).toBe(totalH - 626);
+
+    // 1. Keyboard opens & hides work-line + quick replies: scroller grows to 739 -> browser clamps scrollTop to 2000-739=1261.
+    // 2. Reply bar renders in the same turn before onScroll: scroller shrinks to 687 (still > lastView 626), scrollTop stays 1261.
+    viewH = 687;
+    top = totalH - 739;
+    th.onScroll();
+    expect(top, "re-pinned to bottom of 687px scroller instead of unpinning").toBe(totalH - 687);
+  });
 });
