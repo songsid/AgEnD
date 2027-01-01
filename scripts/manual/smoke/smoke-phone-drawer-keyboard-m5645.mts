@@ -41,7 +41,6 @@ const INIT = `(() => {
   window.__seen = () => { on = false; return seen; };
 })();`;
 const fx = await bootFixture({ port: 0, oldPort: Number(process.env.HP ?? 49131), instances: 3 }), name = fx.instances[1]!.name;
-fx.fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good"]);
 const cases = matrix(process.env.MATRIX ?? "phone-light-en,phone-dark-zh-TW").filter((c) => c.device === "phone");
 const results: Array<{ name: string; ok: boolean; failed: string[] }> = [];
 try {
@@ -60,6 +59,8 @@ try {
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "1-plain") });
       await page.locator(".sidebar .side-collapse").first().tap(); await page.waitForTimeout(600);
       // 2-keyboard (M-6009 hides header buttons while typing in .composer-box, so open the chat's quick-reply editor input where #sbOpen stays visible)
+      fx.fm.webPrefs.updateReplies(`agent:${name}`, ["Looks good"]);
+      await page.reload(); need(await mounted(page, 30000), "reloaded with quick reply"); await page.waitForSelector(".dock .qr-add", { timeout: 20000 });
       await page.locator(".dock .qr-add").tap(); await page.waitForSelector(".dock .qr-edit textarea", { timeout: 10000 });
       await page.locator(".dock .qr-edit textarea").tap(); await page.waitForTimeout(150); await size(480); await page.waitForTimeout(1000);
       const up = await page.evaluate(() => { const s = document.querySelector(".shell") as HTMLElement; return { kb: s.classList.contains("kb-open"), height: s.style.height, focused: document.activeElement?.tagName?.toLowerCase() }; });
@@ -76,6 +77,7 @@ try {
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);
     } catch (err) { failed.push(`threw: ${String(err).slice(0, 300)}`); await page.screenshot({ path: shotPath(SMOKE, caseName(c), "error") }).catch(() => {}); }
     results.push({ name: caseName(c), ok: failed.length === 0, failed }); await p.ctx.close();
+    fx.fm.webPrefs.write("operator", new Map<string, unknown>([["chat.quickReplies", null]]));
   }
 } finally { for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.name}${r.failed.length ? " — " + r.failed.join("; ") : ""}`); await fx.close(); }
 process.exit(results.length === cases.length && results.every((r) => r.ok) ? 0 : 1);
