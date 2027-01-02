@@ -121,6 +121,7 @@ Typed (non-slash-menu) text behaves differently per platform:
 - **Telegram fleet topics:** a bare `/cmd` runs, but only through the adapter that owns the topic — other adapters say nothing. `/cmd@otherbot` is ignored; `/cmd@ourbot` runs.
 - **Telegram instance topics:** the menu is the forum group's, so it also lists the General-only commands (`/status`, `/sysinfo`, `/dashboard`, `/web`, `/restart`, `/update`, `/profile`, `/doctor`, `/login`, `/usage`, `/visibility`). Typed in an instance topic they answer "works in the General topic — please use it there"; they never reach the agent.
 - **Telegram ClassicBot groups:** a bare `/cmd` is ignored; only `/cmd@ourbot` runs.
+- **Forwarded messages (#6254):** on Telegram, a forwarded command never runs, and a forwarded @mention never wakes the agent. In Discord and Telegram, the agent gets a forwarded message as a quote: who wrote it, when that is known (Discord doesn't say), and that you forwarded it. The quoted words never count as an approval.
 - **Telegram private chats:** a bare `/cmd` runs. **A stranger gets no answer (#2870):** in a private chat, a command from someone who is not on `allowed_users`, not a ClassicBot admin, not a fleet admin of that bot, and has no ClassicBot room there is not answered at all, and General is not told either. The exceptions:
   - **`/start`** still sends "⏳ Access requested" and the Allow / Allow + admin / Ignore buttons to General.
   - **A guest's `/web`** still gets its sign-in code.
