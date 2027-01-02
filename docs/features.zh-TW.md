@@ -63,7 +63,7 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 - `delegate_task` — 把工作交出去，附上完成標準
 - `report_result` — 回傳結果，並連回當初那個請求
 
-`delivery_status` 讓 agent 知道它送出的訊息有沒有送到。共用的**任務看板**（`Fleet → Tasks`）和全 fleet 的**決策**讓多步驟的工作一目了然。卡片被指派、退回、回答或確認時，相關的 agent 會收到通知，而且每個 agent 同時只做一張卡。只有你派出去的卡片需要你確認；agent 派出的卡片，由那個 agent 確認。
+`delivery_status` 讓 agent 知道它送出的訊息有沒有送到。共用的**任務看板**（`Fleet → 任務`）和全 fleet 的**決策**讓多步驟的工作一目了然。卡片被指派、退回、回答或確認時，相關的 agent 會收到通知，而且每個 agent 同時只做一張卡。只有你派出去的卡片需要你確認；agent 派出的卡片，由那個 agent 確認。
 
 建立和替換 instance 需要允許它的工具權限組：`coordinator` 和 `full`（以及 General instance 自己的權限組）可以 `create_instance`、`start_instance`；`coordinator`、`full` 和 General instance 自己的權限組能 `replace_instance`。一般的 worker 可以把工作交給同儕，但不能生出同儕。見[工具權限組](configuration.zh-TW.md#工具權限組)。
 
