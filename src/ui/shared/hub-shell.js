@@ -394,7 +394,7 @@ function useKeyboardFit(root) {
     // M-6019 P1: match app-shell.js pressed() on Hub composer touch mousedown (focus with preventScroll + pre-rise slim).
     const pressed = (e) => {
       const field = pressField(e?.target);
-      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !composerChatOf(field) || isComposingNow() || shellStore.get().keyboard || now() < openingUntil || !(tapAt && now() - tapAt < TAP_MS)) return;
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !field.closest?.(".composer-box") || isComposingNow() || shellStore.get().keyboard || now() < openingUntil || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;

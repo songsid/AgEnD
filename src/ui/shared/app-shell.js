@@ -1972,7 +1972,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const lift = field ? liftOf(field) : null;
       // M-6019 P1: also intercept touch mousedown on push-mode chat composers (after pointerdown/pointerup so taps still
       // land) with focus({ preventScroll: true }) + startPushOpening — eliminates iOS focus-pan header drop & cold-focus lag.
-      const pushComposer = !lift && !!field && !keepsPage(field) && !!composerChatOf(field);
+      const pushComposer = !lift && !!field && !keepsPage(field) && !!field.closest?.(".composer-box");
       if (!coarse() || !field || field.disabled || !isTextEntry(field) || (!lift && !pushComposer) || isComposingNow() || shellStore.get().keyboard || (lift ? now() < coming : now() < openingUntil) || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
