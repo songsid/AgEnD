@@ -1476,19 +1476,31 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     /** The keyboard this phone last showed in this orientation, or an estimate before one was seen. */
     const KB_OPEN_SEEN = "agend_kb_open_px";
     const seenHere = {};                                               // M-5688: read on this page, also in a Safari tab (not kept)
-    const seenOpen = {};                                               // M-6017: base opening height per orientation (immune to IME candidate expansion)
-    let openLearned = null, episodeOpenKb = null, composedInEpisode = false;
+    const seenOpen = {};                                               // M-6017: settled pre-IME opening height per orientation
+    let openLearned = null, settledOpenKb = null, pendingOpenKb = null, composedInEpisode = false;
     const kbOpenLearned = () => {
       if (openLearned) return openLearned;
       try { const v = JSON.parse(localStorage.getItem(KB_OPEN_SEEN) || "{}"); openLearned = v && typeof v === "object" ? { ...v } : {}; } catch { openLearned = {}; }
       return openLearned;
     };
+    // M-6017 (Prism S-1856 P2 #2): learn the opening keyboard height only after it settles for DOWN_HOLD_MS before any IME
+    // composition in the episode — mid-rise readings (e.g. 170 of 356 px) and mid-close readings are never remembered.
+    const promoteOpenKb = () => {
+      if (pendingOpenKb && now() - pendingOpenKb.since >= DOWN_HOLD_MS) settledOpenKb = { key: pendingOpenKb.key, px: pendingOpenKb.px };
+    };
+    const noteOpenKb = (key, px) => {
+      promoteOpenKb();
+      if (!pendingOpenKb || pendingOpenKb.key !== key || Math.abs(pendingOpenKb.px - px) > NUDGE_PX) pendingOpenKb = { key, px, since: now() };
+    };
+    const retireOpenKb = () => { promoteOpenKb(); pendingOpenKb = null; };
     const keepOpenKb = () => {
-      const ori = orientation(), px = seenOpen[ori];
-      episodeOpenKb = null; composedInEpisode = false;
-      if (!(px > KEYBOARD_MIN_PX) || Number(kbOpenLearned()[ori]) === px) return;
+      if (!composedInEpisode) promoteOpenKb();
+      const last = settledOpenKb; settledOpenKb = null; pendingOpenKb = null; composedInEpisode = false;
+      if (!last || !(last.px > KEYBOARD_MIN_PX)) return;
+      seenOpen[last.key] = last.px;
+      if (Number(kbOpenLearned()[last.key]) === last.px) return;
       if (!affected() && kbMoveStore.get().mode === "push") return;
-      openLearned[ori] = px;
+      openLearned[last.key] = last.px;
       try { localStorage.setItem(KB_OPEN_SEEN, JSON.stringify(openLearned)); } catch { /* storage refused: kept in memory */ }
     };
     const kbGuess = () => {
@@ -1748,7 +1760,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
       if (closeStart > 0) {
         if (!left || still || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
-        else if (tallest - h <= KEYBOARD_MIN_PX) {
+        else if (tallest - h <= NUDGE_PX) {
           if (!closeSettledAt) closeSettledAt = now();
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
         } else {
@@ -1875,13 +1887,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (reading && unzoomed()) {
         const measured = Math.round(tallest - h);
         if (kbMoveStore.get().mode !== "push") seenHere[orientation()] = measured;
-        if (!composing && !composedInEpisode) {
-          episodeOpenKb = episodeOpenKb == null ? measured : Math.min(episodeOpenKb, measured);
-          seenOpen[orientation()] = episodeOpenKb;
-        } else if (!composing && seenOpen[orientation()] != null && measured < seenOpen[orientation()]) {
-          seenOpen[orientation()] = measured;
-        }
-      }
+        if (!composing && !composedInEpisode) noteOpenKb(orientation(), measured);
+      } else retireOpenKb();
       if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
@@ -2038,7 +2045,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
-      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb(); episodeOpenKb = null; composedInEpisode = false; clearOpening();
+      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb(); retireOpenKb(); settledOpenKb = null; composedInEpisode = false; clearOpening();
       clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
@@ -2053,10 +2060,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
     const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composedInEpisode = true; composingAt = now(); roomSince = 0; };
+    const start = (e) => { if (!composedInEpisode) retireOpenKb(); composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composedInEpisode = true; composingAt = now(); roomSince = 0; };
     const beat = (e) => {
       if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
-        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; composedInEpisode = true; }
+        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { if (!composedInEpisode) retireOpenKb(); composing = e.target; implicitComposing = true; composedInEpisode = true; }
         if (composing) { composingAt = now(); roomSince = 0; }
       } else if (e.type === "input" && implicitComposing && e.target === composing) {
         implicitComposing = false; composing = null; composingAt = -Infinity; composedAt = now(); lift.flush(); check();

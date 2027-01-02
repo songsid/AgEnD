@@ -278,7 +278,7 @@ function useKeyboardFit(root) {
       }
       if (closeStart > 0) {
         if (!left || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
-        else if (tallest - h <= KEYBOARD_MIN_PX) {
+        else if (tallest - h <= NUDGE_PX) {
           if (!closeSettledAt) closeSettledAt = now();
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
         } else {

@@ -448,6 +448,9 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
   .shell:is(.kb-open, [data-kb-opening], [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-dock :is(.work-bar, .hub-files-off) {
     display: none;
   }
+  .shell:is(.kb-open, [data-kb-opening], [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-dock .composer-row {
+    display: none;
+  }
   .shell:is(.kb-open, [data-kb-opening], [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-dock {
     padding: 0;
   }

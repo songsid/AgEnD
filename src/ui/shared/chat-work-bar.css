@@ -306,6 +306,10 @@
   .p-chat[data-kb-slim] .dock:not([data-kb-held]) :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)) {
     display: none;
   }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-row,
+  .p-chat[data-kb-slim] .dock:not([data-kb-held]) .composer-row {
+    display: none;
+  }
   .p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }
   .p-chat .dock[data-kb-held] :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)) {
     position: absolute;

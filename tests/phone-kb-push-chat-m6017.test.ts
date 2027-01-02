@@ -172,17 +172,22 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       await settle(2);
       expect(chatPane.classList.contains("kb-composer-focus")).toBe(true);
 
-      // Blur while viewport stays short past CLOSE_MS (320 ms) — simulating iOS's ~370 ms dismiss.
+      // Blur while viewport is still moving toward closed baseline: 120 px remaining at 220 ms and 60 px remaining at
+      // 320 ms (Prism S-1856 P2 #3) must NOT count as settled!
       msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
       await settle(2);
       expect(shell.hasAttribute("data-kb-closing")).toBe(true);
-      await new Promise((r) => setTimeout(r, 360));
-      vv.emit("resize"); // still 480!
+      await new Promise((r) => setTimeout(r, 220));
+      vv.height = 844 - 120; vv.emit("resize"); // 120 px still covered (< 150 px, > 12 px baseline!)
       await settle(2);
-      expect(shell.hasAttribute("data-kb-closing"), "data-kb-closing stays held past 320 ms while vv.height is still 480").toBe(true);
-      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus stays held while keyboard is still on screen").toBe(true);
+      expect(shell.hasAttribute("data-kb-closing"), "Fleet: 120 px remaining at 220 ms stays held").toBe(true);
+      await new Promise((r) => setTimeout(r, 110));
+      vv.height = 844 - 60; vv.emit("resize"); // 60 px still covered past 320 ms!
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing"), "Fleet: 60 px remaining past CLOSE_MS stays held").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), "Fleet: .kb-composer-focus stays held while 60 px remains").toBe(true);
 
-      // Now iOS reports full height (844): still holds through CLOSE_SETTLE_MS (~100 ms) so final keyboard frames clear.
+      // Now iOS reaches closed baseline (844): still holds through CLOSE_SETTLE_MS (~100 ms) for trailing keyboard frames.
       vv.height = 844; vv.emit("resize");
       await settle(2);
       expect(shell.hasAttribute("data-kb-closing"), "holds briefly for trailing keyboard frames right after vv.height returns to 844").toBe(true);
@@ -208,6 +213,61 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       expect(shell.hasAttribute("data-kb-opening"), "rapid reopen mid-close sets data-kb-opening immediately").toBe(true);
       expect(chatPane.classList.contains("kb-composer-focus"), "rapid reopen keeps .kb-composer-focus").toBe(true);
       fire(msgIn, "pointerup", { pointerType: "touch" });
+
+      // HubShell parity (Prism S-1856 P2 #3): push open pre-rise + moving-close baseline hold (120 px / 60 px -> 0 px).
+      fire(msgIn, "click");
+      await pg.unmount();
+      const origFetch = g.fetch;
+      g.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+      try {
+        const { HubShell } = await import("/assets/hub-shell.js" as string);
+        shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+        vv.height = 844;
+        const HubStub = () => h("div", { class: "panel hub-chat", id: "hubPane" },
+          h("div", { class: "scroller" }),
+          h("div", { class: "hub-dock" },
+            h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "hubMsgIn", rows: 1 }))),
+          ),
+        );
+        await pg.mount(h(HubShell, { panels: new Map([["chat", { Component: HubStub }]]) }));
+        await settle(3);
+        const hubShell = pg.root.querySelector(".shell") as any;
+        const hubPane = pg.root.querySelector("#hubPane") as any;
+        const hubIn = pg.root.querySelector("#hubMsgIn") as any;
+
+        fire(hubIn, "pointerdown", { pointerType: "touch" });
+        expect(hubShell.hasAttribute("data-kb-opening"), "Hub: data-kb-opening set immediately on touch tap").toBe(true);
+        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus set immediately on tap").toBe(true);
+        hubIn.focus(); fire(hubIn, "focusin");
+        fire(hubIn, "pointerup", { pointerType: "touch" }); fire(hubIn, "click");
+        vv.height = 480; vv.emit("resize");
+        await settle(3);
+        expect(hubShell.classList.contains("kb-open"), "Hub: .kb-open active").toBe(true);
+        expect(hubShell.hasAttribute("data-kb-opening"), "Hub: data-kb-opening cleared on handover").toBe(false);
+
+        hubIn.blur(); fire(hubIn, "focusout", { relatedTarget: null });
+        await settle(2);
+        expect(hubShell.hasAttribute("data-kb-closing")).toBe(true);
+        await new Promise((r) => setTimeout(r, 220));
+        vv.height = 844 - 120; vv.emit("resize");
+        await settle(2);
+        expect(hubShell.hasAttribute("data-kb-closing"), "Hub: 120 px remaining at 220 ms stays held").toBe(true);
+        await new Promise((r) => setTimeout(r, 110));
+        vv.height = 844 - 60; vv.emit("resize");
+        await settle(2);
+        expect(hubShell.hasAttribute("data-kb-closing"), "Hub: 60 px remaining past CLOSE_MS stays held").toBe(true);
+        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus stays held while 60 px remains").toBe(true);
+        vv.height = 844; vv.emit("resize");
+        await settle(2);
+        expect(hubShell.hasAttribute("data-kb-closing"), "Hub: holds through settle tail after reaching baseline").toBe(true);
+        await new Promise((r) => setTimeout(r, 140));
+        vv.emit("resize");
+        await settle(2);
+        expect(hubShell.hasAttribute("data-kb-closing"), "Hub: clears after settle tail").toBe(false);
+        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus clears after settle tail").toBe(false);
+      } finally {
+        g.fetch = origFetch;
+      }
     } finally {
       g.matchMedia = origMatch;
       if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
@@ -260,8 +320,13 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       const coldLift = parseFloat(dock.style["--kb-lift"] || "0");
       expect(coldLift, "Pro Max cold-start portrait lift capped at 364 px (eliminates 47 px overshoot)").toBe(364);
 
-      // Real keyboard opens at 356 px (base), then Zhuyin composition expands candidate bar to 386 px (+30 px).
+      // Real keyboard fires a mid-rise reading (170 px) before reaching its resting 356 px height (Prism S-1856 P2 #2),
+      // then settles for >300 ms, then Zhuyin composition expands candidate bar to 386 px (+30 px).
+      vv.height = 956 - 170; vv.emit("resize");
+      await new Promise((r) => setTimeout(r, 40));
       vv.height = 956 - 356; vv.emit("resize");
+      await new Promise((r) => setTimeout(r, 340));
+      vv.emit("resize");
       await settle(2);
       fire(msgIn, "compositionstart", { data: "" });
       vv.height = 956 - 386; vv.emit("resize");
@@ -273,37 +338,57 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       await settle(2);
       expect(dock.style["--kb-lift"] || "", "keyboard closed cleanly before Part B reopen").toBe("");
 
-      // Part B: Next open must use the base opening height (356 px), NOT the 386 px IME-expanded height!
+      // Part B: Next open must use the settled base height (356 px) — NEVER mid-rise 170 px, NEVER IME-expanded 386 px!
       fire(msgIn, "pointerdown", { pointerType: "touch" });
       msgIn.focus(); fire(msgIn, "focusin");
       fire(msgIn, "pointerup", { pointerType: "touch" }); fire(msgIn, "click");
       await settle(2);
       const nextLift = parseFloat(dock.style["--kb-lift"] || "0");
-      expect(nextLift, "subsequent open uses base 356 px height, never IME-expanded 386 px").toBe(356);
+      expect(nextLift, "subsequent open uses settled base 356 px height (not mid-rise 170 or IME 386)").toBe(356);
 
-      // Part C: If a live rise in createLift already rose past a shorter late vv.resize, it eases smoothly down
-      // from the live sampled transform (FIX_MS) instead of snapping in 1 frame.
-      const captured: Array<{ frames: any[]; opts: any }> = [];
-      dock.animate = (frames: any[], opts: any) => {
-        captured.push({ frames, opts });
-        return { cancel() {}, onfinish: null, effect: { setKeyframes() {} } };
+      // Part C: If a live rise in createLift already rose past a shorter late vv.resize (364 -> 320 px), it starts a
+      // smooth FIX_MS ease-down from live lift; and a second reading (325 px) one frame later retargets from live lift
+      // instead of replacing keyframes with a 0-based opening spring (Prism S-1856 P2 #1).
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      vv.height = 956; vv.emit("resize");
+      await settle(2);
+      const scroller = pg.root.querySelector(".scroller") as any;
+      const captured: Array<{ el: any; frames: any[]; opts: any; setCalls: any[][] }> = [];
+      const mockAnimate = (el: any) => (frames: any[], opts: any) => {
+        const rec = { el, frames, opts, setCalls: [] as any[][] };
+        captured.push(rec);
+        return { cancel() {}, onfinish: null, effect: { setKeyframes(kf: any[]) { rec.setCalls.push(kf); } } };
       };
+      dock.animate = mockAnimate(dock);
+      scroller.animate = mockAnimate(scroller);
       const origGetCS = g.getComputedStyle;
-      let fakeTransform = "matrix(1, 0, 0, 1, 0, -372)";
+      let fakeTransform = "matrix(1, 0, 0, 1, 0, -355)";
       g.getComputedStyle = () => ({ transform: fakeTransform });
       try {
         const lift = createLift();
-        lift.raise(liftOf(msgIn), 956 - 386, 386, true);
+        lift.raise(liftOf(msgIn), 956 - 364, 364, true);
         await settle(2);
         await new Promise((r) => setTimeout(r, WAIT_MS + 25));
         captured.length = 0;
-        // Real keyboard arrives shorter (356 px) after animation already reached 372 px -> eases smoothly 372 -> 356!
-        lift.raise(liftOf(msgIn), 956 - 356, 356, false);
-        expect(captured.length, "overshot rise starts a smooth ease-down animation").toBeGreaterThan(0);
-        expect(captured[0]!.frames[0].transform, "ease starts from live sampled -372px (zero snap)").toBe("translateY(-372px)");
-        expect(captured[0]!.frames.at(-1).transform, "ease lands cleanly on real -356px").toBe("translateY(-356px)");
+        // 1st late reading: shorter (320 px) after spring reached 355 px -> starts FIX_MS ease 355 -> 320.
+        lift.raise(liftOf(msgIn), 956 - 320, 320, false);
+        const dockFixes1 = captured.filter((c) => c.el === dock);
+        expect(dockFixes1.length, "overshot rise starts a smooth ease-down animation").toBe(1);
+        expect(dockFixes1[0]!.frames[0].transform, "ease starts from live sampled -355px (zero snap)").toBe("translateY(-355px)");
+        expect(dockFixes1[0]!.frames.at(-1).transform, "ease lands cleanly on real -320px").toBe("translateY(-320px)");
+        // 2nd reading one frame later while FIX_MS is active (325 px, still within rising()): must retarget from live
+        // sampled lift (-342px) -> -325px and NEVER call setKeyframes with a 0-based spring!
+        fakeTransform = "matrix(1, 0, 0, 1, 0, -342)";
+        lift.raise(liftOf(msgIn), 956 - 325, 325, false);
+        const dockFixes2 = captured.filter((c) => c.el === dock);
+        expect(dockFixes1[0]!.setCalls.length, "never replaces FIX_MS keyframes with a 0-based spring").toBe(0);
+        expect(dockFixes2.length, "second reading starts a retargeted FIX_MS ease").toBe(2);
+        expect(dockFixes2[1]!.frames[0].transform, "retarget starts from live sampled -342px (never 0px)").toBe("translateY(-342px)");
+        expect(dockFixes2[1]!.frames.at(-1).transform, "retarget lands cleanly on -325px").toBe("translateY(-325px)");
         lift.drop(true);
       } finally {
+        delete dock.animate;
+        delete scroller.animate;
         g.getComputedStyle = origGetCS;
       }
 

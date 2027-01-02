@@ -105,7 +105,7 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift({ isComposing = () => false } = {}) {
   let on = null, px = 0, chat = 0, hostStart = 0, chatStart = 0, own = 0, tall = 0, runs = [], dropRuns = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
-  let slimmed = null, seenScH = -1, seenListH = -1;
+  let slimmed = null, seenScH = -1, seenListH = -1, fixing = false;
   const slideToken = Symbol("kb-lift-slide");
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -174,16 +174,17 @@ export function createLift({ isComposing = () => false } = {}) {
       else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
     }
   };
-  const stop = (keepSlim = false, keepSlide = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); if (!keepSlide) endKbSlide(slideToken); };
+  const stop = (keepSlim = false, keepSlide = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; fixing = false; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); if (!keepSlide) endKbSlide(slideToken); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
   // M-5923 PR 2: hold the resting transform via data-kb-wait until rAF attaches the fill:"backwards" WAAPI animation and pins
   // startTime in the same frame — eliminates the 1-frame --kb-lift flash without reading stale pre-rAF document.timeline or
   // mutating startTime on an already-pending WebKit animation.
-  const slide = (ways, timing, since = 0, soon = false) => {
+  const slide = (ways, timing, since = 0, soon = false, isFix = false) => {
     const canAnimate = !still() && typeof requestAnimationFrame === "function" && typeof ways[0][0].animate === "function";
     // M-6012 (Prism P2 #1): keep slideToken continuously held across retargets so queued renders never flush mid-motion.
     stop(false, canAnimate);
     if (!canAnimate) return;
+    fixing = isFix;
     const closingRun = !on;
     const go = () => {
       // One start for all, set outright on open: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
@@ -205,7 +206,7 @@ export function createLift({ isComposing = () => false } = {}) {
           if (idx < 0) return;
           runs.splice(idx, 1);
           if (!runs.length) {
-            hostStart = 0; chatStart = 0;
+            hostStart = 0; chatStart = 0; fixing = false;
             if (!on) { clearSlim(); syncSlide(); return; }
             if (isComposing()) { deferredRefit = true; syncSlide(); return; }
             raise(on, on.view, tall - on.view); refit();
@@ -376,19 +377,25 @@ export function createLift({ isComposing = () => false } = {}) {
         if (on.latest) put(on.latest, "data-kb-follows", px);
       }
       // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-      // M-6017: if the real keyboard is shorter than our guess and the live spring has already risen past `px`, ease
-      // cleanly down from the live sampled lift instead of snapping in 1 frame via setKeyframes.
-      if (rising()) {
+      // M-6017 (Prism S-1856 P2 #1): if an active FIX_MS correction is already running, retarget from its live sampled lift
+      // (never replace its keyframes with a 0-based opening spring). Also, if a late shorter reading arrives after the spring
+      // already rose past `px`, ease down cleanly from live lift over FIX_MS instead of snapping via setKeyframes.
+      const startFix = (hStart, tStart) => slide(all([hStart, px], [tStart, chat]), { duration: FIX_MS, easing: "ease-out" }, 0, false, true);
+      if (fixing && runs.length) {
+        const curHost = sampledLift(on.host, runs.find((x) => x.el === on.host), null, 0, FIX_MS, 0);
+        const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, 0, FIX_MS, 0)) : chat;
+        startFix(curHost, curThread);
+      } else if (rising()) {
         if (!soon && !frame && px < from && clock() - opened > WAIT_MS) {
           const curHost = sampledLift(on.host, runs.find((x) => x.el === on.host), null, opened, SPRING_MS, WAIT_MS);
           if (curHost > px) {
             const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, opened, SPRING_MS, WAIT_MS)) : chat;
-            slide(all([curHost, px], [curThread, chat]), { duration: FIX_MS, easing: "ease-out" });
+            startFix(curHost, curThread);
             return;
           }
         }
         rise(soon);
-      } else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
+      } else startFix(from, chatFrom);
     } finally {
       syncSlide();
     }
