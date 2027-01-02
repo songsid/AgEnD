@@ -107,8 +107,10 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.6.2: M-5154. "Yes, allow until Exit" is held for a person. Windows x64 installs pin this one's download.
   // 1.6.3: M-5426: audited in the 12-23 CLI watch; its LOOK (hinted=1) is a false alarm: reordered string-table neighbours.
   // 1.6.4: M-5521: marked audited in the 12-24 CLI watch (LOOK, hinted=0). Windows x64 installs pinned this one's download.
-  // 1.6.5: M-5844 / M-5842: audited in the 12-29 CLI watch (false alarm: .rodata neighbour + embedded changelog; isolated live audit matched 1.6.2 signed-out screen). Windows x64 installs pin this one's download.
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5"]),
+  // 1.6.5: M-5844 / M-5842: audited in the 12-29 CLI watch (false alarm: .rodata neighbour + embedded changelog; isolated live audit matched 1.6.2 signed-out screen). Windows x64 installs pinned this one's download.
+  // 1.6.6: M-5938 / M-5940: live audit, no detector change needed.
+  // 1.6.7: #6260 (5c9ca19b) / M-5940: lowercase Navigate/Amend command-approval hints and lowercase enter/esc model-error footer recognized; audited on the maintainer ledger. Windows x64 installs pin this one's download.
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29", "1.5.30", "1.5.31", "1.5.32", "1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.6.4", "1.6.5", "1.6.6", "1.6.7"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
