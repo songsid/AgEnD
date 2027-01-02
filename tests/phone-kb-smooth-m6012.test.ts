@@ -942,15 +942,17 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       setKbMove("chat");
       let minHeightSeenWhileAuto = "";
       let clampedDuringAuto = false;
+      box.style.minHeight = "12px";
       Object.defineProperty(box, "offsetHeight", { configurable: true, get: () => (panel.hasAttribute("data-kb-slim") ? 88 : 94) });
       // Wrap ta.scrollHeight getter so reading it while height === "auto" records box.style.minHeight and simulates
-      // browser scrollTop clamping if .composer-box were not held.
+      // browser scrollTop clamping if .composer-box were not held at its current offsetHeight.
       Object.defineProperty(ta, "scrollHeight", {
         configurable: true,
         get: () => {
           if (ta.style.height === "auto") {
             minHeightSeenWhileAuto = box.style.minHeight;
-            if (!box.style.minHeight) {
+            const wantLock = panel.hasAttribute("data-kb-slim") ? 88 : 94;
+            if ((parseInt(box.style.minHeight || "0", 10) || 0) < wantLock) {
               clampedDuringAuto = true;
               const collapsedMax = 1800 - ((panel.hasAttribute("data-kb-slim") ? 760 : 620) + 44);
               if (scTop > collapsedMax) scTop = collapsedMax;
@@ -971,7 +973,7 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       const lift3 = createLift();
       lift3.raise(liftOf(ta), 480, 364, true);
       expect(minHeightSeenWhileAuto, "refitSlimField holds .composer-box minHeight during auto measurement on open").toBe("88px");
-      expect(box.style.minHeight, "minHeight cleared after measurement").toBe("");
+      expect(box.style.minHeight, "minHeight sentinel restored exactly after open measurement").toBe("12px");
       expect(clampedDuringAuto, "no unheld auto collapse during open").toBe(false);
       expect(scTop, "near-bottom unpinned reader lands at exact valid slim max (1040), never clamped to 996").toBe(1040);
       await settle(2);
@@ -984,7 +986,7 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       lift3.drop(false);
       anims.dock.onfinish?.(); anims.scroller.onfinish?.();
       expect(minHeightSeenWhileAuto, "refitSlimField holds .composer-box minHeight during auto measurement on close").toBe("94px");
-      expect(box.style.minHeight, "minHeight cleared after close measurement").toBe("");
+      expect(box.style.minHeight, "minHeight sentinel restored exactly after close measurement").toBe("12px");
       expect(scTop, "unpinned reader scrollTop stays at 1030 across close").toBe(1030);
       setKbMove("push");
     } finally {
