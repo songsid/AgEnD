@@ -931,14 +931,14 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 /**
- * M-5980: the screen of a Claude that is over ends with its sentence about this very conversation: on lines of its own, which a narrow screen can
- * break anywhere, and with nothing after it but the note of its end. The same words higher up can be a chat, or a file the agent read.
+ * M-5980: the screen of a Claude that is over ends with its sentence about this very conversation, and tmux's note of its end: nothing before the
+ * sentence on its line, nothing else after it (measured on 2.1.356 and 2.1.358). A narrow screen breaks both anywhere, so the last lines are
+ * read as one. The same words anywhere else can be a chat, or a file the agent read.
  */
 export function endsWithClaudeRefusal(screen: string, id: string): boolean {
-  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), note = lines.map((l) => /^(?:Pane is dead\b|EXITED rc=\d+$)/.test(l)).lastIndexOf(true);
-  if (note >= 0 && note >= lines.length - 3) lines.length = note;   // tmux's own line, broken into three at most
-  const sentence = new RegExp(`^noconversationfound[a-z:]{0,40}${id}\\.?$`, "i");
-  for (let n = 1, last = ""; n <= Math.min(8, lines.length); n++) { last = lines.at(-n)!.replace(/\s+/g, "") + last; if (sentence.test(last)) return true; }
+  const lines = screen.split("\n").map((l) => l.replace(/\s+/g, "")).filter(Boolean);
+  const end = new RegExp(`^NoconversationfoundwithsessionID:${id}(?:Paneisdead\\(status\\d+,[A-Z][a-z]{2}[A-Z][a-z]{2}\\d{1,2}\\d\\d:\\d\\d:\\d\\d\\d{4}\\))?$`);
+  for (let n = 1; n <= Math.min(12, lines.length); n++) if (end.test(lines.slice(-n).join(""))) return true;
   return false;
 }
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
