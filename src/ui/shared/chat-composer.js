@@ -189,14 +189,16 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // M-5887: a send can turn this very button into Stop (the Hub's: Withdraw) under the finger. The second tap of a double tap
   // is still the send's; a tap meant for Stop comes later.
   const sentAt = useRef(-Infinity), sendBtnRef = useRef(null), disabledSendTap = useRef(null), sendBlockedByIme = useRef(false);
-  const markSendImePress = () => { if (!send.stop && composing.current) sendBlockedByIme.current = true; };
-  const releaseSendImePress = () => { if (sendBlockedByIme.current) setTimeout(() => { sendBlockedByIme.current = false; }, 0); };
+  // M-6012 (Prism P2 + Lumen notes): latch on pointerdown (fires once per press for mouse/touch/pen).
+  // - Never clears on pointerup/mouseup/mousedown so delayed touch clicks after pointerup + compositionend stay blocked.
+  // - Clears automatically on any fresh non-composing pointerdown (including after a mouse/touch press released off the button),
+  //   on cancel, or when consumed by onSendClick.
+  const onSendPointerDown = () => { sendBlockedByIme.current = !send.stop && composing.current; };
+  const onSendPressCancel = () => { sendBlockedByIme.current = false; };
   const onSendClick = (e) => {
     const blocked = sendBlockedByIme.current;
     sendBlockedByIme.current = false;
-    // M-6012 (user policy + Prism P2 #3): a Send press started or clicked while an IME is composing keeps focus and sends
-    // nothing, even if compositionend fires between pointerdown/mousedown and click.
-    if (!send.stop && (composing.current || blocked)) return;
+    if (!send.stop && (composing.current || (blocked && e?.detail !== 0))) return;
     if (!send.stop) sentAt.current = performance.now(); else if (performance.now() - sentAt.current < DOUBLE_TAP_MS) return;
     send.onClick?.(e);
   };
@@ -255,10 +257,9 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${tools || null}
       ${/* M-3115: `send.stop` — the button stops the reply instead (a phone's empty box while the agent works). */ ""}
       <button ref=${sendBtnRef} id=${ids.sendBtn || "sendBtn"} type="button" class=${`btn btn-primary btn-send${send.stop ? " is-stop" : ""}`} hidden=${send.hidden} disabled=${send.disabled}
-        onPointerDown=${markSendImePress} onTouchStart=${markSendImePress}
-        onMouseDown=${(e) => { markSendImePress(); e.preventDefault(); }}
-        onPointerUp=${releaseSendImePress} onMouseUp=${releaseSendImePress}
-        onPointerCancel=${() => { sendBlockedByIme.current = false; }} onTouchCancel=${() => { sendBlockedByIme.current = false; }}
+        onPointerDown=${onSendPointerDown}
+        onMouseDown=${(e) => { if (!send.stop && composing.current) sendBlockedByIme.current = true; e.preventDefault(); }}
+        onPointerCancel=${onSendPressCancel} onTouchCancel=${onSendPressCancel}
         aria-label=${send.label} title=${send.title || send.label} onClick=${onSendClick}><${Icon} name=${send.stop ? "stop" : "send"} size=${16} /><span class="send-label">${send.label}</span></button>
     </div>`;
 }

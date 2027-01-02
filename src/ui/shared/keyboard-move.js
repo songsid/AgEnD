@@ -104,12 +104,33 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift({ isComposing = () => false } = {}) {
-  let on = null, px = 0, chat = 0, chatStart = 0, own = 0, tall = 0, runs = [], dropRuns = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
+  let on = null, px = 0, chat = 0, hostStart = 0, chatStart = 0, own = 0, tall = 0, runs = [], dropRuns = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
   let slimmed = null, seenScH = -1, seenListH = -1;
   const slideToken = Symbol("kb-lift-slide");
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const syncSlide = () => { if (runs.length || frame) beginKbSlide(slideToken); else endKbSlide(slideToken); };
+  // M-6012 (Prism P2): sample an element's live visual lift before cancelling an in-flight close animation on rapid reopen,
+  // so neither the dock nor the thread jumps back to 0 / -chatBase halfway through a close slide.
+  const sampledLift = (el, run, places, startedAt) => {
+    if (!el) return 0;
+    if (typeof getComputedStyle === "function") {
+      const tr = getComputedStyle(el)?.transform || "";
+      const m2 = /^matrix\(([^)]+)\)$/.exec(tr);
+      if (m2) { const ty = parseFloat(m2[1].split(",")[5]); if (Number.isFinite(ty)) return Math.max(0, Math.round(-ty)); }
+      const m3 = /^matrix3d\(([^)]+)\)$/.exec(tr);
+      if (m3) { const ty = parseFloat(m3[1].split(",")[13]); if (Number.isFinite(ty)) return Math.max(0, Math.round(-ty)); }
+      const my = /translateY\(\s*([+-]?[\d.]+)px\s*\)/.exec(tr);
+      if (my) { const ty = parseFloat(my[1]); if (Number.isFinite(ty)) return Math.max(0, Math.round(-ty)); }
+    }
+    if (places && places.length) {
+      const t = typeof run?.currentTime === "number" && Number.isFinite(run.currentTime) ? run.currentTime : Math.max(0, clock() - startedAt);
+      const u = Math.min(1, Math.max(0, t / CLOSE_MS));
+      const idx = u * (places.length - 1), lo = Math.floor(idx), hi = Math.min(places.length - 1, Math.ceil(idx));
+      return Math.max(0, Math.round(places[lo] + (places[hi] - places[lo]) * (idx - lo)));
+    }
+    return 0;
+  };
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
   const clearSlim = () => {
     for (const run of dropRuns.splice(0)) run.cancel?.();
@@ -157,6 +178,7 @@ export function createLift({ isComposing = () => false } = {}) {
           if (idx < 0) return;
           runs.splice(idx, 1);
           if (!runs.length) {
+            hostStart = 0; chatStart = 0;
             if (!on) { clearSlim(); syncSlide(); return; }
             if (isComposing()) { deferredRefit = true; syncSlide(); return; }
             raise(on, on.view, tall - on.view); refit();
@@ -183,10 +205,13 @@ export function createLift({ isComposing = () => false } = {}) {
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
   const rise = (soon = false) => {
+    const rawHost = way(px, tall - on.view, true);
+    const hBase = Math.min(hostStart, px);
+    const hostWay = hBase > 0 ? rawHost.map((y) => Math.max(hBase, y)) : rawHost;
     const threadWay = way(chat, tall - on.view, true);
     const base = Math.min(chatStart, chat);
     const chatWay = base > 0 ? threadWay.map((y) => Math.max(base, y)) : threadWay;
-    const ways = all(way(px, tall - on.view, true), chatWay), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
+    const ways = all(hostWay, chatWay), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
     if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
     slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
@@ -248,6 +273,15 @@ export function createLift({ isComposing = () => false } = {}) {
     const holdH = first && next.hold ? (reuseSlim?.holdH ?? next.hold.getBoundingClientRect().height) : null;
     const headH = first && next.panel && next.head ? (reuseSlim?.headH ?? next.head.getBoundingClientRect().height) : null;
     const wasSliding = runs.length > 0 || frame > 0;
+    // Sample live in-flight close transforms BEFORE cancelling dropRuns on rapid reopen.
+    const sampleClose = (el) => {
+      if (!el || !reuseSlim) return 0;
+      const r = runs.find((x) => x.el === el)?.run;
+      const w = reuseSlim.dropWays?.find(([node]) => node === el)?.[1];
+      return sampledLift(el, r, w, reuseSlim.dropAt);
+    };
+    const reopenHost = reuseSlim ? sampleClose(reuseSlim.host) : 0;
+    const reopenThread = reuseSlim ? sampleClose(reuseSlim.thread) : 0;
     try {
       if (first) {
         if (reuseSlim) {
@@ -259,9 +293,10 @@ export function createLift({ isComposing = () => false } = {}) {
         if (on) free();
         on = next; on.holdH = holdH; on.headH = headH;
         px = 0; chat = 0;
-        // M-6012 (Prism P2 #2): preserve pre-slim -> slim visual bottom offset across rapid reopen and close so the thread never snaps.
-        chatStart = reuseSlim ? (reuseSlim.chatBase || 0) : 0;
-        on.chatBase = chatStart;
+        // M-6012 (Prism P2): on rapid reopen mid-close, start from sampled live transform (never below closed chatBase).
+        hostStart = reopenHost;
+        chatStart = reuseSlim ? Math.max(reuseSlim.chatBase || 0, reopenThread) : 0;
+        on.chatBase = reuseSlim ? (reuseSlim.chatBase || 0) : 0;
         opened = at - (tapped ? 0 : WAIT_MS); began = null;
         // M-6012 (FLIP): snapshot message bottom, apply slim layout ONCE before measuring own/freeRoom, compensate pinned
         // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
@@ -300,7 +335,7 @@ export function createLift({ isComposing = () => false } = {}) {
         }
       }
       if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
-      const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
+      const from = px, chatFrom = chat, soon = (first && !reuseSlim) || !!frame; px = want; put(on.host, "data-kb-lifted", px);
       if (on.thread) {
         chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
         if (on.latest) put(on.latest, "data-kb-follows", px);
@@ -321,13 +356,14 @@ export function createLift({ isComposing = () => false } = {}) {
       if (!on) { if (now) stop(); return; }
       const canSlide = !now && px > 0 && !still() && typeof requestAnimationFrame === "function" && typeof on.host.animate === "function";
       const closeBase = canSlide ? Math.min(on.chatBase || 0, chat) : 0;
-      const held = canSlide ? { host: on.host, hold: on.hold, panel: on.panel, thread: on.thread, holdH: on.holdH ?? null, headH: on.headH ?? null, chatBase: on.chatBase || 0 } : null;
-      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(canSlide); on = null; px = 0; chat = 0; chatStart = 0;
+      const held = canSlide ? { host: on.host, hold: on.hold, panel: on.panel, thread: on.thread, holdH: on.holdH ?? null, headH: on.headH ?? null, chatBase: on.chatBase || 0, dropAt: clock(), dropWays: null } : null;
+      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(canSlide); on = null; px = 0; chat = 0; hostStart = 0; chatStart = 0;
       // M-6012 (Prism P2 #2): land .scroller at its closed resting visual position (-closeBase) so clearSlim() has 0 px snap.
       if (closeBase > 0 && held?.thread) {
         const tw = ways.find(([el]) => el === held.thread);
         if (tw) tw[1] = tw[1].map((y) => Math.max(closeBase, y));
       }
+      if (held) held.dropWays = ways;
       if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });
       if (held && runs.length) { slimmed = held; held.host.setAttribute("data-kb-dropping", ""); }
       else if (held) { slimmed = held; clearSlim(); }

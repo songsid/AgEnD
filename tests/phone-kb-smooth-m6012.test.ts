@@ -287,24 +287,38 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     fire(ta, "blur"); await settle(2);
     expect(sent, "later blur does not fire a surprise queued send").toEqual([]);
 
-    // 2b. Prism P2 #3: Send pressed while composing, then compositionend fires BEFORE click -> still sends NOTHING!
+    // 2b. Prism P2: Send touch press during composition -> pointerup -> compositionend -> delayed touch click (50 ms later) -> STILL sends NOTHING!
     fire(ta, "compositionstart", { data: "" });
     ta.value = "今天ㄓ";
     fire(ta, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄓ" });
     fire(btn, "pointerdown", { pointerType: "touch" });
-    fire(btn, "mousedown", { button: 0 });
+    fire(btn, "pointerup", { pointerType: "touch" });
     ta.value = "今天找";
     fire(ta, "compositionend", { data: "找" }); await settle(2);
-    fire(btn, "click", { button: 0 }); await settle(2);
-    expect(sent, "Send press started during composition still sends nothing even if compositionend lands before click").toEqual([]);
+    await new Promise((r) => setTimeout(r, 50));
+    fire(btn, "mousedown", { button: 0 });
+    fire(btn, "click", { button: 0, detail: 1 }); await settle(2);
+    expect(sent, "delayed touch click after pointerup + compositionend still sends nothing").toEqual([]);
 
-    // 3. After committing "今天找", a fresh Send tap works once and keeps focus.
+    // 2c. Lumen note #1: mouse press on Send during composition released OFF the button (no pointerup/click on Send),
+    // then commit, then fresh mouse click on Send works on the very first click (never ignored once).
+    fire(ta, "compositionstart", { data: "" });
+    ta.value = "今天找ㄅ";
+    fire(ta, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄅ" });
+    fire(btn, "pointerdown", { pointerType: "mouse" });
+    // Released outside #sendBtn (so neither pointerup nor click fires on btn).
+    ta.value = "今天找";
+    fire(ta, "compositionend", { data: "找" }); await settle(2);
+
+    // 3. After committing "今天找", a fresh Send click/tap works on the first try and keeps focus.
     ta.focus();
     ta.value = "今天找";
     fire(ta, "input", { target: ta }); await settle(2);
+    fire(btn, "pointerdown", { pointerType: "mouse" });
     const md2 = fire(btn, "mousedown", { button: 0 });
     expect(md2.defaultPrevented).toBe(true);
-    fire(btn, "click", { button: 0 }); await settle(2);
+    fire(btn, "pointerup", { pointerType: "mouse" });
+    fire(btn, "click", { button: 0, detail: 1 }); await settle(2);
     expect(sent).toEqual(["今天找"]);
     expect(pg.document.activeElement).toBe(ta);
 
@@ -715,15 +729,13 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
     mounted.push(pg);
     const g = globalThis as any;
-    const origMatch = g.matchMedia, origRAF = g.requestAnimationFrame, origCAF = g.cancelAnimationFrame;
+    const origMatch = g.matchMedia;
     g.matchMedia = (q: string) => ({ matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q), addEventListener() {}, removeEventListener() {} });
-    g.requestAnimationFrame = (cb: () => void) => { cb(); return 1; };
-    g.cancelAnimationFrame = () => {};
 
     try {
       await import("/assets/chat-render.js" as string);
       const { createThread } = await import("/assets/chat-thread.js" as string);
-      const { createLift, isKbSliding, liftOf, setKbMove } = await import("/assets/keyboard-move.js" as string);
+      const { CLOSE_MS, createLift, isKbSliding, liftOf, onKbSlideEnd, setKbMove } = await import("/assets/keyboard-move.js" as string);
       setKbMove("chat");
 
       const panel = pg.document.createElement("div") as any; panel.setAttribute("class", "panel p-chat");
@@ -743,11 +755,15 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => scTop, set: (v: number) => { scTop = v; } });
       scroller.getBoundingClientRect = () => ({ top: panel.hasAttribute("data-kb-slim") ? 28 : 44, bottom: panel.hasAttribute("data-kb-slim") ? 788 : 664, height: panel.hasAttribute("data-kb-slim") ? 760 : 620, left: 0, right: 390, width: 390 });
       thread.getBoundingClientRect = () => scroller.getBoundingClientRect();
-      box.getBoundingClientRect = () => ({ top: 792, bottom: 836, height: 44, left: 0, right: 390, width: 390 });
+      let boxBottom = 836;
+      box.getBoundingClientRect = () => {
+        const liftPx = parseFloat(dock.style["--kb-lift"] || "0") || 0;
+        return { top: boxBottom - 44 - liftPx, bottom: boxBottom - liftPx, height: 44, left: 0, right: 390, width: 390 };
+      };
 
-      const captured: Record<string, { frames: any[]; onfinish: (() => void) | null }> = {};
+      const captured: Record<string, { frames: any[]; currentTime: number | null; onfinish: (() => void) | null }> = {};
       for (const [k, el] of [["dock", dock], ["scroller", scroller]] as const) {
-        el.animate = (frames: any[]) => { const a = { frames, cancel() {}, onfinish: null as (() => void) | null, effect: {} }; captured[k] = a; return a; };
+        el.animate = (frames: any[]) => { const a = { frames, currentTime: null as number | null, cancel() {}, onfinish: null as (() => void) | null, effect: {} }; captured[k] = a; return a; };
       }
 
       const th = createThread(thread, scroller, {
@@ -757,10 +773,11 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       th.render([{ boot: "b", id: 1, instance: "w", sender: "w", role: "agent", text: "first", ts: "2027-01-01T00:00:00Z" }], { restore: null });
       expect(thread.querySelectorAll(".msg").length).toBe(1);
 
-      // Start open slide: FLIP inverts scroller from -124px (exact pre-tap visual position 664) up to -356px.
+      // Start open slide (real async rAF): FLIP inverts scroller from -124px (exact pre-tap visual position 664) up to -356px.
       const lift = createLift();
       lift.raise(liftOf(ta), 480, 364, true);
-      expect(isKbSliding(), "isKbSliding true while open slide runs").toBe(true);
+      expect(isKbSliding(), "isKbSliding true immediately while rAF waits").toBe(true);
+      await settle(2);
       expect(captured.scroller!.frames[0].transform, "FLIP frame 0 holds old visual position (-124px, zero downward drop)").toBe("translateY(-124px)");
       expect(captured.scroller!.frames.at(-1).transform, "FLIP final frame reaches lifted position (-356px)").toBe("translateY(-356px)");
 
@@ -781,21 +798,22 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       // Prism P2 #1: retargeting a live slide (tallChanged) and a FIX_MS correction started from onfinish keep slide freeze held (zero premature flush).
       const lift2 = createLift();
       let flushCount = 0;
-      const { onKbSlideEnd } = await import("/assets/keyboard-move.js" as string);
-      lift2.drop(true);
       lift.drop(true);
       lift2.raise(liftOf(ta), 480, 364, true);
+      await settle(2);
       expect(isKbSliding()).toBe(true);
       onKbSlideEnd(() => { flushCount++; });
       // Retarget mid-rise (tallChanged from 844 to 860): slide freeze must stay continuously held (no premature flush).
       lift2.raise(liftOf(ta), 496, 364, false);
+      await settle(2);
       expect(isKbSliding(), "slide freeze stays held across retarget").toBe(true);
       expect(flushCount, "zero premature flush on retarget").toBe(0);
-      // Finish the rise after box bottom moved (triggers a FIX_MS correction inside onfinish): freeze stays held until FIX_MS finishes!
-      box.getBoundingClientRect = () => ({ top: 772, bottom: 816, height: 44, left: 0, right: 390, width: 390 });
+      // Finish the rise after box bottom moved (triggers a FIX_MS/retarget correction inside onfinish): freeze stays held until correction finishes!
+      boxBottom = 816;
       const prevDock = captured.dock!, prevSc = captured.scroller!;
       prevDock.onfinish?.();
       prevSc.onfinish?.();
+      await settle(2);
       expect(isKbSliding(), "slide freeze stays held when onfinish starts a FIX_MS correction").toBe(true);
       expect(flushCount, "zero flush while FIX_MS correction animates").toBe(0);
       // Finish the FIX_MS/retarget correction with box steady at 816 -> now want === px and flush fires once!
@@ -803,22 +821,32 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       captured.scroller!.onfinish?.();
       expect(isKbSliding(), "slide freeze releases once correction finishes").toBe(false);
       expect(flushCount, "queued updates flush once after correction finishes").toBe(1);
-      box.getBoundingClientRect = () => ({ top: 792, bottom: 836, height: 44, left: 0, right: 390, width: 390 });
+      boxBottom = 836;
+      lift2.drop(true);
 
-      // Prism P2 #2: close slide lands .scroller at -124px (664px visual bottom -> 0px snap on clearSlim), and rapid reopen preserves -124px offset!
-      lift2.drop(false);
-      expect(captured.scroller!.frames.at(-1).transform, "close slide lands at -124px (664px) so clearSlim has 0px snap").toBe("translateY(-124px)");
-      // Rapid reopen mid-close preserves the 124px visual offset instead of resetting to 0px.
+      // Prism P2 #2 & #2-rev: full close lands .scroller at -124px (664px visual bottom -> 0px snap on clearSlim),
+      // and rapid reopen halfway through a 356px close samples live -178px transform for BOTH dock and scroller (zero jump to 0 / -124)!
       lift2.raise(liftOf(ta), 480, 364, true);
-      expect(captured.scroller!.frames[0].transform, "rapid reopen preserves -124px visual offset").toBe("translateY(-124px)");
+      await settle(2);
       captured.dock!.onfinish?.();
       captured.scroller!.onfinish?.();
+      lift2.drop(false);
+      expect(captured.scroller!.frames.at(-1).transform, "close slide lands at -124px (664px) so clearSlim has 0px snap").toBe("translateY(-124px)");
+      // Advance close animation to 50% (smoothstep(0.5) = 0.5 -> 356 * 0.5 = 178px) and trigger rapid reopen!
+      captured.dock!.currentTime = CLOSE_MS / 2;
+      captured.scroller!.currentTime = CLOSE_MS / 2;
+      lift2.raise(liftOf(ta), 480, 364, true);
+      expect(captured.dock!.frames[0].transform, "mid-close rapid reopen starts dock at sampled -178px (not 0px)").toBe("translateY(-178px)");
+      expect(captured.scroller!.frames[0].transform, "mid-close rapid reopen starts scroller at sampled -178px (not -124px)").toBe("translateY(-178px)");
+      captured.dock!.onfinish?.();
+      captured.scroller!.onfinish?.();
+      expect(isKbSliding(), "rapid reopen finishes cleanly").toBe(false);
 
       lift2.drop(true);
       th.dispose(true);
       setKbMove("push");
     } finally {
-      g.matchMedia = origMatch; g.requestAnimationFrame = origRAF; g.cancelAnimationFrame = origCAF;
+      g.matchMedia = origMatch;
     }
   });
 });
