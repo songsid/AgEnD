@@ -815,12 +815,13 @@ export function claudeSessionResumable(transcript: string): boolean {
  * 2.1.356 and 2.1.358 begin the file of a `/clear` with "user" entries for the command itself (measured), and write
  * bookkeeping with a time of its own: neither is anything said. "unreadable": its last part was read and doesn't say.
  */
-export function claudeLastSaid(transcript: string): { at: number | null } | null | "unreadable" {
+/** `turn`: which one it is. Claude keeps a message's uuid in every copy, its own forks included (measured on 2.1.358). */
+export function claudeLastSaid(transcript: string): { at: number | null; turn: string } | null | "unreadable" {
   return lastTranscriptEntry(transcript, '"role"', e => {
     const text = claudeSaid(e);
     if (text === undefined) return undefined;
     const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
-    return { at: Number.isFinite(at) ? at : null };
+    return { at: Number.isFinite(at) ? at : null, turn: typeof e.uuid === "string" ? e.uuid : JSON.stringify(e.message) };
   });
 }
 /** What this entry says: a prompt's own text, null for an answer or a tool's result; undefined: nothing, a command or bookkeeping. */

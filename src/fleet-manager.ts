@@ -9602,7 +9602,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
       },
       // M-5961: what this start has just decided for a Claude agent (prepareClaudeConversation).
-      conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? { left: start.left } : null; },
+      conversation: () => { const start = this.claudeStarts.get(name); return start?.copied ? "along" : start?.reason ? { left: start.left?.account ?? null } : null; },
       chatFile: () => { if (limited) return null; const file = join(this.dataDir, "workspaces", name, WEB_CHAT_FILE); return existsSync(file) ? file : null; },
       up: forget,
     });
@@ -17674,7 +17674,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** How the last start of a Claude agent went on, for the answer of the switch that asked for it. */
-  private readonly claudeStarts = new Map<string, { place: Place; left: string | null; copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null; reason?: string }>();
+  private readonly claudeStarts = new Map<string, { place: Place; left: Conversation | null; copied: { bytes: number; ms: number; replacedOlderCopy: boolean } | null; reason?: string }>();
 
   /**
    * M-5961: before any start of a Claude agent, and while none of its CLIs runs: settle what the last launch left, then go on
@@ -17705,7 +17705,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
     if (kept || record.own || record.due.length || record.line) writeConversationRecord(instanceDir, record);
     this.claudeStarts.set(name, { place, left, copied, ...(reason ? { reason } : {}) });
-    if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: record.own ? record.own.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
+    if (reason) this.logger.warn({ name, account: place.account ?? "default", conversation: record.own?.id ?? null, under: left ? left.account ?? "default" : null, reason }, "The agent's earlier conversation does not go on; a new one begins");
   }
 
   /**
