@@ -168,7 +168,7 @@ import {
 import type { TurnFingerprint } from "./backend/session-signals.js";
 import { codexLiveRowMatches } from "./backend/codex.js";
 import { codexPackageProblemMessage } from "./backend/codex-package.js";
-import { claudeConversationContinued, claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
+import { ClaudeCodeBackend, claudeConversationContinued, claudeConfigDirFor, claudeJsonPath, claudeMcpSignin, claudeProfileConfigDir, claudeProjectKey, claudeSwitchDialog, claudeSwitchTargetMatches } from "./backend/claude-code.js";
 import { checkClaudeMcpAtLaunch, dismissClaudeMcpMissing, type McpMissing } from "./backend/claude-mcp-carry.js";
 import { MuseBackend } from "./backend/muse.js";
 import { BACKEND_LABELS, interactionCategory, InteractionObservation, INTERACTION_CONFIRM_MS, INTERACTION_STALE_MS, sameInteractionOwner, type InteractionEvidence } from "./interaction-observation.js";
@@ -13226,8 +13226,14 @@ export class Daemon extends EventEmitter {
     }
   }
 
+  private copiedTitle?: ReturnType<ClaudeCodeBackend["prepareCopyTitle"]>;
+  private checkpointCopiedTitle(): void {
+    try { if (this.copiedTitle?.() === "stop") this.copiedTitle = undefined; }
+    catch { this.copiedTitle = undefined; } // Cosmetic metadata must never affect delivery.
+  }
+
   /** M-4417: the proof and its scrollback baseline for the answer whose final key is about to be sent (null: none). */
-  private answerProofBaseline: { dialog: RuntimeDialog; proof: AnswerProof; baseline: number;
+  private answerProofBaseline: { copiedTitle?: ReturnType<ClaudeCodeBackend["prepareCopyTitle"]>; dialog: RuntimeDialog; proof: AnswerProof; baseline: number;
     tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number } | null = null;
 
   /**
@@ -13247,7 +13253,9 @@ export class Daemon extends EventEmitter {
     if (text === null || this.tmux !== tmux || this.spawnGeneration !== spawn || this.launchFenceEpoch !== fence) return;
     let baseline: number;
     try { baseline = proof.count(text); } catch { return; }
-    this.answerProofBaseline = { dialog, proof, baseline, tmux, spawn, fence };
+    const copiedTitle = dialog.answerLog?.event === "claude_account_copied" && this.backend instanceof ClaudeCodeBackend
+      ? this.backend.prepareCopyTitle() : undefined;
+    this.answerProofBaseline = { dialog, proof, baseline, tmux, spawn, fence, copiedTitle };
   }
 
   private answerUnconfirmed(logged: { event: string; detail: Record<string, unknown> }): void {
@@ -13261,7 +13269,7 @@ export class Daemon extends EventEmitter {
    * pane (its tmux, spawn and launch fence checked again after every capture). Proof → `dialog_answer_confirmed`; none
    * in time → `dialog_answer_unconfirmed`. A capture that fails is no proof. Or, where the dialog has one, the CLI's own record (M-6008).
    */
-  private watchAnswerConfirmed(base: { proof: AnswerProof; baseline: number; tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number },
+  private watchAnswerConfirmed(base: NonNullable<Daemon["answerProofBaseline"]>,
     logged: { event: string; detail: Record<string, unknown> }): void {
     const { proof, baseline, tmux, spawn, fence } = base, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
     const ours = () => this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
@@ -13275,7 +13283,27 @@ export class Daemon extends EventEmitter {
       try { ok = screen !== null && scroll !== null && proof.count(scroll) > baseline && proof.newest(screen); } catch { ok = false; }
       // M-6008: a message that was waiting stands below the row at once. What the CLI wrote down proves it without the screen.
       if (!ok) try { ok = proof.written?.() === true; } catch { ok = false; }
-      if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
+      if (ok) {
+        const { spawn, fence, copiedTitle } = base;
+        // Screen proof can precede both the new status line and the JSONL. Poll until
+        // ready without waiting for idle. After that, only ordinary checkpoints read it.
+        this.copiedTitle = undefined;
+        if (copiedTitle) {
+          const checkTitle = () => this.spawnGeneration === spawn && this.launchFenceEpoch === fence ? copiedTitle() : "stop";
+          const poll = () => {
+            if (this.copiedTitle !== checkTitle) return;
+            try {
+              const result = checkTitle();
+              if (result === "stop") this.copiedTitle = undefined;
+              else if (result === "waiting") setTimeout(poll, Daemon.ANSWER_CONFIRM_POLL_MS).unref();
+            } catch { this.copiedTitle = undefined; }
+          };
+          this.copiedTitle = checkTitle;
+          poll();
+        }
+        this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail });
+        return;
+      }
       if (performance.now() >= until) { this.answerUnconfirmed(logged); return; }
       setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
     };
@@ -19227,6 +19255,8 @@ export class Daemon extends EventEmitter {
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
   private checkpointClaudeConversation(): void {
+    // Claude may write the generated branch title again as the session grows.
+    this.checkpointCopiedTitle();
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
     if (!launch || !record) return;
     try {

@@ -207,14 +207,13 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       expect(shell.hasAttribute("data-kb-closing"), "Fleet: 60 px remaining past CLOSE_MS stays held").toBe(true);
       expect(chatPane.classList.contains("kb-composer-focus"), "Fleet: .kb-composer-focus stays held while 60 px remains").toBe(true);
 
-      // Now iOS reaches closed baseline (844): still holds through CLOSE_SETTLE_MS (~100 ms) for trailing keyboard frames.
+      // Now iOS reaches closed baseline (844): holds for 1 frame (CLOSE_SETTLE_MS = 16 ms) right on the resize, then clears.
       vv.height = 844; vv.emit("resize");
-      await settle(2);
       expect(shell.hasAttribute("data-kb-closing"), "holds briefly for trailing keyboard frames right after vv.height returns to 844").toBe(true);
       expect(chatPane.classList.contains("kb-composer-focus")).toBe(true);
 
-      // After settle tail (>120 ms), both clear together!
-      await new Promise((r) => setTimeout(r, 140));
+      // After settle tail (>40 ms), both clear together!
+      await new Promise((r) => setTimeout(r, 50));
       vv.emit("resize");
       await settle(2);
       expect(shell.hasAttribute("data-kb-closing"), "data-kb-closing clears once viewport is settled").toBe(false);
@@ -283,9 +282,8 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
         expect(hubShell.hasAttribute("data-kb-closing"), "Hub: 60 px remaining past CLOSE_MS stays held").toBe(true);
         expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus stays held while 60 px remains").toBe(true);
         vv.height = 844; vv.emit("resize");
-        await settle(2);
         expect(hubShell.hasAttribute("data-kb-closing"), "Hub: holds through settle tail after reaching baseline").toBe(true);
-        await new Promise((r) => setTimeout(r, 140));
+        await new Promise((r) => setTimeout(r, 50));
         vv.emit("resize");
         await settle(2);
         expect(hubShell.hasAttribute("data-kb-closing"), "Hub: clears after settle tail").toBe(false);

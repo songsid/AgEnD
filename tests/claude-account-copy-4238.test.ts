@@ -9,7 +9,7 @@
  */
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { realpathSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -399,6 +399,33 @@ describe("M-4238 one key per screen through the real daemon", () => {
       writeFileSync(join(at, `${o.now}.jsonl`), `{"type":"session-owner"}\n${o.cut ? row.slice(0, -4) : `${row}\n`}`);
     };
 
+    it.each(["ready", "partial", "changed", "timeout"])("screen first, then status, then file without idle (%s)", async scenario => {
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() - 60_000); // fixture files are created after the simulated launch
+      const { daemon, dir, logged, keys } = rig({ advance: true });
+      files(dir, { now: OLD });
+      const projects = realpathSync(join(credentialProfileHome(home, "claude-code", "profile-b"), "projects", FOLDER));
+      daemon.backend.observationLaunchId = LAUNCH;
+      daemon.backend.namedResume = { projects, source: OLD, launch: LAUNCH, name: "Demo" };
+      await startupScan(daemon, 30_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(logged).toHaveLength(1);
+      writeFileSync(join(dir, "statusline.json"), JSON.stringify({ _agendLaunchId: LAUNCH, session_id: NEW }));
+      await vi.advanceTimersByTimeAsync(scenario === "timeout" ? 21_000 : 1_000);
+      const id = scenario === "changed" ? "11111111-2222-4333-8444-000000000004" : NEW;
+      if (scenario === "partial") {
+        files(dir, { now: id, from: OLD, cut: true });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(readFileSync(join(projects, id + ".jsonl"), "utf8")).not.toContain("custom-title");
+      }
+      files(dir, { now: id, from: OLD });
+      await vi.advanceTimersByTimeAsync(1_000);
+      const rows = readFileSync(join(projects, id + ".jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      expect(rows.filter(row => row.type === "custom-title")).toEqual(scenario === "ready" || scenario === "partial"
+        ? [{ type: "custom-title", customTitle: "Demo", sessionId: NEW }] : []);
+      expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
+    });
+
     it("Claude's own record proves the copy, and the Log tab says copied", async () => {
       vi.useFakeTimers();
       const { daemon, dir, logged, unconfirmed } = rig({ advance: true, messageWaits: true, onCopied: d => files(d, { now: NEW, from: OLD }) });
@@ -501,7 +528,12 @@ describe("M-4238 one key per screen through the real daemon", () => {
   it("startup: the captured walk gets exactly Down, Down, Enter, Up, Enter; logged once, record spent", async () => {
     vi.useFakeTimers();
     const { daemon, dir, state, keys, logged, logger } = rig({ advance: true });
+    const checkpoint = vi.fn(() => "watch" as const);
+    vi.spyOn(daemon.backend, "prepareCopyTitle").mockReturnValue(checkpoint);
     await startupScan(daemon, 30_000);
+    expect(checkpoint).toHaveBeenCalled();
+    expect(daemon.tmux.pasteText).not.toHaveBeenCalled();
+    expect(daemon.tmux.sendKeys).not.toHaveBeenCalled();
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: "<mail> (Example Org)", recorded: true }),   // M-6008: no address in daemon.log
@@ -538,11 +570,14 @@ describe("M-4238 one key per screen through the real daemon", () => {
 
     // Fable #5144: no baseline (its read failed): the answer goes on, and can never be proved — "not confirmed" at once.
     const noBase = rig({ advance: true });
+    const checkpoint = vi.fn(() => "watch" as const);
+    vi.spyOn(noBase.daemon.backend, "prepareCopyTitle").mockReturnValue(checkpoint);
     noBase.daemon.tmux.capturePaneWithHistory = vi.fn(async () => { throw new Error("capture failed"); });
     await startupScan(noBase.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(noBase.keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect([noBase.logged, noBase.plain, noBase.unconfirmed.length]).toEqual([[], [], 1]);
+    expect(checkpoint).not.toHaveBeenCalled();
 
     // Another spawn (or launch) after the answer: the proof on its pane is not this answer's — nothing confirmed.
     const respawned = rig({ advance: true });

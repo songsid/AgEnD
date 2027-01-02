@@ -48,7 +48,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/(keyboard-suite|shard)\.mjs$/,           // shard: which case runs in which job
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688|phone-slim-composer-m6009|phone-kb-smooth-m6012|phone-kb-push-chat-m6017)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688|phone-slim-composer-m6009|phone-kb-smooth-m6012|phone-kb-push-chat-m6017|phone-kb-polish-m6019)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,
@@ -190,12 +190,12 @@ export const CASES = [
     tests: { "tests/phone-keyboard-move-m5688.test.ts": ["its place read wrong, for whatever reason: read again once the box has stopped, and put right"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: "src/ui/shared/keyboard-move.js", from: "    else if (!runs.length && !frame) own = place();\n", to: "" } },
-  { id: "padding-tap-native-pan", refs: ["M-5923"], what: "Tapping the composer padding around the 1-line textarea called focus() without preventScroll, letting iOS natively pan the page in box and chat modes.",
-    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: tapping composer padding calls preventScroll in box and chat, never in push or native"] },
+  { id: "padding-tap-native-pan", refs: ["M-5923", "M-6019"], what: "Tapping the composer padding around the 1-line textarea called focus() without preventScroll, letting iOS natively pan the page in box, chat, and push modes.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: tapping composer padding calls preventScroll in box, chat, and push, never in native"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
-    revert: { file: "src/ui/shared/composer-focus.js", from: "field.focus(liftOf(field) ? { preventScroll: true } : undefined);", to: "field.focus();" } },
-  { id: "pressed-padding-pan", refs: ["M-5923"], what: "pressed() only intercepted mousedown directly on the textarea, letting taps on surrounding composer padding fall through to a late focus pan.",
-    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: pressed() takes a touch press on composer padding in box and chat (preventScroll), leaving controls and push/native alone"] },
+    revert: { file: "src/ui/shared/composer-focus.js", from: "field.focus(kbMoveStore.get().mode !== \"native\" ? { preventScroll: true } : undefined);", to: "field.focus();" } },
+  { id: "pressed-padding-pan", refs: ["M-5923", "M-6019"], what: "pressed() only intercepted mousedown directly on the textarea, letting taps on surrounding composer padding fall through to a late focus pan.",
+    tests: { "tests/phone-keyboard-move-m5688.test.ts": ["M-5923: pressed() takes a touch press on composer padding in box, chat, and push (preventScroll), leaving controls and native alone"] },
     smokes: [{ file: "smoke-phone-keyboard-move-m5688.mts" }],
     revert: { file: SHELL, from: "const field = pressField(e?.target);", to: "const field = e?.target;" } },
   { id: "unpan-mid-pan", refs: ["M-5923"], what: "Calling window.scrollTo(0, 0) while iOS was actively panning collided with UIKit's pan animation, dropping the header to mid-screen over a black band.",
