@@ -16,6 +16,7 @@ import { outboundHandlers } from "../src/outbound-handlers.js";
 import * as availability from "../src/backend-availability.js";
 import { readOnlyWorkspaceExcludesHome } from "../src/classic-cli-guard.js";
 import { conversionPlan, conversionSource } from "../src/sub-topic-conversion.js";
+import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { nativeHumanOrigin } from "../src/human-delivery-receipts.js";
 import { SUB_TOPIC_CREATE_REFUSAL, SUB_TOPIC_DEPTH_REFUSAL, type SubTopicRecord } from "../src/sub-topic.js";
@@ -42,6 +43,63 @@ function fleet(extra = CHANNEL) {
 }
 
 describe("M-4350 PR 2: sub-topics in the Fleet", () => {
+  it("archive cancels the whole pending lane, clears attention and refuses a new send", async () => {
+    const { fm, dataDir } = fleet();
+    const child = "dev-sub1";
+    fm.fleetConfig.instances[child] = { working_directory: dataDir, parent: "dev", sub_topic: { ...record } };
+    const box = new DeliveryOutbox(join(dataDir, "archive.db"));
+    fm.deliveryOutbox = box;
+    const add = (id: string, target = child) => box.admit({ operationId: id, sourceKey: id, sourceInstance: "sender",
+      sourceDaemonBootId: "source-boot", targetInstance: target, kind: "fleet_inbound", correlationId: id,
+      payload: { content: id, meta: {} } }).delivery.deliveryId;
+    try {
+      const first = add("first"), queued = add("queued"), other = add("other", "dev");
+      const claim = box.claimNext("fleet", () => "boot", new Set())!;
+      expect(claim.deliveryId).toBe(first);
+      expect(box.retryBeforeBegin(first, "boot", claim.attemptNo, "offline")).toBe(true);
+      const failed = add("failed");
+      expect(box.failBeforeBegin(failed, "expired")).toBe(true);
+      fm.webChatHistory.record({ instance: child, role: "user", sender: "Person", text: "hello",
+        ts: new Date().toISOString(), messageId: "web-old", retryOwner: "web:operator" });
+      fm.webChatHistory.setDelivery(child, "web-old", "failed");
+      fm.startNeedsYou();
+      const attention = () => fm.needsYouItems().filter((i: any) => i.instance === child && i.reason === "delivery_failed");
+      expect(attention()).toHaveLength(2);
+      fm.subTopics().archive(child, "idle", Date.now());
+      await vi.waitFor(() => expect(attention()).toEqual([]));
+      for (const id of [first, queued]) {
+        expect(box.queryStatusForInstance("sender", { deliveryId: id }).items)
+          .toMatchObject([{ state: "cancelled", error_summary: "archived", safe_to_retry: false }]);
+      }
+      expect(box.get(other)?.state).toBe("queued");
+      expect(box.get(failed)?.state).toBe("failed");
+      const reply = vi.fn();
+      await outboundHandlers.get("send_to_instance")!(fm, { instance_name: child, message: "again" }, reply,
+        { instanceName: "dev", requestId: 1, fleetRequestId: undefined, senderSessionName: undefined });
+      expect(reply).toHaveBeenCalledWith(null, "This sub-topic is archived, so it can't receive messages.");
+      expect(box.pendingTargets().has(child)).toBe(false);
+    } finally {
+      await fm.needsYou?.stop();
+      box.close();
+    }
+  });
+
+  it.each([false, true])("archive fences a late dispatch (submission begun=%s)", begun => {
+    const { dataDir } = fleet();
+    const box = new DeliveryOutbox(join(dataDir, "race.db"));
+    try {
+      const target = "dev-sub1";
+      const { deliveryId } = box.admit({ operationId: "op", sourceKey: "key", sourceInstance: "dev",
+        sourceDaemonBootId: "source", targetInstance: target, kind: "fleet_inbound", payload: { content: "test" } }).delivery;
+      const { attemptNo } = box.claimNext("fleet", () => "boot", new Set())!;
+      if (begun) expect(box.begin(deliveryId, "boot", attemptNo)).toBe("begun");
+      box.cancelArchivedTarget(target);
+      expect(box.begin(deliveryId, "boot", attemptNo)).toBe("stale");
+      expect(box.get(deliveryId)?.state).toBe("cancelled");
+      expect(box.pendingTargets().has(target)).toBe(false);
+    } finally { box.close(); }
+  });
+
   it("handleCreate makes the child as asked: exact name, no topic on a channel fleet, the parent's settings, the record, its creator", async () => {
     const h = fleet();
     const folder = join(h.dataDir, "sub-topics", "dev-sub1"); mkdirSync(folder, { recursive: true });

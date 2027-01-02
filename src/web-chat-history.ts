@@ -1203,10 +1203,10 @@ export class WebChatHistory {
     return { kind: "started", message: m };
   }
 
-  failedWebDeliveries(since: number): Array<{ deliveryId: string; state: "failed"; source: string; target: string; kind: string; finishedAt: number }> {
+  failedWebDeliveries(since: number, skipTarget?: (target: string) => boolean): Array<{ deliveryId: string; state: "failed"; source: string; target: string; kind: string; finishedAt: number }> {
     const out = [];
     for (const [instance, slot] of this.byInstance) for (const m of slot.messages) {
-      if (m.retry?.failedAt && !m.retry.acknowledged && m.retry.failedAt >= since) out.push({
+      if (m.retry?.failedAt && !m.retry.acknowledged && m.retry.failedAt >= since && !skipTarget?.(instance)) out.push({
         deliveryId: `web:${m.boot}:${m.id}`, state: "failed" as const, source: m.sender, target: instance,
         kind: "web", finishedAt: m.retry.failedAt,
       });
