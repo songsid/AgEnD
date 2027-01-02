@@ -45,7 +45,7 @@ register("accounts", {
     copies: "Old Claude conversation copies", reviewCopies: "Review copies", copiesTotal: "{0} copies · {1} total",
     copiesReason: "The current account has a newer copy of each conversation below.",
     copiesClean: "Clean up", copiesConfirm: "Clean up this copy? You can restore it for 7 days.",
-    copiesRestore: "Restore", copiesUntil: "Restore by {0}", copiesModified: "Last modified {0}",
+    copiesKept: "Kept until you restore it", copiesRestore: "Restore", copiesUntil: "Restore by {0}", copiesModified: "Last modified {0}",
     copiesEmpty: "No old copies to clean up.", copiesHeld: "Nothing left to clean up. You can still restore the copies below.", copiesError: "Couldn’t update the list. Review the copies again.",
     loading: "Reading accounts…", failed: "Could not read the accounts.", empty: "No CLI is installed or used by an agent on the AgEnD computer.",
     setupTokenBadge: "Agents: setup-token", usageConnected: "Usage: signed in", usageMissing: "Usage: not signed in",
@@ -86,7 +86,7 @@ register("accounts", {
     copies: "舊的 Claude 對話副本", reviewCopies: "查看副本", copiesTotal: "{0} 份副本，共 {1}",
     copiesReason: "目前的帳號已有下列對話的較新副本。",
     copiesClean: "清理", copiesConfirm: "要清理這份副本嗎？你可以在 7 天內還原。",
-    copiesRestore: "還原", copiesUntil: "請在 {0} 前還原", copiesModified: "上次修改時間：{0}",
+    copiesKept: "保留到你還原為止", copiesRestore: "還原", copiesUntil: "請在 {0} 前還原", copiesModified: "上次修改時間：{0}",
     copiesEmpty: "沒有可清理的舊副本。", copiesHeld: "沒有要清理的副本了。下面的副本仍可還原。", copiesError: "無法更新清單，請重新查看副本。",
     loading: "正在讀取帳號…", failed: "無法讀取帳號。", empty: "AgEnD 電腦上沒有安裝或被 Agent 使用的 CLI。",
     setupTokenBadge: "Agent：setup-token", usageConnected: "用量：已登入", usageMissing: "用量：尚未登入",
@@ -300,7 +300,7 @@ function TranscriptCopies() {
         </button>
       </div>
       <div class="note">${tx("copiesModified", dateTimeText(new Date(row.modified)))}
-        ${row.until ? " · " + tx("copiesUntil", dateTimeText(new Date(row.until))) : null}</div>
+        ${row.until === "retained" ? " · " + tx("copiesKept") : row.until ? " · " + tx("copiesUntil", dateTimeText(new Date(row.until))) : null}</div>
     </div>`)}
     ${selected ? html`<${Dialog} title=${tx("copies")} onClose=${() => setSelected(null)} actions=${html`
       <button type="button" class="btn" onClick=${() => setSelected(null)}>${tx("cancel")}</button>

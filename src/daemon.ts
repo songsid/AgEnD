@@ -19207,6 +19207,7 @@ export class Daemon extends EventEmitter {
   private claudeKnowsNoConversation = false;
   /** M-5961: the launch that this daemon has written into the conversation record. */
   private notedClaudeLaunch: string | null = null;
+  private recordedClaudeProfile?: string;
   /**
    * M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. Throws when it can't be
    * written down: then nothing is typed, because a start that doesn't know of it could bring back what was cleared.
@@ -19225,7 +19226,6 @@ export class Daemon extends EventEmitter {
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
-  private recordedClaudeProfile?: string;
   private checkpointClaudeConversation(): void {
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
     if (!launch || !record) return;

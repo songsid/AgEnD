@@ -798,6 +798,7 @@ import {
   migrateLegacyAntigravityConversation,
 } from "./backend/antigravity-home.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
+import { holdAfterResume, holdsEnabled, type PendingClaudeHold } from "./claude-resume-hold.js";
 import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
@@ -11542,6 +11543,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const daemon = this.daemons.get(name);
     if (daemon?.bootId === daemonBootId) {
       daemon.setHostFootprintEnabled?.(this.hostFootprintEnabled);
+      const pending = this.pendingClaudeHolds?.get(name);
+      if (pending) this.checkClaudeHold(pending, daemonBootId);
       this.listenForWorkingState(name, daemon);
       if (this.classicContactRestricted(name)) this.listenForHumanReceipt(name, daemon);
       const cfg = this.fleetConfig?.instances[name];
@@ -17539,6 +17542,28 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  // Cap the wait for Claude's first checkpoint. A restart or lost proof leaves the source in place.
+  private readonly pendingClaudeHolds = new Map<string, PendingClaudeHold>();
+  private checkClaudeHold(copy: PendingClaudeHold, boot: string, attempts = 24): void {
+    const name = copy.agent;
+    const current = () => {
+      const owner = this.daemons.get(name);
+      if (!owner || owner.bootId !== boot || this.pendingClaudeHolds.get(name) !== copy ||
+          processStatusOf(owner) !== "running" || this.credentialProfileOf(name, "claude-code") !== copy.target) return false;
+      const matches = this.cacheInstances().filter(i => i.backend === "claude-code" && i.workingDirectory &&
+        claudeProjectKey(i.workingDirectory) === copy.project);
+      return matches.length === 1 && matches[0].name === name;
+    };
+    const timer = setTimeout(async () => {
+      if (this.pendingClaudeHolds.get(name) !== copy) return;
+      const result = await holdAfterResume(this.dataDir, this.getInstanceDir(name), copy, this.copyStore(), current);
+      if (this.pendingClaudeHolds.get(name) !== copy) return;
+      if (result === "waiting" && attempts > 1) this.checkClaudeHold(copy, boot, attempts - 1);
+      else this.pendingClaudeHolds.delete(name);
+    }, 5_000);
+    timer.unref();
+  }
+
   private transcriptCopies?: ClaudeTranscriptCopies;
   private copiesInFlight = 0;
 
@@ -17661,6 +17686,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async decideClaudeConversation(name: string, config: InstanceConfig): Promise<void> {
     const workingDirectory = config.working_directory, instanceDir = this.getInstanceDir(name);
     this.claudeStarts.delete(name);
+    this.pendingClaudeHolds?.delete(name);
     if (!workingDirectory || profileOf(config.backend_options, "claude-code").state === "invalid") return;   // refused by the launch itself
     const place = placeOf(instanceCredentialProfile(config, this.fleetConfig?.defaults, "claude-code"), workingDirectory), accounts = { dataDir: this.dataDir };
     const status = readStatusLine(instanceDir);
@@ -17697,13 +17723,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const dir = (account: string | null) => claudeConfigDirFor(account ? credentialProfileHome(this.dataDir, "claude-code", account) : null);
     const fromConfigDir = dir(from.account), toConfigDir = dir(to.account), source = from.account;
     const request: import("./backend/claude-carry.js").CarryRequest = { sessionId: from.id, workingDirectory, fromConfigDir, toConfigDir, sourceIsOwn: true };
-    if (source) request.recordSource = (path, project, session, before) => this.copyStore().remember(name, source, project, session, path, before);
+    let receipt: string | undefined, placed: PendingClaudeHold["placed"] | undefined;
+    if (source) request.recordSource = (path, project, session, before) =>
+      this.copyStore().remember(name, source, project, session, path, before, id => { receipt = id; });
     let result: CarryResult;
     this.copiesInFlight++;
     try {
       result = await this.cacheServiceFor().withClaudeProfileSwitch({
         name, backend: "claude-code", workingDirectory, ledgerPath: join(this.getInstanceDir(name), "cache-ledger.json"), claudeConfigDir: fromConfigDir, profile: source ?? "default",
-      }, from.id, onTranscriptPlaced => carryClaudeConversation({ ...request, onTranscriptPlaced }));
+      }, from.id, checkpoint => carryClaudeConversation({ ...request, onTranscriptPlaced: file => {
+        checkpoint(file);
+        placed = file;
+      } }));
+      if (result.carried && source && to.account && receipt && placed && this.pendingClaudeHolds && holdsEnabled(this.dataDir)) {
+        this.pendingClaudeHolds.set(name, { id: receipt, agent: name, profile: source, target: to.account,
+          project: from.folder, session: from.id, placed });
+      }
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
     } finally { this.copiesInFlight--; }

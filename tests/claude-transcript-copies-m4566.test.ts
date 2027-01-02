@@ -1,4 +1,10 @@
 import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { holdAfterResume } from "../src/claude-resume-hold.js";
+import { emptyRecord, writeConversationRecord } from "../src/claude-conversation.js";
+import { recordClaudeProfile } from "../src/claude-profile-history.js";
+import { emptyLedger } from "../src/cache-ledger.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -165,7 +171,7 @@ it("preserves counted usage through cleanup and a fresh CacheService pass", asyn
   expect(totals()).toEqual(counted);
 });
 
-it.each([false, true])("recovers an interrupted move without removing a profile file (unlinked=%s)", async unlinked => {
+it.each([[false, false], [true, false], [false, true], [true, true]])("recovers an interrupted move (unlinked=%s, retained=%s)", async (unlinked, retained) => {
   const f = await setup();
   const original = f.path("old");
   const receipt = JSON.parse(readFileSync(f.receipt, "utf8"));
@@ -173,7 +179,7 @@ it.each([false, true])("recovers an interrupted move without removing a profile 
   const { lstatSync, unlinkSync } = await import("node:fs");
   const st = lstatSync(f.held, { bigint: true });
   receipt.identity = [st.dev, st.ino, st.ctimeNs, st.size].join(":");
-  receipt.movingUntil = f.clock() + week;
+  receipt.movingUntil = retained ? "retained" : f.clock() + week;
   writeFileSync(f.receipt, JSON.stringify(receipt));
   if (unlinked) unlinkSync(original);
   const result = await f.make().run({ action: "list" }, () => true);
@@ -197,3 +203,68 @@ it("skips the receipt when the stopped source changes during the copy, without f
   expect(await f.action("clean")).toBeNull();
   expect(readFileSync(f.path("old"), "utf8")).toBe(f.content);
 });
+
+async function resumed() {
+  const f = await setup();
+  const old = f.path("old"), target = f.path("new"), project = claudeProjectKey(f.cwd);
+  const { ino, size } = statSync(target);
+  const pending = { id: f.id, agent: "agent", project, session, profile: "old", target: "new", placed: { path: target, ino, size } };
+  const ledger = emptyLedger();
+  for (const path of [old, target]) ledger.files[path] = { kind: "claude", ino: statSync(path).ino, offset: size, profileSwitchAt: f.clock() };
+  const checkpoint = () => writeFileSync(join(f.home, "cache-ledger.json"), JSON.stringify(ledger));
+  checkpoint();
+  const own = { id: session, account: "new", folder: project };
+  const launch = { ...own, launch: randomUUID(), began: false };
+  const record = { ...emptyRecord(), launch, own, next: "resume" as const };
+  writeConversationRecord(f.home, record);
+  const status = join(f.home, "statusline.json");
+  writeFileSync(status, JSON.stringify({ _agendLaunchId: launch.launch, session_id: session }));
+  expect(recordClaudeProfile(f.home, record, launch)).toBe(true);
+  const hold = (active = () => true) => holdAfterResume(f.home, f.home, pending, f.store, active);
+  return { ...f, pending, old, target, ledger, checkpoint, record, status, hold };
+}
+
+it("holds only after a confirmed checkpoint, keeps the active file and restores even after expiry sweeps", async () => {
+  const f = await resumed();
+  appendFileSync(f.target, "later\n");
+  expect(await f.hold()).toBe("held");
+  expect(existsSync(f.old)).toBe(false);
+  expect(readFileSync(f.target, "utf8")).toBe(f.content + "later\n");
+  f.tick(100 * week);
+  await f.make().expire();
+  expect(await f.list()).toMatchObject({ total: 0, rows: [{ until: "retained" }] });
+  writeFileSync(join(f.home, "disable-claude-transcript-holds"), "");
+  expect(await f.action("restore")).not.toBeNull();
+  expect(readFileSync(f.old, "utf8")).toBe(f.content);
+});
+
+it("does not overwrite a session recreated on switch back", async () => {
+  const f = await resumed();
+  expect(await f.hold()).toBe("held");
+  appendFileSync(f.target, "newer\n");
+  expect((await f.carry("new", "old")).carried).toBe(true);
+  f.set(f.profile("old"));
+  expect(await f.action("restore")).toBeNull();
+  expect(readFileSync(f.old, "utf8")).toBe(f.content + "newer\n");
+  expect(readFileSync(f.held, "utf8")).toBe(f.content);
+});
+
+it.each(["off", "stale", "failed", "fresh", "missing", "short", "changed", "in use", "shared", "default", "different inode"])(
+  "leaves the source in projects when proof is absent or unsafe (%s)", async why => {
+    const f = await resumed();
+    if (why === "off") writeFileSync(join(f.home, "disable-claude-transcript-holds"), "");
+    if (why === "stale") writeFileSync(f.status, JSON.stringify({ _agendLaunchId: randomUUID(), session_id: session }));
+    if (why === "failed") writeConversationRecord(f.home, { ...f.record, next: "new" });
+    if (why === "fresh") writeConversationRecord(f.home, { ...f.record, launch: { ...f.record.launch, began: true } });
+    if (why === "missing") delete f.ledger.files[f.target];
+    if (why === "short") f.ledger.files[f.old].offset--;
+    if (why === "changed") appendFileSync(f.old, "changed");
+    if (why === "in use") f.set(f.profile("old"));
+    if (why === "default") f.pending.target = "default";
+    if (why === "different inode") f.ledger.files[f.old].ino++;
+    f.checkpoint();
+    let calls = 0;
+    expect(await f.hold(() => why !== "shared" || ++calls === 1)).not.toBe("held");
+    expect(existsSync(f.old)).toBe(true);
+    expect(existsSync(f.held)).toBe(false);
+  });
