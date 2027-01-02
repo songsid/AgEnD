@@ -27,7 +27,7 @@ register("rt", {
   },
   "zh-TW": {
     cli: "CLI", account: "帳號", model: "模型", effort: "推理強度", all: "模型、推理強度、CLI 和帳號", switching: "切換中…", current: "使用中",
-    restartTitle: "要切換到 {0} 嗎？", restarts: "{0} 會重新啟動。", interrupts: "它正在處理的這一輪會中斷。", fresh: "它會開始新的對話。", goesOn: "對話會接著用。",
+    restartTitle: "要切換到 {0} 嗎？", restarts: "{0} 會重新啟動。", interrupts: "它正在進行的回覆會中斷。", fresh: "它會開始新的對話。", goesOn: "它會繼續同一段對話。",
     yes: "切換並重新啟動", failed: "沒有切換：{0}", now: "{0} 現在使用 {1}。", undo: "改回來", close: "關閉", week: "本週 {0}%", loading: "載入中…",
     more: "全部指令",
     pv: "預覽", pvHint: "這裡都是範例資料，不會動到真的 Agent。", pvNow: "現在",
