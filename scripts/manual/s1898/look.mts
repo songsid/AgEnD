@@ -6,7 +6,7 @@ const { chromium } = createRequire(REPO + "/package.json")("playwright-core");
 mkdirSync(OUT, { recursive: true });
 // Each width has a sample agent of its own: they run side by side and switch its model and account.
 const AGENTS: Record<number, string> = { 920: "sample-05", 1024: "sample-09", 1150: "sample-13", 1200: "sample-17", 1280: "web-chat-dev", 1440: "sample-25", 1920: "sample-29" };
-const WIDTHS = [920, 1024, 1150, 1280, 1440, 1200, 1920], rows: any[] = [], bad: string[] = [];
+const WIDTHS = (process.env.WIDTHS?.split(",").map(Number)) ?? [920, 1024, 1150, 1280, 1440, 1200, 1920], rows: any[] = [], bad: string[] = [];
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 async function width(w: number) {
   const under = w < 1120, CONTROL = under ? ".rt-chip" : ".rt-box", MODEL = under ? ".rt-chip b" : ".rt-part-model";   // choice A is under the message box below 1120

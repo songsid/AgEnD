@@ -71,6 +71,11 @@ async function readAccounts() {
   reading = true;
   try { const a = await api("/ui/accounts"); if (a.ok) accountStore.set({ view: a.body }); } catch { /* no account control then */ } finally { reading = false; }
 }
+/** With the controls, or beside Usage. Below NARROW always with the controls while they are under the message box: the top bar keeps its room for the name. */
+function useAccountPlace() {
+  const c = useStore(choiceStore), place = usePlace(), narrow = useMedia(NARROW);
+  return c.p3 === "b" && !(narrow && place === "composer") ? "usage" : c.p3 === "now" ? "none" : "controls";
+}
 const ready = (row) => row.state !== "not_signed_in";
 /** Two or more accounts that can be used, else null: with one there is nothing to choose, and nothing to show. */
 function accountsOf(view, inst) {
@@ -179,7 +184,7 @@ function AccountRows({ inst, rows, working, fail }) {
 const TITLE = { both: "model", cliAccount: "account" };
 /** Under the control that opened it, or above one in the lower half; never over it (M-3304). Keyboard as in today's model menu. */
 export function RtMenuHost({ name, inst, working }) {
-  const { open } = useStore(menuStore), { view } = useStore(accountStore), pop = useRef(null), [inner, setInner] = useState(null);
+  const { open } = useStore(menuStore), { view } = useStore(accountStore), pop = useRef(null), [inner, setInner] = useState(null), where = useAccountPlace();
   const mine = open?.name === name ? open : null;
   useEffect(() => { setInner(null); }, [mine]);
   useEffect(() => closeMenu, [name]);
@@ -220,7 +225,7 @@ export function RtMenuHost({ name, inst, working }) {
     : kind === "account" ? html`<${AccountRows} inst=${inst} rows=${rows || []} working=${working} fail=${fail} />`
     : html`<div class="rt-label">${r("model")}</div><${ModelRows} inst=${inst} fail=${fail} /><div class="rt-label">${r("effort")}</div><${EffortRows} inst=${inst} fail=${fail} />
         <div class="rt-foot"><${Row} go=${true} title=${r("cli")} end=${backendLabel(inst.backend)} onClick=${() => setInner("cli")} />
-        ${rows && choiceStore.get().p3 === "a" ? html`<${Row} go=${true} title=${r("account")} end=${inst.account || accountName({})} onClick=${() => setInner("account")} />` : null}</div>`;
+        ${rows && where === "controls" ? html`<${Row} go=${true} title=${r("account")} end=${inst.account || accountName({})} onClick=${() => setInner("account")} />` : null}</div>`;
   return html`<div class="rt-scrim" onClick=${closeMenu}></div>
     <div class=${`rt-pop rt-${kind}`} ref=${pop} role="menu" aria-label=${r(TITLE[kind] || kind)} onKeyDown=${keys}>
       ${mine.error ? html`<p class="err rt-error" role="alert">${mine.error}</p>` : null}
@@ -229,13 +234,13 @@ export function RtMenuHost({ name, inst, working }) {
 
 /** What each part shows now: its value, or that it is on its way. */
 function useParts(inst) {
-  const busy = useStore(busyStore)[inst.name], { view } = useStore(accountStore), c = useStore(choiceStore);
+  const busy = useStore(busyStore)[inst.name], { view } = useStore(accountStore), where = useAccountPlace();
   useEffect(() => { void readAccounts(); }, []);
   const rows = accountsOf(view, inst), on = (kind, value) => (busy?.kind === kind ? (busy.done ? busy.to : r("switching")) : value);
   const full = modelLabel(inst.model || modelText(inst)), level = levelOf(inst);
   // An effort nobody set is marked as the default (M-4466): its own part, the first thing the box gives up.
   const marked = !inst.effort && inst.effort_observed && !busy ? effortShown(inst, word).slice(word(level).length) : "";
-  return { busy: busy?.done ? null : busy, mark: marked, account: rows && c.p3 === "a" ? on("account", inst.account || accountName({})) : "", accounts: rows, cli: on("cli", backendLabel(inst.backend)), model: on("model", short(full)), fullModel: full,
+  return { busy: busy?.done ? null : busy, mark: marked, account: rows && where === "controls" ? on("account", inst.account || accountName({})) : "", accounts: rows, cli: on("cli", backendLabel(inst.backend)), model: on("model", short(full)), fullModel: full,
     effort: level ? on("effort", word(level)) : "", effortTitle: effortShown(inst, word) || "" };
 }
 
@@ -269,9 +274,9 @@ export function ComposerBox({ name, inst }) {
 }
 /** Choice 3B: the account beside Usage. */
 export function AccountTag({ name, inst }) {
-  const { view } = useStore(accountStore), c = useStore(choiceStore), busy = useStore(busyStore)[name], rows = accountsOf(view, inst), phone = useMedia(PHONE);
+  const { view } = useStore(accountStore), where = useAccountPlace(), busy = useStore(busyStore)[name], rows = accountsOf(view, inst), phone = useMedia(PHONE);
   useEffect(() => { void readAccounts(); }, []);
-  if (!rows || c.p3 !== "b" || phone) return null;
+  if (!rows || where !== "usage" || phone) return null;
   const mine = rows.find((x) => (x.profile || null) === (inst.account || null));
   return html`<button type="button" class="rt-tag hd-text" title=${r("account")} aria-label=${`${r("account")}: ${accountName(mine)}`} onClick=${(e) => openMenu(name, "account", e.currentTarget)}>
     ${busy?.kind === "account" && !busy.done ? r("switching") : html`<b>${accountName(mine)}</b>${mine?.week == null ? null : html` <span>${mine.week}%</span>`}<i class="chev" aria-hidden="true">⌄</i>`}</button>`;
