@@ -519,6 +519,7 @@ function mapRowLazyPayload(row: OutboxRow): OutboxDelivery {
 
 function safeErrorSummary(error: string | null, state?: OutboxState): string | null {
   if (!error) return null;
+  if (state === "cancelled" && error === "archived") return "archived";
   const normalized = error.toLowerCase();
   if (normalized.includes("ttl expired")) return t("delivery.error_expired");
   if (normalized.includes("attempt limit")) return t("delivery.error_attempts");
@@ -1963,6 +1964,28 @@ export class DeliveryOutbox extends EventEmitter {
     }
   }
 
+  /** Archive ends the whole target lane, including a claim racing the archive.
+   * A begun attempt may have written input. Cancel further work without claiming it never wrote. */
+  cancelArchivedTarget(target: string): void {
+    const now = new Date().toISOString();
+    const ids = this.db.transaction(() => {
+      const rows = this.db.prepare(`
+        UPDATE deliveries SET state='cancelled', last_error='archived', finished_at=?, updated_at=?,
+          next_attempt_at=NULL, reconciliation_pending=0
+        WHERE target_instance=? AND state IN ('queued','retry_wait','delivering','submission_started')
+        RETURNING delivery_id`).all(now, now, target) as { delivery_id: string }[];
+      const finish = this.db.prepare(`UPDATE delivery_attempts SET state='uncertain',finished_at=?,evidence='archived'
+        WHERE delivery_id=? AND state='begun'`);
+      for (const { delivery_id } of rows) {
+        finish.run(now, delivery_id);
+        const operation = this.requestContextForDelivery(delivery_id);
+        if (operation && this.requestContextRelayVersion === 1) this.requestContextReturns.closeNonDelivery(operation.binding.rootContextId);
+      }
+      return rows;
+    })();
+    for (const { delivery_id } of ids) this.emit("state", { deliveryId: delivery_id, state: "cancelled" });
+  }
+
   listPending(): OutboxDelivery[] {
     return measureSyncWork("outbox.listPending", () => this.listPendingSync());
   }
@@ -2003,15 +2026,21 @@ export class DeliveryOutbox extends EventEmitter {
    * idx_delivery_state_seq and sorts every uncertain/failed row however old (uncertain rows are never pruned).
    * A database the migration never reached fails here, loudly, instead of scanning.
    */
-  needsAttention(sinceIso: string, limit = 50): NeedsAttentionDelivery[] {
-    const rows = this.db.prepare(NEEDS_ATTENTION_SQL).all(sinceIso, limit) as Array<{
+  needsAttention(sinceIso: string, limit = 50, skipTarget?: (target: string) => boolean): NeedsAttentionDelivery[] {
+    // Skip archived lanes before the cap so their failures cannot crowd out active targets.
+    if (limit === 0) return [];
+    const rows = this.db.prepare(NEEDS_ATTENTION_SQL).iterate(sinceIso, skipTarget ? -1 : limit) as Iterable<{
       delivery_id: string; state: "uncertain" | "failed"; source_instance: string; target_instance: string;
       kind: string; finished_at: string; last_error: string | null;
     }>;
-    return rows.map(r => ({
-      deliveryId: r.delivery_id, state: r.state, sourceInstance: r.source_instance, targetInstance: r.target_instance,
-      kind: r.kind, finishedAt: r.finished_at, lastError: r.last_error,
-    }));
+    const visible: NeedsAttentionDelivery[] = [];
+    for (const r of rows) {
+      if (skipTarget?.(r.target_instance)) continue;
+      visible.push({ deliveryId: r.delivery_id, state: r.state, sourceInstance: r.source_instance, targetInstance: r.target_instance,
+        kind: r.kind, finishedAt: r.finished_at, lastError: r.last_error });
+      if (visible.length === limit) break;
+    }
+    return visible;
   }
 
   /**

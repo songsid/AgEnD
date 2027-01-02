@@ -1,3 +1,4 @@
+import { subTopicOf } from "./sub-topic.js";
 import { creatorGrant, pinCreator } from "./instance-provenance.js";
 import {RequestContextPolicyError,requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { redactForAgent } from "./settings-redaction.js";
@@ -594,6 +595,10 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
     return;
   }
 
+  if (subTopicOf(ctx.fleetConfig?.instances?.[targetInstanceName])?.state === "archived") {
+    respond(null, "This sub-topic is archived, so it can't receive messages.");
+    return;
+  }
   const state = targetState(ctx, targetInstanceName);
   // Paused instances may have no live IPC while their persisted window is being
   // woken. The FleetManager facade can still start them, so let that path run.
@@ -2438,7 +2443,8 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const held: Array<{ target: string; authorization_id: string; authorization_state: string }> = [];
   for (const targetName of targetNames) {
     const hostInstance = ctx.instanceIpcClients.has(targetName) ? targetName : externalSessionHost(ctx, targetName);
-    if (!hostInstance || !ctx.instanceIpcClients.has(hostInstance)) { failed.push(targetName); continue; }
+    if (!hostInstance || !ctx.instanceIpcClients.has(hostInstance)
+      || subTopicOf(ctx.fleetConfig?.instances?.[hostInstance])?.state === "archived") { failed.push(targetName); continue; }
 
     const correlationId = `bcast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const ipcMeta = makeBroadcastMeta(correlationId);

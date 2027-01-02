@@ -11853,6 +11853,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // Native workers have no resident daemon to wake. Pending durable work resumes their logical instance;
       // the Windows bridge still owns the single physical execution slot.
       for (const target of outbox.pendingTargets()) {
+        // Also recover an archive saved before the outbox transaction or by an older Fleet.
+        if (subTopicOf(this.fleetConfig?.instances?.[target])?.state === "archived") {
+          outbox.cancelArchivedTarget(target);
+          continue;
+        }
         if (isNativeExecInstance(this.fleetConfig?.instances[target])) {
           const runtime=this.nativeInstanceRuntime(), agent=runtime.get(target);
           if (agent?.paused && !agent.blocked) runtime.setPaused(target,false);
@@ -22350,6 +22355,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           }
         } else this.syncChild(instance, data.conclusion === true);
       },
+      cancelArchivedDeliveries: child => {
+        if (this.deliveryOutbox?.isOpen) this.deliveryOutbox.cancelArchivedTarget(child);
+      },
       needsYouChanged: () => this.needsYou?.poke(),
       logger: this.logger,
     };
@@ -28965,6 +28973,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const owner = this.getInstanceAdapterId(instance);
       return owner !== undefined && this.worlds.has(owner) ? owner : undefined;
     };
+    const archived = (name: string) => subTopicOf(this.fleetConfig?.instances?.[name])?.state === "archived";
     this.needsYou = new NeedsYouHub({
       hostAlerts:()=>this.hostNeedsYouItems(),
       compatibilityUpdates: () => (this.compatibility?.notices ?? []).map(n => ({
@@ -28979,10 +28988,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       clearTimer: h => clearTimeout(h as ReturnType<typeof setTimeout>),
       prompts: () => this.needsYouPrompts(),
       instances: () => this.needsYouInstances(),
-      deliveries: since => [...(this.deliveryOutbox?.isOpen ? this.deliveryOutbox.needsAttention(since) : []).map(d => ({
+      deliveries: since => [...(this.deliveryOutbox?.isOpen ? this.deliveryOutbox.needsAttention(since, 50, archived) : []).map(d => ({
         deliveryId: d.deliveryId, state: d.state, source: d.sourceInstance, target: d.targetInstance, kind: d.kind,
         finishedAt: Date.parse(d.finishedAt) || 0,
-      })), ...this.webChatHistory.failedWebDeliveries(Date.parse(since) || 0)].sort((a, b) => b.finishedAt - a.finishedAt).slice(0, 50),
+      })), ...this.webChatHistory.failedWebDeliveries(Date.parse(since) || 0, archived)]
+        .sort((a, b) => b.finishedAt - a.finishedAt).slice(0, 50),
       ownerOf,
       worlds: () => [...this.worlds.values()].map((w): NeedsYouWorld => ({ id: w.id, adapter: w.adapter, place: worldPlaceOf(w) })),
       noticeTarget: world => {

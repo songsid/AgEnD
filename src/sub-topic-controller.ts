@@ -90,6 +90,7 @@ export interface SubTopicHost {
   /** `git -C <cwd> <args>`: stdout, or throws. */
   git(cwd: string, args: string[]): Promise<string>;
   event(instance: string, kind: "sub_topic_started" | "sub_topic_closed" | "sub_topic_archived" | "sub_topic_reopened" | "sub_topic_deleted", data: Record<string, unknown>): void;
+  cancelArchivedDeliveries?(child: string): void;
   needsYouChanged(): void;
   /** Tests: the conclusion turn's poll interval without real time. */
   sleep?(ms: number): Promise<void>;
@@ -181,6 +182,10 @@ export class SubTopicController {
     catch (error) {
       if (config.sub_topic === next) config.sub_topic = record;
       throw error;
+    }
+    if (record.state !== "archived" && next.state === "archived") {
+      this.host.cancelArchivedDeliveries?.(name);
+      this.host.needsYouChanged();
     }
   }
   private iso(): string { return new Date(this.host.now()).toISOString(); }
