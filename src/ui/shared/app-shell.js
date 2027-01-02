@@ -1544,15 +1544,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const unpan = (top) => {
       const y = Math.max(top || 0, Math.round(Number(window.scrollY) || 0));
       if (isComposingNow()) { if (y > 0) deferredFit = true; return; }
+      if (!still && now() < openingUntil && tallest - fitH <= KEYBOARD_MIN_PX) { if (y > 0) deferredFit = true; return; }
       if (y > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } }
     };
-    // M-3327: the keyboard going away (the field left for something that is not a text field): iOS reports the taller view
-    // only once the keyboard has gone (~350 ms), so following the view held the box mid-air over the page's background, then
-    // dropped it in one frame. Now the shell takes its full height (the tallest view at this width) at the focusout, easing
-    // down (data-kb-closing: app.css) while the keyboard slides away over it (the keyboard state is down already: no field).
-    // The ease lasts its own time once started (CLOSE_MS ≥ app.css's 0.26 s), whenever iOS's late reading comes: taking the
-    // attribute away mid-way would cut the transition short (a snap) — so the result never depends on the event order.
-    const CLOSE_MS = 320, CLOSE_SETTLE_MS = 100, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
+    // M-3327 / M-6019 P2: the keyboard going away (the field left for something that is not a text field): iOS reports the
+    // taller view once the keyboard has gone, so leaving the field sets full height at once, easing down (data-kb-closing:
+    // app.css 0.18s matching iOS's ~170 ms dismiss) while holding slim chrome until visualViewport hits closed baseline + 1 frame.
+    const CLOSE_MS = 200, CLOSE_SETTLE_MS = 16, CLOSE_MOVE_GRACE_MS = 34, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
     const closeSlide = Symbol("kb-push-close"), openSlide = Symbol("kb-push-open");
     let leaving = false, closingUntil = 0, closeStart = 0, closeSettledAt = 0, openingUntil = 0, focusedChat = null;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1766,7 +1764,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
         } else {
           closeSettledAt = 0;
-          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_SETTLE_MS));
+          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_MOVE_GRACE_MS));
         }
         if (now() >= closingUntil) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
         else if (followUntil < closingUntil + 20) followUntil = closingUntil + 20;
@@ -1971,13 +1969,18 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let taking = false, took = false;
     const pressed = (e) => {
       const field = pressField(e?.target);
-      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || isComposingNow() || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
+      const lift = field ? liftOf(field) : null;
+      // M-6019 P1: also intercept touch mousedown on push-mode chat composers (after pointerdown/pointerup so taps still
+      // land) with focus({ preventScroll: true }) + startPushOpening — eliminates iOS focus-pan header drop & cold-focus lag.
+      const pushComposer = !lift && !!field && !keepsPage(field) && !!composerChatOf(field);
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || (!lift && !pushComposer) || isComposingNow() || shellStore.get().keyboard || (lift ? now() < coming : now() < openingUntil) || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
       try { if (had) field.blur(); } finally { taking = false; }
       field.focus({ preventScroll: true });
       if (!had) try { const n = String(field.value ?? "").length; field.setSelectionRange?.(n, n); } catch { /* a field with no caret to set */ }
+      if (pushComposer) { leaving = false; startPushOpening(field); }
     };
     // M-5923: in box/chat modes, tapping non-interactive space (e.g. a chat message or background) moves no button under the
     // finger, so waiting for tapQueue delays keyboard dismissal by 2–3 frames; interactive controls inside a lifted/following

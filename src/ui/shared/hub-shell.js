@@ -97,7 +97,7 @@ function useKeyboardFit(root) {
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     if (!vv || typeof document === "undefined") return undefined;
     let width = -1, tallest = 0, held = false, lowest = 0, upLowest = 0, composing = null, downSince = 0, downTimer = 0;
-    const DOWN_HOLD_MS = 300, FOLLOW_MS = 800, STALE_MS = 700, KB_SEEN = "agend_kb_px", IME_GROW_HOLD_MS = 2000, NUDGE_PX = 12, CLOSE_MS = 320, TAP_MS = 350;
+    const DOWN_HOLD_MS = 300, FOLLOW_MS = 800, STALE_MS = 700, KB_SEEN = "agend_kb_px", IME_GROW_HOLD_MS = 2000, NUDGE_PX = 12, CLOSE_MS = 200, TAP_MS = 350;
     const coarse = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
     let tapAt = 0, tapOn = null, tapTimer = 0, tapQueue = [];
@@ -146,9 +146,9 @@ function useKeyboardFit(root) {
     // undone is done once the composition is over.
     let deferredFit = false;
     const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
-    const unpan = (top) => { top = Math.max(top || 0, Math.round(Number(window.scrollY) || 0)); if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
+    const unpan = (top) => { top = Math.max(top || 0, Math.round(Number(window.scrollY) || 0)); if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (now() < openingUntil && tallest - fitH <= KEYBOARD_MIN_PX) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closeSlide = Symbol("kb-hub-close"), openSlide = Symbol("kb-hub-open");
-    const CLOSE_SETTLE_MS = 100, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
+    const CLOSE_SETTLE_MS = 16, CLOSE_MOVE_GRACE_MS = 34, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
     let focusedChat = null, closeStart = 0, closeSettledAt = 0, openingUntil = 0;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".hub-chat") ?? null;
@@ -284,7 +284,7 @@ function useKeyboardFit(root) {
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
         } else {
           closeSettledAt = 0;
-          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_SETTLE_MS));
+          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_MOVE_GRACE_MS));
         }
         if (now() >= closingUntil) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
         else if (followUntil < closingUntil + 20) followUntil = closingUntil + 20;
@@ -379,8 +379,10 @@ function useKeyboardFit(root) {
       if (up !== was) shellStore.set({ keyboard: up });
       fit();
     };
+    let taking = false, took = false;
     const tapped = (e) => {
       if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
+      took = false;
     };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
@@ -389,8 +391,21 @@ function useKeyboardFit(root) {
       for (const run of queue) run();
     };
     const untapped = () => { tapAt = 0; if (!shellStore.get().keyboard) { clearOpening(); syncComposerFocus(document.activeElement); } if (tapQueue.length) flushTap(); };
+    // M-6019 P1: match app-shell.js pressed() on Hub composer touch mousedown (focus with preventScroll + pre-rise slim).
+    const pressed = (e) => {
+      const field = pressField(e?.target);
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !composerChatOf(field) || isComposingNow() || shellStore.get().keyboard || now() < openingUntil || !(tapAt && now() - tapAt < TAP_MS)) return;
+      e.preventDefault?.(); took = true;
+      const had = document.activeElement === field;
+      taking = true;
+      try { if (had) field.blur(); } finally { taking = false; }
+      field.focus({ preventScroll: true });
+      if (!had) try { const n = String(field.value ?? "").length; field.setSelectionRange?.(n, n); } catch { /* a field with no caret to set */ }
+      leaving = false; startPushOpening(field);
+    };
     const clicked = (e) => {
-      if (coarse() && !shellStore.get().keyboard && tapAt && now() - tapAt < TAP_MS && isTextEntry(document.activeElement) && pressField(e?.target) === document.activeElement) {
+      if (took) { took = false; e?.stopPropagation?.(); }
+      else if (coarse() && !shellStore.get().keyboard && tapAt && now() - tapAt < TAP_MS && isTextEntry(document.activeElement) && pressField(e?.target) === document.activeElement) {
         startPushOpening(document.activeElement);
       }
       if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0;
@@ -418,6 +433,7 @@ function useKeyboardFit(root) {
       if (e?.type !== "focusin") syncComposerFocus(e?.relatedTarget || document.activeElement, leaving);
     };
     const focusChanged = (e) => {
+      if (taking) return;
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
       if (toText) {
         const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target) && pressField(tapOn) === e.target;
@@ -448,6 +464,7 @@ function useKeyboardFit(root) {
     document.addEventListener("focusin", focusChanged); document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true); document.addEventListener("pointerup", tapped, true);
     document.addEventListener("pointercancel", untapped, true); document.addEventListener("keydown", untapped, true);
+    document.addEventListener("mousedown", pressed, true);
     document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true); document.addEventListener("compositionend", end, true);
     document.addEventListener("compositionupdate", beat, true); document.addEventListener("input", beat, true);
@@ -457,6 +474,7 @@ function useKeyboardFit(root) {
       document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true);
       document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
+      document.removeEventListener("mousedown", pressed, true);
       document.removeEventListener("click", clicked, true);
       offDrawer();
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);

@@ -124,12 +124,18 @@ describe("box: only the input box moves", () => {
     await f.leave(); await p.view(844); await p.wait(950); await f.byPage(); await p.wait(900); expect(p.lifted().on).toBe(false); said.splice(0);
     expect([press(), said.splice(0), p.lifted()], "focused by the page before").toEqual([false, ["blur", 'focus {"preventScroll":true}'], { on: true, by: "310px" }]);
   });
-  it("as ever and native: the press is the browser's", async () => {
-    for (const mode of [null, "native"]) {
-      const p = await phone(mode), el = p.field("#box").el, T = { pointerType: "touch" };
-      fire(el, "pointerdown", T); fire(el, "pointerup", T); expect(fire(el, "mousedown", { button: 0 }).defaultPrevented, String(mode)).toBe(false);
-      await p.pg.unmount(); p.pg.restore(); mounted.pop();
-    }
+  it("native and non-composer fields: the press is the browser's", async () => {
+    const T = { pointerType: "touch" };
+    // Native mode: composer press stays the browser's.
+    const nat = await phone("native"), natBox = nat.field("#box").el;
+    fire(natBox, "pointerdown", T); fire(natBox, "pointerup", T);
+    expect(fire(natBox, "mousedown", { button: 0 }).defaultPrevented, "native composer").toBe(false);
+    await nat.pg.unmount(); nat.pg.restore(); mounted.pop();
+    // Push mode: non-composer fields stay the browser's (M-6019 P1 intercepts push chat composers for preventScroll).
+    const push = await phone(null), other = push.field("#other").el;
+    fire(other, "pointerdown", T); fire(other, "pointerup", T);
+    expect(fire(other, "mousedown", { button: 0 }).defaultPrevented, "push non-composer").toBe(false);
+    await push.pg.unmount(); push.pg.restore(); mounted.pop();
   });
   it("a keyboard that comes without a tap on the box (Reply in a message's menu): the box follows once its reading comes, without the wait", async () => {
     const p = await phone("box"), f = p.field("#box"); await f.byPage(); await p.wait(60); expect(p.lifted().on).toBe(false);
@@ -275,9 +281,9 @@ describe("the choice", () => {
 describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
   const by = (p: any, id: string) => p.q(id).style["--kb-lift"] || null;
 
-  it("M-5923: tapping composer padding calls preventScroll in box and chat, never in push or native", async () => {
+  it("M-5923: tapping composer padding calls preventScroll in box, chat, and push, never in native", async () => {
     const { focusComposerPadding } = await import("/assets/composer-focus.js" as string);
-    for (const [mode, want] of [["box", { preventScroll: true }], ["chat", { preventScroll: true }], ["push", undefined], ["native", undefined]] as const) {
+    for (const [mode, want] of [["box", { preventScroll: true }], ["chat", { preventScroll: true }], ["push", { preventScroll: true }], ["native", undefined]] as const) {
       const p = await phone(mode), pad = p.q("#cpad"), box = p.q("#box"), seen: unknown[] = [];
       const plain = box.focus.bind(box);
       box.focus = (o?: unknown) => { seen.push(o); plain(); };
@@ -288,28 +294,26 @@ describe("M-5923 PR 1: visible keyboard glitches on iPhone", () => {
     }
   });
 
-  it("M-5923: pressed() takes a touch press on composer padding in box and chat (preventScroll), leaving controls and push/native alone", async () => {
+  it("M-5923: pressed() takes a touch press on composer padding in box, chat, and push (preventScroll), leaving controls and native alone", async () => {
     const T = { pointerType: "touch" };
-    for (const mode of ["box", "chat"] as const) {
+    for (const mode of ["box", "chat", "push"] as const) {
       const p = await phone(mode), pad = p.q("#cpad"), box = p.q("#box"), send = p.q("#send"), said: string[] = [];
       const focus = box.focus.bind(box);
       box.focus = (o: any) => { said.push(`focus ${JSON.stringify(o)}`); focus(); fire(box, "focusin"); };
       fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
       const prevented = fire(pad, "mousedown", { button: 0 }).defaultPrevented;
       expect([prevented, said], `${mode} padding`).toEqual([true, ['focus {"preventScroll":true}']]);
-      expect(by(p, mode === "box" ? "#cbox" : "#dock"), `${mode} lifted`).toBe("329px");
+      if (mode !== "push") expect(by(p, mode === "box" ? "#cbox" : "#dock"), `${mode} lifted`).toBe("329px");
       await p.view(500); await p.wait(850);
       // Pressing a control inside the dock is never stolen.
       fire(send, "pointerdown", T); fire(send, "pointerup", T);
       expect(fire(send, "mousedown", { button: 0 }).defaultPrevented, `${mode} control`).toBe(false);
       await p.pg.unmount(); p.pg.restore(); mounted.pop();
     }
-    for (const mode of ["push", "native"] as const) {
-      const p = await phone(mode), pad = p.q("#cpad");
-      fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
-      expect(fire(pad, "mousedown", { button: 0 }).defaultPrevented, mode).toBe(false);
-      await p.pg.unmount(); p.pg.restore(); mounted.pop();
-    }
+    const nat = await phone("native"), pad = nat.q("#cpad");
+    fire(pad, "pointerdown", T); fire(pad, "pointerup", T);
+    expect(fire(pad, "mousedown", { button: 0 }).defaultPrevented, "native").toBe(false);
+    await nat.pg.unmount(); nat.pg.restore(); mounted.pop();
   });
 
   it("M-5923: box and chat never call scrollTo(0, 0) while iOS is actively panning; push still unpans at once and native never while typing", async () => {
@@ -569,7 +573,7 @@ describe("M-5923 PR 2: smoothness (no per-frame reflows, steady layers, no flash
       expect(made.length, "WAAPI animation waits for rAF so attach + startTime pin happen together").toBe(0);
       const css = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
       expect(css).toContain(".dock .composer-box[data-kb-lifted][data-kb-wait]");
-      expect(css).toContain(".chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(0px); }");
+      expect(css).toContain(".chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(calc(-1 * var(--kb-wait-y, 0px))); }");
       line.currentTime = 4016;
       await p.wait(40);
       expect(["#dock", "#latest", "#scroller"].map((id) => p.q(id).getAttribute("data-kb-wait")), "data-kb-wait cleared when rAF attaches WAAPI").toEqual([null, null, null]);
