@@ -240,7 +240,7 @@ export function HeaderBox({ name, inst }) {
     const el = box.current, room = el?.closest(".panel-title"), h1 = room?.querySelector("h1"), sub = el?.closest(".panel-sub");
     if (!room || !h1 || !sub) return undefined;
     const fit = () => { for (const step of GIVE) { el.setAttribute("data-give", step); if (h1.scrollWidth <= h1.clientWidth + 1 && sub.scrollWidth <= sub.clientWidth + 1) break; } };
-    fit(); const watch = new ResizeObserver(fit); watch.observe(room); return () => watch.disconnect();
+    fit(); if (typeof ResizeObserver !== "function") return undefined; const watch = new ResizeObserver(fit); watch.observe(room); return () => watch.disconnect();
   });
   const part = (kind, body, title) => html`<button type="button" class=${`rt-part rt-part-${kind}${p.busy?.kind === kind ? " busy" : ""}`} title=${title} aria-label=${title} aria-haspopup="menu"
     aria-expanded=${open?.name === name && open.kind === kind ? "true" : "false"} onClick=${(e) => openMenu(name, kind, e.currentTarget)}>${body}</button>`;

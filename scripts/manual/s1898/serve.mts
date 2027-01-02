@@ -38,7 +38,7 @@ writeFileSync(join(dir, "fleet.yaml"), [`health_port: ${PORT}`, "instances:", ..
   ...(i.general ? ["    general_topic: true"] : []), ...(i.displayName ? [`    display_name: ${q(i.displayName)}`] : [])]), "web:", `  preview_port: ${PORT + 1}`].join("\n") + "\n");
 
 const { FleetManager } = await import(REPO + "/src/fleet-manager.ts");
-const { tokenEpoch, buildSessionCookie } = await import(REPO + "/src/web-session.ts");
+const { tokenEpoch } = await import(REPO + "/src/web-session.ts"), { buildSessionCookie } = await import(REPO + "/src/web-auth.ts");
 const fm: any = new FleetManager(dir), quiet = () => {};
 fm.healthPortRetried = true; fm.logger = { info: quiet, warn: quiet, error: (...a: unknown[]) => console.error("error", ...a.map(x => (x as Error)?.message ?? JSON.stringify(x)).slice(0, 2)), debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
 fm.notifyFleetError = () => true; fm.loadConfig(join(dir, "fleet.yaml"));
@@ -130,7 +130,9 @@ const listeners = server.listeners("request") as Array<(req: any, res: any) => v
 server.on("request", (req: any, res: any) => {
   if (req.method === "GET" && req.url.split("?")[0] === "/try") {
     const { sessionId, record } = fm.webSessions.create({ tier: "admin", surface: "local", label: "Preview", tokenEpoch: tokenEpoch(fm.webToken), host: true });
-    res.writeHead(302, { "set-cookie": buildSessionCookie(sessionId, false, (record.absoluteExpiry - record.created) / 1000, fm.webToken), location: "/ui/chat/web-chat-dev", "cache-control": "no-store" }); res.end(); return;
+    // A page that moves on by itself, not a redirect: the session cookie is SameSite=Strict, so a link clicked in a chat app would arrive without it.
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": buildSessionCookie(sessionId, false, (record.absoluteExpiry - record.created) / 1000, fm.webToken), "cache-control": "no-store" });
+    res.end('<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/ui/chat/web-chat-dev"><title>Preview</title>'); return;
   }
   for (const fn of listeners) fn.call(server, req, res);
 });

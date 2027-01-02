@@ -9,8 +9,8 @@ beforeAll(async () => {
   child.stdout!.on("data", d => { out += d; }); child.stderr!.on("data", d => { out += d; });
   for (let n = 0; n < 300 && !out.includes("PREVIEW READY") && child.exitCode === null; n++) await new Promise(r => setTimeout(r, 200));
   if (!out.includes("PREVIEW READY")) throw new Error(`not ready: ${out.slice(0, 3000)}`);
-  const r = await fetch(`${base}/try`, { redirect: "manual" });
-  expect(r.status).toBe(302); cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
+  const r = await fetch(`${base}/try`).catch(e => { throw new Error(`${e}: ${out.slice(0, 3000)}`); });
+  expect(r.status).toBe(200); cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
 }, 90_000);
 afterAll(() => { child?.kill("SIGTERM"); });
 const get = (p: string) => fetch(base + p, { headers: { cookie, "x-agend-web": "1", origin: base } });
