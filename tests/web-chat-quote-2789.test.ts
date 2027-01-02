@@ -242,7 +242,7 @@ describe("the composer shows the newest quote", () => {
 // ── M-2813 (Fable's note on #3556): the chat panel's own wiring, mounted — the module's install, its field, its composer
 //    box, its input path into the draft, and its removal with the thread. Each line of that wiring goes red here alone.
 describe("the chat panel's 「引用」 wiring (panel-chat.js, mounted)", () => {
-  it("a passage in a mounted chat: the pill; its click goes through the composer's own input path; a phone's pill sits above the composer box; gone with the thread", async () => {
+  it("a passage in a mounted chat: the pill; its click goes through the composer's own input path, at the caret the person left; a phone's pill sits above the composer box; gone with the thread", async () => {
     const { page, h, settle } = await import("./helpers/app-harness.js");
     const p = page({ storage: { agend_tour_done: "1" } });
     const g = globalThis as any;
@@ -283,6 +283,11 @@ describe("the chat panel's 「引用」 wiring (panel-chat.js, mounted)", () => 
       // Through the composer's input path: the field and the store's draft both hold the quote.
       expect([field.value, store.state.drafts.wq]).toEqual(["> second part\n", "> second part\n"]);
       g.matchMedia = mm;
+      // In the middle of the text: where the person left the caret (after "alpha"), though the browser has reset the field's own since.
+      field.dispatchEvent(new MiniEvent("focusin", { bubbles: true })); field.value = "alpha beta"; field.selectionStart = 10; field.dispatchEvent(new MiniEvent("input", { bubbles: true })); await settle();
+      field.selectionStart = 5; for (const left of ["keyup", "focusout"]) field.dispatchEvent(new MiniEvent(left, { bubbles: true }));
+      field.selectionStart = 0; await choose("first part"); doc.querySelector(".quote-pop button").click(); await settle();
+      const middle = "alpha\n\n> first part\n\nbeta"; expect([field.value, store.state.drafts.wq]).toEqual([middle, middle]);
       // Gone with the thread: no listener left behind — even with a composer on the page again (another chat's), the
       // old thread's selection would otherwise still draw its pill.
       await p.unmount(); await settle();
