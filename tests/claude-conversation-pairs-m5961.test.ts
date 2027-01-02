@@ -72,7 +72,7 @@ class World {
     if (s === "afresh, as asked") { this.giveUp(); if (this.left.at(-1)?.from === this.now - 1) this.left.pop(); }   // who asks for a new one needs no word of what was lost just before
     const fresh = s === "afresh, as asked"; let reason: string | undefined;
     for (const { to, fails } of steps) {
-      this.at = to; const done = await m.decideStart(a, m.closeLaunch(a, this.record, this.status, this.marker as never), this.place(), fresh, async (from, into) => { if (fails) return { carried: false, reason: "no space" }; this.put(into, this.text(from)); if (this.current?.id === into.id) this.current.at = { account: into.account, folder: into.folder }; return { carried: true, bytes: 1, ms: 1, replacedOlderCopy: false }; });
+      this.at = to; const done = await m.decideStart(a, m.closeLaunch(a, this.record, this.status, this.marker as never), this.place(), fresh ? "asked" : false, async (from, into) => { if (fails) return { carried: false, reason: "no space" }; this.put(into, this.text(from)); if (this.current?.id === into.id) this.current.at = { account: into.account, folder: into.folder }; return { carried: true, bytes: 1, ms: 1, replacedOlderCopy: false }; });
       this.save(done.record); reason = done.reason; if (reason) this.troubles++; if (this.chat === "answers while the next start copies") this.answer();   // FleetManager holds an answer until the start has decided
     }
     const launch = (why: false | "asked" | "unknown to Claude") => { const l = m.decideLaunch(a, this.record, uuid(), this.place(), this.status, this.marker as never, { fresh: why }); this.save(l.record); this.launch = l.launch; this.marker = null; return l; };

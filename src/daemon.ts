@@ -8765,7 +8765,7 @@ export class Daemon extends EventEmitter {
           }, budgetMs + STARTUP_DIALOG_BUDGET_MS);
           slow.unref?.();
           try {
-            const ready = await this.trySpawn(true, budgetMs);
+            const ready = await this.trySpawn(true, budgetMs) || await this.wakeWithoutRefusedConversation();
             if (!ready) throw new Error(`Wake failed: the CLI did not become ready (budget ${budgetMs}ms)`);
           } finally {
             clearTimeout(slow);
@@ -8808,6 +8808,24 @@ export class Daemon extends EventEmitter {
     try { await transition; } finally {
       if (this.pauseWakeTransition === transition) this.pauseWakeTransition = null;
     }
+  }
+
+  /**
+   * M-5980: Claude itself says that it doesn't know the conversation this wake went on with. Every later wake would hear the same and
+   * the agent would stay paused, so a new one begins and the chat hears it, as at a start. Anything less certain stays a failed wake.
+   */
+  private async wakeWithoutRefusedConversation(): Promise<boolean> {
+    if (!this.claudePlace() || this.backend?.launchedConversation?.() === "fresh") return false;
+    let paneText: string | undefined;
+    try { paneText = await this.tmux?.capturePaneWithHistory(50); } catch { /* pane may be gone */ }
+    this.startupAdmission?.();
+    if (!this.paneSaysNoConversation(paneText)) return false;
+    await this.logFailedStart("resume", 1); this.startupAdmission?.();
+    if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
+    await this.killProcessTree("SIGTERM", "wake: Claude does not know the conversation"); this.startupAdmission?.();
+    await this.tmux!.killWindow(); this.startupAdmission?.();
+    this.skipResume = true; this.claudeKnowsNoConversation = true;
+    try { return await this.trySpawn(false, this.startupBudgetFor(false)); } finally { this.skipResume = false; }
   }
 
   /** A reset baseline must settle before a launch admits new work. */

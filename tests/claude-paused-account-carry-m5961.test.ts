@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,6 +17,7 @@ import { Daemon } from "../src/daemon.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
+import { noteConversationGone } from "../src/resume-held.js";
 import { freshStartAsked, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { HANDOVER_END } from "../src/session-openings.js";
@@ -48,6 +50,7 @@ async function rig(profile: string | null = "before") {
     daemon.backend.binaryPath = helper; const mark = join(daemon.instanceDir, "crash-state.json");
     if (freshStartAsked(daemon.instanceDir)) daemon.skipResume = true; rmSync(mark, { force: true });
     if (fail.start) { fail.start--; throw Error("the CLI did not start"); }
+    daemon.backend.observationLaunchId = randomUUID();   // as writeConfig does before every launch
     const command = daemon.backend.buildCommand(await daemon.withClaudeConversation(daemon.buildBackendConfig()));
     execFileSync("/bin/sh", ["-c", command], { env: { HOME: dir, AGEND_HOME: dir, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, WAKE_CAPTURE: capture }, timeout: 5000 });
     daemon.skipResume = false; clearPausedMarker(daemon.instanceDir);
@@ -118,6 +121,18 @@ describe("the account is changed", () => {
     // It fails once more: another new conversation, which knows nothing, so it gets the handover too.
     failCopy(); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ account: "after", resume: false }); expect(given.count()).toBe(2); expect(given.last().text).toContain('You now use the account "after" instead of the account "before".'); given.last().accept(); opened(r);
     const fm = r.boot("after"); await r.start(fm); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine); expect(given.count()).toBe(2); expect(heard(fm)).toEqual([expect.stringContaining(BACK)]);
+  });
+  it("M-5980: two changes in a row that couldn't take it along: the handover names the account it is really under, and its transcript, not the opening in between", async () => {
+    const given = handovers(), r = await rig(); await r.start(r.boot("before")); r.says("mine"); failCopy(); await r.start(r.boot("after")); given.last().accept(); opened(r);
+    failCopy(); await r.start(r.boot("third")); expect(r.last()).toMatchObject({ account: "third", resume: false }); const text = given.last().text;
+    expect(text).toContain('You now use the account "third" instead of the account "before".'); expect(text).toContain(r.file("before")); expect(text).not.toContain(dirname(r.file("after")));
+  });
+  it("M-5980: two starts at once decide one after the other: one copy, and one conversation goes on", async () => {
+    const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"), real = carryModule.carryClaudeConversation; let now = 0, most = 0;
+    const copies = vi.spyOn(carryModule, "carryClaudeConversation").mockImplementation(async (q) => { most = Math.max(most, ++now); await new Promise((d) => setTimeout(d, 50)); try { return await real(q); } finally { now--; } });
+    const fm = r.boot("after"), before = r.launches().length; await Promise.allSettled([r.start(fm), r.start(fm), r.start(fm)]);
+    expect(most).toBe(1); expect(copies).toHaveBeenCalledTimes(1); expect(r.launches().length - before).toBe(1); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine);
+    expect(readConversationRecord(r.instance)).toMatchObject({ own: { account: "after", id: SID }, next: "resume", launch: { launch: r.last().launch } }); expect(heard(fm)).toEqual([]);
   });
   it("the same, straight back to the old account: the earlier conversation, untouched; with a person's message in the new one, that one comes along instead", async () => {
     for (const worked of [false, "text", "image"]) {
@@ -256,6 +271,36 @@ describe("other ways a conversation changes", () => {
     for (const n of ["noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable", "killProcessTree"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: async () => {}, capturePaneWithHistory: async () => `No conversation found with session ID: ${SID}` }; d.backend.retriesResumeOnStartupFailure = () => false;
     r.refuses.push(true); expect(await respawn(fm)).toBe(false); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); expect(dueNow(r)).toEqual([]);
     r.says("in the new one"); d.skipResume = true; await respawn(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toHaveLength(1);
+  });
+  describe("M-5980: a wake goes on with a conversation that Claude refuses", () => {
+    const paused = async (pane: string) => {
+      const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); const d = fm.daemons.get("worker");
+      for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => pane }; return { r, fm, d };
+    };
+    it("it doesn't know it: a new one begins in the same wake, the agent is there, and the chat hears it once", async () => {
+      const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true); await r.wake(fm);
+      expect(r.launches().slice(-2).map((l) => l.args.includes("--resume"))).toEqual([true, false]); expect(r.last().id).not.toBe(SID); expect(d.getPauseWakeState()).toBe("active"); expect(d.tmux.killWindow).toHaveBeenCalledTimes(1);
+      expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]); expect(dueNow(r)).toEqual([]); r.says("in the new one"); const id = r.last().id; await r.wake(fm); expect(r.last()).toMatchObject({ resume: true, id }); expect(heard(fm)).toHaveLength(1);
+    });
+    it("its file can't be read either: a new one begins, the chat hears that it couldn't be opened, and the next start goes on with it", async () => {
+      const { r, fm } = await paused(`No conversation found with session ID: ${SID}`), mine = r.read("before"); chmodSync(r.file("before"), 0); r.refuses.push(true); await r.wake(fm); chmodSync(r.file("before"), 0o600);
+      expect(r.launches().slice(-2).map((l) => l.args.includes("--resume"))).toEqual([true, false]); expect(heard(fm)).toEqual([expect.stringContaining("couldn't be opened")]); expect(readConversationRecord(r.instance)).toMatchObject({ own: { account: "before", id: SID }, next: "new" });
+      const next = r.boot("before"); await r.start(next); expect(r.last()).toMatchObject({ account: "before", resume: true, id: SID }); expect(heard(next)).toEqual([expect.stringContaining(BACK)]); expect(r.read("before")).toBe(mine);
+    });
+    it("any other end proves nothing: the wake fails as before, and the conversation is the next one's", async () => {
+      const { r, fm, d } = await paused("Error: something else"), n = r.launches().length; r.refuses.push(true); await expect(r.wake(fm)).rejects.toThrow("did not become ready"); expect(r.launches()).toHaveLength(n + 1); expect(d.getPauseWakeState()).toBe("paused"); expect(heard(fm)).toEqual([]);
+      await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last()).toMatchObject({ resume: true, id: SID });
+    });
+    it("the new one doesn't come up either: the wake fails, and the next one begins it and says so", async () => {
+      const { r, fm } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true, true); await expect(r.wake(fm)).rejects.toThrow("did not become ready"); expect(heard(fm)).toEqual([]); expect(dueNow(r)).toEqual(["gone"]);
+      await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]);
+    });
+  });
+  it("M-5980: AgEnD ended between Claude's refusal and the new conversation, in a start after a crash loop: the next start says it; one that a person asked for doesn't", async () => {
+    for (const refused of [true, false]) {
+      const r = await rig(); await r.start(r.boot("before")); r.says("mine"); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true, failedAt: 1 })); if (refused) noteConversationGone(r.instance);
+      const fm = r.boot("before"); await r.start(fm); expect(r.last().resume).toBe(false); await r.wake(fm); expect(heard(fm)).toEqual(refused ? [expect.stringContaining("could no longer be found")] : []); expect(dueNow(r)).toEqual([]);
+    }
   });
   it("the chat didn't take the notice: refused, failing or not taken by the platform, it stays due and is said after the next launch, once", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"), acks: Array<(ok: boolean) => void> = [], due = () => readConversationRecord(r.instance)!.due;

@@ -311,8 +311,10 @@ export async function dueHandover(name: string, instanceDir: string, now: Launch
   const attempt = <T>(read: () => T, none: T): T => { try { return read(); } catch { return none; } };   // a note never stops a start
   const claude = now.backend === "claude-code" ? sources.conversation?.() ?? null : null;
   const behind = claude !== null && claude !== "along";
-  // Left behind once more, at a later start on the same account: that start begins a new conversation too, which knows nothing yet.
-  const left: ReturnType<typeof leftBehind> = leftBehind(instanceDir, now, behind || freshStartAsked(instanceDir)) ?? (behind && claude.left !== (now.profile ?? null) ? { from: { ...now, profile: claude.left }, moved: false } : null);
+  // Left behind, and not for the first time: under the account the start names, not the one of the last launch, which can have failed to take it
+  // along too. A later start on the same account begins a new conversation as well, which knows nothing yet.
+  const last = leftBehind(instanceDir, now, behind || freshStartAsked(instanceDir));
+  const left: ReturnType<typeof leftBehind> = behind && !last?.moved && !last?.tried && claude.left !== (now.profile ?? null) ? { from: { ...(last?.from ?? now), profile: claude.left }, moved: false } : last;
   // It came along after all: a note still due would be wrong now, but for the one line after a change that failed.
   if (!left || claude === "along" && !left.moved && !left.back) return null;
   const { from, tried } = left;

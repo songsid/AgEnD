@@ -300,15 +300,18 @@ export function beginsNew(record: ConversationRecord, to: Place, why: "copy-fail
   const one = [id, ...(why === "unreadable" ? record.behind?.map((c) => c.id) ?? [] : [])];
   return !why || record.told?.some((x) => one.includes(x.id) && x.account === to.account && x.what === why) || begun.due.some((d) => d.what === why && !!d.about && one.includes(d.about)) ? begun : toSay(begun, why, id);
 }
+/** Claude doesn't know the conversation. Where AgEnD can't read its file either, that says nothing about what is in it: it stays, for a later start. */
+const refused = (a: Accounts, record: ConversationRecord, to: Place): ConversationRecord => beginsNew(record, to, record.own && lookAt(a, record.own) === "unreadable" ? "unreadable" : "gone");
 /** Forgotten on purpose: a fresh start, a broken session set aside, another CLI. Only after settle, so no turn is lost by it. */
 export const cleared = (record: ConversationRecord): ConversationRecord => ({ ...record, own: null, behind: undefined, next: "new", due: stillTrue(record.due, null), told: undefined });
 
 /** What a start has decided. `reason`: why its conversation, last under `left`, does not go on. */
 export interface Started { record: ConversationRecord; left: Conversation | null; copied: Copied | null; reason?: string }
 export interface Copied { bytes: number; ms: number; replacedOlderCopy: boolean }
-/** Everything a start decides, once the last launch is closed; `copy` is the only thing it does. `fresh`: a new one was asked for. */
-export async function decideStart(a: Accounts, closed: ConversationRecord, to: Place, fresh: boolean, copy: (from: Conversation, to: Conversation) => Promise<({ carried: true } & Copied) | { carried: false; reason: string }>): Promise<Started> {
+/** Everything a start decides, once the last launch is closed; `copy` is the only thing it does. `fresh`: as in decideLaunch. */
+export async function decideStart(a: Accounts, closed: ConversationRecord, to: Place, fresh: false | "asked" | "unknown to Claude", copy: (from: Conversation, to: Conversation) => Promise<({ carried: true } & Copied) | { carried: false; reason: string }>): Promise<Started> {
   const record = lookInto(a, closed, to), left = record.own, plan = fresh ? null : planStart(a, record, to);
+  if (fresh === "unknown to Claude" && left) return { record: refused(a, record, to), left, copied: null, reason: "Claude does not know the conversation" };
   if (!plan) return { record: cleared(record), left, copied: null };
   if (plan.kind === "resume") return { record: goesOn(record, record.own!), left, copied: null };
   if (plan.kind === "new") return { record: beginsNew(record, to, plan.why), left, copied: null, ...(plan.why ? { reason: plan.why === "gone" ? "the conversation could no longer be found" : "the conversation could not be opened" } : {}) };
@@ -389,7 +392,7 @@ export function noteLaunch(a: Accounts, record: ConversationRecord, launch: stri
  */
 export function decideLaunch(a: Accounts, record: ConversationRecord, launch: string, to: Place, status: StatusLine | null, inFlight: InFlightTurnMarker | null, o: { fresh: false | "asked" | "unknown to Claude"; general?: string | null }): ReturnType<typeof noteLaunch> {
   const opened = openedBefore(a, record, to), closed = closeLaunch(a, record, status, inFlight);
-  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh === "asked" ? cleared(closed) : o.fresh ? beginsNew(closed, to, "gone") : record.launch ? again(a, closed, to) : closed;
+  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh === "asked" ? cleared(closed) : o.fresh ? refused(a, closed, to) : record.launch || closed.next === "resume" && closed.own?.unseen ? again(a, closed, to) : closed;   // the second: found just now, as no record was there, and no start has looked into it
   return noteLaunch(a, now, launch, to, undefined, now.next === "new" ? opened : null);
 }
 /**
