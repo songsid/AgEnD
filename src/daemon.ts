@@ -1,5 +1,6 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
+import { recordClaudeProfile } from "./claude-profile-history.js";
 import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
@@ -19206,6 +19207,7 @@ export class Daemon extends EventEmitter {
   private claudeKnowsNoConversation = false;
   /** M-5961: the launch that this daemon has written into the conversation record. */
   private notedClaudeLaunch: string | null = null;
+  private recordedClaudeProfile?: string;
   /**
    * M-5961: AgEnD types its own /clear, or (`typed` false) didn't after all. Whether that changed the record. Throws when it can't be
    * written down: then nothing is typed, because a start that doesn't know of it could bring back what was cleared.
@@ -19228,8 +19230,11 @@ export class Daemon extends EventEmitter {
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
     if (!launch || !record) return;
     try {
-      const now = settle({ dataDir: getAgendHome() }, record, launch, readStatusLine(this.instanceDir));
+      const status = readStatusLine(this.instanceDir);
+      const now = settle({ dataDir: getAgendHome() }, record, launch, status);
       if (now !== record && JSON.stringify(now) !== JSON.stringify(record)) writeConversationRecord(this.instanceDir, now);
+      const key = launch + ":" + status?.id;
+      if (this.recordedClaudeProfile !== key && recordClaudeProfile(this.instanceDir, now, status)) this.recordedClaudeProfile = key;
     } catch (err) { this.logger.warn({ err: (err as Error).message }, "The conversation record could not be kept up to date; the next start settles it"); }
   }
 

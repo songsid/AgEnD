@@ -39,8 +39,14 @@ export const isLinuxPairingState = (rel: string) => linuxMachines(rel) || linuxD
 export const isAssistantInboxState = under("assistant-inbox");
 /** M-5961: which conversation is an agent's own. The conversations themselves (each account's folder) are not taken back either: an older record would send the agent back to an older one. */
 const isConversationRecord = (rel: string): boolean => /^instances\/[^/]+\/claude-conversation\.json$/.test(rel);
+// The receipt binds a held transcript by inode and ctime. Rebuilding either side loses
+// Restore. Keep switch history and the operator's hold opt-out with the live profiles.
+const isClaudeCopies = under("claude-transcript-copies");
+const isClaudeHistory = (rel: string) => /^instances\/[^/]+\/claude-profile-history(\/|$)/.test(rel);
+const isClaudeHoldOptOut = exactly("disable-claude-transcript-holds");
 /** Earlier updaters could snapshot these stores. Never rewind revocations, notification sequences or the audit log. */
-export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel) || isAuditRecordFile(rel) || isConversationRecord(rel);
+export const preserveOnRestore = (rel: string): boolean => isAgentSecretUserState(rel) || isLinuxPairingState(rel) || isAssistantInboxState(rel) || isAuditRecordFile(rel) || isConversationRecord(rel)
+  || isClaudeCopies(rel) || isClaudeHistory(rel) || isClaudeHoldOptOut(rel);
 
 /** §5.1's exclude list. Order doesn't matter: a path excluded by any rule is excluded. */
 export const EXCLUDED: readonly Rule[] = [
@@ -59,6 +65,9 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "cx/", kind: "user-state", match: under("cx") },
   // muse's isolated XDG home per instance (backend/muse.ts): links into the user's ~/.config — the CLI's own config
   // home, the same kind as cx/ and credential-profiles/ (Fable #4523 F3).
+  { rule: "claude-transcript-copies/", kind: "user-state", match: isClaudeCopies },
+  { rule: "instances/*/claude-profile-history/", kind: "user-state", match: isClaudeHistory },
+  { rule: "disable-claude-transcript-holds", kind: "user-state", match: isClaudeHoldOptOut },
   { rule: "instances/*/claude-conversation.json", kind: "user-state", match: isConversationRecord },
   { rule: "instances/*/muse-xdg/", kind: "user-state", match: rel => /^instances\/[^/]+\/muse-xdg(\/|$)/.test(rel) },
   // M-5948 (Fable design review): Claude safeguard transcript backups & last-trim metadata stay out of update snapshots
@@ -181,6 +190,8 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("sub-topic-notes.json", "post-commit", "sub-topic close: a parent's held notes (src/sub-topic-controller.ts)"),
   home("sub-topic-discord.json", "post-commit", "Discord sub-topic bindings and deduplication receipts (src/sub-topic-discord.ts)"),
   home("sub-topic-proposals.json", "post-commit", "propose_sub_topic: an agent's open proposals (src/sub-topic-controller.ts)"),
+  home("claude-transcript-copies", "post-commit", "Claude transcript receipts and held files"),
+  home("instances/*/claude-profile-history", "post-commit", "Claude session profile transitions"),
   home("credential-profiles", "post-commit", "agent launch (the CLIs' homes, each profile's .claude.json)"),
   home("cx", "post-commit", "codex backend at agent launch"),
   home("instances/*/muse-xdg", "post-commit", "muse backend at agent launch (its isolated XDG home: links into ~/.config)"),
