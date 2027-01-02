@@ -170,7 +170,7 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       startRouter(pg.window);
 
       const ChatStub = () => h("div", { class: "panel p-chat", id: "chatPane" },
-        h("div", { class: "scroller" }),
+        h("div", { class: "scroller" }, h("button", { type: "button", id: "outsideBtn" }, "Copy")),
         h("div", { class: "dock" },
           h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "msgIn", rows: 1 }))),
         ),
@@ -181,6 +181,7 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       const shell = pg.root.querySelector(".shell") as any;
       const chatPane = pg.root.querySelector("#chatPane") as any;
       const msgIn = pg.root.querySelector("#msgIn") as any;
+      const outsideBtn = pg.root.querySelector("#outsideBtn") as any;
 
       // Open keyboard in push mode.
       msgIn.focus(); fire(msgIn, "focusin");
@@ -188,11 +189,14 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       await settle(2);
       expect(chatPane.classList.contains("kb-composer-focus")).toBe(true);
 
-      // Blur while viewport is still moving toward closed baseline: 120 px remaining at 220 ms and 60 px remaining at
-      // 320 ms (Prism S-1856 P2 #3) must NOT count as settled!
-      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      // Focus moves from composer to a button outside .composer-box (paired focusout + focusin, Prism b8cfab40):
+      // both data-kb-closing AND .kb-composer-focus stay held while viewport is moving (120 px at 220 ms, 60 px at 320 ms)
+      // until viewport settles at closed baseline + settle tail.
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: outsideBtn });
+      outsideBtn.focus(); fire(outsideBtn, "focusin");
       await settle(2);
       expect(shell.hasAttribute("data-kb-closing")).toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), "Fleet: paired focusin on outside button keeps .kb-composer-focus during close").toBe(true);
       await new Promise((r) => setTimeout(r, 220));
       vv.height = 844 - 120; vv.emit("resize"); // 120 px still covered (< 150 px, > 12 px baseline!)
       await settle(2);
@@ -240,7 +244,7 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
         shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
         vv.height = 844;
         const HubStub = () => h("div", { class: "panel hub-chat", id: "hubPane" },
-          h("div", { class: "scroller" }),
+          h("div", { class: "scroller" }, h("button", { type: "button", id: "hubOutsideBtn" }, "Copy")),
           h("div", { class: "hub-dock" },
             h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "hubMsgIn", rows: 1 }))),
           ),
@@ -250,6 +254,7 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
         const hubShell = pg.root.querySelector(".shell") as any;
         const hubPane = pg.root.querySelector("#hubPane") as any;
         const hubIn = pg.root.querySelector("#hubMsgIn") as any;
+        const hubOutsideBtn = pg.root.querySelector("#hubOutsideBtn") as any;
 
         fire(hubIn, "pointerdown", { pointerType: "touch" });
         expect(hubShell.hasAttribute("data-kb-opening"), "Hub: pointerdown alone does not shift dock before focus").toBe(false);
@@ -262,9 +267,12 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
         expect(hubShell.classList.contains("kb-open"), "Hub: .kb-open active").toBe(true);
         expect(hubShell.hasAttribute("data-kb-opening"), "Hub: data-kb-opening cleared on handover").toBe(false);
 
-        hubIn.blur(); fire(hubIn, "focusout", { relatedTarget: null });
+        // Paired focusout + focusin onto an outside button keeps .kb-composer-focus through viewport settlement (Prism b8cfab40).
+        hubIn.blur(); fire(hubIn, "focusout", { relatedTarget: hubOutsideBtn });
+        hubOutsideBtn.focus(); fire(hubOutsideBtn, "focusin");
         await settle(2);
         expect(hubShell.hasAttribute("data-kb-closing")).toBe(true);
+        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: paired focusin on outside button keeps .kb-composer-focus during close").toBe(true);
         await new Promise((r) => setTimeout(r, 220));
         vv.height = 844 - 120; vv.emit("resize");
         await settle(2);

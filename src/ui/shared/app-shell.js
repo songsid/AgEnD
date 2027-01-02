@@ -2030,7 +2030,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
-      if (e?.type === "focusin") syncComposerFocus(e.target);
+      if (e?.type === "focusin") syncComposerFocus(e.target, leaving);
       if (leaving) follow();
       check(); follow();
       if (e?.type !== "focusin") syncComposerFocus(e?.relatedTarget || document.activeElement, leaving);
