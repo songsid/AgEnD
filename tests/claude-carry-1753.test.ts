@@ -158,7 +158,7 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     vi.resetModules();
     fleetModule = await import("../src/fleet-manager.js");
   }, 120_000);
-  async function restart(opts: { carryable: boolean; extraLine?: boolean; namedSource?: boolean }) {
+  async function restart(opts: { carryable: boolean; extraLine?: boolean; namedSource?: boolean; toDefault?: boolean }) {
     const { FleetManager } = fleetModule;
     const w = world();
     const dataDir = tempDir();
@@ -177,12 +177,13 @@ describe("the restart carries between the stop and the start, or starts fresh", 
     const order: string[] = [];
     // The CLI writes its last line as it stops: the copy must come after it.
     fm.stopInstance = vi.fn(async () => { order.push("stop"); if (opts.extraLine) writeFileSync(join(w.fromProj, `${SID}.jsonl`), lines(4)); });
-    const launched = { working_directory: w.work, backend_options: { "claude-code": { credential_profile: "team" } } };
+    const destination = opts.toDefault ? null : "team";
+    const launched = { working_directory: w.work, backend_options: { "claude-code": { credential_profile: destination ?? undefined } } };
     fm.startAfterRestart = vi.fn(async () => { order.push(await startsWith(fm, dataDir, launched)); });
     if (opts.namedSource) writeConversationRecord(instanceDir, { ...emptyRecord(), own: { ...placeOf("previous", w.work), id: SID }, next: "resume" });
-    // Switch from the default or a named profile into team.
+    // Keep both sides of the switch in scratch directories.
     const credentialProfileHome = (await import("../src/backend/credential-profile.js")).credentialProfileHome;
-    const team = credentialProfileHome(dataDir, "claude-code", "team");
+    const team = opts.toDefault ? w.to : credentialProfileHome(dataDir, "claude-code", "team");
     mkdirSync(team, { recursive: true });
     const old = credentialProfileHome(dataDir, "claude-code", "previous");
     const source = join(old, "projects", w.key, SID + ".jsonl");
@@ -191,12 +192,12 @@ describe("the restart carries between the stop and the start, or starts fresh", 
       writeFileSync(source, lines(3));
       utimesSync(source, 1, 1);
     }
-    const prevEnv = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = w.from;
-    const carryOpts = { carry: { backend: "claude-code", from: opts.namedSource ? "previous" : null, to: "team", result: null as any } };
+    vi.stubEnv("CLAUDE_CONFIG_DIR", opts.toDefault ? team : w.from);
+    const carryOpts = { carry: { backend: "claude-code", from: opts.namedSource ? "previous" : null, to: destination, result: null as any } };
     // The configuration the restart launches: the switch is saved before its restart (update_instance_config).
-    try { await fm.doRestartWithSlot("worker", carryOpts, {}, launched, false); carryOpts.carry.result ??= fm.claudeCarryResult("worker", "team"); }
+    try { await fm.doRestartWithSlot("worker", carryOpts, {}, launched, false); carryOpts.carry.result ??= fm.claudeCarryResult("worker", destination); }
     finally {
-      if (prevEnv === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevEnv;
+      vi.unstubAllEnvs();
       fm.lifecycle.daemons.delete("worker"); fm.stormWindow.shutdown(); fm.spawnGate.shutdown();
     }
     const copy = join(team, "projects", w.key, `${SID}.jsonl`);
@@ -206,6 +207,18 @@ describe("the restart carries between the stop and the start, or starts fresh", 
   it("carried: copied after the stop (with the CLI's last line), the new CLI resumes", async () => {
     const r = await restart({ carryable: true, extraLine: true });
     expect([r.order, r.result?.carried, r.copied === lines(4)]).toEqual([["stop", "start-resume"], true, true]);
+  });
+
+  it("queues a named source for a default destination, never the reverse", async () => {
+    const intoDefault = await restart({ carryable: true, namedSource: true, toDefault: true });
+    expect(intoDefault.order).toEqual(["stop", "start-resume"]);
+    expect(intoDefault.fm.pendingClaudeHolds.get("worker")).toMatchObject({
+      profile: "previous", target: null, session: SID, placed: { path: intoDefault.copy },
+    });
+    const fromDefault = await restart({ carryable: true });
+    expect(fromDefault.result?.carried).toBe(true);
+    expect(fromDefault.fm.pendingClaudeHolds.size).toBe(0);
+    expect(readFileSync(join(fromDefault.w.fromProj, SID + ".jsonl"), "utf8")).toBe(lines(3));
   });
 
   async function eligibleCopy() {

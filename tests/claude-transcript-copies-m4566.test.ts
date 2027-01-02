@@ -10,7 +10,7 @@ import { recordClaudeProfile } from "../src/claude-profile-history.js";
 import { emptyLedger } from "../src/cache-ledger.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { carryClaudeConversation } from "../src/backend/claude-carry.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
 import { ClaudeTranscriptCopies } from "../src/backend/claude-transcript-copies.js";
@@ -207,16 +207,23 @@ it("skips the receipt when the stopped source changes during the copy, without f
   expect(readFileSync(f.path("old"), "utf8")).toBe(f.content);
 });
 
-async function resumed() {
+async function resumed(account: string | null = "new") {
   const f = await setup();
-  const old = f.path("old"), target = f.path("new"), project = claudeProjectKey(f.cwd);
+  const old = f.path("old"), project = claudeProjectKey(f.cwd);
+  const config = account === null ? join(f.home, "default-config") : f.profile(account);
+  if (account === null) {
+    renameSync(f.profile("new"), config);
+    f.set(config);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+  }
+  const target = join(config, "projects", project, session + ".jsonl");
   const { ino, size } = statSync(target);
-  const pending = { id: f.id, agent: "agent", project, session, profile: "old", target: "new", placed: { path: target, ino, size } };
+  const pending = { id: f.id, agent: "agent", project, session, profile: "old", target: account, placed: { path: target, ino, size } };
   const ledger = emptyLedger();
   for (const path of [old, target]) ledger.files[path] = { kind: "claude", ino: statSync(path).ino, offset: size, profileSwitchAt: f.clock() };
   const checkpoint = () => writeFileSync(join(f.home, "cache-ledger.json"), JSON.stringify(ledger));
   checkpoint();
-  const own = { id: session, account: "new", folder: project };
+  const own = { id: session, account, folder: project };
   const launch = { ...own, launch: randomUUID(), began: false };
   const record = { ...emptyRecord(), launch, own, next: "resume" as const };
   writeConversationRecord(f.home, record);
@@ -239,6 +246,36 @@ it("holds only after a confirmed checkpoint, keeps the active file and restores 
   writeFileSync(join(f.home, "disable-claude-transcript-holds"), "");
   expect(await f.action("restore")).not.toBeNull();
   expect(readFileSync(f.old, "utf8")).toBe(f.content);
+});
+
+it("holds and restores only the named source after a confirmed resume on the default account", async () => {
+  try {
+    const f = await resumed(null);
+    appendFileSync(f.target, "later\n");
+    const active = statSync(f.target);
+    expect(await f.hold()).toBe("held");
+    expect(existsSync(f.old)).toBe(false);
+    expect(readFileSync(f.held, "utf8")).toBe(f.content);
+    expect(await f.action("restore")).not.toBeNull();
+    expect(readFileSync(f.old, "utf8")).toBe(f.content);
+    expect(statSync(f.target).ino).toBe(active.ino);
+    expect(readFileSync(f.target, "utf8")).toBe(f.content + "later\n");
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("requires the same usage checkpoint and exact default directory before holding", async () => {
+  try {
+    const f = await resumed(null);
+    f.ledger.files[f.old].offset--;
+    f.checkpoint();
+    expect(await f.hold()).toBe("skip");
+    f.ledger.files[f.old].offset++;
+    f.checkpoint();
+    vi.stubEnv("CLAUDE_CONFIG_DIR", f.profile("old"));
+    expect(await f.hold()).toBe("skip");
+    expect(readFileSync(f.old, "utf8")).toBe(f.content);
+    expect(existsSync(f.held)).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it("does not overwrite a session recreated on switch back", async () => {
