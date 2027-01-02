@@ -29,7 +29,7 @@ import { UpdateLine } from "./app-update.js";
 import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
-import { createLift, initKbMove, keepsPage, kbMoveStore, liftOf, tapsField } from "./keyboard-move.js";
+import { beginKbSlide, createLift, endKbSlide, initKbMove, keepsPage, kbMoveStore, liftOf, tapsField } from "./keyboard-move.js";
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SIDEBAR_W, SidebarResize as CoreSidebarResize, clampSidebarWidth, closeDialog, closeDrawer,
@@ -1513,8 +1513,39 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // The ease lasts its own time once started (CLOSE_MS ≥ app.css's 0.26 s), whenever iOS's late reading comes: taking the
     // attribute away mid-way would cut the transition short (a snap) — so the result never depends on the event order.
     const CLOSE_MS = 320;
-    let leaving = false, closingUntil = 0;
-    const closing = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); } };
+    const closeSlide = Symbol("kb-push-close");
+    let leaving = false, closingUntil = 0, focusedChat = null;
+    const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".p-chat, .hub-chat") ?? null;
+    const clearComposerFocus = () => {
+      if (!focusedChat) return;
+      const chat = focusedChat; focusedChat = null;
+      const sc = chat.querySelector?.(".scroller");
+      const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+      chat.classList.remove("kb-composer-focus");
+      if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    };
+    const syncComposerFocus = (target, holdOnClosing = false) => {
+      const next = composerChatOf(target);
+      if (next) {
+        if (focusedChat && focusedChat !== next) focusedChat.classList.remove("kb-composer-focus");
+        focusedChat = next;
+        next.classList.add("kb-composer-focus");
+        return;
+      }
+      if (!focusedChat) return;
+      if (focusedChat.isConnected === false) { clearComposerFocus(); return; }
+      if (holdOnClosing && !reducedMotion() && now() < closingUntil && !isTextEntry(target)) return;
+      clearComposerFocus();
+    };
+    const closing = (el, on) => {
+      if (el?.setAttribute) { if (on) el.setAttribute("data-kb-closing", ""); else el.removeAttribute("data-kb-closing"); }
+      if (on && !reducedMotion()) beginKbSlide(closeSlide);
+      else {
+        if (focusedChat && !composerChatOf(document.activeElement)) clearComposerFocus();
+        endKbSlide(closeSlide);
+      }
+    };
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
@@ -1780,7 +1811,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
-    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened && tapQueue.length) flushTap(); });
+    const offDrawer = shellStore.subscribe((s) => { const opened = s.drawer && !drawerOpen; drawerOpen = s.drawer; if (opened) { clearComposerFocus(); if (tapQueue.length) flushTap(); } });
     // M-5688: the tap that brings the keyboard to a field that will be lifted. Left to the browser, the press focuses the field,
     // the box moves from under the finger, and the caret is then set where the finger is: outside the box, so typing went
     // nowhere (WebKit). And iOS scrolls the page to where the field was. So the press is taken here: the same focus, asked for
@@ -1855,8 +1886,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (e?.type === "focusin") syncComposerFocus(e.target);
       if (leaving) follow();
       check(); follow();
+      if (e?.type !== "focusin") syncComposerFocus(e?.relatedTarget || document.activeElement, leaving);
     };
     // M-5152: coming back (the app switcher, another app, a restored page) iOS shows no keyboard, even with a text field
     // still focused, and the view may report nothing new. Every keyboard state from before is dropped and the view measured
@@ -1873,6 +1906,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       staleTimer = 0; width = -1; facing = "";
+      lift.drop(true);
+      syncComposerFocus(document.activeElement);
       check();
     };
     // S-1622: a first load has a pageshow too, and it can come late, with someone typing already: measured, nothing dropped.
@@ -1890,6 +1925,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
     };
     const end = () => { composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = now(); lift.flush(); check(); };
+    syncComposerFocus(document.activeElement);
     check();
     vv.addEventListener("resize", check);
     vv.addEventListener("scroll", fit);
@@ -1925,7 +1961,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       clearPan();
-      unfit(root.current); lift.drop(true);
+      unfit(root.current); lift.drop(true); clearComposerFocus(); endKbSlide(closeSlide);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true); document.removeEventListener("compositionend", end, true);
     };
   }, []);

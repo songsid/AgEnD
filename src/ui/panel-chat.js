@@ -2,7 +2,7 @@ import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { TopNotice } from "/assets/top-notice.js";
 import { stripText } from "/assets/strip-text.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
-import { liftOf } from "/assets/keyboard-move.js";
+import { isKbSliding, liftOf, onKbSlideEnd } from "/assets/keyboard-move.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { confirmStopAgent } from "./stop-agent.js";   // S-1552
@@ -2072,8 +2072,16 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
     const line = meta.current?.closest?.(".work-line"), right = meta.current?.querySelector?.(".chat-meta-right"); if (!line) return undefined;
     // M-5944: never run fitPhoneLine (6× synchronous getBoundingClientRect() + [data-gone] mutations inside .dock)
     // while an IME composes on iPhone; defer until compositionend/blur so iOS never drops its candidate bar.
-    let deferred = false;
+    let deferred = false, offSlide = null;
+    const flushSlide = () => {
+      offSlide = null;
+      if (bindings?.composing || isKbSliding()) return;
+      if (deferred) { deferred = false; fitPhoneLine(line); }
+      if (missedTick.current) { missedTick.current = false; tick((n) => n + 1); }
+    };
+    const holdForSlide = () => { if (!offSlide) offSlide = onKbSlideEnd(flushSlide); };
     const fit = () => {
+      if (isKbSliding()) { deferred = true; holdForSlide(); return; }
       if (bindings?.composing) { deferred = true; return; }
       deferred = false;
       fitPhoneLine(line);
@@ -2088,6 +2096,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
     const onEnd = () => {
       queueMicrotask(() => {
         if (bindings?.composing) return;
+        if (isKbSliding()) { holdForSlide(); return; }
         if (deferred) { deferred = false; fitPhoneLine(line); }
         if (missedTick.current) { missedTick.current = false; tick((n) => n + 1); }
       });
@@ -2096,6 +2105,7 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
     field?.addEventListener?.("blur", onEnd);
     field?.addEventListener?.("input", onEnd);
     return () => {
+      offSlide?.(); offSlide = null;
       cancelAnimationFrame(frame); room.disconnect(); stop.disconnect(); words.disconnect();
       field?.removeEventListener?.("compositionend", onEnd);
       field?.removeEventListener?.("blur", onEnd);
@@ -2104,7 +2114,17 @@ function ChatMetaLine({ name, inst, lease, exec, awaiting, ids = {}, bindings = 
   }, [name, bindings?.input?.current]);
   useEffect(() => {
     if (!kind || kind === "awaiting") return undefined;
-    return everyShown(() => { if (bindings?.composing) { missedTick.current = true; return; } tick((n) => n + 1); }, 1000, lease);
+    let offSlide = null;
+    const offTick = everyShown(() => {
+      if (bindings?.composing) { missedTick.current = true; return; }
+      if (isKbSliding()) {
+        missedTick.current = true;
+        if (!offSlide) offSlide = onKbSlideEnd(() => { offSlide = null; if (!bindings?.composing && missedTick.current) { missedTick.current = false; tick((n) => n + 1); } });
+        return;
+      }
+      tick((n) => n + 1);
+    }, 1000, lease);
+    return () => { offSlide?.(); offTick(); };
   }, [kind, lease]);
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const since = s.workingSince[name];

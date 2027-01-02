@@ -165,7 +165,8 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(start).toBeGreaterThan(0);
     const block = css.slice(start);
     expect(block).toContain("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
-    expect(block).toContain(".shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-chat-head");
+    expect(block).toContain(".shell:is(.kb-open, [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-chat-head");
+    expect(block).not.toContain(":has(.composer-box:focus-within)");
     expect(block).toContain("min-height: 28px;");
     expect(block).toContain(".hub-dock :is(.work-bar, .hub-files-off)");
     expect(block).toContain(".hub-dock > .dock-col > :not(.composer-box):not(.composer-row):not(.work-bar):not(.hub-files-off)");

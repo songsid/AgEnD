@@ -141,7 +141,9 @@ try {
       need(go.last.rows.at(-1)[1] <= go.last.input[0] + 1, `4-chat: the newest message is above the box, not behind it (${JSON.stringify([go.last.rows.at(-1), go.last.input])})`);
       const covered = await page.evaluate(() => { const h = document.querySelector(".p-chat .panel-head")!.getBoundingClientRect(); return !!document.elementFromPoint(h.left + h.width / 2, h.bottom - 6)?.closest(".panel-head"); });
       need(covered, "4-chat: the messages go under the header, not over it");
-      const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows, back.last.head]) === JSON.stringify([go.before.input, go.before.rows, go.before.head]), "4-chat: all back in place");
+      const back = await during(leave);
+      console.log(`${caseName(c)}: 4-chat closing, ${await pace(back)}`);
+      need(JSON.stringify([back.last.input, back.last.rows, back.last.head]) === JSON.stringify([go.before.input, go.before.rows, go.before.head]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
       need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]) && (few.last.input[1] - few.last.input[0]) <= 46, `4-chat, a short chat: its message is between the header and the flat box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
       // A reply comes in while the keyboard stays up: first it uses the room, then it is longer than the view. Each time its end is above the box.

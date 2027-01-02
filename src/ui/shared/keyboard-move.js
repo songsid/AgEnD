@@ -12,6 +12,25 @@ import { createStore } from "./app-store.js";
 
 export const KB_MOVE_KEY = "agend_kb_move";
 export const KB_MOVES = Object.freeze(["push", "box", "chat", "native"]);
+
+// M-6012 (user: "snapshot first, then slide; only animate, don't update while sliding"):
+// shared slide-freeze gate so thread renders, tool-history updates, status/work-line changes,
+// ResizeObserver refits and scroll re-pins pause during open (~350 ms) and close (~170 ms) slides
+// and flush in one go once the slide ends.
+const activeSlides = new Set();
+const slideEndWaiters = new Set();
+export function isKbSliding() { return activeSlides.size > 0; }
+export function beginKbSlide(token) { if (token != null) activeSlides.add(token); }
+export function endKbSlide(token) {
+  if (token == null || !activeSlides.delete(token) || activeSlides.size > 0) return;
+  for (const fn of [...slideEndWaiters]) { slideEndWaiters.delete(fn); try { fn(); } catch { /* listener error */ } }
+}
+export function onKbSlideEnd(fn) {
+  if (typeof fn !== "function") return () => {};
+  if (activeSlides.size === 0) { fn(); return () => {}; }
+  slideEndWaiters.add(fn);
+  return () => slideEndWaiters.delete(fn);
+}
 function stored() {
   try { const v = globalThis.localStorage.getItem(KB_MOVE_KEY); return KB_MOVES.includes(v) ? v : "push"; } catch { return "push"; }
 }
@@ -50,8 +69,8 @@ export function liftOf(field) {
   if ((mode !== "box" && mode !== "chat") || !field?.closest) return null;
   const box = field.closest(".composer-box"), dock = box?.closest(".dock");
   if (dock) {
-    if (mode === "chat") return { host: dock, anchor: box, gap: GAP_PX, hold: null, thread: dock.parentNode?.querySelector?.(".scroller") ?? null, latest: dock.parentNode?.querySelector?.(".jump-dock") ?? null };
     const panel = dock.closest?.(".p-chat") ?? null;
+    if (mode === "chat") return { host: dock, anchor: box, gap: GAP_PX, hold: null, panel, thread: dock.parentNode?.querySelector?.(".scroller") ?? null, latest: dock.parentNode?.querySelector?.(".jump-dock") ?? null };
     const head = panel?.querySelector?.(".panel-head") ?? null;
     return { host: box, anchor: box, gap: GAP_PX, hold: dock, panel, head: head?.parentNode === panel ? head : null, thread: null };
   }
@@ -85,11 +104,27 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift({ isComposing = () => false } = {}) {
-  let on = null, px = 0, chat = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
+  let on = null, px = 0, chat = 0, chatStart = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
+  let slimmed = null, seenScH = -1, seenListH = -1;
+  const slideToken = Symbol("kb-lift-slide");
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
-  const stop = () => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); };
+  const clearSlim = () => {
+    if (!slimmed) return;
+    const s = slimmed; slimmed = null;
+    const sc = s.thread;
+    const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+    s.host.removeAttribute("data-kb-dropping");
+    if (s.hold) { s.hold.removeAttribute("data-kb-held"); s.hold.style.removeProperty("height"); }
+    if (s.panel) {
+      s.panel.removeAttribute("data-kb-slim");
+      s.panel.removeAttribute("data-kb-head-held");
+      s.panel.style.removeProperty("--kb-head-h");
+    }
+    if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+  };
+  const stop = (keepSlim = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); endKbSlide(slideToken); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
   // M-5923 PR 2: hold the resting transform via data-kb-wait until rAF attaches the fill:"backwards" WAAPI animation and pins
   // startTime in the same frame — eliminates the 1-frame --kb-lift flash without reading stale pre-rAF document.timeline or
@@ -112,28 +147,39 @@ export function createLift({ isComposing = () => false } = {}) {
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
         runs.push({ el, run: mine });
         mine.onfinish = () => {
-          runs = runs.filter((r) => r.run !== mine);
-          if (on && !runs.length) {
-            if (isComposing()) { deferredRefit = true; return; }
+          const idx = runs.findIndex((r) => r.run === mine);
+          if (idx < 0) return;
+          runs.splice(idx, 1);
+          if (!runs.length) {
+            chatStart = 0;
+            if (!on) { clearSlim(); endKbSlide(slideToken); return; }
+            if (isComposing()) { deferredRefit = true; endKbSlide(slideToken); return; }
             raise(on, on.view, tall - on.view); refit();
+            endKbSlide(slideToken);
           }
         };
       }
+      if (runs.length) beginKbSlide(slideToken); else endKbSlide(slideToken);
     };
     if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
+    if (frame || runs.length) beginKbSlide(slideToken);
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
-  const free = () => {
-    eye?.disconnect(); eye = null; seen = null; deferredRefit = false;
+  const free = (keepSlim = false) => {
+    eye?.disconnect(); eye = null; seen = null; seenScH = -1; seenListH = -1; deferredRefit = false;
     on.host.removeAttribute("data-kb-lifted"); on.host.style.removeProperty("--kb-lift"); on.host.style.removeProperty("--view-h");
-    if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
-    if (on.panel) { on.panel.removeAttribute("data-kb-head-held"); on.panel.style.removeProperty("--kb-head-h"); }
+    if (!keepSlim) {
+      if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
+      if (on.panel) { on.panel.removeAttribute("data-kb-slim"); on.panel.removeAttribute("data-kb-head-held"); on.panel.style.removeProperty("--kb-head-h"); }
+    }
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
   const rise = (soon = false) => {
-    const ways = all(way(px, tall - on.view, true), way(chat, tall - on.view, true)), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
+    const threadWay = way(chat, tall - on.view, true);
+    const chatWay = chatStart > 0 && chatStart < chat ? threadWay.map((y) => Math.max(chatStart, y)) : threadWay;
+    const ways = all(way(px, tall - on.view, true), chatWay), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
     if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
     slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
@@ -148,7 +194,8 @@ export function createLift({ isComposing = () => false } = {}) {
   // newest message would be behind the box with nothing left to scroll (#6024 review, Prism). At once, as a chat at its end goes on.
   const refit = () => {
     if (!on?.thread || !px) return;
-    if (isComposing()) { deferredRefit = true; return; }
+    // M-6012: defer ResizeObserver refits while an IME composes OR while a keyboard slide is animating; flushed on slide end.
+    if (isComposing() || runs.length > 0 || frame > 0) { deferredRefit = true; return; }
     deferredRefit = false;
     watch();
     const want = chatWant(); if (want === chat) return;
@@ -159,7 +206,20 @@ export function createLift({ isComposing = () => false } = {}) {
   const watch = () => {
     const list = on.thread.querySelector(".thread");
     if (typeof ResizeObserver !== "function" || (eye && list === seen)) return;
-    eye?.disconnect(); eye = new ResizeObserver(refit); seen = list;
+    eye?.disconnect();
+    seenScH = on.thread.clientHeight;
+    seenListH = list ? list.clientHeight : 0;
+    eye = new ResizeObserver(() => {
+      if (!on?.thread) return;
+      if (runs.length > 0 || frame > 0) { deferredRefit = true; return; }
+      const curList = on.thread.querySelector(".thread");
+      const scH = on.thread.clientHeight, lH = curList ? curList.clientHeight : 0;
+      // M-6012: ignore the initial ResizeObserver delivery (and no-op ticks) when neither scroller nor thread changed height.
+      if (scH > 0 && scH === seenScH && lH === seenListH) return;
+      seenScH = scH; seenListH = lH;
+      refit();
+    });
+    seen = list;
     eye.observe(on.thread); if (list) eye.observe(list);
   };
   // The anchor's own lower edge on the page, not lifted; the phone may have scrolled the page to the field meanwhile.
@@ -176,11 +236,29 @@ export function createLift({ isComposing = () => false } = {}) {
     // M-5923 PR 2: capture the opening timestamp before any layout read (a synchronous reflow in holdH after fit()
     // sets .shell height can take 10–15 ms and would shift opened late), and batch all reads before any DOM/style writes.
     const at = first ? clock() : 0;
-    const holdH = first && next.hold ? next.hold.getBoundingClientRect().height : null;
-    const headH = first && next.panel && next.head ? next.head.getBoundingClientRect().height : null;
+    const reuseSlim = first && slimmed && slimmed.host === next.host ? slimmed : null;
+    if (first && slimmed && !reuseSlim) clearSlim();
+    const holdH = first && next.hold ? (reuseSlim?.holdH ?? next.hold.getBoundingClientRect().height) : null;
+    const headH = first && next.panel && next.head ? (reuseSlim?.headH ?? next.head.getBoundingClientRect().height) : null;
     if (first) {
-      stop(); if (on) free();
-      on = next; px = 0; chat = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
+      if (reuseSlim) { stop(true); slimmed = null; reuseSlim.host.removeAttribute("data-kb-dropping"); }
+      else stop();
+      if (on) free();
+      on = next; on.holdH = holdH; on.headH = headH;
+      px = 0; chat = 0; chatStart = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
+      // M-6012 (FLIP): snapshot message bottom, apply slim layout ONCE before measuring own/freeRoom, compensate pinned
+      // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
+      if (on.panel && !on.hold && !reuseSlim) {
+        const sc = on.thread;
+        const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+        const oldBottom = sc ? (wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom)) : null;
+        on.panel.setAttribute("data-kb-slim", "");
+        if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (sc && oldBottom != null) {
+          const newBottom = wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom);
+          chatStart = Math.max(0, Math.round(newBottom - oldBottom));
+        }
+      }
     }
     // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
     // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
@@ -194,6 +272,7 @@ export function createLift({ isComposing = () => false } = {}) {
     // Writes begin here: zero forced reflows after this point.
     if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
     if (headH != null && headH > 0) { on.panel.style.setProperty("--kb-head-h", `${headH}px`); on.panel.setAttribute("data-kb-head-held", ""); }
+    if (first && on.panel && on.hold) on.panel.setAttribute("data-kb-slim", "");
     if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
     if (deferredRefit) {
       deferredRefit = false;
@@ -218,9 +297,13 @@ export function createLift({ isComposing = () => false } = {}) {
     flush() { if (deferredRefit && !isComposing()) refit(); },
     /** Back to its own place, with the keyboard; `now`: at once (the page is going, or came back). */
     drop(now = false) {
-      if (!on) return;
-      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(); on = null; px = 0; chat = 0;
+      if (!on) { if (now) stop(); return; }
+      const canSlide = !now && px > 0 && !still() && typeof requestAnimationFrame === "function" && typeof on.host.animate === "function";
+      const held = canSlide ? { host: on.host, hold: on.hold, panel: on.panel, thread: on.thread, holdH: on.holdH ?? null, headH: on.headH ?? null } : null;
+      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(canSlide); on = null; px = 0; chat = 0;
       if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });
+      if (held && runs.length) { slimmed = held; held.host.setAttribute("data-kb-dropping", ""); }
+      else if (held) { slimmed = held; clearSlim(); }
     },
   };
 }

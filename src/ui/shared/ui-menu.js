@@ -11,14 +11,16 @@ import { t } from "./app-i18n.js";
  * `context`: optional {id, anchor, onClose}; opens without a second button and returns focus to that row.
  * Optional `trigger` and `triggerClass` customize the button content and styling; `label` remains its accessible name.
  * `triggerId` (M-4312): the button's id, for a caller that names it (the chat tour spots the composer's 📎).
+ * `keepFocus` (M-6012): when opened by touch/pen, keep current typing focus (e.g. composer textarea) instead of blurring it
+ * onto the trigger or first item; keyboard and VoiceOver activation keep standard focus management intact.
  */
-export function Menu({ items, label, icon = "more", cls = "", active = false, trigger, triggerClass = "icon-btn", triggerId, disabled = false, held = false, fit = false, topLayer = false, ownerKey, inactive = false, onOpen, leading, context }) {
+export function Menu({ items, label, icon = "more", cls = "", active = false, trigger, triggerClass = "icon-btn", triggerId, disabled = false, held = false, fit = false, topLayer = false, ownerKey, inactive = false, onOpen, leading, context, keepFocus = false }) {
   const [open, setOpen] = useState(false);
   const [placement,setPlacement] = useState("");
-  const btn = useRef(null), list = useRef(null);
+  const btn = useRef(null), list = useRef(null), touchOpen = useRef(false);
   const shown = (items || []).filter(Boolean);
   const anchor = () => context?.anchor || btn.current;
-  const close = () => { setOpen(false); context?.onClose?.(); };
+  const close = () => { touchOpen.current = false; setOpen(false); context?.onClose?.(); };
   const anchored = topLayer && open && typeof getComputedStyle === "function" && getComputedStyle(document.documentElement).getPropertyValue?.("--agent-menu-version")?.trim() === "1";
   useLayoutEffect(() => { setOpen(false); }, [ownerKey]);
   useLayoutEffect(() => { if (context) setOpen(true); }, [context?.id]);
@@ -56,11 +58,11 @@ export function Menu({ items, label, icon = "more", cls = "", active = false, tr
   useEffect(() => {
     if (!open || disabled) { if (open && disabled) setOpen(false); return undefined; }
     const first = list.current && list.current.querySelector("[role=menuitem]:not([disabled]), [role=menuitemradio]:not([disabled]), [role=menuitemcheckbox]:not([disabled])");
-    if (first) first.focus({ preventScroll: true });
+    if (first && !(keepFocus && touchOpen.current)) first.focus({ preventScroll: true });
     const outside = (e) => { if (list.current && !list.current.contains(e.target) && anchor() && !anchor().contains(e.target)) close(); };
     document.addEventListener("pointerdown", outside, true);
     return () => document.removeEventListener("pointerdown", outside, true);
-  }, [open, disabled]);
+  }, [open, disabled, keepFocus]);
   function onKey(e) {
     if (e.target.closest?.("dialog[open]")) return;
     if (e.target.closest?.("[role=menu]") !== list.current) return; // a nested card menu owns its own keys
@@ -74,11 +76,20 @@ export function Menu({ items, label, icon = "more", cls = "", active = false, tr
     else if (e.key === "End") { e.preventDefault(); all[all.length - 1]?.focus(); }
     else if (e.key === "Tab") close();
   }
-  function choose(item) { if (disabled || item.disabled) return; anchor()?.focus({ preventScroll: true }); close(); item.onSelect(); }
+  function choose(item) {
+    if (disabled || item.disabled) return;
+    const fromTouch = keepFocus && touchOpen.current;
+    close();
+    if (!fromTouch) anchor()?.focus({ preventScroll: true });
+    item.onSelect();
+  }
   return html`<div class=${`menu ${cls}`}>
     ${context ? null : html`<button ref=${btn} id=${triggerId} type="button" class=${`${triggerClass}${active ? " active" : ""}`} aria-haspopup="menu" aria-expanded=${open ? "true" : "false"} disabled=${disabled} inert=${held}
-      aria-label=${label || t("app.more")} title=${label || t("app.more")} onClick=${() => { if (!disabled) { if (!open) onOpen?.(); setOpen(!open); } }}
-      onKeyDown=${(e) => { if (!disabled && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); onOpen?.(); setOpen(true); } }}>${trigger === undefined ? html`<${Icon} name=${icon} />` : trigger}</button>`}
+      aria-label=${label || t("app.more")} title=${label || t("app.more")}
+      onPointerDown=${(e) => { touchOpen.current = keepFocus && (e.pointerType === "touch" || e.pointerType === "pen"); }}
+      onMouseDown=${(e) => { if (keepFocus && touchOpen.current) e.preventDefault(); }}
+      onClick=${(e) => { if (!disabled) { if (e.detail === 0) touchOpen.current = false; if (!open) onOpen?.(); setOpen(!open); } }}
+      onKeyDown=${(e) => { touchOpen.current = false; if (!disabled && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); onOpen?.(); setOpen(true); } }}>${trigger === undefined ? html`<${Icon} name=${icon} />` : trigger}</button>`}
     ${open && !disabled ? html`<div data-trust="menu" ref=${list} popover=${anchored ? "manual" : undefined} class=${`menu-list${anchored ? " menu-anchored" : ""}${fit ? placement : ""}`} role="menu" aria-label=${label || t("app.more")} onKeyDown=${onKey}>
       ${leading || null}
       ${shown.map(item => item.heading
