@@ -108,7 +108,7 @@ try {
       // The app focuses the box as the chat opens; no tap, no keyboard: it must not be lifted.
       const quiet: any = await call("__read"); need(quiet.kb === 844 && quiet.input[1] > 780, `2-box: a chat just opened has its box in its own place (${JSON.stringify([quiet.field, quiet.input, quiet.kb])})`);
       const up = await during(() => page.locator("#msgIn").tap()); await shot("2-box-1-open");
-      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP) <= 1 && up.last.head[1] < up.before.head[1] && (up.last.input[1] - up.last.input[0]) <= 44, `2-box: slim header + flat box directly on keyboard (0 px gap, M-6009) (${JSON.stringify({ headBefore: up.before.head, headAfter: up.last.head, input: up.last.input, kb: up.last.kb, field: up.last.field })})`);
+      still(up, "2-box opening"); need(up.last.field === "msgIn" && up.last.kb === TOP && Math.abs(up.last.input[1] - TOP) <= 1 && up.last.head[1] < up.before.head[1] && (up.last.input[1] - up.last.input[0]) <= 46, `2-box: slim header + flat box directly on keyboard (0 px gap, M-6009) (${JSON.stringify({ headBefore: up.before.head, headAfter: up.last.head, input: up.last.input, kb: up.last.kb, field: up.last.field })})`);
       // Where the keyboard would have the box: 0 px on its edge once that reaches it, else in its own place.
       // …and where the longest wait for a frame was, with the tap's own times: a hitch at the first lift is to be seen here (no check).
       const pace = async (d: any) => {
@@ -143,7 +143,7 @@ try {
       need(covered, "4-chat: the messages go under the header, not over it");
       const back = await during(leave); need(JSON.stringify([back.last.input, back.last.rows, back.last.head]) === JSON.stringify([go.before.input, go.before.rows, go.before.head]), "4-chat: all back in place");
       await chat(`/ui/chat/${encodeURIComponent(short)}`); const few = await during(() => page.locator("#msgIn").tap()); await shot("4-chat-short");
-      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]) && (few.last.input[1] - few.last.input[0]) <= 44, `4-chat, a short chat: its message is between the header and the flat box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
+      need(few.last.rows.every((r: any) => r[0] >= few.last.head[1] - 1 && r[1] <= few.last.input[0]) && (few.last.input[1] - few.last.input[0]) <= 46, `4-chat, a short chat: its message is between the header and the flat box (${JSON.stringify([few.last.head, few.last.rows, few.last.input])})`);
       // A reply comes in while the keyboard stays up: first it uses the room, then it is longer than the view. Each time its end is above the box.
       const said = async (text: string) => { fx.fm.emitSseEvent("message", { instance: short, sender: short, role: "agent", text, ts: new Date().toISOString() }); await page.waitForTimeout(700); return await call("__read") as any; };
       for (const [n, text] of [["1", "One line.\n\nAnd another one.\n\n- a\n- b\n- c"], ["2", Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of a longer reply.`).join("\n\n")]] as const) {

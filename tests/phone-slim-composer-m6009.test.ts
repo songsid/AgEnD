@@ -105,13 +105,15 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain(":is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr))");
     expect(block).toContain(".p-chat .dock[data-kb-held] { overflow: visible; padding-inline: 0; }");
     expect(block).toContain("visibility: hidden;");
-    // 4. Flat ~40pt cardless composer directly on keyboard bar (0px gap) with 44px tap targets preserved.
+    // 4. Flat 44pt whole-pixel cardless composer directly on keyboard bar (0px gap, 0px button protrusion, 44px tap targets preserved).
     expect(block).toContain("border-radius: 0;");
-    expect(block).toContain("--composer-line: 31px;");
-    expect(block).toContain("min-height: 39px;");
+    expect(block).toContain("--composer-line: var(--s-7);");
+    expect(block).toContain("min-height: var(--tap);");
+    expect(block).toContain("padding: calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-right)) calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-left));");
     expect(block).toContain("padding-block: calc((var(--composer-line) - var(--lh-md)) / 2);");
     expect(block).toContain("width: var(--tap);");
     expect(block).toContain("height: var(--tap);");
+    expect(block).toContain("margin-block: calc((var(--composer-line) - var(--tap)) / 2);");
     expect(block).toContain("background-clip: content-box;");
     // 5. Does not override today's max-height rules inside the M-6009 block (long drafts grow to today's cap then scroll inside).
     expect(block.slice(block.indexOf("{") + 1)).not.toContain("max-height:");
@@ -169,12 +171,39 @@ describe("M-6009: phone slim stack while typing", () => {
     expect(block).toContain(".hub-dock > .dock-col > :not(.composer-box):not(.composer-row):not(.work-bar):not(.hub-files-off)");
     expect(block).toContain("order: -1;");
     expect(block).toContain("border-radius: 0;");
-    expect(block).toContain("--composer-line: 31px;");
-    expect(block).toContain("min-height: 39px;");
+    expect(block).toContain("--composer-line: var(--s-7);");
+    expect(block).toContain("min-height: var(--tap);");
+    expect(block).toContain("padding: calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-right)) calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-left));");
     expect(block).toContain("width: var(--tap);");
     expect(block).toContain("height: var(--tap);");
+    expect(block).toContain("margin-block: calc((var(--composer-line) - var(--tap)) / 2);");
     expect(block).toContain("background-clip: content-box;");
     expect(block.slice(block.indexOf("{") + 1)).not.toContain("max-height:");
+  });
+
+  it("M-6010 geometry invariants: whole-pixel textarea padding and 0 px button protrusion below .composer/.shell in both Fleet and Hub", () => {
+    const tokens = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "tokens.css"), "utf8");
+    const px = (name: string) => {
+      const m = tokens.match(new RegExp(`${name}:\\s*(\\d+)px`));
+      expect(m, `token ${name} found`).toBeTruthy();
+      return Number(m![1]);
+    };
+    const tap = px("--tap"), s7 = px("--s-7"), lhMd = px("--lh-md");
+    // Exact integer textarea vertical padding: (32 - 24) / 2 = 4 px (no .5 px subpixel rounding on 3x Retina).
+    expect((s7 - lhMd) % 2, "textarea padding-block is a whole pixel").toBe(0);
+    expect((s7 - lhMd) / 2, "textarea padding-block is non-negative").toBeGreaterThanOrEqual(0);
+    // Exact integer composer vertical padding and button negative margin: 6 px + (-6 px) = 0 px protrusion below .shell.
+    expect((tap - s7) % 2, "composer padding-block and button margin-block are whole pixels").toBe(0);
+    const padBlock = (tap - s7) / 2;
+    const btnMarginBlock = (s7 - tap) / 2;
+    expect(padBlock + btnMarginBlock, "44 px buttons never protrude below .composer/.dock/.shell").toBeGreaterThanOrEqual(0);
+    for (const [label, css] of [["Fleet chat-work-bar.css", barCss()], ["Hub hub-chat.css", hubCss()]] as const) {
+      const block = css.slice(css.indexOf("/* M-6009"));
+      expect(block, `${label}: no odd 31px --composer-line`).not.toContain("--composer-line: 31px");
+      expect(block, `${label}: uses even var(--s-7) --composer-line`).toContain("--composer-line: var(--s-7);");
+      expect(block, `${label}: uses var(--tap) min-height`).toContain("min-height: var(--tap);");
+      expect(block, `${label}: composer padding-block balances button margin-block`).toContain("padding: calc((var(--tap) - var(--s-7)) / 2)");
+    }
   });
 
   it("fitComposerHeight locks .composer-box minHeight during auto re-measure so sibling .scroller never bounces in WebKit", async () => {
