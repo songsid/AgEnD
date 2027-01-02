@@ -17740,7 +17740,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         checkpoint(file);
         placed = file;
       } }));
-      if (result.carried && source && to.account && receipt && placed && this.pendingClaudeHolds && holdsEnabled(this.dataDir)) {
+      if (result.carried && source && receipt && placed && this.pendingClaudeHolds && holdsEnabled(this.dataDir)) {
         this.pendingClaudeHolds.set(name, { id: receipt, agent: name, profile: source, target: to.account,
           project: from.folder, session: from.id, placed });
       }

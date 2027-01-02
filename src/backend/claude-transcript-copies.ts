@@ -4,8 +4,16 @@ import { constants, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, 
 import { open, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { claudeConfigDirFor } from "./claude-code.js";
 import { atomicWriteFileSync } from "../atomic-write.js";
 import { credentialProfileHome, isCredentialProfileName, isSharedCredentialProfile } from "./credential-profile.js";
+
+/** Only the destination can be the default account. Receipts still require a named source. */
+export function holdTargetDir(home: string, target: string | null): string {
+  if (target === null) return claudeConfigDirFor(null);
+  check(isCredentialProfileName(target) && !isSharedCredentialProfile(target));
+  return credentialProfileHome(home, "claude-code", target);
+}
 
 const WEEK = 7 * 86_400_000;
 // A manual clean has a deadline. An automatic hold has none, even after recovery.
@@ -178,7 +186,7 @@ export class ClaudeTranscriptCopies {
 
   /** Only the switch that just recorded this stopped source can request a hold.
    * Check again after hashing both files. No delayed discovery or retry from the inventory. */
-  async hold(id: string, expected: { agent: string; project: string; session: string; profile: string; target: string },
+  async hold(id: string, expected: { agent: string; project: string; session: string; profile: string; target: string | null },
     confirmed: (path: string, bytes: number, ino: bigint) => boolean): Promise<boolean> {
     if (this.busy) return false;
     this.busy = true;
@@ -186,8 +194,8 @@ export class ClaudeTranscriptCopies {
       const c = this.read(id);
       check(c.until === null && c.movingUntil === undefined && c.agent === expected.agent && c.project === expected.project &&
         c.session === expected.session && c.profile === expected.profile);
-      check(isCredentialProfileName(expected.target) && !isSharedCredentialProfile(expected.target) && expected.profile !== expected.target);
-      const dest = credentialProfileHome(this.home, "claude-code", expected.target);
+      check(expected.profile !== expected.target);
+      const dest = holdTargetDir(this.home, expected.target);
       check(this.current(c.agent, c.project, c.profile) === dest);
       const verify = await this.validate(c);
       check(confirmed(c.path, c.bytes, inspect(c.path).ino));

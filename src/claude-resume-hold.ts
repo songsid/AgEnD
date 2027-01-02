@@ -1,7 +1,6 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { credentialProfileHome } from "./backend/credential-profile.js";
-import type { ClaudeTranscriptCopies } from "./backend/claude-transcript-copies.js";
+import { holdTargetDir, type ClaudeTranscriptCopies } from "./backend/claude-transcript-copies.js";
 import { loadLedger } from "./cache-ledger-load.js";
 import { readConversationRecord, readStatusLine } from "./claude-conversation.js";
 import { claudeProfileSpans } from "./claude-profile-history.js";
@@ -12,7 +11,7 @@ export interface PendingClaudeHold {
   project: string;
   session: string;
   profile: string;
-  target: string;
+  target: string | null;
   placed: { path: string; ino: number; size: number };
 }
 
@@ -44,7 +43,7 @@ export async function holdAfterResume(home: string, dir: string, copy: PendingCl
   try {
     if (!holdsEnabled(home) || !current()) return "skip";
     if (!confirmed()) return "waiting";
-    const expected = join(credentialProfileHome(home, "claude-code", target), "projects", project, session + ".jsonl");
+    const expected = join(holdTargetDir(home, target), "projects", project, session + ".jsonl");
     if (placed.path !== expected) return "skip";
     const ledger = await loadLedger(join(dir, "cache-ledger.json"));
     const dest = ledger.files[expected];
