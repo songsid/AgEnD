@@ -143,53 +143,48 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
 
 /** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, each with its folder. */
 const KEEP_BACKUPS = 3;
-/** When these were moved aside (ms, oldest first). Only names that carryBackupName gives: whatever else somebody put beside them is not AgEnD's. */
-async function backupTimes(dir: string, base: string): Promise<number[]> {
-  const at = (n: string) => Date.parse(n.slice(`${base}.agend-backup-`.length).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3}Z)$/, "T$1:$2:$3.$4"));
-  return (await readdir(dir).catch(() => [])).filter((n) => n.startsWith(`${base}.agend-backup-`) && Number.isFinite(at(n)) && n === carryBackupName(base, at(n))).map(at).sort((x, y) => x - y);
+/** When these were moved aside (ms, oldest first). Only names that `named` gives: whatever else somebody put beside them is not AgEnD's. */
+async function timesOf(dir: string, base: string, named = carryBackupName): Promise<number[]> {
+  const at = (n: string) => Date.parse(n.slice(named(base, 0).length - 24).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3}Z)$/, "T$1:$2:$3.$4"));
+  return (await readdir(dir).catch(() => [])).filter((n) => n.startsWith(base) && Number.isFinite(at(n)) && n === named(base, at(n))).map(at).sort((x, y) => x - y);
 }
 /** `made`: the one this copy has just moved aside. It is never one of the old ones. */
 async function pruneBackups(dir: string, sid: string, made: number): Promise<void> {
   try {
-    const name = `${sid}.jsonl`, versions = await backupTimes(dir, name), old = versions.slice(0, -KEEP_BACKUPS).filter((v) => v !== made), remove = (base: string, at: number) => rm(join(dir, carryBackupName(base, at)), { recursive: true, force: true });
-    // A folder belongs to the version it was moved aside with. AgEnD 2.5.1 named it a moment later than its transcript.
-    for (const at of await backupTimes(dir, sid)) { const of = versions.filter((v) => v <= at).at(-1); if (versions.length && (of === undefined || old.includes(of))) await remove(sid, at); }
-    for (const at of old) await remove(name, at);
+    const name = `${sid}.jsonl`, files = await timesOf(dir, name), folders = await timesOf(dir, sid), remove = (base: string, at: number) => rm(join(dir, carryBackupName(base, at)), { recursive: true, force: true });
+    // A folder belongs to the version of its time. AgEnD 2.5.1 named it a moment later than its transcript. Any other is a version without one.
+    const versionOf = (at: number) => files.includes(at) ? at : files.filter((f) => f < at && at - f < 60_000 && !folders.includes(f)).at(-1) ?? at;
+    const versions = [...new Set([...files, ...folders.map(versionOf)])].sort((x, y) => x - y), old = versions.slice(0, -KEEP_BACKUPS).filter((v) => v !== made);
+    for (const at of folders) if (old.includes(versionOf(at))) await remove(sid, at);
+    for (const at of files) if (old.includes(at)) await remove(name, at);
   } catch { /* one too many is no harm */ }
 }
 
-/** M-5980: an earlier state of a conversation that a copy took the place of. Its size is in the name: with another one, somebody has written to it since. */
-const olderName = (name: string, at: number, size: number) => `${carryBackupName(name, at).replace(".agend-backup-", ".agend-older-")}-${size}`;
-/** Puts what only `theirs` has into the staged folder. False: something in it is no earlier state of ours, so it is a version of its own. */
-async function takeIn(theirs: string, staged: string): Promise<boolean> {
-  for (const e of await readdir(theirs, { withFileTypes: true })) {
-    const from = join(theirs, e.name), to = join(staged, e.name), mine = await lstat(to).catch(() => null);
-    if (!mine) await cp(from, to, { recursive: true, errorOnExist: true, force: false });
-    else if (e.isDirectory() && mine.isDirectory()) { if (!await takeIn(from, to)) return false; }
-    else if (!e.isFile() || !mine.isFile() || !await isOlderCopy(from, (await stat(from)).size, to, mine.size)) return false;
+/** M-5980: an earlier state of a conversation that a copy took the place of. */
+const olderName = (name: string, at: number) => carryBackupName(name, at).replace(".agend-backup-", ".agend-older-");
+/** Whether all that is in the folder `older` is in `now` too, as it is or grown since. `add`: what is missing there is put in. */
+async function standsIn(older: string, now: string, add = false): Promise<boolean> {
+  for (const e of await readdir(older, { withFileTypes: true })) {
+    const from = join(older, e.name), to = join(now, e.name), there = await lstat(to).catch(() => null);
+    if (!there) { if (!add) return false; await cp(from, to, { recursive: true, errorOnExist: true, force: false }); }
+    else if (e.isDirectory() && there.isDirectory()) { if (!await standsIn(from, to, add)) return false; }
+    else if (!e.isFile() || !there.isFile() || !await isOlderCopy(from, (await stat(from)).size, to, there.size)) return false;
   }
   return true;
 }
-/** Anything in this folder written at `since` or later. Some drives keep times to two seconds only. */
-async function writtenSince(dir: string, since: number): Promise<boolean> {
-  for (const e of await readdir(dir, { withFileTypes: true })) { const p = join(dir, e.name); if ((await lstat(p)).mtimeMs >= since - 2_000 || e.isDirectory() && await writtenSince(p, since)) return true; }
-  return false;
-}
 /**
- * M-5980: removes the earlier states that copies before this start have set aside under this account. One that somebody has written to
- * since is a version of its own, and is kept as those are. Best effort: what can't be told stays for the next start.
+ * M-5980: removes the earlier states that copies before this start have set aside under this account, each only when all of it stands in
+ * the conversation there now. So one stays that somebody has written to since, or whose copy was stopped. Best effort.
  */
 export async function dropOlderCopies(configDir: string, workingDirectory: string, sid: string): Promise<void> {
   if (!SESSION_ID.test(sid)) return;
-  const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), name = `${sid}.jsonl`, names = await readdir(dir).catch(() => [] as string[]);
-  const ends = new Set(names.flatMap((n) => [name, sid].flatMap((base) => n.startsWith(`${base}.agend-older-`) ? [n.slice(base.length)] : [])));
-  for (const end of ends) try {
-    const [, day, time, ms, size] = /^\.agend-older-(\d{4}-\d\d-\d\d)T(\d\d-\d\d-\d\d)-(\d{3})Z-(\d+)$/.exec(end) ?? [], at = Date.parse(`${day}T${time?.replace(/-/g, ":")}.${ms}Z`);
-    if (!Number.isFinite(at)) continue;
-    const file = join(dir, name + end), folder = join(dir, sid + end), hasFile = names.includes(name + end), hasFolder = names.includes(sid + end);
-    if ((!hasFile || (await lstat(file)).size === Number(size)) && (!hasFolder || !await writtenSince(folder, at))) { if (hasFolder) await rm(folder, { recursive: true, force: true }); if (hasFile) await unlink(file); continue; }
-    const as = Math.max(at, ...[...await backupTimes(dir, name), ...await backupTimes(dir, sid)].map((x) => x + 1));
-    if (hasFolder) await rename(folder, join(dir, carryBackupName(sid, as))); if (hasFile) await rename(file, join(dir, carryBackupName(name, as)));
+  const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), name = `${sid}.jsonl`, older = await timesOf(dir, name, olderName), folders = await timesOf(dir, sid, olderName);
+  for (const at of new Set([...older, ...folders])) try {
+    const file = join(dir, olderName(name, at)), folder = join(dir, olderName(sid, at));
+    if (older.includes(at) && !await isOlderCopy(file, (await stat(file)).size, join(dir, name), (await stat(join(dir, name))).size)) continue;
+    if (folders.includes(at) && !await standsIn(folder, join(dir, sid))) continue;
+    if (folders.includes(at)) await rm(folder, { recursive: true, force: true });
+    if (older.includes(at)) await unlink(file);
   } catch { /* next time */ }
 }
 const CHANGED = "the new profile's copy of this conversation changed during the carry", NO_LINKS = ["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EMLINK", "EXDEV"];
@@ -254,10 +249,10 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     await copyFile(source, tmpFile, fsConstants.COPYFILE_FICLONE);
     if (await sizeOf(join(fromDir, sid)) !== null) await cp(join(fromDir, sid), tmpFolder, { recursive: true, errorOnExist: false, force: true });
     // Switching back, the folder there has files of its own: they come along.
-    if (!another && await sizeOf(folder) !== null) { await mkdir(tmpFolder, { recursive: true }); another = !await takeIn(folder, tmpFolder); }
+    if (!another && await sizeOf(folder) !== null) { await mkdir(tmpFolder, { recursive: true }); another = !await standsIn(folder, tmpFolder, true); }
     // One time for both: they are one version. Later than any kept one, also after the clock was set back: the names say which is the newest.
-    let at = another ? Math.max(since, ...[...await backupTimes(toDir, name), ...await backupTimes(toDir, sid)].map((x) => x + 1)) : since;
-    const named = (base: string) => join(toDir, another ? carryBackupName(base, at) : olderName(base, at, before?.size ?? 0));
+    let at = another ? Math.max(since, ...[...await timesOf(toDir, name), ...await timesOf(toDir, sid)].map((x) => x + 1)) : since;
+    const named = (base: string) => join(toDir, another ? carryBackupName(base, at) : olderName(base, at));
     while (await sizeOf(named(name)) !== null || await sizeOf(named(sid)) !== null) at++;
     kept = { file: named(name), folder: named(sid), at };
 

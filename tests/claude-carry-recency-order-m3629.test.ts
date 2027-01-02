@@ -120,7 +120,7 @@ describe("#6287: whatever was there, and whatever somebody writes while a copy i
     }
   });
   it("the clean-up leaves alone what isn't a name AgEnD gives", async () => {
-    const w = setup(whole, null), mine = [`${SID}.jsonl.agend-older-mine`, `${SID}.jsonl.agend-older-2026-13-45T00-00-00-000Z-5`, `${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z-5.txt`, `x${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z-4`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
+    const w = setup(whole, null), mine = [`${SID}.jsonl.agend-older-mine`, `${SID}.jsonl.agend-older-2026-13-45T00-00-00-000Z`, `${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z.txt`, `x${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
     await w.nextStart(); expect(readdirSync(w.toProj).sort()).toEqual([`${SID}.jsonl`, ...mine].sort());
   });
 });
