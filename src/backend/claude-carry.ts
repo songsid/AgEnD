@@ -14,7 +14,7 @@
  * already in place of the older one — which the fresh start leaves unused.
  */
 import { constants as fsConstants } from "node:fs";
-import { copyFile, cp, mkdir, open, readdir, rename, rm, stat, statfs, utimes } from "node:fs/promises";
+import { copyFile, cp, link, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { claudeProjectKey } from "./claude-code.js";
 
@@ -158,6 +158,36 @@ async function pruneBackups(dir: string, sid: string, made: number): Promise<voi
   } catch { /* one too many is no harm */ }
 }
 
+/**
+ * M-5980: puts a staged folder's files into `dest`, each on its own and never over another: one that differs is set aside first, in `aside`.
+ * What it gives back undoes it. Somebody else can write there meanwhile, so only files that are still as they were placed come out, and only
+ * empty folders. What was set aside goes back, or beside the one that stands there now.
+ */
+async function placeFolder(staged: string, dest: string, aside: string, at: number): Promise<() => Promise<void>> {
+  const steps: Array<() => Promise<unknown>> = []; let n = 0;
+  const undo = async () => { for (const step of steps.splice(0).reverse()) await step().catch(() => undefined); };
+  const look = (path: string) => lstat(path).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
+  const put = async (from: string, to: string): Promise<void> => {
+    const mine = await lstat(from); let there = await look(to);
+    if (there?.isFile() && mine.isFile() && there.size === mine.size && await isOlderCopy(to, there.size, from, mine.size)) return;
+    if (there && !(there.isDirectory() && mine.isDirectory())) {
+      await mkdir(aside, { recursive: true }); const kept = join(aside, String(n++));
+      await rename(to, kept); there = null; steps.push(async () => rename(kept, await look(to) ? carryBackupName(to, at) : to));
+    }
+    if (mine.isDirectory()) {
+      if (!there) { await mkdir(to); steps.push(() => rmdir(to)); }
+      for (const name of await readdir(from)) await put(join(from, name), join(to, name));
+      return;
+    }
+    // Both of these refuse when something stands there by now.
+    await link(from, to).catch(async (err: NodeJS.ErrnoException) => { if (err.code === "EEXIST") throw err; await cp(from, to, { errorOnExist: true, force: false }); });
+    const placed = await lstat(to);
+    steps.push(async () => { const now = await look(to); if (now && now.ino === placed.ino && now.size === placed.size && now.mtimeMs === placed.mtimeMs) await unlink(to); });
+  };
+  try { await put(staged, dest); } catch (err) { await undo(); throw err; }
+  return undo;
+}
+
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
   const sid = (req.sessionId ?? "").trim();
@@ -209,11 +239,11 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
 
   const tag = `.carry-${process.pid}-${Math.floor(started)}`;
   const tmpFile = join(toDir, `.${name}${tag}`);
-  const tmpFolder = join(toDir, `.${sid}${tag}`);
+  const tmpFolder = join(toDir, `.${sid}${tag}`), asideFolder = `${tmpFolder}-aside`;
   // M-3629 (#4408 review): replacing another history, the target's transcript AND its session folder are moved aside
   // whole (never merged into), and both are put back if the source can't take their place.
   const evidence = req.recordSource ? await stat(source, { bigint: true }).catch(() => null) : null;
-  const moved = { file: false, folder: false, placedFolder: false };
+  const moved = { file: false, folder: false }; let takeOut: (() => Promise<void>) | null = null;
   try {
     // A copy-on-write clone where the filesystem has one (btrfs, xfs, APFS), a plain copy elsewhere.
     await copyFile(source, tmpFile, fsConstants.COPYFILE_FICLONE);
@@ -225,31 +255,29 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     if (backup && backupFolder) {
       await rename(target, join(toDir, backup)); moved.file = true;
       if (await sizeOf(join(toDir, sid)) !== null) { await rename(join(toDir, sid), backupFolder); moved.folder = true; }
-      // The session's folder first, so the transcript never appears before the files it refers to.
-      if (sourceFolder) { await rename(tmpFolder, join(toDir, sid)); moved.placedFolder = true; }
-    } else if (sourceFolder) {
-      if (await sizeOf(join(toDir, sid)) === null) { await rename(tmpFolder, join(toDir, sid)); moved.placedFolder = true; }
-      else {
-        // Switching back: the folder is there already. It takes the copy's files; its own extra files stay.
-        await cp(tmpFolder, join(toDir, sid), { recursive: true, errorOnExist: false, force: true });
-        await rm(tmpFolder, { recursive: true, force: true });
-      }
     }
+    // The session's folder first, so the transcript never appears before the files it refers to. Switching back, it is there
+    // already: it takes the copy's files, and its own extra files stay.
+    if (sourceFolder) takeOut = await placeFolder(tmpFolder, join(toDir, sid), asideFolder, (req.now ?? Date.now)());
     const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
     await fence();
     await rename(tmpFile, target);
     if (staged) req.onTranscriptPlaced?.({ path: target, ino: staged.ino, size: staged.size });
   } catch (err) {
     // Never lose either: what was moved aside goes back, what was placed comes out.
-    if (moved.placedFolder) await rm(join(toDir, sid), { recursive: true, force: true }).catch(() => undefined);
-    if (backup && backupFolder) {
-      if (moved.folder) await rename(backupFolder, join(toDir, sid)).catch(() => undefined);
-      if (moved.file && await sizeOf(target) === null) await rename(join(toDir, backup), target).catch(() => undefined);
-    }
+    await takeOut?.();
+    if (backup && backupFolder && await sizeOf(target) === null) {
+      // Files somebody else put there meanwhile stay. Then the folder can't go back whole: what is missing is copied in, and it stays beside it.
+      if (moved.folder) await rename(backupFolder, join(toDir, sid)).catch(() => cp(backupFolder!, join(toDir, sid), { recursive: true, errorOnExist: false, force: false }).catch(() => undefined));
+      if (moved.file) await rename(join(toDir, backup), target).catch(() => undefined);
+    }   // else a new one stands there: the version moved aside stays kept, with its folder
     await rm(tmpFile, { force: true }).catch(() => undefined);
     await rm(tmpFolder, { recursive: true, force: true }).catch(() => undefined);
+    await rmdir(asideFolder).catch(() => undefined);   // only when everything in it went back
     return { carried: false, reason: `copy failed: ${(err as Error).message}` };
   }
+
+  for (const left of [tmpFolder, asideFolder]) await rm(left, { recursive: true, force: true }).catch(() => undefined);
 
   // Newest in its folder, so `--continue` picks it — even past another transcript dated ahead of this clock.
   const now = (req.now ?? Date.now)();
