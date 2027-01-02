@@ -1,4 +1,7 @@
 import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { takeSnapshot, SNAPSHOT_DIR } from "../src/update-snapshot.js";
+import { restoreHome } from "../src/update-restore.js";
+import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { holdAfterResume } from "../src/claude-resume-hold.js";
@@ -268,3 +271,41 @@ it.each(["off", "stale", "failed", "fresh", "missing", "short", "changed", "in u
     expect(existsSync(f.old)).toBe(true);
     expect(existsSync(f.held)).toBe(false);
   });
+
+it("also excludes receipts, history and the opt-out from restores of older manifests", () => {
+  for (const path of ["claude-transcript-copies", "claude-transcript-copies/a.held", "claude-transcript-copies/a.json",
+    "instances/a/claude-profile-history", "instances/a/claude-profile-history/s.json", "disable-claude-transcript-holds"]) {
+    expect(classify(path)).toMatchObject({ included: false, kind: "user-state" });
+    expect(preserveOnRestore(path)).toBe(true);
+    expect(preserveOnRestore(path.split("/").map(part => part + "-other").join("/"))).toBe(false);
+  }
+});
+
+it.each([true, false])("Go back preserves receipt identity and later transitions (held before snapshot=%s)", async before => {
+  const f = await resumed();
+  const root = mkdtempSync(join(tmpdir(), "claude-go-back-"));
+  homes.push(root);
+  const snapshot = join(root, "snapshot-source"), rollback = join(root, "rollback");
+  const dir = join(f.home, "instances", "agent"), marker = join(f.home, "disable-claude-transcript-holds");
+  for (const path of [snapshot, rollback, dir]) mkdirSync(path, { recursive: true });
+  const gone = { proveWritersGone: () => ({ ok: true as const }) };
+  const history = join("instances", "agent", "claude-profile-history", session + ".json");
+  expect(recordClaudeProfile(dir, f.record, f.record.launch, 1)).toBe(true);
+  if (before) expect(await f.hold()).toBe("held");
+  expect(takeSnapshot(f.home, snapshot, gone)).toMatchObject({ ok: true });
+  expect(existsSync(join(snapshot, SNAPSHOT_DIR, "claude-transcript-copies"))).toBe(false);
+  expect(existsSync(join(snapshot, SNAPSHOT_DIR, history))).toBe(false);
+  if (!before) expect(await f.hold()).toBe("held");
+  const own = { ...f.record.own, account: "third" };
+  const launch = { ...own, launch: randomUUID(), began: false };
+  expect(recordClaudeProfile(dir, { ...f.record, own, launch }, launch, 2)).toBe(true);
+  writeFileSync(marker, "");
+  const saved = readFileSync(join(f.home, history), "utf8");
+  expect(restoreHome(f.home, rollback, gone, { snapshotFrom: snapshot })).toEqual({ ok: true });
+  expect(readFileSync(join(f.home, history), "utf8")).toBe(saved);
+  expect(existsSync(marker)).toBe(true);
+  const store = f.make();
+  expect(await store.run({ action: "list" }, () => true)).toMatchObject({ rows: [{ id: f.id, until: "retained" }] });
+  expect(await store.run({ action: "restore", id: f.id }, () => true)).not.toBeNull();
+  expect(readFileSync(f.old, "utf8")).toBe(f.content);
+});
