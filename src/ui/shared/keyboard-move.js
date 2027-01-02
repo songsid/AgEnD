@@ -335,7 +335,7 @@ export function createLift({ isComposing = () => false } = {}) {
         }
       }
       if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
-      const from = px, chatFrom = chat, soon = (first && !reuseSlim) || !!frame; px = want; put(on.host, "data-kb-lifted", px);
+      const from = px, chatFrom = chat, soon = (first && !(reuseSlim && (reopenHost > 0 || reopenThread > 0))) || !!frame; px = want; put(on.host, "data-kb-lifted", px);
       if (on.thread) {
         chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
         if (on.latest) put(on.latest, "data-kb-follows", px);
