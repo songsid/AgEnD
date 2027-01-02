@@ -15,7 +15,7 @@ const hook: { target: string | null; late: string; fired: boolean; at: number; o
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   return { ...real, open: vi.fn(async (path: string, flags?: string) => {
-    const fh = await real.open(path, flags);
+    const fh = await real.open(path, flags); hook.on?.("after open", String(path), "");
     if (hook.target && String(path) === hook.target && !hook.fired && ++hook.opens === hook.at) {
       const close = fh.close.bind(fh);
       fh.close = async () => { await close(); if (!hook.fired) { hook.fired = true; appendFileSync(hook.target!, hook.late); } };
@@ -86,7 +86,7 @@ describe("#6287: whatever was there, and whatever somebody writes while a copy i
     return { toProj, target, folder: join(toProj, SID), all, source: () => JSON.stringify(all(fromProj)), copy: () => carryClaudeConversation({ sessionId: SID, workingDirectory: work, fromConfigDir: from, toConfigDir: to, freeBytes: async () => 1e12, sourceIsOwn: true }), nextStart: () => dropOlderCopies(to, work, SID) };
   };
   const KINDS = { "an older copy": older, "the same": whole, "another version": another, "none": null } as const;
-  const FOLDERS = { "no folder": null, "an earlier state of it": { "tool-results/r1.txt": "ours", "only-theirs.txt": "ONLY THEIRS" }, "one that differs": { "tool-results/r1.txt": "ANOTHER RESULT" }, "a folder where a file comes, and the other way round": { "tool-results/r1.txt/extra.txt": "ONLY HERE", "subagents": "A FILE, ONLY HERE" } } as const;
+  const FOLDERS = { "no folder": null, "an earlier state of it": { "tool-results/r1.txt": "ours", "only-theirs.txt": "ONLY THEIRS" }, "one that differs": { "tool-results/a.txt": "ONLY THEIRS, before it", "tool-results/r1.txt": "ANOTHER RESULT", "tool-results/z/z.txt": "ONLY THEIRS, after it" }, "a folder where a file comes, and the other way round": { "tool-results/r1.txt/extra.txt": "ONLY HERE", "subagents": "A FILE, ONLY HERE" } } as const;
   /** By name, as a program does that opens, writes and closes; or into a file it has had open all along. */
   const WRITES = ["a turn", "a new result", "more of a result", "a turn, opened before", "more of a result, opened before"] as const;
 
@@ -119,9 +119,20 @@ describe("#6287: whatever was there, and whatever somebody writes while a copy i
       const now = w.all(); expect(now[`${SID}.jsonl`]).toBe(whole); expect(now[join(SID, "tool-results/r1.txt")]).toBe("ours, grown"); expect(now[join(SID, "only-theirs.txt")], kind).toBe(kind === "another version" ? undefined : "ONLY THEIRS");
     }
   });
+  it("Prism on #6287: somebody who has had a file open all along writes to it while the next start compares: it stays, and is gone once the conversation has it", async () => {
+    let written = 0;
+    for (const name of ["transcript", "result"] as const) for (let moment = 0; ; moment++) {
+      const w = setup(older, FOLDERS["an earlier state of it"]), open = name === "transcript" ? w.target : join(w.folder, "tool-results", "r1.txt"), fd = openSync(open, "a"); expect(await w.copy()).toMatchObject({ carried: true }); let n = 0;
+      hook.on = (op, path) => { if (op === "after open" && path.includes(".agend-older-") && n++ === moment) writeSync(fd, "LATE"); }; await w.nextStart(); hook.on = undefined; closeSync(fd); if (n <= moment) break; written++;
+      expect(Object.values(w.all()).join("\0"), `${name}, moment ${moment}`).toContain("LATE"); await w.nextStart(); expect(Object.values(w.all()).join("\0")).toContain("LATE");
+    }
+    expect(written).toBeGreaterThanOrEqual(4);
+  });
   it("one small file that differs keeps the folder as a version, not the whole transcript with it", async () => {
     const w = setup(older, FOLDERS["one that differs"]), r = await w.copy(); expect(r).toMatchObject({ carried: true, backedUpFolder: expect.stringContaining(`${SID}.agend-backup-`) }); expect(r).not.toHaveProperty("backedUp"); await w.nextStart();
     const names = readdirSync(w.toProj).sort(); expect(names).toEqual([SID, `${SID}.jsonl`, (r as { backedUpFolder: string }).backedUpFolder].sort()); expect(w.all()[join((r as { backedUpFolder: string }).backedUpFolder, "tool-results/r1.txt")]).toBe("ANOTHER RESULT");
+    // What only it had is in the conversation that goes on, whatever comes before or after the file that differs.
+    const live = w.all(); expect(live[join(SID, "tool-results/a.txt")]).toBe("ONLY THEIRS, before it"); expect(live[join(SID, "tool-results/z/z.txt")]).toBe("ONLY THEIRS, after it"); expect(live[join(SID, "tool-results/r1.txt")]).toBe("ours, grown");
   });
   it("the clean-up leaves alone what isn't a name AgEnD gives", async () => {
     const w = setup(whole, null), mine = [`${SID}.jsonl.agend-older-mine`, `${SID}.jsonl.agend-older-2026-13-45T00-00-00-000Z`, `${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z.txt`, `x${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");

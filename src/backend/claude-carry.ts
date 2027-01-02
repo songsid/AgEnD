@@ -7,11 +7,11 @@
  * session into the new profile and making it the newest there lets the relaunch's `--continue` pick it up — verified on
  * a real account with claude 2.1.296 (#1753).
  *
- * Copy, never move: the old profile keeps its original untouched, so switching back still has it. Everything is written
- * under a temporary name and renamed into place, so claude never sees a half-copied transcript. A failure says why, and
- * the caller then starts fresh with a handover, as before. Up to the rename into place the target is left as it was;
- * the one step after it (dating the copy as the newest) can fail with the copy already there — or, switching back,
- * already in place of the older one — which the fresh start leaves unused.
+ * Copy, never move: the old profile keeps its original untouched, so switching back still has it, and a copy that fails needs nothing put
+ * back. Everything is staged under a temporary name, so claude never sees a half-copied transcript. What the new profile has of this
+ * conversation is first moved aside under a name of its own, and the copy removes none of it (M-5980). So a failure can leave
+ * it there, beside where it was, and the next start tries again. A failure says why, and the caller starts fresh with a handover.
+ * The one step after the copy is in place (dating it as the newest) can fail too, with the copy already there.
  */
 import { constants as fsConstants } from "node:fs";
 import { copyFile, cp, link, lstat, mkdir, open, readdir, rename, rm, stat, statfs, unlink, utimes } from "node:fs/promises";
@@ -162,15 +162,22 @@ async function pruneBackups(dir: string, sid: string, made: number): Promise<voi
 
 /** M-5980: an earlier state of a conversation that a copy took the place of. */
 const olderName = (name: string, at: number) => carryBackupName(name, at).replace(".agend-backup-", ".agend-older-");
-/** Whether all that is in the folder `older` is in `now` too, as it is or grown since. `add`: what is missing there is put in. */
+/** Whether all that is in the folder `older` is in `now` too, as it is or grown since. `add`: what is missing there is put in, whatever else differs. */
 async function standsIn(older: string, now: string, add = false): Promise<boolean> {
+  let all = true;
   for (const e of await readdir(older, { withFileTypes: true })) {
     const from = join(older, e.name), to = join(now, e.name), there = await lstat(to).catch(() => null);
     if (!there) { if (!add) return false; await cp(from, to, { recursive: true, errorOnExist: true, force: false }); }
-    else if (e.isDirectory() && there.isDirectory()) { if (!await standsIn(from, to, add)) return false; }
-    else if (!e.isFile() || !there.isFile() || !await isOlderCopy(from, (await stat(from)).size, to, there.size)) return false;
+    else if (e.isDirectory() && there.isDirectory()) { if (!await standsIn(from, to, add)) all = false; }
+    else if (!e.isFile() || !there.isFile() || !await isOlderCopy(from, (await stat(from)).size, to, there.size)) all = false;
+    if (!all && !add) return false;
   }
-  return true;
+  return all;
+}
+/** What a file, or a folder with all in it, looks like from outside: another one once somebody has written to it. */
+async function looksLike(path: string): Promise<string> {
+  const st = await lstat(path), own = `${st.ino} ${st.size} ${st.mtimeMs}`;
+  return st.isDirectory() ? [own, ...await Promise.all((await readdir(path)).sort().map(async (n) => `${n}: ${await looksLike(join(path, n))}`))].join("\n") : own;
 }
 /**
  * M-5980: removes the earlier states that copies before this start have set aside under this account, each only when all of it stands in
@@ -181,10 +188,13 @@ export async function dropOlderCopies(configDir: string, workingDirectory: strin
   const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), name = `${sid}.jsonl`, older = await timesOf(dir, name, olderName), folders = await timesOf(dir, sid, olderName);
   for (const at of new Set([...older, ...folders])) try {
     const file = join(dir, olderName(name, at)), folder = join(dir, olderName(sid, at));
+    const was = { file: older.includes(at) && await looksLike(file), folder: folders.includes(at) && await looksLike(folder) };
     if (older.includes(at) && !await isOlderCopy(file, (await stat(file)).size, join(dir, name), (await stat(join(dir, name))).size)) continue;
     if (folders.includes(at) && !await standsIn(folder, join(dir, sid))) continue;
-    if (folders.includes(at)) await rm(folder, { recursive: true, force: true });
-    if (older.includes(at)) await unlink(file);
+    // Comparing takes a while, and somebody can have had one of them open since before it was set aside.
+    if (was.file && await looksLike(file) !== was.file || was.folder && await looksLike(folder) !== was.folder) continue;
+    if (was.folder) await rm(folder, { recursive: true, force: true });
+    if (was.file && await looksLike(file) === was.file) await unlink(file);
   } catch { /* next time */ }
 }
 const CHANGED = "the new profile's copy of this conversation changed during the carry", NO_LINKS = ["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EMLINK", "EXDEV"];
