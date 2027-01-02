@@ -1,6 +1,6 @@
 /** M-5961: the record of an agent's own Claude conversation, rule by rule, on real files with invented conversations. No CLI. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { handoverText } from "../src/cli-switch-handover.js";
 import { HANDOVER_END, SNAPSHOT_END } from "../src/session-openings.js";
@@ -123,10 +123,6 @@ describe("what the last launch left", () => {
     const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: [{ what: "may-be-missing" }], launch: null });
     put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toMatchObject([{ what: "may-be-missing" }, { what: "clear-unseen" }]); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
-  it("work in a new conversation that no checkpoint saw, in a file that can't be read at the close: not silent, the chat hears that messages may be missing", () => {
-    put(A, 1); put(B, 2); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); chmodSync(at(B, 2), 0); expect(m.closeLaunch(a, r, status(2))).toMatchObject({ own: { ...A, id: id(1) }, due: [{ what: "may-be-missing" }] }); chmodSync(at(B, 2), 0o600);
-    expect(m.closeLaunch(a, r, status(2))).toMatchObject({ own: { ...B, id: id(2) }, due: [] }); chmodSync(at(A, 1), 0); expect(m.closeLaunch(a, own(A, 1, ran(A, 1, false)), status(1)).due).toEqual([]); chmodSync(at(A, 1), 0o600);   // its own: the start says that it can't be opened
-  });
   it("one that can't be read now changes nothing; whether a message is missing from it can't be told, so the chat hears it", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r)).toBe(r); expect(m.closeLaunch(a, r, null, { version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: 1, before: null } as never)).toEqual({ ...r, launch: null, due: [{ id: expect.any(String), what: "may-be-missing" }] }); });
 });
 
@@ -144,9 +140,11 @@ describe("what a start does", () => {
     r = say(r, B); expect(r.due).toEqual([]); expect(m.beginsNew(r, B, "copy-failed").due).toEqual([]); expect(m.beginsNew(r, C, "copy-failed").due).toMatchObject([{ what: "copy-failed" }]); expect(m.beginsNew(r, B, "unreadable").due).toMatchObject([{ what: "unreadable" }]);
     expect(m.goesOn(r, { ...B, id: id(1) })).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back" }], told: undefined }); expect(say(m.goesOn(r, { ...B, id: id(1) }), B)).toHaveProperty("due", []);
   });
-  it("a message lost again while the first warning is on its way is another warning; that a conversation didn't go on stays one", () => {
-    const S = (r: m.ConversationRecord, s: m.StatusLine | null = null, lost = false) => m.settle(a, r, L(1), s, lost); put(A, 1); const once = S(own(A, 1, ran(A, 1, false)), null, true), twice = S(once, null, true); expect(twice.due).toHaveLength(1); expect(twice.due[0]!.id).not.toBe(once.due[0]!.id); expect(m.said(twice, once.due[0]!, A).due).toEqual(twice.due); expect(m.said(twice, twice.due[0]!, A).due).toEqual([]);
+  it("a message lost again while the first warning is on its way is another warning; that a conversation didn't go on stays one; and no list is so long that a lost message drops out", () => {
+    put(A, 1); const once = S(own(A, 1, ran(A, 1, false)), null, true), twice = S(once, null, true); expect(twice.due).toHaveLength(1); expect(twice.due[0]!.id).not.toBe(once.due[0]!.id); expect(m.said(twice, once.due[0]!, A).due).toEqual(twice.due); expect(m.said(twice, twice.due[0]!, A).due).toEqual([]);
     const left = m.beginsNew(own(A, 1), B, "copy-failed"); expect(m.beginsNew(left, C, "copy-failed").due).toEqual(left.due); expect(m.beginsNew(left, C, "unreadable").due).toMatchObject([{ what: "unreadable", about: id(1) }]);
+    let long = m.closeLaunch(a, m.switchedByAgend(once, L(1)), null); for (let i = 0; i < 40; i++) long = m.beginsNew({ ...long, own: { ...A, id: randomUUID() } }, B, "copy-failed"); expect(long.due.length).toBeLessThanOrEqual(20); expect(long.due.slice(0, 2)).toMatchObject([{ what: "may-be-missing" }, { what: "clear-unseen" }]);
+    m.writeConversationRecord(inst, long); expect(m.readConversationRecord(inst)).toEqual(long);
   });
   it("the chat's answer comes after the conversation is back: then it hears that too, and not only at some later start", () => {
     const left = m.beginsNew(own(A, 1), B, "copy-failed"), back = m.goesOn(left, { ...B, id: id(1) }); expect(back.due).toEqual([]); expect(m.said(back, left.due[0]!, B)).toMatchObject({ due: [{ what: "back", about: id(1) }], told: undefined });
@@ -201,3 +199,57 @@ it("any order of events: a launch goes on with the recorded conversation or begi
   }
   expect(launches).toBeGreaterThan(600); expect(resumed).toBeGreaterThan(200);
 }, 40_000);
+
+describe("an agent without a record: its first start after the update (M-5980)", () => {
+  const T = Date.parse("2026-12-01T10:00:00Z"), said = (n: number, minute: number, uuid = `${n}-${minute}`) => JSON.stringify({ type: "user", sessionId: id(n), uuid, timestamp: new Date(T + minute * 60_000).toISOString(), message: { role: "user", content: "invented" } }) + "\n";
+  const file = (p: m.Place, n: number, text: string, changed: number) => { put(p, n, text); utimesSync(at(p, n), (T + changed * 60_000) / 1000, (T + changed * 60_000) / 1000); };
+  const copy = async (from: m.Conversation, to: m.Conversation) => { mkdirSync(dirname(m.conversationPath(a, to)), { recursive: true }); writeFileSync(m.conversationPath(a, to), readFileSync(m.conversationPath(a, from))); return { carried: true as const, bytes: 1, ms: 1, replacedOlderCopy: false }; };
+  const find = (to = B) => m.findConversation(a, inst, to), start = (r: m.ConversationRecord, to = B) => m.decideStart(a, r, to, false, copy).then((s) => s.record);
+  beforeEach(() => writeFileSync(join(inst, "session-id"), id(1)));
+
+  it("a copy that can't be read and changed after the last turn of the others can be the latest: a new one, the chat hears it, and it comes back once it can be read", async () => {
+    file(A, 1, said(1, 5), 5); file(B, 1, said(1, 1), 1); chmodSync(at(A, 1), 0);
+    const r = find(); expect(r).toMatchObject({ own: { ...A, id: id(1), unseen: true }, behind: [{ ...B, id: id(1) }] });
+    m.writeConversationRecord(inst, r); expect(m.readConversationRecord(inst)).toEqual(r);
+    const first = await start(r); expect(first).toMatchObject({ next: "new", due: [{ what: "unreadable", about: id(1) }] });
+    chmodSync(at(A, 1), 0o600); const second = await start(say(first, B)); expect(second).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back", about: id(1) }] }); expect(second.own).not.toHaveProperty("unseen"); expect(second.behind).toBeUndefined();
+    expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 5));
+  });
+  it("it turns out to hold nothing: the one behind it goes on", async () => {
+    file(A, 1, title(1), 5); file(B, 1, said(1, 1), 1); chmodSync(at(A, 1), 0); const first = await start(find()); chmodSync(at(A, 1), 0o600);
+    expect(await start(first)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect((await start(say(first, B))).due).toMatchObject([{ what: "back", about: id(1) }]); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 1));
+  });
+  it("one that has not changed since the last turn that can be read holds nothing later: no word, and the agent goes on", async () => {
+    file(A, 1, said(1, 1), 1); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const r = find(); expect(r).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); chmodSync(at(A, 1), 0o600);
+  });
+  it("the only one can't be read: kept for the next start, not lost", async () => {
+    file(A, 1, said(1, 1), 1); chmodSync(at(A, 1), 0); const first = await start(find()); expect(first.due).toMatchObject([{ what: "unreadable" }]); chmodSync(at(A, 1), 0o600); expect(await start(first)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume" });
+  });
+  it("the same last message, with Claude's own lines after it in both: one state, the one in place goes on without a word", () => {
+    file(A, 1, said(1, 1) + title(1) + title(1), 3); file(B, 1, said(1, 1) + title(1).replace("custom-title", "mode"), 2); expect(find()).toMatchObject({ own: { ...B, id: id(1) }, due: [] }); expect(find(C)).toMatchObject({ own: { ...A, id: id(1) }, due: [] });
+  });
+  it("two that went on differently, both last at the same time: neither is taken unsaid", () => {
+    file(A, 1, said(1, 1) + said(1, 2, "one"), 2); file(B, 1, said(1, 1) + said(1, 2, "another"), 2); expect(find()).toMatchObject({ own: null, next: "new", due: [{ what: "unreadable" }] });
+  });
+  it("no saved id, whatever the last status line names: a new one, as AgEnD sets one aside by taking that away", () => {
+    file(A, 1, said(1, 1), 1); rmSync(join(inst, "session-id")); writeFileSync(join(inst, "statusline.json"), JSON.stringify({ _agendLaunchId: L(1), session_id: id(1) })); expect(find(A)).toMatchObject({ own: null, next: "new", line: L(1), due: [] });
+  });
+});
+
+describe("what the record keeps (M-5980)", () => {
+  it("what AgEnD 2.5.1 wrote: the one account the chat was told about", () => {
+    const told = { id: id(1), account: "b", what: "copy-failed" }; writeFileSync(join(inst, "claude-conversation.json"), JSON.stringify({ ...own(A, 1, { next: "new" }), told })); const r = m.readConversationRecord(inst)!; expect(r.told).toEqual([told]);
+    expect(m.beginsNew(r, B, "copy-failed").due).toEqual([]); expect(m.goesOn(r, { ...B, id: id(1) }).due).toMatchObject([{ what: "back" }]);
+  });
+  it("each account is told once, also when the agent goes back and forth", () => {
+    let r = own(A, 1); const heard: string[] = []; for (const p of [B, C, B, C]) { r = m.beginsNew(r, p, "copy-failed"); heard.push(...r.due.map(() => p.account!)); r = say(r, p); } expect(heard).toEqual(["b", "c"]);
+  });
+  it("a status line restored from a hundred launches ago is no sign of an AgEnD without this record", () => {
+    let r = own(A, 1); const launches = Array.from({ length: 150 }, () => randomUUID()); for (const l of launches) r = m.noteLaunch(a, r, l, A).record; m.writeConversationRecord(inst, r); r = m.readConversationRecord(inst)!;
+    expect(m.ranWithoutRecord(r, { launch: launches[50]!, id: id(1) })).toBe(false); expect(m.ranWithoutRecord(r, { launch: randomUUID(), id: id(1) })).toBe(true);
+  });
+  it("another working folder: a new conversation without a word, and the one of the old folder goes on once the agent is back there", async () => {
+    put(A, 1); const r = own(A, 1), none = async () => { throw Error("nothing to copy"); }, moved = (await m.decideStart(a, r, { ...A, folder: "-other" }, false, none)).record; expect(moved).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: [] });
+    expect((await m.decideStart(a, moved, A, false, none)).record).toMatchObject({ own: { ...A, id: id(1) }, next: "resume", due: [] });
+  });
+});

@@ -16,12 +16,13 @@ beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "agend-5961p-")); vi.stubEnv(
 afterAll(() => { rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
 /** While the CLI runs. */
-const DURING = ["nothing", "work", "a lost message", "a /clear by AgEnD", "a /clear by AgEnD that nothing shows", "a /clear by hand", "a /clear into a file that can't be read", "a /resume by hand of another conversation",
-  "a lost message, then a /clear by AgEnD that nothing shows", "work in a new conversation, then its file can't be read"] as const;
+const DURING = ["nothing", "work", "a lost message", "a /clear by AgEnD", "a /clear by AgEnD that nothing shows", "a /clear by hand", "a /clear into a file that can't be read",
+  "work that no checkpoint saw", "a /resume by hand of another conversation", "its file is emptied",
+  "a lost message, then a /clear by AgEnD that nothing shows"] as const;
 /** How the agent comes up next. */
 const START = ["again", "again without a status line", "on another account", "on another account, the copy fails", "while its file can't be read", "changed once more meanwhile", "changed once more meanwhile, the second copy fails",
   "changed once more meanwhile, the first copy fails", "a start that ends early, then again", "a respawn in the same process", "afresh, as asked",
-  "its CLI never comes up, then again", "Claude says it doesn't know the conversation"] as const;
+  "on another account, the file it was in can't be read", "its CLI never comes up, then again", "Claude says it doesn't know the conversation"] as const;
 const CHAT = ["takes it", "refuses until the end", "answers after the next launch", "answers while the next start copies"] as const;
 type During = typeof DURING[number]; type Start = typeof START[number]; type Chat = typeof CHAT[number];
 const FAILED = ["copy-failed", "unreadable", "gone"];
@@ -49,12 +50,12 @@ class World {
 
   during(d: During): void {
     this.now++; const l = this.launch;
-    if (d === "work in a new conversation, then its file can't be read") { if (this.record.own?.id === l.id) return this.during("nothing"); this.put(l, this.turn(`HIDDEN${++this.n}.`)); this.status = { launch: l.launch, id: l.id }; this.lock(l); this.lost.push(this.now); this.opened = null; return; }
-    if (d === "work") {
+    if (d === "work" || d === "work that no checkpoint saw") {
       const word = `WORD${++this.n}.`; if (this.current?.id !== l.id) { this.giveUp(); this.current = { id: l.id, words: [], at: this.place() }; }
-      this.put(l, this.text(l) + this.turn(word)); this.current!.words.push(word); this.status = { launch: l.launch, id: l.id };
+      this.put(l, this.text(l) + this.turn(word)); this.current!.words.push(word); this.status = { launch: l.launch, id: l.id }; if (d !== "work") return;
     } else if (d === "a /resume by hand of another conversation") { this.giveUp(); this.opened = null; const o = { ...this.place(), id: uuid() }, word = `WORD${++this.n}.`; this.put(o, this.turn(word)); this.current = { id: o.id, words: [word], at: this.place() }; this.status = { launch: l.launch, id: o.id }; }
     else if (d === "a lost message, then a /clear by AgEnD that nothing shows") { this.during("a lost message"); this.now--; this.during("a /clear by AgEnD that nothing shows"); return; }
+    else if (d === "its file is emptied") { if (this.current) { this.put({ ...this.current.at, id: this.current.id }, ""); if (this.left.at(-1)?.end !== undefined || this.left.at(-1)?.back !== undefined || !this.left.length) this.left.push({ from: this.now }); this.giveUp(); this.troubles++; } }
     else if (d === "a lost message") { this.marker = { version: 1, armedAt: Date.parse("2027-06-01T00:00:00Z"), before: null }; this.lost.push(this.now); }
     else if (d !== "nothing") {
       this.giveUp(); if (d !== "a /clear by hand") this.save(m.switchedByAgend(this.record, l.launch));
@@ -65,10 +66,11 @@ class World {
   }
   async start(s: Start) {
     this.now++; const other = this.at + 1, third = this.at + 2, steps: Array<{ to: number; fails?: boolean }> =
-      s === "on another account" ? [{ to: other }] : s === "on another account, the copy fails" ? [{ to: other, fails: true }] : s === "changed once more meanwhile" ? [{ to: other }, { to: third }] : s === "changed once more meanwhile, the second copy fails" ? [{ to: other }, { to: third, fails: true }]
+      s === "on another account" || s === "on another account, the file it was in can't be read" ? [{ to: other }] : s === "on another account, the copy fails" ? [{ to: other, fails: true }] : s === "changed once more meanwhile" ? [{ to: other }, { to: third }] : s === "changed once more meanwhile, the second copy fails" ? [{ to: other }, { to: third, fails: true }]
       : s === "changed once more meanwhile, the first copy fails" ? [{ to: other, fails: true }, { to: third }] : s === "a start that ends early, then again" ? [{ to: other }, { to: other }] : s === "a respawn in the same process" ? [] : [{ to: this.at }];
-    if (s === "again without a status line") this.status = null; if (s === "while its file can't be read" && this.record.own) this.lock(this.record.own);
-    if (s === "afresh, as asked") { this.giveUp(); } const fresh = s === "afresh, as asked"; let reason: string | undefined;
+    if (s === "again without a status line") this.status = null; if (s === "while its file can't be read" && this.current) this.lock({ ...this.current.at, id: this.current.id }); if (s === "on another account, the file it was in can't be read") this.lock(this.launch);
+    if (s === "afresh, as asked") { this.giveUp(); if (this.left.at(-1)?.from === this.now - 1) this.left.pop(); }   // who asks for a new one needs no word of what was lost just before
+    const fresh = s === "afresh, as asked"; let reason: string | undefined;
     for (const { to, fails } of steps) {
       this.at = to; const done = await m.decideStart(a, m.closeLaunch(a, this.record, this.status, this.marker as never), this.place(), fresh, async (from, into) => { if (fails) return { carried: false, reason: "no space" }; this.put(into, this.text(from)); if (this.current?.id === into.id) this.current.at = { account: into.account, folder: into.folder }; return { carried: true, bytes: 1, ms: 1, replacedOlderCopy: false }; });
       this.save(done.record); reason = done.reason; if (reason) this.troubles++; if (this.chat === "answers while the next start copies") this.answer();   // FleetManager holds an answer until the start has decided
