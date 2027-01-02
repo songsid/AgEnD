@@ -22,11 +22,15 @@ async function width(w: number) {
       const title = document.querySelector(".p-chat .panel-title") as HTMLElement, next = title?.nextElementSibling as HTMLElement | null;
       const last = [...document.querySelectorAll(".p-chat p, .p-chat div, .p-chat span")].filter(e => e.textContent?.includes("已經開始。做完")).pop();
       return { name: h1?.textContent, nameShown: h1?.clientWidth, nameFull: h1?.scrollWidth, give: rt?.getAttribute("data-give") ?? null, box: box(".rt-box"), chip: box(".rt-chip"), tag: box(".rt-tag"), title: box(".p-chat .panel-title"), nextLeft: next ? Math.round(next.getBoundingClientRect().left) : null,
-        text: (rt ?? document.querySelector(".rt-chip"))?.textContent ?? null, pop: box(".rt-pop"), palette: box(".cmd-palette"), input: box("#msgIn"), note: box(".rt-note"), last: last ? Math.round(last.getBoundingClientRect().top) : null, sideways: document.documentElement.scrollWidth > innerWidth };
+        text: (rt ?? document.querySelector(".rt-chip"))?.textContent ?? null, pop: box(".rt-pop"), palette: box(".cmd-palette"), input: box("#msgIn"), note: box(".rt-note"), last: last ? Math.round(last.getBoundingClientRect().top) : null, sideways: document.documentElement.scrollWidth > innerWidth,
+        cut: [...document.querySelectorAll(".p-chat .panel-sub .sub-topic-hd, .rt-box .rt-part, .rt-slash .cmd-desc, .rt-tag")].filter(e => (e as HTMLElement).offsetWidth && (e.scrollWidth > e.clientWidth + 1 || (e.closest(".panel-sub")?.getBoundingClientRect().right ?? 1e9) + 1 < e.getBoundingClientRect().right)).map(e => e.textContent), usage: box(".hd-usage"), panel: box(".rt-pv"), chat: box(".p-chat") };
     });
     rows.push({ w, case: name, ...m });
     if (m.box && m.nextLeft !== null && m.box.r > m.nextLeft) bad.push(`${w} ${name}: the box ends at ${m.box.r}, past ${m.nextLeft}`);
     if (m.box && m.title && m.box.r > m.title.r + 1) bad.push(`${w} ${name}: the box leaves the title area`);
+    if (m.cut.length) bad.push(`${w} ${name}: cut: ${m.cut.join(", ")}`);
+    if (m.tag && m.usage && (m.usage.l < m.tag.r - 1 || m.usage.l - m.tag.r > 20)) bad.push(`${w} ${name}: the account ends at ${m.tag.r}, Usage starts at ${m.usage.l}`);
+    if (m.panel && m.chat && m.panel.r > m.chat.l) bad.push(`${w} ${name}: the preview panel covers the chat`);
     if (m.sideways) bad.push(`${w} ${name}: the page scrolls sideways`);
     return m;
   };

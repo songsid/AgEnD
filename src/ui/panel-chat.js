@@ -40,7 +40,7 @@ import { effortShown } from "/assets/effort-shown.js";
 import { PanelHeader, onPanelKey, setTitle, statusClass, statusLabel, openDrawer, requestNewInstance, needsCount, openSearch } from "/assets/app-shell.js";
 import { chatPath, detailsPath, sectionPath, NEEDS_PATH, fleetEntryPath, settingsPath, viewPath, logPath } from "/assets/app-route.js";
 import { InstanceSwitch } from "/assets/instance-switch.js";
-import { HeaderTools, setTextSize, textSizeStore, usageOffered, TEXT_SIZES } from "/assets/header-tools.js";
+import { HeaderTools, UsageButton, setTextSize, textSizeStore, usageOffered, TEXT_SIZES } from "/assets/header-tools.js";
 import { UsageDialog } from "/assets/usage-dialog.js";
 import { navigate, navStore } from "/assets/app-nav.js";
 import { Menu } from "/assets/ui-menu.js";
@@ -1018,7 +1018,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
     <${PanelHeader} held=${early} title=${inst.runtime === "windows" ? inst.display_name || name : headerName(namesOf(inst || { name }, names.primary))} sub=${sub}
       pageControls=${{ CardMenu, card, navKey, usage: supportsInstanceFeature(inst,"usage"), ...(guest ? {} : { Pins: PinsButton, pins: { name, onOpen: openPins } }) }} pageActions=${[
         ...items]}
-      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} held=${early} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" held=${early} />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} />${guest ? null : html`<${rt.AccountTag} name=${name} inst=${inst} />`}<${HeaderTools} navKey=${navKey} usage=${supportsInstanceFeature(inst,"usage")} />${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
+      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} held=${early} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" held=${early} />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} /><${HeaderTools} navKey=${navKey} usage=${false} />${guest ? null : html`<${rt.AccountTag} name=${name} inst=${inst} />`}${supportsInstanceFeature(inst,"usage") ? html`<${UsageButton} navKey=${navKey} />` : null}${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
     <${ChatCard} key=${name} name=${name} card=${card} />
     ${pinsOpen ? html`<${PinsDialog} name=${name} onClose=${() => setPinsOpen(false)} onJump=${jumpPin} />` : null}
     ${pinCopy ? html`<${PinCopyDialog} pin=${pinCopy} onClose=${() => setPinCopy(null)} />` : null}

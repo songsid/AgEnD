@@ -113,13 +113,13 @@ async function change(inst, kind, to, line, fail, after = null) {
   let a;
   try { a = await ask(name, line.command, line.args); } catch (err) { a = { error: err?.message || "?" }; }
   const { [name]: _done, ...rest } = busyStore.get();
-  if (a?.error) { busyStore.set(rest); fail?.(a.error); return false; }
+  if (a?.error) { busyStore.set(() => rest); fail?.(a.error); return false; }   // the function form: an object is merged, and nothing would leave
   // The status frame brings the new value; until it is here the control keeps the one that was asked for.
-  setTimeout(() => busyStore.set((({ [name]: _gone, ...left }) => left)(busyStore.get())), 350);
+  setTimeout(() => busyStore.set(({ [name]: _gone, ...left }) => left), 350);
   if (after) setNote(name, after);
   return true;
 }
-const setNote = (name, note) => { const { [name]: _n, ...left } = noteStore.get(); noteStore.set(note ? { ...left, [name]: note } : left); };
+const setNote = (name, note) => noteStore.set(({ [name]: _n, ...left }) => (note ? { ...left, [name]: note } : left));
 const shown = (inst) => inst.display_name || inst.name;
 /** Another account on Kiro starts a new conversation; on the other CLIs it goes on (cli-caps.js `carry`). */
 const keepsTalk = (inst) => capsOf(inst.backend)?.carry !== "handover";
@@ -174,11 +174,12 @@ function AccountRows({ inst, rows, working, fail }) {
     onClick=${() => (on ? closeMenu() : void changeAccount(inst, row.profile || null, working, fail))} />`; });
 }
 
+const TITLE = { both: "model", cliAccount: "account" };
 /** Under the control that opened it, or above one in the lower half; never over it (M-3304). Keyboard as in today's model menu. */
 export function RtMenuHost({ name, inst, working }) {
-  const { open } = useStore(menuStore), { view } = useStore(accountStore), pop = useRef(null), [inner, setInner] = useState(null), [error, setError] = useState("");
+  const { open } = useStore(menuStore), { view } = useStore(accountStore), pop = useRef(null), [inner, setInner] = useState(null);
   const mine = open?.name === name ? open : null;
-  useEffect(() => { setInner(null); if (mine) setError(""); }, [mine]);
+  useEffect(() => { setInner(null); }, [mine]);
   useEffect(() => closeMenu, [name]);
   const place = () => {
     const el = pop.current, at = mine?.anchor?.getBoundingClientRect?.();
@@ -201,7 +202,7 @@ export function RtMenuHost({ name, inst, working }) {
   }, [mine, inner]);
   // A refusal: the menu comes back where it was, with why.
   const last = useRef(null); if (mine) last.current = mine;
-  const fail = (why) => { menuStore.set({ open: last.current }); setTimeout(() => setError(r("failed", why)), 0); };
+  const fail = (why) => menuStore.set({ open: { ...last.current, error: r("failed", why) } });
   if (!mine || !inst) return null;
   const kind = inner || mine.kind, rows = accountsOf(view, inst);
   const keys = (e) => {
@@ -212,14 +213,16 @@ export function RtMenuHost({ name, inst, working }) {
   const body = kind === "model" ? html`<${ModelRows} inst=${inst} fail=${fail} />`
     : kind === "effort" ? html`<${EffortRows} inst=${inst} fail=${fail} />`
     : kind === "cli" ? html`<${CliRows} inst=${inst} working=${working} fail=${fail} />`
+    : kind === "both" ? html`<${ModelRows} inst=${inst} fail=${fail} /><div class="rt-label">${r("effort")}</div><${EffortRows} inst=${inst} fail=${fail} />`
+    : kind === "cliAccount" ? html`<${AccountRows} inst=${inst} rows=${rows || []} working=${working} fail=${fail} /><div class="rt-foot"><${Row} go=${true} title=${r("cli")} end=${backendLabel(inst.backend)} onClick=${() => setInner("cli")} /></div>`
     : kind === "account" ? html`<${AccountRows} inst=${inst} rows=${rows || []} working=${working} fail=${fail} />`
     : html`<div class="rt-label">${r("model")}</div><${ModelRows} inst=${inst} fail=${fail} /><div class="rt-label">${r("effort")}</div><${EffortRows} inst=${inst} fail=${fail} />
         <div class="rt-foot"><${Row} go=${true} title=${r("cli")} end=${backendLabel(inst.backend)} onClick=${() => setInner("cli")} />
         ${rows && choiceStore.get().p3 === "a" ? html`<${Row} go=${true} title=${r("account")} end=${inst.account || accountName({})} onClick=${() => setInner("account")} />` : null}</div>`;
   return html`<div class="rt-scrim" onClick=${closeMenu}></div>
-    <div class=${`rt-pop rt-${kind}`} ref=${pop} role="menu" aria-label=${r(kind)} onKeyDown=${keys}>
-      ${error ? html`<p class="err rt-error" role="alert">${error}</p>` : null}
-      ${kind === mine.kind && kind !== "all" ? html`<div class="rt-label">${r(kind)}</div>` : inner ? html`<button type="button" class="rt-back" onClick=${() => setInner(null)}>‹ ${r(inner)}</button>` : null}${body}</div>`;
+    <div class=${`rt-pop rt-${kind}`} ref=${pop} role="menu" aria-label=${r(TITLE[kind] || kind)} onKeyDown=${keys}>
+      ${mine.error ? html`<p class="err rt-error" role="alert">${mine.error}</p>` : null}
+      ${kind === mine.kind && kind !== "all" ? html`<div class="rt-label">${r(TITLE[kind] || kind)}</div>` : inner ? html`<button type="button" class="rt-back" onClick=${() => setInner(null)}>‹ ${r(inner)}</button>` : null}${body}</div>`;
 }
 
 /** What each part shows now: its value, or that it is on its way. */
@@ -232,18 +235,20 @@ function useParts(inst) {
     effort: level ? on("effort", word(level)) : "", effortTitle: effortShown(inst, word) || "" };
 }
 
-/** What the box gives up, in this order, so that the agent's name stays whole as long as it can: the CLI's word (its logo stays), then the account. */
-const GIVE = ["", "logo", "account"];
+/** What the box gives up, in this order, so that the agent's name stays whole as long as it can: the CLI's word (its logo stays), then the account (it is in the
+ *  CLI's menu then). Only for the row to fit at all: the effort (in the model's menu then), and last the end of the model's name. */
+const GIVE = ["", "logo", "account", "effort", "tight"], MERGED = { cli: /account|effort|tight/, model: /effort|tight/ }, INTO = { cli: "cliAccount", model: "both" };
 export function HeaderBox({ name, inst }) {
   const box = useRef(null), p = useParts(inst), open = useStore(menuStore).open;
   useLayoutEffect(() => {
     const el = box.current, room = el?.closest(".panel-title"), h1 = room?.querySelector("h1"), sub = el?.closest(".panel-sub");
     if (!room || !h1 || !sub) return undefined;
-    const fit = () => { for (const step of GIVE) { el.setAttribute("data-give", step); if (h1.scrollWidth <= h1.clientWidth + 1 && sub.scrollWidth <= sub.clientWidth + 1) break; } };
+    const fits = () => sub.scrollWidth <= sub.clientWidth + 1 && sub.getBoundingClientRect().right <= room.getBoundingClientRect().right + 1;
+    const fit = () => { for (const step of GIVE) { el.setAttribute("data-give", step); if (fits() && (/account|effort/.test(step) || h1.scrollWidth <= h1.clientWidth + 1)) break; } };
     fit(); if (typeof ResizeObserver !== "function") return undefined; const watch = new ResizeObserver(fit); watch.observe(room); return () => watch.disconnect();
   });
   const part = (kind, body, title) => html`<button type="button" class=${`rt-part rt-part-${kind}${p.busy?.kind === kind ? " busy" : ""}`} title=${title} aria-label=${title} aria-haspopup="menu"
-    aria-expanded=${open?.name === name && open.kind === kind ? "true" : "false"} onClick=${(e) => openMenu(name, kind, e.currentTarget)}>${body}</button>`;
+    aria-expanded=${open?.name === name && (open.kind === kind || open.kind === INTO[kind]) ? "true" : "false"} onClick=${(e) => openMenu(name, MERGED[kind]?.test(box.current?.getAttribute("data-give") || "") && (kind === "cli" ? p.account : p.effort) ? INTO[kind] : kind, e.currentTarget)}>${body}</button>`;
   return html`<span class="rt-box" ref=${box} role="group" aria-label=${r("all")}>
     ${part("cli", html`<${CliProductMark} id=${inst.backend} size=${14} /><span class="rt-cli-name">${p.cli}</span>`, `${r("cli")}: ${backendLabel(inst.backend)}${p.account ? ` · ${inst.account || accountName({})}` : ""}`)}
     ${p.account ? part("account", p.account, `${r("account")}: ${inst.account || accountName({})}`) : null}
@@ -283,6 +288,7 @@ export function slashRows(draft, commands, all, choice) {
   const q = m[1].toLowerCase(), by = (names) => names.map((n) => commands.find((c) => c.name === n)).filter(Boolean);
   if (q) {
     const starts = commands.filter((c) => c.name.startsWith(q)), has = commands.filter((c) => !starts.includes(c) && (c.name.includes(q) || t(`chat.cmd_${c.name}`).toLowerCase().includes(q)));
+    has.sort((a, b) => t(`chat.cmd_${a.name}`).length - t(`chat.cmd_${b.name}`).length);   // the line that is mostly about it, first
     return [...starts, ...has];
   }
   const often = by(OFTEN), rest = commands.filter((c) => !often.includes(c));

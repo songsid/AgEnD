@@ -8,10 +8,14 @@
 .rt-part:hover, .rt-part[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .rt-part-model { color: var(--text); font-weight: var(--fw-semibold); }
 .rt-part.busy, .rt-chip.busy b { color: var(--text-3); font-weight: var(--fw-regular); }
-.rt-box[data-give="logo"] .rt-cli-name, .rt-box[data-give="account"] :is(.rt-cli-name, .rt-part-account) { display: none; }
+.rt-box:not([data-give=""]) .rt-cli-name, .rt-box:is([data-give="account"], [data-give="effort"], [data-give="tight"]) .rt-part-account,
+.rt-box:is([data-give="effort"], [data-give="tight"]) .rt-part-effort { display: none; }
+.rt-box[data-give="tight"] .rt-part-model { display: block; flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
 /* The row: the name takes what is free, and gives way only when the box has nothing left to give. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.rt-box) h1 { flex: 0 1 auto; min-width: 0; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) { display: flex; flex: none; align-items: center; gap: var(--s-2); min-width: 0; max-width: calc(100% - 7rem); overflow: hidden; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box[data-give="tight"]), .rt-box[data-give="tight"] { flex: 0 1 auto; min-width: 0; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) :is(.sub-topic-new, .sub-topic-chip, .sub-topic-hd) { flex: none; }   /* Sub-topics is never cut: the box gives way */
 .ws-pane-head .rt-box { display: none; }
 
 /* 1B: one button on the quiet line under the message box, at its right end; it takes nothing from the box. */
@@ -63,13 +67,15 @@
 /* 4: the slash list, from the left end of the message box. Opening is eased; letters filter at once. */
 .cmd-palette.rt-slash { animation: rt-in var(--t-fast) var(--ease); transform-origin: bottom left; }
 .cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: 340px; }
-.cmd-palette.rt-slash .cmd-name { flex: none; min-width: 5.5em; }
+.cmd-palette.rt-slash .cmd-name { flex: none; min-width: 6em; }
+.cmd-palette.rt-slash .cmd-arg { display: none; }   /* the line says what it takes; one column for all lines */
+.cmd-palette.rt-slash .cmd-desc { min-width: 0; white-space: normal; }
 .cmd-palette.rt-slash .rt-more { margin-top: var(--s-1); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-sm) var(--r-sm); color: var(--text-2); }
 
 /* The panel that switches the choices. */
-.rt-pv, .rt-pv-tab { position: fixed; inset-inline-end: var(--s-4); z-index: 80; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font-size: var(--fs-xs); box-shadow: var(--shadow-2); }
-.rt-pv { top: 30%; width: 220px; padding: var(--s-3); border-radius: var(--r-lg); }
-.rt-pv-tab { top: 45%; padding: var(--s-2) var(--s-3); border-radius: var(--r-full); cursor: pointer; }
+.rt-pv, .rt-pv-tab { position: fixed; inset-inline-start: var(--s-4); z-index: 80;   /* over the sidebar, which is not on trial */ border: 1px solid var(--accent); background: var(--bg); color: var(--text); font-size: var(--fs-xs); box-shadow: var(--shadow-2); }
+.rt-pv { bottom: 72px; width: 200px; padding: var(--s-3); border-radius: var(--r-lg); }
+.rt-pv-tab { bottom: 72px; padding: var(--s-2) var(--s-3); border-radius: var(--r-full); cursor: pointer; }
 .rt-pv-head { display: flex; align-items: center; justify-content: space-between; }
 .rt-pv fieldset { margin: var(--s-2) 0 0; padding: 0; border: 0; }
 .rt-pv fieldset:disabled { color: var(--text-3); }
