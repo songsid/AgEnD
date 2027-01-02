@@ -1546,15 +1546,12 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (isComposingNow()) { if (y > 0) deferredFit = true; return; }
       if (y > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } }
     };
-    // M-3327: the keyboard going away (the field left for something that is not a text field): iOS reports the taller view
-    // only once the keyboard has gone (~350 ms), so following the view held the box mid-air over the page's background, then
-    // dropped it in one frame. Now the shell takes its full height (the tallest view at this width) at the focusout, easing
-    // down (data-kb-closing: app.css) while the keyboard slides away over it (the keyboard state is down already: no field).
-    // The ease lasts its own time once started (CLOSE_MS ≥ app.css's 0.26 s), whenever iOS's late reading comes: taking the
-    // attribute away mid-way would cut the transition short (a snap) — so the result never depends on the event order.
-    const CLOSE_MS = 320, CLOSE_SETTLE_MS = 100, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
+    // M-3327 / M-6019 P2: the keyboard going away (the field left for something that is not a text field): iOS reports the
+    // taller view once the keyboard has gone, so leaving the field sets full height at once, easing down (data-kb-closing:
+    // app.css 0.18s matching iOS's ~170 ms dismiss) while holding slim chrome until visualViewport hits closed baseline + 1 frame.
+    const CLOSE_MS = 200, CLOSE_SETTLE_MS = 16, CLOSE_MOVE_GRACE_MS = 34, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
     const closeSlide = Symbol("kb-push-close"), openSlide = Symbol("kb-push-open");
-    let leaving = false, closingUntil = 0, closeStart = 0, closeSettledAt = 0, openingUntil = 0, focusedChat = null;
+    let leaving = false, closingUntil = 0, closeStart = 0, closeSettledAt = 0, openingUntil = 0, focusedChat = null, noKbField = null;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".p-chat, .hub-chat") ?? null;
     const refitSlimTextarea = (chat) => {
@@ -1582,6 +1579,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     };
     const clearComposerFocus = () => {
       clearOpening();
+      noKbField = null;
       if (!focusedChat) return;
       const chat = focusedChat; focusedChat = null;
       const sc = chat.querySelector?.(".scroller");
@@ -1617,7 +1615,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
     };
     const startPushOpening = (field) => {
-      if (!coarse() || !unzoomed() || !field || keepsPage(field) || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
+      if (!coarse() || !unzoomed() || !field || field === noKbField || keepsPage(field) || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
       if (leaving && !closeStart) leaving = false;
       const chat = composerChatOf(field), el = root.current;
       if (!chat || !el) return;
@@ -1680,7 +1678,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; deferredFit = false; lift.drop(true); still = false; closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; deferredFit = false; lift.drop(true); still = false; closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; noKbField = null; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1766,7 +1764,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
         } else {
           closeSettledAt = 0;
-          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_SETTLE_MS));
+          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_MOVE_GRACE_MS));
         }
         if (now() >= closingUntil) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
         else if (followUntil < closingUntil + 20) followUntil = closingUntil + 20;
@@ -1785,6 +1783,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         const prevTop = sc ? sc.scrollTop : 0;
         const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
         openingUntil = 0;
+        if (revert && isTextEntry(document.activeElement)) noKbField = document.activeElement;
         if (!sameEl || appliedOpening) { opening(el, false); appliedOpening = false; }
         if (revert) {
           refitSlimTextarea(focusedChat);
@@ -1910,6 +1909,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       upLowest = up ? (was ? Math.min(upLowest, h) : h) : 0;
       // M-5688: with the page kept as it is, kb-open is not drawn: what it hides or pads would move the page.
       const kept = up && typing && keepsPage(document.activeElement);
+      if (up) noKbField = null;
       if (up !== was || kept !== !!shellStore.get().kbStill) shellStore.set({ keyboard: up, kbStill: kept });
       fit();
     };
@@ -1971,13 +1971,19 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let taking = false, took = false;
     const pressed = (e) => {
       const field = pressField(e?.target);
-      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || isComposingNow() || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
+      const lift = field ? liftOf(field) : null;
+      // M-6019 P1: also intercept touch mousedown on push-mode chat composers (after pointerdown/pointerup so taps still
+      // land) with focus({ preventScroll: true }) + startPushOpening — eliminates iOS focus-pan header drop & cold-focus lag.
+      const pushComposer = !lift && !!field && !keepsPage(field) && !!field.closest?.(".composer-box");
+      if (pushComposer && openingUntil > 0 && now() >= openingUntil && !shellStore.get().keyboard && document.activeElement === field) { noKbField = field; clearOpening(); }
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || (!lift && !pushComposer) || (pushComposer && (field === noKbField || String(field.value ?? "").length > 0)) || isComposingNow() || shellStore.get().keyboard || (lift ? now() < coming : now() < openingUntil) || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
       try { if (had) field.blur(); } finally { taking = false; }
       field.focus({ preventScroll: true });
       if (!had) try { const n = String(field.value ?? "").length; field.setSelectionRange?.(n, n); } catch { /* a field with no caret to set */ }
+      if (pushComposer) { leaving = false; startPushOpening(field); }
     };
     // M-5923: in box/chat modes, tapping non-interactive space (e.g. a chat message or background) moves no button under the
     // finger, so waiting for tapQueue delays keyboard dismissal by 2–3 frames; interactive controls inside a lifted/following
@@ -2030,6 +2036,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (noKbField && document.activeElement !== noKbField) noKbField = null;
       if (e?.type === "focusin") syncComposerFocus(e.target, leaving);
       if (leaving) follow();
       check(); follow();
@@ -2044,7 +2051,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
-      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb(); retireOpenKb(); settledOpenKb = null; composedInEpisode = false; clearOpening();
+      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb(); retireOpenKb(); settledOpenKb = null; composedInEpisode = false; clearOpening(); noKbField = null;
       clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;

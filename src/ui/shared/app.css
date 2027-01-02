@@ -71,7 +71,7 @@ a { color: inherit; text-decoration: none; }
 .shell { display: flex; height: 100vh; height: 100dvh; overflow: hidden; position: relative; }
 /* M-3327: the keyboard going away — the shell takes its full height at the focusout and eases down with the keyboard
    (app-shell.js sets data-kb-closing only then), instead of hanging at the keyboard's height and dropping in one frame. */
-.shell[data-kb-closing] { transition: height 0.26s cubic-bezier(0.32, 0.72, 0, 1); }
+.shell[data-kb-closing] { transition: height 0.18s cubic-bezier(0.32, 0.72, 0, 1); }
 @media (prefers-reduced-motion: reduce) { .shell[data-kb-closing] { transition: none; } }
 html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .skip { position: absolute; left: var(--s-2); top: -60px; z-index: 100; background: var(--accent-fill); color: var(--on-accent); padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); }
@@ -6524,7 +6524,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .dock .composer-box[data-kb-lifted][data-kb-wait],
 .chat-main > .dock[data-kb-lifted][data-kb-wait],
 .sidebar.fleet-side .v-filter[data-kb-lifted][data-kb-wait],
-.chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(0px); }
+.chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(calc(-1 * var(--kb-wait-y, 0px))); }
 .chat-main:has(> [data-kb-follows]) { overflow: clip; }
 [data-kb-lifted] .composer textarea { max-height: min(240px, max(48px, calc(var(--view-h, 100dvh) - 160px))); }
 .dock[data-kb-held] { display: flex; flex-direction: column; justify-content: flex-end; }
