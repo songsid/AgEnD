@@ -562,6 +562,15 @@ describe("M-3629 another history in the new profile: the newer one by its last t
         await carry(w, { now: () => NOW, sourceIsOwn: true }); expect(kept(w), `byte ${at}`).toEqual([carryBackupName(`${SID}.jsonl`, NOW)]); expect(readFileSync(join(w.toProj, kept(w)[0]!)).equals(other)).toBe(true);
       }
     });
+    it("Prism on #6287: a turn written while the copy is staged stops it on every path: over an older copy, over another version, and where there was none", async () => {
+      const first = turns(3, 0, "a"), late = turns(1, 30, "c");
+      for (const [what, theirs, ours] of [["an older copy", first, first + turns(4, 10, "b")], ["the same", first, first], ["another version", first + turns(2, 5, "c"), first + turns(4, 10, "b")], ["none", null, first]] as const) for (const sourceIsOwn of [true, false]) {
+        const w = setup(ours, theirs ?? ""), at = join(w.toProj, `${SID}.jsonl`); if (theirs === null) rmSync(at); mkdirSync(join(w.toProj, SID)); writeFileSync(join(w.toProj, SID, "x"), "theirs");
+        const r = await carry(w, { now: () => NOW, sourceIsOwn, freeBytes: async () => { writeFileSync(at, (theirs ?? "") + late); return 1e12; } });
+        expect(r, what).toEqual({ carried: false, reason: "copy failed: the new profile's copy of this conversation changed during the carry" }); expect(readFileSync(at, "utf8"), what).toBe((theirs ?? "") + late);
+        expect(kept(w), what).toEqual([]); expect(hidden(w.toProj), what).toEqual([]); expect(readdirSync(join(w.toProj, SID)), what).toEqual(["x"]);
+      }
+    });
     it("the newest three versions stay, each with its folder, one without a folder too; a folder is never kept without its version, nor another's name removed", async () => {
       const w = setup(turns(3, 0, "a"), turns(1, 90, "now")), at = (i: number) => NOW - (10 - i) * 60_000, file = (i: number) => carryBackupName(`${SID}.jsonl`, at(i)), folder = (i: number, later = 0) => carryBackupName(SID, at(i) + later);
       for (const i of [1, 2, 3, 4]) writeFileSync(join(w.toProj, file(i)), String(i));

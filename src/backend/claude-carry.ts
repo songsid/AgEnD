@@ -168,17 +168,14 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const sourceSize = await sizeOf(source);
   if (sourceSize === null) return { carried: false, reason: "the session's transcript is not in the old profile" };
 
-  const targetSize = await sizeOf(target);
+  // #4408 review: the target as it is BEFORE anything of it is read, or that there is none. Every decision below is about this, and it must
+  // still be so after the reads, before its folder is touched and at the swap: else a turn written meanwhile could lose to an older source.
+  const before = await stat(target).catch(() => null);
+  const unchanged = async () => { const st = await stat(target).catch(() => null);
+    return before ? !!st && st.size === before.size && st.mtimeMs === before.mtimeMs : !st; };
   let replacedOlderCopy = false, backup: string | null = null, backupFolder: string | null = null;
-  /** #4408 review: the target as decided on (size, mtime); it must be the same at the swap, or the carry stops. */
-  let targetStamp: { size: number; mtimeMs: number } | null = null;
-  if (targetSize !== null) {
-    // #4408 review: the target as it is BEFORE anything of it is read; every decision below is about this file, and it
-    // must still be this file after the reads and at the swap (else a turn written meanwhile could lose to an older source).
-    const before = await stat(target).catch(() => null);
-    const unchanged = async () => { const st = await stat(target).catch(() => null);
-      return !!before && !!st && st.size === before.size && st.mtimeMs === before.mtimeMs; };
-    if (!await isOlderCopy(target, targetSize, source, sourceSize).catch(() => false)) {
+  if (before) {
+    if (!await isOlderCopy(target, before.size, source, sourceSize).catch(() => false)) {
       // M-3629: another history of this conversation (each profile went on with it). The source goes over it only when
       // its last turn is later; the target's copy is then kept beside it, never lost. Newer, the same, or unknown: refused.
       const [sourceAt, targetAt] = await Promise.all([lastTurnAt(source).catch(() => null), lastTurnAt(target).catch(() => null)]);
@@ -187,9 +184,8 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
           ? "the new profile already holds a different version of this conversation, and which is newer can't be told"
           : "the new profile already holds a version of this conversation at least as new" };
       }
-      if (!before || !await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
+      if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
       const at = (req.now ?? Date.now)(); backup = carryBackupName(name, at); backupFolder = join(toDir, carryBackupName(sid, at));   // one time for both: they are one version
-      targetStamp = { size: before.size, mtimeMs: before.mtimeMs };
     }
     else if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
     replacedOlderCopy = true;
@@ -217,19 +213,16 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     await copyFile(source, tmpFile, fsConstants.COPYFILE_FICLONE);
     const sourceFolder = await sizeOf(join(fromDir, sid)) !== null;
     if (sourceFolder) await cp(join(fromDir, sid), tmpFolder, { recursive: true, errorOnExist: false, force: true });
+    // Fenced: a turn written since the target was compared (the new profile in use meanwhile) stops the carry, and the target stays as it is.
+    const fence = async () => { if (!(moved.file ? await sizeOf(target) === null : await unchanged())) throw new Error("the new profile's copy of this conversation changed during the carry"); };
+    await fence();
     if (backup && backupFolder) {
-      // Fenced: the target must be as it was when its last turn was read — a turn written since (the new profile in
-      // use meanwhile) stops the carry, and the target stays as it is.
-      const st = await stat(target).catch(() => null);
-      if (!st || !targetStamp || st.size !== targetStamp.size || st.mtimeMs !== targetStamp.mtimeMs) {
-        throw new Error("the new profile's copy of this conversation changed during the carry");
-      }
       await rename(target, join(toDir, backup)); moved.file = true;
       if (await sizeOf(join(toDir, sid)) !== null) { await rename(join(toDir, sid), backupFolder); moved.folder = true; }
       // The session's folder first, so the transcript never appears before the files it refers to.
       if (sourceFolder) { await rename(tmpFolder, join(toDir, sid)); moved.placedFolder = true; }
     } else if (sourceFolder) {
-      if (await sizeOf(join(toDir, sid)) === null) await rename(tmpFolder, join(toDir, sid));
+      if (await sizeOf(join(toDir, sid)) === null) { await rename(tmpFolder, join(toDir, sid)); moved.placedFolder = true; }
       else {
         // Switching back: the folder is there already. It takes the copy's files; its own extra files stay.
         await cp(tmpFolder, join(toDir, sid), { recursive: true, errorOnExist: false, force: true });
@@ -237,12 +230,13 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
       }
     }
     const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
+    await fence();
     await rename(tmpFile, target);
     if (staged) req.onTranscriptPlaced?.({ path: target, ino: staged.ino, size: staged.size });
   } catch (err) {
     // Never lose either: what was moved aside goes back, what was placed comes out.
+    if (moved.placedFolder) await rm(join(toDir, sid), { recursive: true, force: true }).catch(() => undefined);
     if (backup && backupFolder) {
-      if (moved.placedFolder) await rm(join(toDir, sid), { recursive: true, force: true }).catch(() => undefined);
       if (moved.folder) await rename(backupFolder, join(toDir, sid)).catch(() => undefined);
       if (moved.file && await sizeOf(target) === null) await rename(join(toDir, backup), target).catch(() => undefined);
     }
