@@ -17382,9 +17382,12 @@ export class Daemon extends EventEmitter {
   /** M-5980: Claude is over, and its own last word is that it doesn't know the conversation of this launch. */
   private async claudeRefused(): Promise<boolean> {
     const record = readConversationRecord(this.instanceDir), id = record?.launch?.launch === this.notedClaudeLaunch ? record?.launch?.id : undefined;
-    // Over first, and read then: nothing comes after what is on the screen now.
-    if (!id || !await this.cliEnded()) return false;
-    try { return endsWithClaudeRefusal(await this.tmux!.capturePaneJoined(50), id); } catch { return false; }   // the pane is gone: nobody knows
+    if (!id) return false;
+    try {
+      // Over first, with the exit code of a refusal by tmux's own word, and read then: nothing comes after what is on the screen now.
+      const status = await this.tmux!.getPaneStatus();
+      return status?.alive === false && status.exitCode === 1 && endsWithClaudeRefusal(await this.tmux!.capturePaneJoined(50), id);
+    } catch { return false; }   // the pane is gone: nobody knows
   }
 
   /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */

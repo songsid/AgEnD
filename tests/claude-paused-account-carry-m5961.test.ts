@@ -273,9 +273,9 @@ describe("other ways a conversation changes", () => {
     r.says("in the new one"); d.skipResume = true; await respawn(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toHaveLength(1);
   });
   describe("M-5980: a wake goes on with a conversation that Claude refuses", () => {
-    const paused = async (pane: string, ended = true) => {
+    const paused = async (pane: string, status: { alive: boolean; exitCode?: number } | null = { alive: false, exitCode: 1 }) => {
       const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); const d = fm.daemons.get("worker");
-      for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => pane, capturePaneJoined: async () => pane }; vi.spyOn(d, "cliEnded").mockResolvedValue(ended); return { r, fm, d };
+      for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => pane, capturePaneJoined: async () => pane, getPaneStatus: vi.fn(async () => status) }; return { r, fm, d };
     };
     it("it doesn't know it: a new one begins in the same wake, the agent is there, and the chat hears it once", async () => {
       const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true); await r.wake(fm);
@@ -289,8 +289,10 @@ describe("other ways a conversation changes", () => {
     });
     it("any other end proves nothing: the wake fails as before, and the conversation is the next one's", async () => {
       // Fable on #6289: words on the screen can come from a chat or a file, and Claude can still be at work.
-      const refusal = `No conversation found with session ID: ${SID}`; for (const [pane, ended] of [["Error: something else", true], [refusal, false], ["> There was no previous session for that customer.", true], ["> It says: no conversation to resume", true], [`No conversation found with session ID: ${OTHER}`, true], [`The agent ${SID}: no conversation found`, true], [`> Previous error: ${refusal}\nError: something else\nEXITED rc=1`, true], [`${refusal}\nError: something else\nPane is dead (status 1, Sat Jan  2 18:00:00 2027)`, true], [`> Previous error: ${refusal}\nPane is dead (status 1, Sat Jan  2 18:00:00 2027)`, true]] as const) {
-        const { r, fm, d } = await paused(pane, ended), n = r.launches().length; r.refuses.push(true); await expect(r.wake(fm), pane).rejects.toThrow("did not become ready"); expect(r.launches(), pane).toHaveLength(n + 1); expect(d.getPauseWakeState()).toBe("paused"); expect(heard(fm), pane).toEqual([]);
+      const refusal = `No conversation found with session ID: ${SID}`, over = { alive: false, exitCode: 1 }, dead = "Pane is dead (status 1, Sat Jan  2 18:00:00 2027)";
+      for (const [pane, status] of [["Error: something else", over], [refusal, { alive: true }], [refusal, { alive: false, exitCode: 0 }], [refusal, { alive: false, exitCode: 7 }], [refusal, { alive: false }], [refusal, null], [`${refusal}\n${dead}`, { alive: false, exitCode: 0 }], ["> There was no previous session for that customer.", over], ["> It says: no conversation to resume", over], [`No conversation found with session ID: ${OTHER}`, over], [`The agent ${SID}: no conversation found`, over],
+        [`> Previous error: ${refusal}\nError: something else`, over], [`${refusal}\nError: something else\n${dead}`, over], [`> Previous error: ${refusal}\n${dead}`, over]] as const) {
+        const { r, fm, d } = await paused(pane, status), n = r.launches().length; r.refuses.push(true); await expect(r.wake(fm), pane).rejects.toThrow("did not become ready"); expect(r.launches(), pane).toHaveLength(n + 1); expect(d.getPauseWakeState()).toBe("paused"); expect(heard(fm), pane).toEqual([]);
         await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last(), pane).toMatchObject({ resume: true, id: SID });
       }
     });
@@ -302,7 +304,7 @@ describe("other ways a conversation changes", () => {
       for (const text of none) for (const after of ["", `\n${dead}`]) expect(endsWithClaudeRefusal(text + after, SID), JSON.stringify(text + after)).toBe(false);
     });
     it("Fable on #6289: the screen is read once Claude is over, not before", async () => {
-      const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); const order: string[] = []; d.cliEnded.mockImplementation(async () => { order.push("over?"); return true; }); const read = d.tmux.capturePaneJoined; d.tmux.capturePaneJoined = async () => { order.push("read"); return read(); };
+      const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); const order: string[] = []; d.tmux.getPaneStatus.mockImplementation(async () => { order.push("over?"); return { alive: false, exitCode: 1 }; }); const read = d.tmux.capturePaneJoined; d.tmux.capturePaneJoined = async () => { order.push("read"); return read(); };
       r.refuses.push(true); await r.wake(fm); expect(order.slice(0, 2)).toEqual(["over?", "read"]); expect(r.last().resume).toBe(false);
       const gone = await paused(""); gone.d.tmux.capturePaneJoined = async () => { throw Error("can't find pane"); }; gone.r.refuses.push(true); await expect(gone.r.wake(gone.fm)).rejects.toThrow("did not become ready"); expect(readConversationRecord(gone.r.instance)).toMatchObject({ own: { id: SID } });
     });
@@ -312,7 +314,7 @@ describe("other ways a conversation changes", () => {
     });
   });
   describe("Prism on #6289: what Claude refuses is the conversation of that launch", () => {
-    const refusing = (r: Awaited<ReturnType<typeof rig>>, fm: any) => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart", "noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => `No conversation found with session ID: ${r.last().id}`, capturePaneJoined: async () => `No conversation found with session ID: ${r.last().id}` }; d.backend.retriesResumeOnStartupFailure = () => false; vi.spyOn(d, "cliEnded").mockResolvedValue(true); return d; };
+    const refusing = (r: Awaited<ReturnType<typeof rig>>, fm: any) => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart", "noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => `No conversation found with session ID: ${r.last().id}`, capturePaneJoined: async () => `No conversation found with session ID: ${r.last().id}` }; d.backend.retriesResumeOnStartupFailure = () => false; d.tmux.getPaneStatus = async () => ({ alive: false, exitCode: 1 }); return d; };
     it("only AgEnD's opening was in it, and the agent's own waits under another account: that one still waits, another new one begins, and the next start brings it along", async () => {
       for (const readable of [true, false]) {
         const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); const fm = r.boot("after"); await r.start(fm); const opening = r.last().id; r.put("after", said(`\n\n[system:handover]\nx\n\n${HANDOVER_END}`, "2026-12-31T00:30:01.000Z"), opening); r.line(opening); expect(heard(fm)).toHaveLength(1); refusing(r, fm);
