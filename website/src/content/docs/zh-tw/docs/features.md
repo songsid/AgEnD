@@ -40,7 +40,7 @@ Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。Grok 
 
 Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表板。它是一個有側邊欄的 app：
 
-- **聊天**（`/ui`）— 從瀏覽器跟任何 instance 說話。它和那個 instance 的 Telegram 或 Discord topic 是**同一段對話**：你送出的訊息會在 topic 裡顯示成 `🌐 <你的名字>: …`，agent 的回覆兩邊都看得到。可以傳檔案和圖片、按「停止回覆」，還有打勾顯示每則訊息走到哪一步。用 ↩ 或 R 回覆指定訊息；從網頁送出的回覆，在 Discord 和 Telegram 上也會是原生回覆。完全沒有聊天平台的 fleet 也能只靠儀表板運作。
+- **聊天**（`/ui`）— 從瀏覽器跟任何 instance 說話。它和那個 instance 的 Telegram 或 Discord topic 是**同一段對話**：你送出的訊息會在 topic 裡顯示成 `🌐 <你的名字>: …`，agent 的回覆兩邊都看得到。可以傳檔案和圖片、按「停止回覆」，還有打勾顯示每則訊息走到哪一步。用 ↩ 或 R 回覆指定訊息；從網頁送出的回覆，在 Discord 和 Telegram 上也會是原生回覆。管理員可以把訊息轉傳給另一個 Agent。完全沒有聊天平台的 fleet 也能只靠儀表板運作。
 - **Fleet**（`/ui/fleet`）— **任務**看板（專案、主任務與子任務，附留言、依賴關係和歷史紀錄）、排程和 team，一張 General、team 與 instance 加上即時狀態的**組織圖**（組織圖也有**辦公室**檢視，把 fleet 畫成像素風辦公室）、唯讀的 **Skill** 清單（限管理員），以及 prompt cache 的**快取**分析、**用量**、**授權**和**主機狀態**。標題列的**文件**會開啟這個網站。
 - **搜尋**（Ctrl+K，或 ⌘K）— 搜尋聊天訊息、agent 之間的訊息和任務，依 agent 分組。在聊天裡按 Ctrl+F 只搜那一個 agent。登入的管理員什麼都搜得到；受信任的訪客能搜尋它看得到的聊天。從 2.3.1 起索引預設不限天數（`web.search.retention_days` 未設定或 0；上限 30 萬筆；2.3.0 仍保留 90 天）。
 - **等你處理**（`/ui/needs`）— 所有 bot 等你處理的事集中在一個清單：權限詢問、卡住通知、登入、無法確認送達的訊息。在任何地方處理掉，每個清單都會消失。開啟 `needs_you.task_board` 後，等你處理的任務看板卡片也會加入這個清單。
@@ -66,7 +66,7 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 - `delegate_task` — 把工作交出去，附上完成標準
 - `report_result` — 回傳結果，並連回當初那個請求
 
-`delivery_status` 讓 agent 知道它送出的訊息有沒有送到。共用的**任務看板**（`Fleet → Tasks`）和全 fleet 的**決策**讓多步驟的工作一目了然。卡片被指派、退回、回答或確認時，相關的 agent 會收到通知，而且每個 agent 同時只做一張卡。只有你派出去的卡片需要你確認；agent 派出的卡片，由那個 agent 確認。
+`delivery_status` 讓 agent 知道它送出的訊息有沒有送到。共用的**任務看板**（`Fleet → 任務`）和全 fleet 的**決策**讓多步驟的工作一目了然。卡片被指派、退回、回答或確認時，相關的 agent 會收到通知，而且每個 agent 同時只做一張卡。只有你派出去的卡片需要你確認；agent 派出的卡片，由那個 agent 確認。
 
 建立和替換 instance 需要允許它的工具權限組：`coordinator` 和 `full`（以及 General instance 自己的權限組）可以 `create_instance`、`start_instance`；`coordinator`、`full` 和 General instance 自己的權限組能 `replace_instance`。一般的 worker 可以把工作交給同儕，但不能生出同儕。見[工具權限組](../configuration/#工具權限組)。
 

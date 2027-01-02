@@ -25,6 +25,20 @@ AgEnD 2.5 is about doing more in one chat while keeping your work safe. You can 
 - **Interrupted agents are asked to continue.** After an update or a restart, AgEnD asks agents that were cut off while working to check what is done and carry on, when it can tell that this is safe. Agents that run over ACP aren't asked.
 - **Shorter instructions for agents.** AgEnD's added instructions are about a third shorter for Claude Code and Antigravity agents, and shorter still for Codex, with the same safety and reply rules.
 
+## New in 2.5.1
+
+- **Fleet › Tasks, redesigned.** It opens with the cards that wait for you, and counts of active agents, open sub-topics and cards done this week. Each project has Board, List and Command views, with saved views, keyboard shortcuts and batch actions.
+- **Forward a message to another agent.** Right-click it in the web chat (long-press on a phone) and choose **Forward**. A message you forward in Discord or Telegram also reaches the agent as a quote. Forwarded words never count as your approval.
+- **Turn a sub-topic into a separate agent.** Review the summary and choose a tool set. A Claude Code agent on Linux can also use an existing folder or be read-only.
+- **Fleet › Skills** lists the skills your agents have, where each one comes from and which can act without asking first.
+- **Finish setup** takes you from preparing an AI tool to your first agent's first answer, in three steps.
+- **More room on a phone.** While you type, the header gets thin and the message box sits right above the keyboard. In **Settings → Look → Phone keyboard**, choose what moves when it opens.
+- **Conversations are kept more often.** A Claude agent keeps its conversation when you change its account, also when it is paused or stopped. An agent moved to another CLI gets a handover with up to 30 of its last messages, its open task cards and, except on a Windows computer, the state of its Git folder. When a conversation can't be resumed, AgEnD keeps it and asks you.
+- **When Claude's safeguards step in,** Needs you says so. A Fleet admin can switch the model or go back to before the flagged message.
+- **More over your fixed public link.** A verified administrator can set up or connect a Hub there and connect computers. One who signed in with their own Discord or Telegram account can also save Claude keys and create Personal assistant tokens.
+- **Guests** can authorize their browser, use an agent's quick replies, and confirm the actions you allow them for one agent.
+- **Hub (experimental).** External addresses can ask for an emailed code before sign-in. The audit log keeps events for at least 90 days and can be exported. A Hub administrator sets how long shared page links last, up to 30 days.
+
 ## Before you upgrade
 
 - **Stop the Fleet and back up `~/.agend` before you upgrade, including the Hub if you run one.** There is no **Go back** from 2.4.x, so going back to 2.4 means restoring this backup. Back up your agents' working folders as well, not only `~/.agend`.
@@ -174,5 +188,10 @@ There's no **Go back** from 2.4.x to 2.5, so going back means restoring the back
 4. Start the Fleet, and enter again every secret that isn't in the backup. For an agent whose working folder is outside `~/.agend`, that's all of its secrets: 2.5 moved them out of that folder.
 
 Work done on 2.5 after the backup, such as sub-topics, quick replies and new secrets, isn't in the restored copy.
+
+## Known limitations in 2.5.1
+
+- **iPhone typing.** In the web app opened from the home screen, the candidate bar can flicker while you type Chinese with an input method such as Zhuyin. A Safari tab avoids it. If you switch between the AgEnD and Hub apps on the home screen, the candidate bar can also stay away until you close that app completely and open it again.
+- **Old Claude conversation copies and the default connection.** When an agent moves from a named Claude account to the default connection, the old copy stays where it is, and usage tools may count that conversation twice. You can clean it up yourself under **Settings → AI accounts & keys → Old Claude conversation copies**. A later version will move it for you. When an agent moves from the default connection to a named account, the copy always stays, because Claude may also use that folder outside AgEnD.
 
 For what 2.4 added, see [What's new in 2.4](whats-new-2.4.md).
