@@ -191,6 +191,13 @@ describe("the reviewers' sequences: a copy that fails, an older copy in the way"
   it("what the start has to say is not lost when it ends early", async () => {
     const r = await rig(); await r.start(r.boot("before")); failCopy(); r.fail.start = 1; const one = r.boot("after"); await expect(r.start(one)).rejects.toThrow(); expect(heard(one)).toEqual([]); failCopy(); const two = r.boot("after"); await r.start(two); expect(heard(two)).toEqual([expect.stringContaining(LEFT)]);
   });
+  it("M-5980: back on the first account, the older copy there is set aside by that start and removed by the next, which goes on with the conversation", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("one"); await r.start(r.boot("after")); r.says("two"); const older = () => readdirSync(dirname(r.file("before"))).filter((n) => n.includes("agend-older"));
+    await r.start(r.boot("before")); expect(r.last()).toMatchObject({ account: "before", resume: true, id: SID }); expect(older()).toHaveLength(1); const now = r.says("three");
+    await r.start(r.boot("before")); expect(r.last()).toMatchObject({ account: "before", resume: true, id: SID }); expect(older()).toEqual([]); expect(r.read("before")).toBe(now);
+    // Away again: the account that is left is cleaned up by that start as well.
+    await r.start(r.boot("after")); await r.start(r.boot("before")); await r.start(r.boot("after")); expect(older()).toEqual([]);
+  });
   it("a version of its own under the new account is moved aside whole, never preferred, and the newest three of those are kept", async () => {
     const r = await rig(), kept = () => readdirSync(dirname(r.file("after"))).filter((n) => n.includes("agend-backup")).sort(), folder = (p: string) => r.file(p).slice(0, -".jsonl".length); await r.start(r.boot("before")); const own = r.says("mine");
     for (let i = 1; i <= 5; i++) {

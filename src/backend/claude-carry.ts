@@ -239,7 +239,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const tmpFile = join(toDir, `.${name}${tag}`);
   const tmpFolder = join(toDir, `.${sid}${tag}`);
   const evidence = req.recordSource ? await stat(source, { bigint: true }).catch(() => null) : null;
-  let kept = { file: "", folder: "", at: 0 }, keptFolder = false;
+  let kept = { file: "", folder: "", at: 0 }, keptFolder = false, anotherFolder = another;
   // M-5980: fail closed. The source stays as it is until all of this is through, so nothing ever has to be put back: every step that changes
   // something in the account is one rename or link, refuses where something else stands, and removes nothing. If one can't be
   // done, somebody else is writing there: it stops, every file stays where it is, and the next start tries again.
@@ -248,13 +248,12 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     // A copy-on-write clone where the filesystem has one (btrfs, xfs, APFS), a plain copy elsewhere.
     await copyFile(source, tmpFile, fsConstants.COPYFILE_FICLONE);
     if (await sizeOf(join(fromDir, sid)) !== null) await cp(join(fromDir, sid), tmpFolder, { recursive: true, errorOnExist: false, force: true });
-    // Switching back, the folder there has files of its own: they come along.
-    if (!another && await sizeOf(folder) !== null) { await mkdir(tmpFolder, { recursive: true }); another = !await standsIn(folder, tmpFolder, true); }
+    // Switching back, the folder there has files of its own: they come along. One file that differs makes it a version, but not the transcript: that can be large.
+    if (!another && await sizeOf(folder) !== null) { await mkdir(tmpFolder, { recursive: true }); anotherFolder = !await standsIn(folder, tmpFolder, true); }
     // One time for both: they are one version. Later than any kept one, also after the clock was set back: the names say which is the newest.
-    let at = another ? Math.max(since, ...[...await timesOf(toDir, name), ...await timesOf(toDir, sid)].map((x) => x + 1)) : since;
-    const named = (base: string) => join(toDir, another ? carryBackupName(base, at) : olderName(base, at));
-    while (await sizeOf(named(name)) !== null || await sizeOf(named(sid)) !== null) at++;
-    kept = { file: named(name), folder: named(sid), at };
+    let at = anotherFolder ? Math.max(since, ...[...await timesOf(toDir, name), ...await timesOf(toDir, sid)].map((x) => x + 1)) : since;
+    const named = () => ({ file: join(toDir, (another ? carryBackupName : olderName)(name, at)), folder: join(toDir, (anotherFolder ? carryBackupName : olderName)(sid, at)), at });
+    for (kept = named(); await sizeOf(kept.file) !== null || await sizeOf(kept.folder) !== null; kept = named()) at++;
 
     if (!await unchanged()) throw new Error(CHANGED);
     if (before) { await rename(target, kept.file); const st = await lstat(kept.file); if (st.size !== before.size || st.mtimeMs !== before.mtimeMs) throw new Error(CHANGED); }
@@ -280,7 +279,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
-  if (another && req.sourceIsOwn) await pruneBackups(toDir, sid, kept.at);
+  if (anotherFolder && req.sourceIsOwn) await pruneBackups(toDir, sid, kept.at);
   if (evidence && req.recordSource) {
     try { await req.recordSource(source, key, sid, evidence); }
     catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }
@@ -291,5 +290,5 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     .catch(() => undefined);
 
   return { carried: true, sessionId: sid, bytes: sourceSize + folderBytes, ms: Math.round(performance.now() - started), replacedOlderCopy: !!before, ...(another && before ? { backedUp: basename(kept.file) } : {}),
-    ...(another && keptFolder ? { backedUpFolder: basename(kept.folder) } : {}) };
+    ...(anotherFolder && keptFolder ? { backedUpFolder: basename(kept.folder) } : {}) };
 }

@@ -119,6 +119,10 @@ describe("#6287: whatever was there, and whatever somebody writes while a copy i
       const now = w.all(); expect(now[`${SID}.jsonl`]).toBe(whole); expect(now[join(SID, "tool-results/r1.txt")]).toBe("ours, grown"); expect(now[join(SID, "only-theirs.txt")], kind).toBe(kind === "another version" ? undefined : "ONLY THEIRS");
     }
   });
+  it("one small file that differs keeps the folder as a version, not the whole transcript with it", async () => {
+    const w = setup(older, FOLDERS["one that differs"]), r = await w.copy(); expect(r).toMatchObject({ carried: true, backedUpFolder: expect.stringContaining(`${SID}.agend-backup-`) }); expect(r).not.toHaveProperty("backedUp"); await w.nextStart();
+    const names = readdirSync(w.toProj).sort(); expect(names).toEqual([SID, `${SID}.jsonl`, (r as { backedUpFolder: string }).backedUpFolder].sort()); expect(w.all()[join((r as { backedUpFolder: string }).backedUpFolder, "tool-results/r1.txt")]).toBe("ANOTHER RESULT");
+  });
   it("the clean-up leaves alone what isn't a name AgEnD gives", async () => {
     const w = setup(whole, null), mine = [`${SID}.jsonl.agend-older-mine`, `${SID}.jsonl.agend-older-2026-13-45T00-00-00-000Z`, `${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z.txt`, `x${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
     await w.nextStart(); expect(readdirSync(w.toProj).sort()).toEqual([`${SID}.jsonl`, ...mine].sort());
