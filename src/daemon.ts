@@ -1,5 +1,6 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
+import { recordClaudeProfile } from "./claude-profile-history.js";
 import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
@@ -19224,12 +19225,16 @@ export class Daemon extends EventEmitter {
   }
 
   /** While the CLI runs: which conversation it is in now. A checkpoint of a launch that is over changes nothing. */
+  private recordedClaudeProfile?: string;
   private checkpointClaudeConversation(): void {
     const launch = this.claudePlace() && this.backend?.modelObservationLaunch?.().id, record = launch ? readConversationRecord(this.instanceDir) : null;
     if (!launch || !record) return;
     try {
-      const now = settle({ dataDir: getAgendHome() }, record, launch, readStatusLine(this.instanceDir));
+      const status = readStatusLine(this.instanceDir);
+      const now = settle({ dataDir: getAgendHome() }, record, launch, status);
       if (now !== record && JSON.stringify(now) !== JSON.stringify(record)) writeConversationRecord(this.instanceDir, now);
+      const key = launch + ":" + status?.id;
+      if (this.recordedClaudeProfile !== key && recordClaudeProfile(this.instanceDir, now, status)) this.recordedClaudeProfile = key;
     } catch (err) { this.logger.warn({ err: (err as Error).message }, "The conversation record could not be kept up to date; the next start settles it"); }
   }
 
