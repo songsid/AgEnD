@@ -931,14 +931,15 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 /**
- * M-5980: whether Claude, now over, has refused this very conversation. Its sentence, word for word (measured on 2.1.356 and 2.1.358), has to be the
- * last line on the screen but for tmux's note that the program ended with 1. `screen`: with the lines that tmux wrapped joined again. Anything
- * else is no refusal: missing one costs another start, and taking something else for one would cost the conversation. What a screen alone
- * can't tell: an answer whose very last line is this sentence about its own conversation, and a Claude that then ends with 1 by itself.
+ * M-5980: whether Claude, which has exited with 1, has refused this very conversation. Its sentence, word for word (measured on 2.1.356 and
+ * 2.1.358), has to be the last line on the screen but for tmux's note that the program is over. `screen`: with the lines that tmux wrapped
+ * joined again; its own note it cuts at the width instead. Anything else is no refusal: missing one costs another start, and taking
+ * something else for one would cost the conversation. What a screen alone can't tell: an answer whose very last line is this sentence about its
+ * own conversation, and a Claude that then exits with 1 by itself.
  */
 export function endsWithClaudeRefusal(screen: string, id: string): boolean {
-  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (/^Pane is dead \(status 1, [A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}\)$/.test(lines.at(-1) ?? "")) lines.pop();
+  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), last = lines.at(-1) ?? "", note = "Pane is dead (status 1, ";
+  if (last.startsWith("Pane is") && (note.startsWith(last) || note.trim() === last || /^Pane is dead \(status 1, [A-Z][a-z]{0,2}(?: [A-Z][a-z]{0,2}(?: {1,2}\d{1,2}(?: [\d:]{1,8}(?: \d{1,4}\)?)?)?)?)?$/.test(last))) lines.pop();
   return lines.at(-1) === `No conversation found with session ID: ${id}`;
 }
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
