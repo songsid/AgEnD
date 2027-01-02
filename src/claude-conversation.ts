@@ -159,6 +159,12 @@ export function readStatusLine(instanceDir: string): StatusLine | null {
 function statusFile(instanceDir: string): any {
   try { const path = join(instanceDir, "statusline.json"), st = lstatSync(path); return st.isFile() && st.size <= 65_536 ? JSON.parse(readFileSync(path, "utf8")) : null; } catch { return null; }
 }
+/** Check the same open file that a caller is about to use. */
+export function claudeForkedFrom(fd: number, source: string): boolean {
+  const head = Buffer.alloc(256 * 1024), read = readSync(fd, head, 0, head.length, 0), rows = head.subarray(0, read).toString("utf8").split("\n");
+  rows.pop();   // cut off, or not written to its end
+  return rows.some(l => { try { return JSON.parse(l)?.forkedFrom?.sessionId === source; } catch { return false; } });
+}
 /**
  * M-6008: whether the launch that runs now has gone on in a copy of its conversation, by Claude's own files: its status line names another
  * conversation, and the rows there say that they come from this one (`forkedFrom`). Bound to what the launch is in when this is called:
@@ -175,9 +181,7 @@ export function copyOfLaunched(a: Accounts, instanceDir: string): (() => boolean
     try {
       fd = openSync(conversationPath(a, { account: from.account, folder: from.folder, id: now.id }), constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));   // a pipe in its place must not hold the daemon
       if (!fstatSync(fd).isFile()) return false;
-      const head = Buffer.alloc(256 * 1024), read = readSync(fd, head, 0, head.length, 0), rows = head.subarray(0, read).toString("utf8").split("\n");
-      rows.pop();   // cut off, or not written to its end
-      return rows.some(l => { try { return JSON.parse(l)?.forkedFrom?.sessionId === source; } catch { return false; } });
+      return claudeForkedFrom(fd, source);
     } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
   };
 }

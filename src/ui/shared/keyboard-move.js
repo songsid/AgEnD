@@ -93,6 +93,9 @@ const GAP_PX = 0;                                    // M-6009: flat phone compo
 // instead of the steep opening spring, which dived behind the keyboard, or 350 ms, which trailed after the keyboard had gone).
 // M-5923 PR 2: 60 steps (~5.8 ms/step over 350 ms, ~2.8 ms/step over 170 ms) is finer than 120 Hz ProMotion's 8.33 ms frame.
 export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 170, FIX_MS = 120, WAY_STEPS = 60;
+// M-6019 P4: in chat mode data-kb-slim collapses the 34 px safe-area padding before the slide starts (px === keyboard),
+// so +3 ms (~9-11 px at peak spring speed) closes the mid-rise lead gap while staying inside KB_TIGHT (<=20 px).
+const CHAT_LEAD_MS = 3;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
 export function way(px, keyboard, up, steps = WAY_STEPS) {
@@ -152,7 +155,7 @@ export function createLift({ isComposing = () => false } = {}) {
     if (h > 0) ta.style.height = `${h}px`;
     if (box?.style) box.style.minHeight = prevMin;
   };
-  const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
+  const unwait = () => { for (const el of waits.splice(0)) { el.removeAttribute("data-kb-wait"); el.style.removeProperty("--kb-wait-y"); } };
   const clearSlim = () => {
     for (const run of dropRuns.splice(0)) run.cancel?.();
     if (!slimmed) return;
@@ -217,6 +220,7 @@ export function createLift({ isComposing = () => false } = {}) {
       }
       syncSlide();
     };
+    if (soon) for (const [el, places] of ways) if (places[0]) el.style.setProperty("--kb-wait-y", `${places[0]}px`);
     if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
     syncSlide();
   };
@@ -232,7 +236,8 @@ export function createLift({ isComposing = () => false } = {}) {
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
   };
   const all = (a, c) => [[on.host, a], [on.latest, a], [on.thread, c]].filter(([el]) => el);
-  const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
+  const waitMs = () => WAIT_MS + (on?.thread && !on?.hold ? CHAT_LEAD_MS : 0);
+  const rising = () => clock() - opened < waitMs() + SPRING_MS;
   const rise = (soon = false) => {
     const rawHost = way(px, tall - on.view, true);
     const hBase = Math.min(hostStart, px);
@@ -244,7 +249,7 @@ export function createLift({ isComposing = () => false } = {}) {
     const going = matched.map((r) => r?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
     if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => { e.setKeyframes(drawn(ways[i][1])); matched[i].places = ways[i][1]; }); return; }
-    slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
+    slide(ways, { duration: SPRING_MS, delay: waitMs() }, opened, soon);
   };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.
   const freeRoom = () => {
@@ -327,7 +332,7 @@ export function createLift({ isComposing = () => false } = {}) {
         hostStart = reopenHost;
         chatStart = reuseSlim ? Math.max(reuseSlim.chatBase || 0, reopenThread) : 0;
         on.chatBase = reuseSlim ? (reuseSlim.chatBase || 0) : 0;
-        opened = at - (tapped ? 0 : WAIT_MS); began = null;
+        opened = at - (tapped ? 0 : waitMs()); began = null;
         // M-6012 (FLIP): snapshot message bottom, apply slim layout ONCE before measuring own/freeRoom, compensate pinned
         // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
         if (on.panel && !on.hold && !reuseSlim) {
@@ -386,10 +391,11 @@ export function createLift({ isComposing = () => false } = {}) {
         const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, 0, FIX_MS, 0)) : chat;
         startFix(curHost, curThread);
       } else if (rising()) {
-        if (!soon && !frame && px < from && clock() - opened > WAIT_MS) {
-          const curHost = sampledLift(on.host, runs.find((x) => x.el === on.host), null, opened, SPRING_MS, WAIT_MS);
+        const delay = waitMs();
+        if (!soon && !frame && px < from && clock() - opened > delay) {
+          const curHost = sampledLift(on.host, runs.find((x) => x.el === on.host), null, opened, SPRING_MS, delay);
           if (curHost > px) {
-            const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, opened, SPRING_MS, WAIT_MS)) : chat;
+            const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, opened, SPRING_MS, delay)) : chat;
             startFix(curHost, curThread);
             return;
           }

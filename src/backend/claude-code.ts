@@ -15,14 +15,14 @@ import { cliHelp, flagEffort, helpOption } from "./launch-effort.js";
 import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageClaudeClassicGuard, type ClassicGuardLaunch, type ClassicRestrictedPlan } from "../classic-cli-guard.js";
 import type { ContactGuardStatus } from "../contact-auth-types.js";
 import { basename, dirname, join, resolve } from "node:path";
-import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { isClaudeMainRecord } from "../claude-model-observation.js";
 import { connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { credentialHomeSpec, credentialProfileHome, prepareCredentialProfileHome, resolveCredentialProfile } from "./credential-profile.js";
 import { getAgendHome } from "../paths.js";
-import { copyOfLaunched } from "../claude-conversation.js";
+import { claudeForkedFrom, copyOfLaunched, readStatusLine } from "../claude-conversation.js";
 import { t } from "../locale.js";
 import { clearClaudeAccountSwitch, readClaudeAccountSwitch } from "./claude-account-switch.js";
 import { selectedGeneralHostSession } from "../general-binding.js";
@@ -729,10 +729,10 @@ export function newestClaudeSession(projectDir: string): string | null {
  * "unreadable": the file could not be read, or nothing was found within 64 MiB from the end. `hint` skips lines that
  * cannot be one without parsing them.
  */
-function lastTranscriptEntry<T>(transcript: string, hint: string, pick: (entry: Record<string, unknown>) => T | undefined): T | null | "unreadable" {
+function lastTranscriptEntry<T>(transcript: string | number, hint: string, pick: (entry: Record<string, unknown>) => T | undefined): T | null | "unreadable" {
   const CHUNK = 1 << 20, LIMIT = 64 << 20;
   let fd: number;
-  try { fd = openSync(transcript, "r"); } catch { return "unreadable"; }
+  try { fd = typeof transcript === "number" ? transcript : openSync(transcript, "r"); } catch { return "unreadable"; }
   try {
     const size = fstatSync(fd).size;
     let end = size, carry = Buffer.alloc(0);
@@ -758,7 +758,7 @@ function lastTranscriptEntry<T>(transcript: string, hint: string, pick: (entry: 
       end = start;
     }
     return null;
-  } catch { return "unreadable"; } finally { closeSync(fd); }
+  } catch { return "unreadable"; } finally { if (typeof transcript !== "number") closeSync(fd); }
 }
 // A terminal rewind can remove the original error entirely. Require positive
 // evidence of newer conversation activity, never just a missing error or file.
@@ -777,11 +777,27 @@ export function claudeConversationContinued(path: string, hold: { session: strin
   }) === true;
 }
 
+/** Complete a short append. If storage runs out, try to isolate the damaged line
+ * from Claude's next record without ever truncating a concurrent writer. */
+export function appendClaudeTitleRow(fd: number, row: Buffer, write = (part: Buffer) => writeSync(fd, part)): boolean {
+  let offset = 0;
+  try {
+    while (offset < row.length) {
+      const n = write(row.subarray(offset));
+      if (!n) break;
+      offset += n;
+    }
+  } catch { /* best effort below */ }
+  if (offset === row.length) return true;
+  if (offset) try { write(Buffer.from("\n")); } catch { /* disk still full */ }
+  return false;
+}
+
 /**
  * The session's current title: the last `custom-title` entry in its transcript (the CLI writes it again as the session
  * goes on, so it is near the end); null when it has none; "unreadable" as lastTranscriptEntry.
  */
-export function claudeSessionTitle(transcript: string): string | null | "unreadable" {
+export function claudeSessionTitle(transcript: string | number): string | null | "unreadable" {
   return lastTranscriptEntry(transcript, '"custom-title"',
     e => e.type === "custom-title" && typeof e.customTitle === "string" ? e.customTitle : undefined);
 }
@@ -3187,6 +3203,64 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
   credentialObservationLaunch(){return this.managedLaunch&&this.managedLaunch.binding.kind!=="subscription"?{launch:this.modelObservationLaunch(),binding:this.managedLaunch.binding,sourceCurrent:()=>this.managedLaunch?.sourceCurrent()===true}:null;}
 
 
+  private namedResume?: { projects: string; source: string; name: string; launch: string };
+
+  /** Bind before the final key. Only a confirmed account copy can activate this checkpoint. */
+  prepareCopyTitle(): (() => "waiting" | "watch" | "stop") | undefined {
+    const named = this.namedResume;
+    if (!named || named.launch !== this.observationLaunchId) return;
+    const { projects, source, name, launch } = named;
+    const before = readStatusLine(this.instanceDir);
+    if (before?.launch === launch && before.id !== source) return;
+    const start = Date.now();
+    let pinnedId: string | undefined;
+    let pending: { dev: number; ino: number; size: number } | undefined;
+    let copy: { id: string; dev: number; ino: number; size: number } | undefined;
+    return () => {
+      if (this.namedResume !== named || this.observationLaunchId !== launch || (!copy && Date.now() - start > 20_000)) return "stop";
+      const status = readStatusLine(this.instanceDir);
+      // The screen can confirm before the status line catches up. Never follow a later branch.
+      if (!status || status.launch !== launch || status.id === source)
+        return pinnedId ? "stop" : "waiting";
+      const id = status.id;
+      if (id === before?.id || (pinnedId && pinnedId !== id)) return "stop";
+      pinnedId = id;
+      const path = join(projects, id + ".jsonl");
+      let fd: number | undefined;
+      try {
+        const st = lstatSync(path, { throwIfNoEntry: false });
+        if (!st) return copy || pending ? "stop" : "waiting";
+        if (!st.isFile() || st.nlink !== 1 || !st.ino || realpathSync(path) !== path) return "stop";
+        if (copy) {
+          if (st.dev !== copy.dev || st.ino !== copy.ino || st.size < copy.size) return "stop";
+          if (st.size === copy.size) return "watch";
+        } else {
+          if (st.birthtimeMs < start || (pending && (st.dev !== pending.dev || st.ino !== pending.ino || st.size < pending.size))) return "stop";
+          pending = st;
+        }
+        fd = openSync(path, fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0));
+        const same = (now: typeof st) => now.isFile() && now.nlink === 1 && now.dev === st.dev && now.ino === st.ino &&
+          now.size === st.size && now.ctimeMs === st.ctimeMs;
+        const notReady = copy ? "stop" : "waiting";
+        if (!same(fstatSync(fd)) || (!copy && !claudeForkedFrom(fd, source))) return notReady;
+        const last = Buffer.alloc(1);
+        if (!st.size || readSync(fd, last, 0, 1, st.size - 1) !== 1 || last[0] !== 10) return notReady;
+        const title = claudeSessionTitle(fd);
+        if (title === "unreadable" || (title !== name && title !== null && !AGEND_FIRST_MESSAGE_TITLE.test(title))) return "stop";
+        const current = readStatusLine(this.instanceDir);
+        if (current?.launch !== launch || current.id !== id) return "stop";
+        if (!same(fstatSync(fd)) || !same(lstatSync(path))) return notReady;
+        copy = { id, dev: st.dev, ino: st.ino, size: st.size };
+        if (title !== name) {
+          const row = Buffer.from(JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id }) + "\n");
+          if (!appendClaudeTitleRow(fd, row)) return "stop";
+          copy.size += row.length;
+        }
+        return "watch";
+      } catch { return "stop"; } finally { if (fd !== undefined) closeSync(fd); }
+    };
+  }
+
   protected override accountSwitchDir(): string | null { return this.instanceDir; }
 
   constructor(private instanceDir: string, private readonly managedRuntime?: ManagedClaudeRuntime) {
@@ -3353,6 +3427,8 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (effort.arg) { cmd += effort.arg; args.push("--effort", effort.level!); }
     this.quietLaunchNotes = effort.note ? [effort.note] : [];
 
+    this.namedResume = sessionName && config.claudeConversation?.resume
+      ? { projects, source: config.claudeConversation.id, name: sessionName, launch: this.observationLaunchId } : undefined;
     if (sessionName) { cmd += ` --name ${shellQuote(sessionName)}`; args.push("--name", sessionName); }
 
     // Additive system prompt: append fleet instructions without overriding Claude's built-in prompt

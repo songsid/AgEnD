@@ -1,4 +1,4 @@
-import { liftOf } from "./keyboard-move.js";
+import { kbMoveStore } from "./keyboard-move.js";
 
 // Padding is part of the input surface, not a selectable document text node.
 // Leave controls and the textarea itself to the browser (selection, IME, menus).
@@ -16,8 +16,8 @@ export function focusComposerPadding(event, field) {
   // M-5944: never clear selection or re-focus while this field is already focused (cancels active iOS IME composition).
   if (field.ownerDocument?.activeElement === field) return;
   field.ownerDocument?.getSelection?.()?.removeAllRanges();
-  // M-5923: where the app lifts the box itself ("box" / "chat"), don't let iOS pan the page on a padding tap.
-  field.focus(liftOf(field) ? { preventScroll: true } : undefined);
+  // M-5923 / M-6019 P1: don't let iOS pan the page on a padding tap in box, chat, or push modes (only native keeps browser pan).
+  field.focus(kbMoveStore.get().mode !== "native" ? { preventScroll: true } : undefined);
 }
 
 // This listener belongs to the reserved dock strip, never the message list.
