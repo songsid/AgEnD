@@ -1605,7 +1605,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       }
     };
     const startPushOpening = (field) => {
-      if (!coarse() || !unzoomed() || !field || keepsPage(field) || shellStore.get().keyboard || leaving) return;
+      if (!coarse() || !unzoomed() || !field || keepsPage(field) || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
+      if (leaving && !closeStart) leaving = false;
       const chat = composerChatOf(field), el = root.current;
       if (!chat || !el) return;
       if (appliedOpening && focusedChat === chat) { openingUntil = now() + OPEN_MS; return; }
@@ -1989,11 +1990,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (taking) return;
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
       if (toText) {
-        if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn)) {
+        const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn);
+        if (tapQueue.length) flushTap();
+        if (tappedFocus) {
           coming = now() + FOLLOW_MS;
           if (!keepsPage(e.target) && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
         }
-        if (tapQueue.length) flushTap(); focusTaken(e); return;
+        focusTaken(e); return;
       }
       const hold = e?.type === "focusout" ? holdsTap(e.target) : tapQueue.length > 0 || holdsTap(e?.relatedTarget);
       if (hold && tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {

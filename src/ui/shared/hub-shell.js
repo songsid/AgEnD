@@ -222,7 +222,8 @@ function useKeyboardFit(root) {
       return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
     };
     const startPushOpening = (field) => {
-      if (!coarse() || !unzoomed() || !field || shellStore.get().keyboard || leaving) return;
+      if (!coarse() || !unzoomed() || !field || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
+      if (leaving && !closeStart) leaving = false;
       const chat = composerChatOf(field), el = root.current;
       if (!chat || !el) return;
       if (el.hasAttribute?.("data-kb-opening") && focusedChat === chat) { openingUntil = now() + OPEN_MS; return; }
@@ -419,8 +420,10 @@ function useKeyboardFit(root) {
     const focusChanged = (e) => {
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
       if (toText) {
-        if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target) && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
-        if (tapQueue.length) flushTap(); focusTaken(e); return;
+        const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target);
+        if (tapQueue.length) flushTap();
+        if (tappedFocus && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
+        focusTaken(e); return;
       }
       if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
         tapQueue.push(() => focusTaken(e));

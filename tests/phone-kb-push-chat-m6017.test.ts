@@ -255,6 +255,7 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       // Part A: Cold-start open on 956 pt iPhone Pro Max must guess <= 364 px (NOT 0.43 * 956 = 411 px!).
       fire(msgIn, "pointerdown", { pointerType: "touch" });
       msgIn.focus(); fire(msgIn, "focusin");
+      fire(msgIn, "pointerup", { pointerType: "touch" }); fire(msgIn, "click");
       await settle(2);
       const coldLift = parseFloat(dock.style["--kb-lift"] || "0");
       expect(coldLift, "Pro Max cold-start portrait lift capped at 364 px (eliminates 47 px overshoot)").toBe(364);
@@ -270,10 +271,12 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       vv.height = 956; vv.emit("resize");
       await new Promise((r) => setTimeout(r, 260));
       await settle(2);
+      expect(dock.style["--kb-lift"] || "", "keyboard closed cleanly before Part B reopen").toBe("");
 
       // Part B: Next open must use the base opening height (356 px), NOT the 386 px IME-expanded height!
       fire(msgIn, "pointerdown", { pointerType: "touch" });
       msgIn.focus(); fire(msgIn, "focusin");
+      fire(msgIn, "pointerup", { pointerType: "touch" }); fire(msgIn, "click");
       await settle(2);
       const nextLift = parseFloat(dock.style["--kb-lift"] || "0");
       expect(nextLift, "subsequent open uses base 356 px height, never IME-expanded 386 px").toBe(356);
