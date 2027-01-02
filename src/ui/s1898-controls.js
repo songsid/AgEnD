@@ -19,7 +19,7 @@ register("rt", {
     cli: "CLI", account: "Account", model: "Model", effort: "Effort", all: "Model, effort, CLI and account", switching: "Switching…", current: "In use",
     restartTitle: "Switch to {0}?", restarts: "{0} restarts.", interrupts: "The reply it is working on now is interrupted.", fresh: "It starts a new conversation.", goesOn: "It goes on with the same conversation.",
     yes: "Switch and restart", failed: "Not switched: {0}", now: "{0} now uses {1}.", undo: "Switch back", close: "Close", week: "{0}% this week", loading: "Loading…",
-    more: "All commands",
+    more: "{0} more commands",
     pv: "Preview", pvHint: "Sample data. Nothing here reaches a real agent.", pvNow: "Now",
     p1: "1. CLI, model, effort", p1a: "A. Top bar, one box", p1b: "B. Under the message box",
     p3: "2. Account", p3a: "A. With the controls", p3b: "B. Beside Usage",
@@ -29,7 +29,7 @@ register("rt", {
     cli: "CLI", account: "帳號", model: "模型", effort: "推理強度", all: "模型、推理強度、CLI 和帳號", switching: "切換中…", current: "使用中",
     restartTitle: "要切換到 {0} 嗎？", restarts: "{0} 會重新啟動。", interrupts: "它正在進行的回覆會中斷。", fresh: "它會開始新的對話。", goesOn: "它會繼續同一段對話。",
     yes: "切換並重新啟動", failed: "沒有切換：{0}", now: "{0} 現在使用 {1}。", undo: "改回來", close: "關閉", week: "本週 {0}%", loading: "載入中…",
-    more: "全部指令",
+    more: "其餘 {0} 個指令",
     pv: "預覽", pvHint: "這裡都是範例資料，不會動到真的 Agent。", pvNow: "現在",
     p1: "1. CLI、模型、推理強度", p1a: "A. 頂列，同一個框", p1b: "B. 輸入框下面那一列",
     p3: "2. 帳號", p3a: "A. 和模型放在一起", p3b: "B. 放在用量旁邊",
@@ -48,17 +48,18 @@ function useMedia(query) {
   useEffect(() => { const mq = matchMedia(query), ch = () => set(mq.matches); ch(); mq.addEventListener("change", ch); return () => mq.removeEventListener("change", ch); }, [query]);
   return on;
 }
-const PHONE = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)";
+const PHONE = "(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)", NARROW = "(max-width: 1119px)";
 
 // ── What is chosen on each point ──
 const KEY = "agend_s1898", FIRST = { p1: "a", p3: "a", p4: "now" };
 const saved = () => { try { return { ...FIRST, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return { ...FIRST }; } };
 export const choiceStore = createStore(saved());
 const choose = (point, v) => { const next = { ...choiceStore.get(), [point]: v }; choiceStore.set(next); try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* this page only */ } };
-/** Where the controls are: "header", "composer", or "now" (today's). A phone is always today's. */
+/** Where the controls are: "header", "composer", or "now" (today's). A phone is always today's. Below NARROW the top bar has no room for the whole box
+ *  beside a name, Sub-topics and the tabs, so choice A is under the message box there: nothing is hidden, and the name is as long as today's. */
 export function usePlace() {
-  const c = useStore(choiceStore), phone = useMedia(PHONE);
-  return phone || c.p1 === "now" ? "now" : c.p1 === "a" ? "header" : "composer";
+  const c = useStore(choiceStore), phone = useMedia(PHONE), narrow = useMedia(NARROW);
+  return phone || c.p1 === "now" ? "now" : c.p1 === "a" && !narrow ? "header" : "composer";
 }
 export const useChoices = () => useStore(choiceStore);
 
@@ -76,7 +77,7 @@ function accountsOf(view, inst) {
   const rows = view?.clis?.find((c) => c.backend === inst.backend)?.rows?.filter(ready) ?? [];
   return rows.length > 1 ? rows : null;
 }
-const accountName = (row) => row?.profile || (lang() === "zh-TW" ? "預設" : "Default");
+const accountName = (row) => row?.profile || (lang() === "zh-TW" ? "預設帳號" : "Default account");
 
 // ── The menu: one for all four, opened by the control that was pressed ──
 const menuStore = createStore({ open: null });       // { name, kind, anchor, up }
@@ -114,8 +115,9 @@ async function change(inst, kind, to, line, fail, after = null) {
   try { a = await ask(name, line.command, line.args); } catch (err) { a = { error: err?.message || "?" }; }
   const { [name]: _done, ...rest } = busyStore.get();
   if (a?.error) { busyStore.set(() => rest); fail?.(a.error); return false; }   // the function form: an object is merged, and nothing would leave
-  // The status frame brings the new value; until it is here the control keeps the one that was asked for.
-  setTimeout(() => busyStore.set(({ [name]: _gone, ...left }) => left), 350);
+  // The new value and the result line come together; the status frame has brought the value by the time this one goes.
+  const done = { kind, to, done: true }; busyStore.set(() => ({ ...rest, [name]: done }));
+  setTimeout(() => busyStore.set((s) => { if (s[name] !== done) return s; const { [name]: _gone, ...left } = s; return left; }), 1500);
   if (after) setNote(name, after);
   return true;
 }
@@ -184,9 +186,9 @@ export function RtMenuHost({ name, inst, working }) {
   const place = () => {
     const el = pop.current, at = mine?.anchor?.getBoundingClientRect?.();
     if (!el || !at) return;
-    const vw = innerWidth, vh = innerHeight, up = mine.up || at.top > vh / 2, room = Math.max(160, Math.floor(up ? at.top - 14 : vh - at.bottom - 14));
+    const vw = innerWidth, vh = innerHeight, x = mine.anchor.classList?.contains("rt-chip") ? at.right - el.offsetWidth : at.left, up = mine.up || at.top > vh / 2, room = Math.max(160, Math.floor(up ? at.top - 14 : vh - at.bottom - 14));
     el.style.setProperty("max-height", `${room}px`);
-    el.style.setProperty("left", `${Math.round(Math.min(Math.max(8, at.left), vw - el.offsetWidth - 8))}px`);
+    el.style.setProperty("left", `${Math.round(Math.min(Math.max(8, x), vw - el.offsetWidth - 8))}px`);
     if (up) { el.style.setProperty("top", "auto"); el.style.setProperty("bottom", `${Math.round(vh - at.top + 6)}px`); } else { el.style.setProperty("bottom", "auto"); el.style.setProperty("top", `${Math.round(at.bottom + 6)}px`); }
     el.setAttribute("data-from", up ? "below" : "above");
   };
@@ -229,15 +231,17 @@ export function RtMenuHost({ name, inst, working }) {
 function useParts(inst) {
   const busy = useStore(busyStore)[inst.name], { view } = useStore(accountStore), c = useStore(choiceStore);
   useEffect(() => { void readAccounts(); }, []);
-  const rows = accountsOf(view, inst), on = (kind, value) => (busy?.kind === kind ? r("switching") : value);
+  const rows = accountsOf(view, inst), on = (kind, value) => (busy?.kind === kind ? (busy.done ? busy.to : r("switching")) : value);
   const full = modelLabel(inst.model || modelText(inst)), level = levelOf(inst);
-  return { busy, account: rows && c.p3 === "a" ? on("account", inst.account || accountName({})) : "", accounts: rows, cli: on("cli", backendLabel(inst.backend)), model: on("model", short(full)), fullModel: full,
+  // An effort nobody set is marked as the default (M-4466): its own part, the first thing the box gives up.
+  const marked = !inst.effort && inst.effort_observed && !busy ? effortShown(inst, word).slice(word(level).length) : "";
+  return { busy: busy?.done ? null : busy, mark: marked, account: rows && c.p3 === "a" ? on("account", inst.account || accountName({})) : "", accounts: rows, cli: on("cli", backendLabel(inst.backend)), model: on("model", short(full)), fullModel: full,
     effort: level ? on("effort", word(level)) : "", effortTitle: effortShown(inst, word) || "" };
 }
 
 /** What the box gives up, in this order, so that the agent's name stays whole as long as it can: the CLI's word (its logo stays), then the account (it is in the
  *  CLI's menu then). Only for the row to fit at all: the effort (in the model's menu then), and last the end of the model's name. */
-const GIVE = ["", "logo", "account", "effort", "tight"], MERGED = { cli: /account|effort|tight/, model: /effort|tight/ }, INTO = { cli: "cliAccount", model: "both" };
+const GIVE = ["", "mark", "logo", "account", "effort", "tight"], MERGED = { cli: /account|effort|tight/, model: /effort|tight/ }, INTO = { cli: "cliAccount", model: "both" };
 export function HeaderBox({ name, inst }) {
   const box = useRef(null), p = useParts(inst), open = useStore(menuStore).open;
   useLayoutEffect(() => {
@@ -253,15 +257,15 @@ export function HeaderBox({ name, inst }) {
     ${part("cli", html`<${CliProductMark} id=${inst.backend} size=${14} /><span class="rt-cli-name">${p.cli}</span>`, `${r("cli")}: ${backendLabel(inst.backend)}${p.account ? ` · ${inst.account || accountName({})}` : ""}`)}
     ${p.account ? part("account", p.account, `${r("account")}: ${inst.account || accountName({})}`) : null}
     ${part("model", p.model, `${r("model")}: ${p.fullModel}`)}
-    ${p.effort ? part("effort", p.effort, `${r("effort")}: ${p.effortTitle}`) : null}</span>`;
+    ${p.effort ? part("effort", html`${p.effort}${p.mark ? html`<span class="rt-mark">${p.mark}</span>` : null}`, `${r("effort")}: ${p.effortTitle}`) : null}</span>`;
 }
 /** Choice 1B: one button in the message box, everything in its menu. */
 export function ComposerBox({ name, inst }) {
   const p = useParts(inst), open = useStore(menuStore).open;
-  const label = [p.account, p.model, p.effort].filter(Boolean).join(" · ");
+  const label = [p.account, p.model, p.effort && p.effort + p.mark].filter(Boolean).join(" · ");
   return html`<button type="button" class=${`rt-chip${p.busy ? " busy" : ""}`} title=${`${backendLabel(inst.backend)} · ${label}`} aria-label=${`${backendLabel(inst.backend)} · ${label}`} aria-haspopup="menu"
     aria-expanded=${open?.name === name ? "true" : "false"} onClick=${(e) => openMenu(name, "all", e.currentTarget)}>
-    <${CliProductMark} id=${inst.backend} size=${14} />${p.account ? html`<span class="rt-chip-acct">${p.account}</span>` : null}<b>${p.model}</b>${p.effort ? html`<span class="rt-chip-effort">${p.effort}</span>` : null}<span class="chev" aria-hidden="true">⌄</span></button>`;
+    <${CliProductMark} id=${inst.backend} size=${14} />${p.account ? html`<span class="rt-chip-acct">${p.account}</span>` : null}<b>${p.model}</b>${p.effort ? html`<span class="rt-chip-effort">${p.effort}${p.mark}</span>` : null}<span class="chev" aria-hidden="true">⌄</span></button>`;
 }
 /** Choice 3B: the account beside Usage. */
 export function AccountTag({ name, inst }) {
@@ -270,7 +274,7 @@ export function AccountTag({ name, inst }) {
   if (!rows || c.p3 !== "b" || phone) return null;
   const mine = rows.find((x) => (x.profile || null) === (inst.account || null));
   return html`<button type="button" class="rt-tag hd-text" title=${r("account")} aria-label=${`${r("account")}: ${accountName(mine)}`} onClick=${(e) => openMenu(name, "account", e.currentTarget)}>
-    ${busy?.kind === "account" ? r("switching") : html`<b>${accountName(mine)}</b>${mine?.week == null ? null : html` <span>${mine.week}%</span>`}`}</button>`;
+    ${busy?.kind === "account" && !busy.done ? r("switching") : html`<b>${accountName(mine)}</b>${mine?.week == null ? null : html` <span>${mine.week}%</span>`}<i class="chev" aria-hidden="true">⌄</i>`}</button>`;
 }
 /** What a restart changed (the CLI or the account) stays over the message box until it is closed. It takes no room, so nothing moves (M-5473). */
 export function ResultNote({ name }) {
@@ -299,12 +303,14 @@ export const ownMenuFor = (command) => ({ model: "model", effort: "effort", back
 // ── The panel that switches the choices ──
 const POINTS = [["p1", ["a", "b", "now"]], ["p3", ["a", "b", "now"]], ["p4", ["a", "b", "now"]]];
 export function PreviewSwitch() {
-  const c = useStore(choiceStore), [open, setOpen] = useState(true), phone = useMedia(PHONE);
+  const c = useStore(choiceStore), [open, setOpen] = useState(true), phone = useMedia(PHONE), box = useRef(null);
+  // The sidebar ends above the panel, so that every sample agent can still be reached.
+  useLayoutEffect(() => { const root = document.documentElement, h = box.current?.offsetHeight; if (h) root.style.setProperty("--rt-pv", `${h + 24}px`); else root.style.removeProperty("--rt-pv"); return () => root.style.removeProperty("--rt-pv"); });
   if (phone) return null;
   if (!open) return html`<button type="button" class="rt-pv-tab" onClick=${() => setOpen(true)}>${r("pv")}</button>`;
-  return html`<section class="rt-pv" aria-label=${r("pv")}><div class="rt-pv-head"><b>${r("pv")}</b><button type="button" class="icon-btn" aria-label=${r("pv")} onClick=${() => setOpen(false)}><${Icon} name="close" size=${14} /></button></div>
+  return html`<section class="rt-pv" ref=${box} aria-label=${r("pv")}><div class="rt-pv-head"><b>${r("pv")}</b><button type="button" class="icon-btn" aria-label=${r("pv")} onClick=${() => setOpen(false)}><${Icon} name="close" size=${14} /></button></div>
     <p class="note">${r("pvHint")}</p>
-    ${POINTS.map(([p, all]) => { return html`${p === "p4" ? html`<p class="rt-pv-next">${r("next")}</p>` : null}<fieldset key=${p}><legend>${r(p)}</legend>${all.map((v) => html`<label key=${v}><input type="radio" name=${`rt-${p}`} checked=${c[p] === v} onChange=${() => { closeMenu(); choose(p, v); }} /> ${v === "now" ? r("pvNow") : r(p + v)}</label>`)}</fieldset>`; })}
+    ${POINTS.map(([p, all]) => { return html`${p === "p4" ? html`<p class="rt-pv-next">${r("next")}</p>` : null}<fieldset key=${p}><legend>${r(p)}</legend>${all.map((v) => html`<label key=${v}><input type="radio" name=${`rt-${p}`} checked=${c[p] === v} onChange=${() => { closeMenu(); choose(p, v); }} /> ${v === "now" ? r("pvNow") : v.toUpperCase()}</label>`)}<small>${c[p] === "now" ? " " : r(p + c[p]).slice(3)}</small></fieldset>`; })}
   </section>`;
 }
 export { Fragment };

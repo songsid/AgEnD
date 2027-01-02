@@ -32,6 +32,7 @@ it("shows about 100 agents with the sample values", async () => {
   expect(list.find((i: any) => i.name === "web-chat-dev")).toMatchObject({ backend: "claude-code", effort: "high" });
   expect(list.filter((i: any) => i.parent === "with-sub-topics")).toHaveLength(2);
 });
+it("invents the usage numbers", async () => { const r = await get("/api/ai-usage?keys=1"); expect((await r.json()).providers.map((p: any) => p.status)).toEqual(Array(7).fill("ok")); });
 it("lists accounts", async () => { const r = await get("/ui/accounts"); expect(r.status).toBe(200); expect((await r.json()).clis[0].rows).toHaveLength(3); });
 it("switches model, effort, account and CLI, and refuses one", async () => {
   const instance = "web-chat-dev", seen: unknown[] = [];

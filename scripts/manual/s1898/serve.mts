@@ -58,7 +58,7 @@ const MODELS: Record<string, Array<[id: string, label: string, note: string, lev
 const ACCOUNTS: Record<string, Array<[profile: string | null, week: number]>> = { "claude-code": [[null, 82], ["work-team", 57], ["avery", 12]], codex: [[null, 9], ["lab", 46]], "kiro-cli": [[null, 31], ["lab", 4]] };
 type State = { backend: string; model: string; effort: string | null; account: string | null; ctx: number; busy: number };
 const state = new Map<string, State>(made.map((i, n) => { const [id, , , levels] = MODELS[i.backend][0]; return [i.name, { backend: i.backend, model: id, effort: levels ? "high" : null, account: ACCOUNTS[i.backend]?.[n % 2]?.[0] ?? null, ctx: (n * 17) % 90, busy: 0 }]; }));
-state.get("always-busy")!.busy = Infinity;
+state.get("always-busy")!.busy = Infinity; state.get("with-sub-topics")!.effort = null;   // one that nobody set: 「High（預設）」
 const modelOf = (s: State) => MODELS[s.backend].find(m => m[0] === s.model) ?? MODELS[s.backend][0];
 const real = fm.getUiStatus.bind(fm);
 fm.getUiStatus = () => {
@@ -66,7 +66,7 @@ fm.getUiStatus = () => {
   for (const i of frame.instances) {
     const s = state.get(i.name) ?? state.get(i.parent); if (!s) continue;
     const m = modelOf(s), working = s.busy > Date.now() && i.status === "running" && !i.parent;
-    Object.assign(i, { backend: s.backend, model: `${m[1]} (${m[0]})`, model_source: "live", effort: m[3] ? s.effort : null, effort_source: m[3] ? "instance" : null, effort_supported: !!m[3], effort_observed: null, account: s.account, context_pct: s.ctx,
+    Object.assign(i, { backend: s.backend, model: `${m[1]} (${m[0]})`, model_source: "live", effort: m[3] ? s.effort : null, effort_source: m[3] ? (s.effort ? "instance" : "unset") : null, effort_supported: !!m[3], effort_observed: m[3] && !s.effort ? "high" : null, account: s.account, context_pct: s.ctx,
       state: working ? "working" : "idle", execution_state: working ? "working" : "idle" });
   }
   return frame;
@@ -126,6 +126,10 @@ for (let n = 0; n < 100 && !fm.healthServerListening; n++) await wait(100);
 const server = fm.healthServer, at = server?.address?.();
 if (!at || at.address !== "127.0.0.1" || at.port !== PORT) { console.error(`port ${PORT} could not be used`); bye(1); }
 fm.webPrefs.write("operator", new Map<string, unknown>([["lang", process.env.PREVIEW_LANG ?? "zh-TW"]]));
+// The Usage panel's numbers, invented too: the real reader would look for CLIs on this computer.
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString(), CLI_NAME: Record<string, string> = { "claude-code": "Claude", codex: "Codex", "kiro-cli": "Kiro" };
+const usage = () => ({ fetchedAt: new Date().toISOString(), providers: Object.entries(ACCOUNTS).flatMap(([backend, rows]) => rows.map(([profile, week]) => ({ id: profile ? `${CLI_NAME[backend].toLowerCase()}:${profile}` : CLI_NAME[backend].toLowerCase(), name: `${CLI_NAME[backend]} (${profile ?? "default"})`,
+  ...(profile ? { profile } : { defaultLogin: true }), backend, status: "ok", plan: null, metrics: [{ label: "Session", type: "percent", used: Math.round(week / 3), resetsAt: inHours(3) }, { label: "Weekly", type: "percent", used: week, resetsAt: inHours(60) }] }))) });
 const listeners = server.listeners("request") as Array<(req: any, res: any) => void>; server.removeAllListeners("request");
 server.on("request", (req: any, res: any) => {
   if (req.method === "GET" && req.url.split("?")[0] === "/try") {
@@ -134,6 +138,7 @@ server.on("request", (req: any, res: any) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": buildSessionCookie(sessionId, false, (record.absoluteExpiry - record.created) / 1000, fm.webToken), "cache-control": "no-store" });
     res.end('<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/ui/chat/web-chat-dev"><title>Preview</title>'); return;
   }
+  if (req.method === "GET" && req.url.split("?")[0] === "/api/ai-usage") { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(usage())); return; }
   for (const fn of listeners) fn.call(server, req, res);
 });
 console.log(`PREVIEW READY http://127.0.0.1:${PORT}/try  agents ${made.length}  folder ${dir}  ends in ${HOURS} h`);

@@ -1726,8 +1726,8 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", shownName(inst, name))}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} />${rtUnder ? html`<${rt.ComposerBox} name=${name} inst=${inst} />` : null}<span
-      class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
+      class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span>${rtUnder ? html`<${rt.ComposerBox} name=${name} inst=${inst} />` : null}</div>`}
   </div></div></div>`;
 }
 
@@ -2489,7 +2489,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     ${rtPlaceHere !== "now" ? html`<${rt.ResultNote} name=${name} />` : null}
     ${palette ? html`<ul data-trust="palette" class=${`cmd-palette${slashNew ? " rt-slash" : ""}`} data-slash=${slashNew ? rtc.p4 : undefined} id=${paletteId} role="listbox" aria-label=${t("chat.cmdCommands")}>
       ${palette.length ? palette.map((c) => c.more ? html`<li key="more" id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"} class=${`rt-more${c === pick ? " on" : ""}`}
-          onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>${t("rt.more")} (${c.count})</li>` : html`<li key=${c.name} id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"}
+          onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>${t("rt.more", c.count)}</li>` : html`<li key=${c.name} id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"}
           class=${c === pick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>
           <span class="cmd-name mono">/${c.name}${c.arg ? html` <span class="cmd-arg">${c.arg}</span>` : null}</span><span class="cmd-desc">${t(`chat.cmd_${c.name}`)}</span></li>`)
         : html`<li class="cmd-none" role="option" aria-selected="false">${t(guest ? "chat.cmdNotGuests" : "chat.cmdNotCommand")}</li>`}
