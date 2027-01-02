@@ -18,6 +18,9 @@
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box[data-give="tight"]) { max-width: calc(100% - 5rem); }   /* then the name gives a little too, so that the model can be read */
 .rt-box[data-give="tight"] { flex: 0 1 auto; min-width: 90px; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) :is(.sub-topic-new, .sub-topic-chip, .sub-topic-hd) { flex: none; }   /* Sub-topics is never cut: the box gives way */
+/* With the controls under the message box: Sub-topics and a tag such as Paused stay whole, and the name gives way, as today. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:not(:has(.rt-box, .chat-cli)) .panel-sub:has(.sub-topic-hd, .chat-exception) { display: flex; flex: none; align-items: center; gap: var(--s-2); max-width: calc(100% - 4rem); }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:not(:has(.rt-box, .chat-cli)) .panel-sub > :is(.sub-topic-hd, .sub-topic-chip, .chat-exception) { flex: none; }
 .ws-pane-head .rt-box { display: none; }
 
 /* 1B: one button on the quiet line under the message box, at its right end; it takes nothing from the box. */
