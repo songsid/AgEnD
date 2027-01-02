@@ -800,7 +800,7 @@ import {
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreHasLogin, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { holdAfterResume, holdsEnabled, type PendingClaudeHold } from "./claude-resume-hold.js";
 import { ClaudeTranscriptCopies, type CopyAction, type CopyInventory } from "./backend/claude-transcript-copies.js";
-import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
+import { carryClaudeConversation, dropOlderCopies, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
 import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
 import { classicProfile, mergeBackendOptions, profileKey, profileName, profileOf, readClassicBindings, readClassicBindingsStrict, type ClassicProfile } from "./classic-bindings.js";
@@ -17700,6 +17700,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const before = record.launch ?? record.own;
     record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
+    // M-5980: what earlier copies of it have replaced is removed now, not by the copy itself.
+    for (const account of new Set([before, record.own, place].flatMap((p) => p?.folder === place.folder ? [p.account] : []))) await dropOlderCopies(claudeConfigDirFor(account ? credentialProfileHome(this.dataDir, "claude-code", account) : null), workingDirectory);
     const started = await decideStart(accounts, record, place, freshStartAsked(instanceDir), (from, to) => this.copyClaudeConversation(name, from, to, workingDirectory)), { left, copied, reason } = started;
     record = started.record;
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
