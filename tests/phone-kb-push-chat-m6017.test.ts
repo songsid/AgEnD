@@ -91,20 +91,20 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       expect(shell.hasAttribute("data-kb-opening"), "tapping Attach button does not set data-kb-opening").toBe(false);
       fire(attachBtn, "pointerup", { pointerType: "touch" });
 
-      // Cancelled touch (drag/scroll on #msgIn) clears both data-kb-opening and .kb-composer-focus.
+      // Pointerdown alone must NOT move the dock out from under the finger before focus lands (fixes Chromium .tap()
+      // hit-testing & prevents scroll-drag flashes). Cancelled touch clears cleanly without ever flashing slim layout.
       fire(msgIn, "pointerdown", { pointerType: "touch" });
-      expect(shell.hasAttribute("data-kb-opening")).toBe(true);
+      expect(shell.hasAttribute("data-kb-opening"), "pointerdown alone does not shift dock before focus").toBe(false);
       fire(msgIn, "pointercancel", { pointerType: "touch" });
-      expect(shell.hasAttribute("data-kb-opening"), "pointercancel clears data-kb-opening").toBe(false);
-      expect(chatPane.classList.contains("kb-composer-focus"), "pointercancel clears .kb-composer-focus").toBe(false);
+      expect(shell.hasAttribute("data-kb-opening"), "pointercancel leaves data-kb-opening off").toBe(false);
 
-      // Touch tap on #msgIn applies slim layout IMMEDIATELY before vv.resize arrives!
+      // Touch tap focusing #msgIn applies slim layout IMMEDIATELY on focusin (~100 ms before keyboard rises / vv.resize)!
       fire(msgIn, "pointerdown", { pointerType: "touch" });
-      expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening set immediately on touch pointerdown before keyboard rises").toBe(true);
-      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus set immediately on tap").toBe(true);
-      expect(isKbSliding(), "slide freeze active during push open").toBe(true);
       msgIn.focus(); fire(msgIn, "focusin");
-      fire(msgIn, "pointerup", { pointerType: "touch" });
+      expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening set immediately on touch focusin before keyboard rises").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus set immediately on focusin").toBe(true);
+      expect(isKbSliding(), "slide freeze active during push open").toBe(true);
+      fire(msgIn, "pointerup", { pointerType: "touch" }); fire(msgIn, "click");
       await settle(2);
       expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening stays active while waiting for vv.resize").toBe(true);
 
@@ -117,6 +117,22 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening cleared cleanly on handover to .kb-open").toBe(false);
       expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus stays active").toBe(true);
       expect(isKbSliding(), "slide freeze released once keyboard is open").toBe(false);
+
+      // Reset to closed, programmatically focus #msgIn (no keyboard), then tap already-focused #msgIn -> click wakes push opening!
+      vv.height = 844; vv.emit("resize");
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await new Promise((r) => setTimeout(r, 460));
+      vv.emit("resize");
+      await settle(2);
+      msgIn.focus(); fire(msgIn, "focusin");
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-opening"), "programmatic focus still does not set data-kb-opening").toBe(false);
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      fire(msgIn, "pointerup", { pointerType: "touch" });
+      fire(msgIn, "click");
+      expect(shell.hasAttribute("data-kb-opening"), "tapping already-focused #msgIn activates data-kb-opening on click before rise").toBe(true);
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await settle(2);
 
       // Reset to closed and verify desktop (!coarse) never sets data-kb-opening.
       vv.height = 844; vv.emit("resize");
@@ -236,9 +252,10 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
         const hubIn = pg.root.querySelector("#hubMsgIn") as any;
 
         fire(hubIn, "pointerdown", { pointerType: "touch" });
-        expect(hubShell.hasAttribute("data-kb-opening"), "Hub: data-kb-opening set immediately on touch tap").toBe(true);
-        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus set immediately on tap").toBe(true);
+        expect(hubShell.hasAttribute("data-kb-opening"), "Hub: pointerdown alone does not shift dock before focus").toBe(false);
         hubIn.focus(); fire(hubIn, "focusin");
+        expect(hubShell.hasAttribute("data-kb-opening"), "Hub: data-kb-opening set immediately on touch focusin").toBe(true);
+        expect(hubPane.classList.contains("kb-composer-focus"), "Hub: .kb-composer-focus set immediately on focusin").toBe(true);
         fire(hubIn, "pointerup", { pointerType: "touch" }); fire(hubIn, "click");
         vv.height = 480; vv.emit("resize");
         await settle(3);
@@ -415,6 +432,81 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       }
 
       setKbMove("push");
+    } finally {
+      g.matchMedia = origMatch;
+      if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
+    }
+  });
+
+  it("4. Chromium tap hit-test + m3244 IME composition: pointerdown never shifts dock before focus, so tap lands on #msgIn and shell fits 480 -> 436 px while composing", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const g = globalThis as any, origMatch = g.matchMedia, origVV = g.window?.visualViewport;
+    const vv = makeVV(844, 390);
+    g.window.innerHeight = 844;
+    Object.defineProperty(g.window, "visualViewport", { configurable: true, value: vv });
+    g.matchMedia = (q: string) => ({
+      matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q),
+      addEventListener() {}, removeEventListener() {},
+    });
+
+    try {
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
+      const { setKbMove } = await import("/assets/keyboard-move.js" as string);
+      setKbMove("push");
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
+
+      const ChatStub = () => h("div", { class: "panel p-chat", id: "chatPane" },
+        h("div", { class: "scroller" }),
+        h("div", { class: "dock" },
+          h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "msgIn", rows: 1 }))),
+        ),
+      );
+      await pg.mount(h(Shell, { panels: new Map([["chat", { Component: ChatStub }]]) }));
+      await settle(3);
+
+      const shell = pg.root.querySelector(".shell") as any;
+      const main = pg.root.querySelector("#main") as any;
+      const chatPane = pg.root.querySelector("#chatPane") as any;
+      const msgIn = pg.root.querySelector("#msgIn") as any;
+
+      // Model real phone CSS: closed dock sits above 34 px safe-area padding (top 775..809); slim dock drops 34 px to 809..844.
+      const msgInRect = () => {
+        const slim = (shell.classList.contains("kb-open") || shell.hasAttribute("data-kb-opening")) && chatPane.classList.contains("kb-composer-focus");
+        return slim ? { top: 809, bottom: 844 } : { top: 775, bottom: 809 };
+      };
+
+      // Simulate Chromium's page.locator("#msgIn").tap(): sample center y = 792 before pointerdown, then hit-test
+      // at y = 792 on pointerup/click — if pointerdown shifted the dock down 34 px, y = 792 misses #msgIn and focuses #main!
+      const tapY = Math.round((msgInRect().top + msgInRect().bottom) / 2);
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      const afterDown = msgInRect();
+      const hitTarget = tapY >= afterDown.top && tapY <= afterDown.bottom ? msgIn : main;
+      hitTarget.focus(); fire(hitTarget, "focusin");
+      fire(hitTarget, "pointerup", { pointerType: "touch" }); fire(hitTarget, "click");
+      await settle(2);
+
+      expect(g.document.activeElement, "tap focuses #msgIn, not #main").toBe(msgIn);
+      expect(shell.hasAttribute("data-kb-opening"), "slim layout activates immediately on focusin before vv.resize").toBe(true);
+
+      // m3244 1-bar sequence: keyboard up (480 px), then IME compositionstart + candidate bar (436 px).
+      vv.height = 480; vv.emit("resize");
+      await settle(3);
+      expect(shell.classList.contains("kb-open"), "kb-open active at 480 px").toBe(true);
+      expect(shell.style.height, "shell matches 480 px view").toBe("480px");
+
+      fire(msgIn, "compositionstart", { data: "ㄋ" });
+      vv.height = 436; vv.emit("resize");
+      await settle(2);
+      expect(shell.classList.contains("kb-open"), "kb-open stays active mid-composition").toBe(true);
+      expect(shell.style.height, "m3244: shell shrinks to 436 px candidate bar mid-composition so box stays on screen").toBe("436px");
+
+      // Candidate bar hiding mid-composition does not grow shell before compositionend.
+      vv.height = 480; vv.emit("resize");
+      await settle(2);
+      expect(shell.style.height, "m3244: bar gone mid-composition grows nothing yet").toBe("436px");
     } finally {
       g.matchMedia = origMatch;
       if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });

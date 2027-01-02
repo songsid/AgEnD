@@ -100,7 +100,7 @@ function useKeyboardFit(root) {
     const DOWN_HOLD_MS = 300, FOLLOW_MS = 800, STALE_MS = 700, KB_SEEN = "agend_kb_px", IME_GROW_HOLD_MS = 2000, NUDGE_PX = 12, CLOSE_MS = 320, TAP_MS = 350;
     const coarse = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
-    let tapAt = 0, tapTimer = 0, tapQueue = [];
+    let tapAt = 0, tapOn = null, tapTimer = 0, tapQueue = [];
     const tapHeld = () => tapQueue.length > 0 && !isTextEntry(document.activeElement);
     let turned = false, focusedAt = 0, staleTimer = 0, facing = "", learned = null, settledKb = null, pendingKb = null;
     let composedAt = -Infinity, pendH = 0, pendTop = 0, leaving = false, closingUntil = 0;
@@ -277,7 +277,8 @@ function useKeyboardFit(root) {
         closeStart = now(); closeSettledAt = 0; closingUntil = closeStart + CLOSE_MS;
       }
       if (closeStart > 0) {
-        if (!left || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        if (reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (!left) { closeStart = 0; closeSettledAt = 0; }
         else if (tallest - h <= NUDGE_PX) {
           if (!closeSettledAt) closeSettledAt = now();
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
@@ -379,13 +380,7 @@ function useKeyboardFit(root) {
       fit();
     };
     const tapped = (e) => {
-      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) {
-        tapAt = now();
-        if (e.type === "pointerdown" && !shellStore.get().keyboard) {
-          const field = pressField(e.target);
-          if (field && !field.disabled) startPushOpening(field);
-        }
-      }
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
     };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
@@ -394,7 +389,12 @@ function useKeyboardFit(root) {
       for (const run of queue) run();
     };
     const untapped = () => { tapAt = 0; if (!shellStore.get().keyboard) { clearOpening(); syncComposerFocus(document.activeElement); } if (tapQueue.length) flushTap(); };
-    const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
+    const clicked = (e) => {
+      if (coarse() && !shellStore.get().keyboard && tapAt && now() - tapAt < TAP_MS && isTextEntry(document.activeElement) && pressField(e?.target) === document.activeElement) {
+        startPushOpening(document.activeElement);
+      }
+      if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0;
+    };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
     let drawerOpen = shellStore.get().drawer;
@@ -420,7 +420,7 @@ function useKeyboardFit(root) {
     const focusChanged = (e) => {
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
       if (toText) {
-        const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target);
+        const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target) && pressField(tapOn) === e.target;
         if (tapQueue.length) flushTap();
         if (tappedFocus && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
         focusTaken(e); return;

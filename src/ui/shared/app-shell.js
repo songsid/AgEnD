@@ -1759,7 +1759,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         closeStart = now(); closeSettledAt = 0; closingUntil = closeStart + CLOSE_MS;
       }
       if (closeStart > 0) {
-        if (!left || still || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        if (still || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (!left) { closeStart = 0; closeSettledAt = 0; }
         else if (tallest - h <= NUDGE_PX) {
           if (!closeSettledAt) closeSettledAt = now();
           closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
@@ -1934,14 +1935,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const tapped = (e) => {
       if (e?.type === "pointerup") { tapDown = false; if (dropOnUp) { tapAt = 0; releaseDrop(); return; } }
       else if (e?.type === "pointerdown") tapDown = true;
-      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) {
-        tapAt = now(); tapOn = e.target;
-        // M-6017: in push mode, apply the slim layout right on tap before iOS starts raising the keyboard (never mid-rise).
-        if (e.type === "pointerdown" && !shellStore.get().keyboard) {
-          const field = pressField(e.target);
-          if (field && !field.disabled && !keepsPage(field)) startPushOpening(field);
-        }
-      }
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
       took = false;
     };
     const untapped = () => { tapDown = false; tapAt = 0; if (!shellStore.get().keyboard) { clearOpening(); syncComposerFocus(document.activeElement); } releaseDrop(); if (tapQueue.length) flushTap(); };
@@ -1951,11 +1945,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const queue = tapQueue; tapQueue = [];
       for (const run of queue) run();
     };
-    // M-5688: the tap's click on a box that has the focus and no keyboard: its keyboard comes, with no focus event to say so.
+    // M-5688 / M-6017: the tap's click on a box that has the focus and no keyboard: its keyboard comes, with no focus event to say so.
     const wake = (e) => {
       const field = document.activeElement;
-      if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
-      coming = now() + FOLLOW_MS; follow(); check();
+      if (!coarse() || shellStore.get().keyboard || !isTextEntry(field) || !tapsField(field, e?.target)) return;
+      if (liftOf(field)) {
+        if (now() < coming) return;
+        coming = now() + FOLLOW_MS; follow(); check();
+      } else if (!keepsPage(field) && tapAt && now() - tapAt < TAP_MS) {
+        startPushOpening(field);
+      }
     };
     const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else { tapAt = 0; releaseDrop(); } };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
