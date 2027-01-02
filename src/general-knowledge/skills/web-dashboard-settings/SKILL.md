@@ -117,7 +117,7 @@ subscription login, a token made with `claude setup-token`, or an Anthropic API 
 - **Limits:** organization-managed Claude settings aren't supported, and agents under the same OS user can still reach the
   credential.
 
-In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. A copy that AgEnD put away by itself after a switch between two named accounts shows **Kept until you restore it** (「保留到你還原為止」) and isn't deleted. Fleet Usage keeps the totals already counted.
+In Settings → AI accounts & keys, choose Review copies to see unchanged Claude conversation copies AgEnD recorded when switching accounts. Clean up keeps a copy for 7 days before deleting it. Choose Restore during that time to put it back. A copy that AgEnD put away by itself after a switch from a named account to another named account or to the default account shows **Kept until you restore it** (「保留到你還原為止」) and isn't deleted. AgEnD does this only for a named account's copy that it can confirm is unchanged, fully carried over and no longer in use. Copies in the default account stay in place. Fleet Usage keeps the totals already counted.
 
 On the fixed link, administrators who authorized their browser through Discord or Telegram can also use **Get a token for me**. AgEnD sends you a direct message when replacement starts and when the new token is saved. Pasting, replacing or removing a saved credential works there too, and AgEnD messages you before the change and after it.
 
