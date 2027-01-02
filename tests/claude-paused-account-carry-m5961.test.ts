@@ -198,6 +198,10 @@ describe("the reviewers' sequences: a copy that fails, an older copy in the way"
     // Away again: the account that is left is cleaned up by that start as well.
     await r.start(r.boot("after")); await r.start(r.boot("before")); await r.start(r.boot("after")); expect(older()).toEqual([]);
   });
+  it("Fable on #6287: the same when the agent is in another conversation by then, after a /clear", async () => {
+    const r = await rig(); await r.start(r.boot("before")); r.says("one"); await r.start(r.boot("after")); r.says("two"); await r.start(r.boot("before")); const older = () => readdirSync(dirname(r.file("before"))).filter((n) => n.includes("agend-older")); expect(older()).toHaveLength(1);
+    const kept = r.read("before"); r.put("before", JSON.stringify({ type: "mode", sessionId: OTHER }) + "\n", OTHER); r.line(OTHER); await r.start(r.boot("before")); expect(r.last().id).not.toBe(SID); expect(older()).toEqual([]); expect(r.read("before")).toBe(kept);
+  });
   it("a version of its own under the new account is moved aside whole, never preferred, and the newest three of those are kept", async () => {
     const r = await rig(), kept = () => readdirSync(dirname(r.file("after"))).filter((n) => n.includes("agend-backup")).sort(), folder = (p: string) => r.file(p).slice(0, -".jsonl".length); await r.start(r.boot("before")); const own = r.says("mine");
     for (let i = 1; i <= 5; i++) {

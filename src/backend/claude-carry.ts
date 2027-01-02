@@ -181,11 +181,15 @@ async function looksLike(path: string): Promise<string> {
 }
 /**
  * M-5980: removes the earlier states that copies before this start have set aside under this account, each only when all of it stands in
- * the conversation there now. So one stays that somebody has written to since, or whose copy was stopped. Best effort.
+ * the conversation there now. So one stays that somebody has written to since, or whose copy was stopped. Best effort. Of every conversation
+ * of this folder: the agent can have been in another one since, after a `/clear` say.
  */
-export async function dropOlderCopies(configDir: string, workingDirectory: string, sid: string): Promise<void> {
-  if (!SESSION_ID.test(sid)) return;
-  const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), name = `${sid}.jsonl`, older = await timesOf(dir, name, olderName), folders = await timesOf(dir, sid, olderName);
+export async function dropOlderCopies(configDir: string, workingDirectory: string): Promise<void> {
+  const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), names = await readdir(dir).catch(() => [] as string[]);
+  for (const sid of new Set(names.filter((n) => n.includes(".agend-older-")).map((n) => n.slice(0, 36)).filter((id) => SESSION_ID.test(id)))) await dropOlderCopiesOf(dir, sid);
+}
+async function dropOlderCopiesOf(dir: string, sid: string): Promise<void> {
+  const name = `${sid}.jsonl`, older = await timesOf(dir, name, olderName), folders = await timesOf(dir, sid, olderName);
   for (const at of new Set([...older, ...folders])) try {
     const file = join(dir, olderName(name, at)), folder = join(dir, olderName(sid, at));
     const was = { file: older.includes(at) && await looksLike(file), folder: folders.includes(at) && await looksLike(folder) };

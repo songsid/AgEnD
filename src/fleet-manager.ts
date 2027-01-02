@@ -17701,7 +17701,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
     // M-5980: what earlier copies of it have replaced is removed now, not by the copy itself.
-    if (record.own?.folder === place.folder) for (const account of new Set([record.own.account, place.account])) await dropOlderCopies(claudeConfigDirFor(account ? credentialProfileHome(this.dataDir, "claude-code", account) : null), workingDirectory, record.own.id);
+    for (const account of new Set([before, record.own, place].flatMap((p) => p?.folder === place.folder ? [p.account] : []))) await dropOlderCopies(claudeConfigDirFor(account ? credentialProfileHome(this.dataDir, "claude-code", account) : null), workingDirectory);
     const started = await decideStart(accounts, record, place, freshStartAsked(instanceDir), (from, to) => this.copyClaudeConversation(name, from, to, workingDirectory)), { left, copied, reason } = started;
     record = started.record;
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
