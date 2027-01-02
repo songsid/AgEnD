@@ -48,7 +48,7 @@ export const KEYBOARD_PATHS = [
   /^scripts\/ci\/(keyboard-suite|shard)\.mjs$/,           // shard: which case runs in which job
   /^tests\/helpers\/(mini-dom|app-harness)\.ts$/, // the harness every case runs on: a change could make the suite pass for nothing
   /^package(-lock)?\.json$/,                    // vitest, tsx, playwright-core
-  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688|phone-slim-composer-m6009)\.test\.ts$/,
+  /^tests\/(web-keyboard-2478|web-keyboard-fit-3111|web-typing-steady-m3265|web-composer-2478|web-ime-composition-m3356|web-ime-resume-m5877|web-ime-fleet-m5944|keyboard-suite-m3357|composer-scroll-m4055|phone-filter-keyboard-m4870|phone-drawer-keyboard-m5645|phone-keyboard-move-m5688|phone-slim-composer-m6009|phone-kb-smooth-m6012)\.test\.ts$/,
   /^scripts\/manual\/smoke\/(smoke-ime-composition|smoke-phone-kb-steady|smoke-phone-ime-keyboard-m3244|smoke-phone-typing-steady-m3265|smoke-phone-keyboard-motion-m3327|smoke-phone-kb-gap-back-m5152|smoke-phone-drawer-keyboard-m5645|smoke-phone-keyboard-move-m5688)\.mts$/,
   /^scripts\/manual\/smoke-fixture\//,
   /^\.github\/workflows\/ci\.yml$/,

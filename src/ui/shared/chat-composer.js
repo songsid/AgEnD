@@ -11,6 +11,9 @@
 import { html, useEffect, useLayoutEffect, useRef } from "./app-html.js";
 import { Icon } from "./ui-icons.js";
 import { focusComposerPadding } from "./composer-focus.js";
+import * as kbMove from "./keyboard-move.js";
+const isKbSliding = () => !!kbMove.isKbSliding?.();
+const onKbSlideEnd = (fn) => (kbMove.onKbSlideEnd ? kbMove.onKbSlideEnd(fn) : (fn(), () => {}));
 import { Menu } from "./ui-menu.js";
 
 /**
@@ -27,6 +30,12 @@ export function fitComposerHeight(el, value, before) {
   if (!value) { set(null); return; }
   const grew = typeof before === "string" && value.length > before.length && el.style.height !== "";
   if (grew) {
+    if (el.scrollHeight > el.clientHeight) set(Math.min(el.scrollHeight, cap));
+    return;
+  }
+  // M-6012: a draft that is already auto-sized (single-line, never expanded to a pixel height) needs no
+  // box.offsetHeight read or minHeight hold: grow immediately if it wraps, otherwise leave style untouched.
+  if (el.style.height === "auto") {
     if (el.scrollHeight > el.clientHeight) set(Math.min(el.scrollHeight, cap));
     return;
   }
@@ -133,12 +142,32 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // fits it instead.
   const remeasure = useRef(false);
   const refit = () => { const el = input.current; if (!el) return; remeasure.current = false; fitComposerHeight(el, el.value, null); fitted.current = el.value; };
-  // M-6009: re-measure a non-empty draft when the phone composer switches between its 60 pt closed card and 40 pt open flat row.
+  // M-6009 / M-6012: re-measure a wrapping or multi-line draft when the phone composer switches between closed card and
+  // open flat row; skip empty and truly single-line drafts (no stale inline height, no newline, no overflow).
+  // While a keyboard slide is in flight, defer refit until onKbSlideEnd() so refit never mutates composer height
+  // mid-slide or measures against a still-slim [data-kb-slim] / [data-kb-closing] container before close restores card metrics.
+  const slideRefitOff = useRef(null);
+  useEffect(() => () => { slideRefitOff.current?.(); slideRefitOff.current = null; }, []);
   const lastRowKey = useRef(rowKey);
   useLayoutEffect(() => {
     if (lastRowKey.current === rowKey) return;
     lastRowKey.current = rowKey;
-    if (composing.current) remeasure.current = true; else refit();
+    const el = input.current;
+    if (!el || !el.value) return;
+    if ((!el.style.height || el.style.height === "auto") && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight && !el.value.includes("\n")) return;
+    if (composing.current) { remeasure.current = true; return; }
+    if (isKbSliding()) {
+      slideRefitOff.current?.();
+      slideRefitOff.current = onKbSlideEnd(() => {
+        slideRefitOff.current = null;
+        if (composing.current) remeasure.current = true;
+        else refit();
+      });
+      return;
+    }
+    slideRefitOff.current?.();
+    slideRefitOff.current = null;
+    refit();
   }, [rowKey]);
   useEffect(() => {
     if (typeof matchMedia !== "function") return undefined;
@@ -178,19 +207,57 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   };
   // M-5887: a send can turn this very button into Stop (the Hub's: Withdraw) under the finger. The second tap of a double tap
   // is still the send's; a tap meant for Stop comes later.
-  const sentAt = useRef(-Infinity);
+  const sentAt = useRef(-Infinity), sendBtnRef = useRef(null), disabledSendTap = useRef(null), sendBlockedByIme = useRef(false);
+  // M-6012 (Prism P2 + Lumen notes): latch on pointerdown (fires once per press for mouse/touch/pen).
+  // - Never clears on pointerup/mouseup/mousedown so delayed touch clicks after pointerup + compositionend stay blocked.
+  // - Clears automatically on any fresh non-composing pointerdown (including after a mouse/touch press released off the button),
+  //   on cancel, or when consumed by onSendClick.
+  const onSendPointerDown = () => { sendBlockedByIme.current = !send.stop && composing.current; };
+  const onSendPressCancel = () => { sendBlockedByIme.current = false; };
   const onSendClick = (e) => {
+    const blocked = sendBlockedByIme.current;
+    sendBlockedByIme.current = false;
+    if (!send.stop && (composing.current || (blocked && e?.detail !== 0))) return;
     if (!send.stop) sentAt.current = performance.now(); else if (performance.now() - sentAt.current < DOUBLE_TAP_MS) return;
     send.onClick?.(e);
   };
-  return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
+  // M-6012: a disabled #sendBtn (e.g. empty draft or Zhuyin text still composing) receives no mousedown of its own, so
+  // iOS Safari would otherwise blur #msgIn on tap. Catch taps over the disabled Send button on .composer without wrapping it.
+  const hitsDisabledSend = (e, x, y) => {
+    const btn = sendBtnRef.current;
+    if (!btn || !btn.disabled || btn.hidden) return false;
+    if (e.target === btn || btn.contains?.(e.target)) return true;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || typeof btn.getBoundingClientRect !== "function") return false;
+    const r = btn.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  };
+  const onComposerMouseDown = (e) => {
+    const el = input.current;
+    if (!el || el.ownerDocument?.activeElement !== el || e.defaultPrevented || e.button > 0) return;
+    if (hitsDisabledSend(e, e.clientX, e.clientY)) e.preventDefault();
+  };
+  const onComposerTouchStart = (e) => {
+    disabledSendTap.current = null;
+    const el = input.current;
+    if (!el || el.ownerDocument?.activeElement !== el || !e.touches || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (hitsDisabledSend(e, t.clientX, t.clientY)) disabledSendTap.current = { x: t.clientX ?? 0, y: t.clientY ?? 0 };
+  };
+  const onComposerTouchEnd = (e) => {
+    const cur = disabledSendTap.current; disabledSendTap.current = null;
+    const el = input.current;
+    if (!cur || !el || el.ownerDocument?.activeElement !== el || !e.changedTouches || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    if (Math.abs((t.clientX ?? 0) - cur.x) < 10 && Math.abs((t.clientY ?? 0) - cur.y) < 10 && e.cancelable !== false) e.preventDefault();
+  };
+  return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onMouseDown=${onComposerMouseDown} onTouchStart=${onComposerTouchStart} onTouchEnd=${onComposerTouchEnd} onTouchCancel=${() => { disabledSendTap.current = null; }} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
       ${attach && (secret || firstReply) && attach.disabled !== true && Menu.triggerIdVersion === 1
-        ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"} held=${notYet}
+        ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"} held=${notYet} keepFocus=${true}
             items=${[{ key: "file", label: attach.menuLabel || attach.title, icon: "attach", onSelect: pickFiles },
               ...(secret ? [{ key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }] : []),
               ...(firstReply ? [{ key: "quick", label: firstReply.label, icon: "plus", onSelect: firstReply.onClick }] : [])]} />`
-        : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} inert=${notYet} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
+        : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} inert=${notYet} onMouseDown=${(e) => { if (touchScreen()) e.preventDefault(); }} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
       ${firstReply && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn" title=${firstReply.label} aria-label=${firstReply.label} inert=${notYet} onClick=${firstReply.onClick}>+</button>` : null}
       ${attach ? html`<input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
@@ -208,8 +275,10 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${/* M-3115 (phone v2): what the row holds beside the box (the Fleet chat's context ring and model picker); none elsewhere. */ ""}
       ${tools || null}
       ${/* M-3115: `send.stop` — the button stops the reply instead (a phone's empty box while the agent works). */ ""}
-      <button id=${ids.sendBtn || "sendBtn"} type="button" class=${`btn btn-primary btn-send${send.stop ? " is-stop" : ""}`} hidden=${send.hidden} disabled=${send.disabled}
-        onMouseDown=${(e) => e.preventDefault()}
+      <button ref=${sendBtnRef} id=${ids.sendBtn || "sendBtn"} type="button" class=${`btn btn-primary btn-send${send.stop ? " is-stop" : ""}`} hidden=${send.hidden} disabled=${send.disabled}
+        onPointerDown=${onSendPointerDown}
+        onMouseDown=${(e) => { if (!send.stop && composing.current) sendBlockedByIme.current = true; e.preventDefault(); }}
+        onPointerCancel=${onSendPressCancel} onTouchCancel=${onSendPressCancel}
         aria-label=${send.label} title=${send.title || send.label} onClick=${onSendClick}><${Icon} name=${send.stop ? "stop" : "send"} size=${16} /><span class="send-label">${send.label}</span></button>
     </div>`;
 }

@@ -10,6 +10,11 @@ import "./chat-render.js";
 import "./preview.js";
 import { HTML_PREVIEW_MAX, loadHtmlAttachment, sizeLabel } from "./html-attachment.js";
 import { chatTime, chatTimeFull, dayKey, onDayChange } from "./chat-time.js";
+import * as composerFocus from "./composer-focus.js";
+import * as kbMove from "./keyboard-move.js";
+const installBlankThreadTap = (sc) => composerFocus.installBlankThreadTap?.(sc) ?? null;
+const isKbSliding = () => !!kbMove.isKbSliding?.();
+const onKbSlideEnd = (fn) => (kbMove.onKbSlideEnd ? kbMove.onKbSlideEnd(fn) : (fn(), () => {}));
 import { register, t as i18nT } from "./app-i18n.js";
 import { textLinkSegments } from "/assets/app-route.js";
 
@@ -1061,7 +1066,23 @@ export function createThread(list, scroller, opts) {
   // stays flush with the bottom; a reader who scrolled up is never moved.
   // M-4849 W2-10: height-only resizes (composer growing while typing, new messages appending) do not change line wrap, so
   // skip scanning folded status lines when list.clientWidth is positive and unchanged.
+  let deferredRender = null, offSlideFlush = null, deferredScrollPin = false, deferredResize = false;
+  const clearDeferredSlide = () => { deferredRender = null; deferredScrollPin = false; deferredResize = false; offSlideFlush?.(); offSlideFlush = null; };
+  const scheduleSlideFlush = () => {
+    if (offSlideFlush) return;
+    offSlideFlush = onKbSlideEnd(() => {
+      offSlideFlush = null;
+      const pending = deferredRender; deferredRender = null;
+      const repin = deferredScrollPin; deferredScrollPin = false;
+      const refit = deferredResize; deferredResize = false;
+      if (disposed || parked) return;
+      if (pending) render(pending.msgs, pending.opts);
+      if (refit) resized();
+      else if (!pending && repin && pinned && !atBottom() && !readerActive()) { toBottom(); mark(); }
+    });
+  };
   const resized = () => {
+    if (isKbSliding()) { deferredResize = true; scheduleSlideFlush(); return; }
     const w = list.clientWidth || 0;
     if (w === 0 || w !== lastFitWidth) { lastFitWidth = w; fitStatus(); }
     if (pinned && !atBottom()) toBottom();
@@ -1138,12 +1159,14 @@ export function createThread(list, scroller, opts) {
   };
   const onScroller = [["wheel", touched], ["touchstart", hold(true)], ["touchend", hold(false)], ["touchcancel", hold(false)], ["pointerdown", hold(true)]];
   const onDocument = [["pointerup", hold(false)], ["pointercancel", hold(false)], ["keydown", onKey]];
+  let offBlankTap = null;
   /** Listen for the reader's input on `sc` (and its document: a pointer let go anywhere, a key), or stop. */
   function watchReader(sc, on) {
     const doc = sc.ownerDocument, how = on ? "addEventListener" : "removeEventListener";
     for (const [type, fn] of onScroller) sc[how](type, fn, { passive: true });
     if (doc) for (const [type, fn] of onDocument) doc[how](type, fn, true);
-    if (!on) held = false;
+    if (on) { offBlankTap?.(); offBlankTap = installBlankThreadTap(sc); }
+    else { offBlankTap?.(); offBlankTap = null; held = false; }
   }
   const readerActive = () => held || performance.now() - inputAt < READER_QUIET_MS;
   watchReader(scroller, true);
@@ -1215,6 +1238,16 @@ export function createThread(list, scroller, opts) {
   let lastRenderedMsgs = null, lastRenderedMentionLabels = null, lastRenderedFocusOn = false, lastHasDynamic = false;
   /** Draw `next` (this instance's messages). `restore`: the scroll position to return to (null = the bottom). */
   function render(next, renderOpts = {}) {
+    if (disposed) return false;
+    // M-6012: defer streaming text, tool-history and new-bubble DOM mutations while a keyboard slide is animating;
+    // apply the latest snapshot in one go when the slide ends.
+    if (isKbSliding() && !parked && nodes.size > 0) {
+      const keepRestore = deferredRender?.opts && "restore" in deferredRender.opts && !("restore" in renderOpts)
+        ? { ...renderOpts, restore: deferredRender.opts.restore } : renderOpts;
+      deferredRender = { msgs: next, opts: keepRestore };
+      scheduleSlideFlush();
+      return pinned;
+    }
     // M-3272: `keep` — a page of scroll-back: never pulled to the bottom (a page appended below the reader is read, not
     // skipped), the reader kept where they were.
     const stick = !renderOpts.keep && (pinned || nearBottom());
@@ -1436,7 +1469,10 @@ export function createThread(list, scroller, opts) {
   // to an active phone keyboard transition so non-keyboard view growth and explicit reveal() jumps never snap back.
   const kbTransition = () => {
     const sh = scroller.closest?.(".shell");
-    return !!(sh && (sh.classList?.contains("kb-open") || sh.hasAttribute?.("data-kb-still"))) || !!scroller.parentNode?.querySelector?.(".dock[data-kb-lifted]");
+    const panel = scroller.closest?.(".p-chat");
+    return !!(sh && (sh.classList?.contains("kb-open") || sh.hasAttribute?.("data-kb-still") || sh.hasAttribute?.("data-kb-closing")))
+      || !!panel?.hasAttribute?.("data-kb-slim")
+      || !!scroller.parentNode?.querySelector?.(".dock:is([data-kb-lifted], [data-kb-dropping])");
   };
 
   function onScroll() {
@@ -1449,6 +1485,7 @@ export function createThread(list, scroller, opts) {
     // don't land there.
     const reader = readerActive();
     if (reader) touched();                // the reader's scroll goes on (smooth, momentum): still theirs while it does
+    else if (isKbSliding()) { if (pinned && !atBottom()) { deferredScrollPin = true; scheduleSlideFlush(); } return pinned && opts.detached?.() !== true ? null : scroller.scrollTop; }
     else if (pinned && !atBottom() && (Math.abs(scroller.scrollHeight - lastView - scroller.scrollTop) <= 1 || (kbTransition() && lastView > 0 && scroller.clientHeight > lastView && scroller.scrollTop < lastTop))) toBottom();
     const bottom = nearBottom(), top = scroller.scrollTop;
     // #2087: pinned only at the exact bottom — a reader still wheeling through the last 48 px was pinned there, so
@@ -1591,6 +1628,7 @@ export function createThread(list, scroller, opts) {
    * caller drops its subscriptions. Shown again: attach, then render — only what changed is drawn.
    */
   function park() {
+    clearDeferredSlide();
     closePicker();
     parked = true;
     if (olderAsk !== null) { clearTimeout(olderAsk); olderAsk = null; }
@@ -1619,6 +1657,7 @@ export function createThread(list, scroller, opts) {
   }
   /** `own`: only this thread's previews stop (a thread let go while another chat is in view); else every one, as leaving. */
   function dispose(own = false) {
+    clearDeferredSlide();
     closePicker();
     disposed = true;
     lastRenderedMsgs = null; lastRenderedMentionLabels = null; lastRenderedFocusOn = false; lastHasDynamic = false; htmlCardCount = 0; lastCodeWrap = null;

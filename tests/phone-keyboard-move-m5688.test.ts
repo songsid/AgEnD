@@ -59,7 +59,9 @@ describe("box: only the input box moves", () => {
     await settle(); expect(p.state()).toEqual(STILL);
     await p.view(500); expect([p.lifted().by, p.state()], "iOS's own reading").toEqual([`${810 - 500}px`, STILL]);
     await p.wait(900); expect([p.lifted().by, p.state()]).toEqual(["310px", STILL]);
-    await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null }); expect(p.q("#dock").style.height || null).toBe(null);
+    await f.leave(); expect(p.lifted()).toEqual({ on: false, by: null });
+    expect(p.q("#dock").style.height, "M-6012: dock height stays held through the close slide").toBe("104px");
+    await settle(); expect(p.q("#dock").style.height || null, "released once the close slide finishes").toBe(null);
     await p.view(844); await p.wait(950); expect(p.state()).toEqual({ height: null, kbOpen: false, still: false });
     expect(new Set(p.heights.filter(Boolean)), "every height the page had meanwhile").toEqual(new Set(["844px"]));
     const up = { from: "translateY(0px)", steps: 61, wait: 110, ms: 350 };
@@ -203,14 +205,22 @@ describe("chat: the messages go with the box", () => {
       await f.leave(); expect([mine().length, by(p, "#scroller")], "the keyboard gone").toEqual([0, null]);
     } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
   });
-  it("a reply that comes in while the keyboard is still rising: the messages take the new way, from the opening's own start", async () => {
+  it("a reply that comes in while the keyboard is still rising: deferred while the slide animates and applied in one go when it finishes (M-6012)", async () => {
     const g = globalThis as any, had = g.ResizeObserver; let run = () => {};
     g.ResizeObserver = class { constructor(public r: () => void) {} observe(el: any) { if (el.getAttribute?.("id") === "scroller") run = this.r; } unobserve() {} disconnect() {} };
     try {
       const p = await phone("chat"); let end = 300; p.q("#thread").getBoundingClientRect = () => ({ bottom: end - (parseFloat(p.q("#scroller").style["--kb-lift"]) || 0) });
-      await p.field("#box").focus(); await p.wait(60); const n = p.slides.length; expect(by(p, "#scroller")).toBe("0px");
-      end = 700; run(); await settle(); expect(by(p, "#scroller")).toBe("289px");
-      expect(p.slides.slice(n).map((x) => [x.to, x.wait]), "box, Latest button and messages again").toEqual([["translateY(-329px)", 110], ["translateY(-329px)", 110], ["translateY(-289px)", 110]]);
+      // Hold WAAPI open animations open so we can observe mid-slide deferral vs post-slide flush.
+      const held: Array<{ onfinish: (() => void) | null }> = [];
+      for (const id of ["#dock", "#scroller", "#latest"]) {
+        p.q(id).animate = () => { const a = { cancel() {}, onfinish: null as (() => void) | null, startTime: null, effect: {} }; held.push(a); return a; };
+      }
+      await p.field("#box").focus(); await p.wait(40); expect(by(p, "#scroller")).toBe("0px");
+      end = 700; run(); await settle();
+      expect(by(p, "#scroller"), "ResizeObserver refit deferred while open slide animates").toBe("0px");
+      for (const a of held.splice(0)) a.onfinish?.();
+      await settle();
+      expect(by(p, "#scroller"), "deferred refit applied in one go once open slide finishes").toBe("289px");
     } finally { if (had) g.ResizeObserver = had; else delete g.ResizeObserver; }
   });
   it("the sidebar's filter as with box", async () => {
