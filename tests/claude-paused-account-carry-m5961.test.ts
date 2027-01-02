@@ -17,8 +17,7 @@ import { Daemon } from "../src/daemon.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
-import { noteConversationGone } from "../src/resume-held.js";
-import { freshStartAsked, readConversationRecord, writeConversationRecord } from "../src/claude-conversation.js";
+import { freshStartAsked, readConversationRecord, refusedByClaude, writeConversationRecord } from "../src/claude-conversation.js";
 import { classify, preserveOnRestore } from "../src/update-snapshot-scope.js";
 import { HANDOVER_END } from "../src/session-openings.js";
 import { peekInFlightTurnMarker } from "../src/turn-resume.js";
@@ -232,9 +231,10 @@ describe("other ways a conversation changes", () => {
     const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" })); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([]);
     await r.wake(fm); expect(r.last().resume).toBe(false); await r.start(r.boot("before")); expect(r.last().resume).toBe(false);
   });
-  it("after a crash loop AgEnD still resumes, so it goes along; a session that died on resume does not", async () => {
+  it("after a crash loop AgEnD still resumes, so it goes along; the mark of a resume that failed gives up nothing by itself: what Claude refused stands in the record", async () => {
     const r = await rig(); await r.start(r.boot("before")); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "crash_loop", crashesInWindow: 3, lastCrashAt: 1 })); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id: SID });
-    writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await r.start(r.boot("after")); expect(r.last().resume).toBe(false);
+    writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); await r.start(r.boot("after")); expect(r.last()).toMatchObject({ resume: true, id: SID });
+    writeConversationRecord(r.instance, refusedByClaude(readConversationRecord(r.instance)!, r.last().launch)); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true })); const fm = r.boot("after"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]);
   });
   /** A message on its way as the CLI died, as AgEnD's own marker has it (turn-resume.ts). */
   const inFlight = (r: Awaited<ReturnType<typeof rig>>) => writeFileSync(join(r.instance, "in-flight-turn.json"), JSON.stringify({ version: 1, chatId: "c", backend: "claude-code", cwd: r.work, armedAt: Date.parse("2027-01-01T00:00:00.000Z"), before: null }));
@@ -296,11 +296,32 @@ describe("other ways a conversation changes", () => {
       await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]);
     });
   });
-  it("M-5980: AgEnD ended between Claude's refusal and the new conversation, in a start after a crash loop: the next start says it; one that a person asked for doesn't", async () => {
-    for (const refused of [true, false]) {
-      const r = await rig(); await r.start(r.boot("before")); r.says("mine"); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeFailed: true, failedAt: 1 })); if (refused) noteConversationGone(r.instance);
-      const fm = r.boot("before"); await r.start(fm); expect(r.last().resume).toBe(false); await r.wake(fm); expect(heard(fm)).toEqual(refused ? [expect.stringContaining("could no longer be found")] : []); expect(dueNow(r)).toEqual([]);
-    }
+  describe("Prism on #6289: what Claude refuses is the conversation of that launch", () => {
+    const refusing = (r: Awaited<ReturnType<typeof rig>>, fm: any) => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart", "noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => `No conversation found with session ID: ${r.last().id}` }; d.backend.retriesResumeOnStartupFailure = () => false; return d; };
+    it("only AgEnD's opening was in it, and the agent's own waits under another account: that one still waits, another new one begins, and the next start brings it along", async () => {
+      for (const readable of [true, false]) {
+        const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); const fm = r.boot("after"); await r.start(fm); const opening = r.last().id; r.put("after", said(`\n\n[system:handover]\nx\n\n${HANDOVER_END}`, "2026-12-31T00:30:01.000Z"), opening); r.line(opening); expect(heard(fm)).toHaveLength(1); refusing(r, fm);
+        if (!readable) chmodSync(r.file("before"), 0); r.refuses.push(true); await r.wake(fm); if (!readable) chmodSync(r.file("before"), 0o600); const two = r.launches().slice(-2); expect(two[0].args).toContain(opening); expect(two[0].args).toContain("--resume"); expect(r.last().resume).toBe(false); expect([opening, SID]).not.toContain(r.last().id);
+        expect(readConversationRecord(r.instance)).toMatchObject({ own: { account: "before", id: SID }, next: "new" }); expect(heard(fm), "the chat knows that it was left").toHaveLength(1);
+        const next = r.boot("after"); await r.start(next); expect(r.last()).toMatchObject({ account: "after", resume: true, id: SID }); expect(r.read("after")).toBe(mine); expect(heard(next)).toEqual([expect.stringContaining(BACK)]);
+      }
+    });
+    it("AgEnD ends right after the refusal, in a start after a crash loop: the next start knows it, and one whose file can't be read stays on record", async () => {
+      for (const readable of [true, false]) {
+        const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"), fm = r.boot("before"); await r.start(fm); const d = refusing(r, fm); d.bootCrashLoopResume = true; for (const n of ["setAsideForeignSession"]) vi.spyOn(d, n).mockImplementation(() => {});
+        if (!readable) chmodSync(r.file("before"), 0);
+        // The refused launch, and the end of AgEnD in place of the one after it.
+        r.refuses.push(true); let n = 0; const launchOne = vi.mocked((Daemon.prototype as any).trySpawnInsideGate).getMockImplementation()!; vi.spyOn(d, "trySpawnInsideGate").mockImplementation(async function (this: any, ...x: unknown[]) { if (n++) throw Error("AgEnD ended here"); return (launchOne as any).apply(d, x); });
+        await expect(d.spawnClaudeWindow()).rejects.toThrow("AgEnD ended here"); expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(JSON.parse(readFileSync(join(r.instance, "crash-state.json"), "utf8"))).toMatchObject({ resumeFailed: true }); expect(heard(fm)).toEqual([]);
+        const next = r.boot("before"); await r.start(next); expect(r.last().resume).toBe(false); expect(r.last().id).not.toBe(SID); expect(heard(next)).toEqual([expect.stringContaining(readable ? "could no longer be found" : "couldn't be opened")]);
+        if (readable) continue;
+        expect(readConversationRecord(r.instance)).toMatchObject({ own: { account: "before", id: SID }, next: "new" }); chmodSync(r.file("before"), 0o600);
+        const last = r.boot("before"); await r.start(last); expect(r.last()).toMatchObject({ resume: true, id: SID }); expect(heard(last)).toEqual([expect.stringContaining(BACK)]); expect(r.read("before")).toBe(mine);
+      }
+    });
+    it("a fresh start that a person asked for still says nothing, and gives the conversation up", async () => {
+      const r = await rig(); await r.start(r.boot("before")); r.says("mine"); writeFileSync(join(r.instance, "crash-state.json"), JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" })); const fm = r.boot("before"); await r.start(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([]); expect(readConversationRecord(r.instance)!.own).toBeNull();
+    });
   });
   it("the chat didn't take the notice: refused, failing or not taken by the platform, it stays due and is said after the next launch, once", async () => {
     const r = await rig(); await r.start(r.boot("before")); r.says("x"); failCopy(); const fm = r.boot("after"), acks: Array<(ok: boolean) => void> = [], due = () => readConversationRecord(r.instance)!.due;

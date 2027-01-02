@@ -1,5 +1,5 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
-import { conversationGoneNoted, resumeHeldFor } from "./resume-held.js";
+import { resumeHeldFor } from "./resume-held.js";
 import { cleared, closeLaunch, conversationPath, decideStart, lookAt, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
@@ -17704,7 +17704,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const before = record.launch ?? record.own;
     record = closeLaunch(accounts, record, status, peekInFlightTurnMarker(instanceDir));
     if (before && before.folder === place.folder && before.account !== place.account) this.carryClaudeSettings(name, before.account, place.account, workingDirectory);
-    const started = await decideStart(accounts, record, place, !freshStartAsked(instanceDir) ? false : conversationGoneNoted(instanceDir) ? "unknown to Claude" : "asked", (from, to) => this.copyClaudeConversation(name, from, to, workingDirectory)), { left, copied, reason } = started;
+    const started = await decideStart(accounts, record, place, freshStartAsked(instanceDir), (from, to) => this.copyClaudeConversation(name, from, to, workingDirectory)), { left, copied, reason } = started;
     record = started.record;
     // An agent that never had a conversation has nothing to write down, and at its first start no folder either: its launch begins the record.
     if (kept || record.own || record.due.length || record.line) writeConversationRecord(instanceDir, record);

@@ -20,8 +20,6 @@ export function resumeHeldFor(instanceDir: string): boolean {
  */
 const GONE_FILE = "conversation-gone";
 export function noteConversationGone(instanceDir: string): void { writeFileSync(join(instanceDir, GONE_FILE), ""); }
-/** Still to be told: a fresh start that follows wasn't asked for by anybody. */
-export const conversationGoneNoted = (instanceDir: string): boolean => existsSync(join(instanceDir, GONE_FILE));
 /** Whether there is something to tell; it is told now. */
 export function takeConversationGone(instanceDir: string): boolean {
   const path = join(instanceDir, GONE_FILE);

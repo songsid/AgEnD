@@ -1,7 +1,7 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
 import { recordClaudeProfile } from "./claude-profile-history.js";
-import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch } from "./claude-conversation.js";
+import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch, refusedByClaude } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -4555,7 +4555,8 @@ export class Daemon extends EventEmitter {
           if (state?.resumeFailed === true) {
             // The previous start tried resume after a crash loop but the resumed
             // session died before reaching ready. Go fresh this time.
-            this.skipResume = true;
+            // A Claude agent's record says what was refused, and the start has decided on it: nobody asked to give up more.
+            this.skipResume = !this.claudePlace();
             this.bootSkippedResume = true;
             this.recoveryCrashLoopFresh = true;
             this.recoveryFreshChoice = false;
@@ -5658,8 +5659,8 @@ export class Daemon extends EventEmitter {
           // and skip resume so the next spawn starts fresh. (skipResume also stops
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
-            if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
-            this.skipResume = true; this.claudeKnowsNoConversation = true;
+            this.conversationRefused();
+            this.skipResume = true;
           }
 
           // Append to crash history
@@ -8821,10 +8822,10 @@ export class Daemon extends EventEmitter {
     this.startupAdmission?.();
     if (!this.paneSaysNoConversation(paneText)) return false;
     await this.logFailedStart("resume", 1); this.startupAdmission?.();
-    if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
+    this.conversationRefused();
     await this.killProcessTree("SIGTERM", "wake: Claude does not know the conversation"); this.startupAdmission?.();
     await this.tmux!.killWindow(); this.startupAdmission?.();
-    this.skipResume = true; this.claudeKnowsNoConversation = true;
+    this.skipResume = true;
     try { return await this.trySpawn(false, this.startupBudgetFor(false)); } finally { this.skipResume = false; }
   }
 
@@ -17573,8 +17574,8 @@ export class Daemon extends EventEmitter {
         this.emit("resume_held", this.name, failures);
         throw new ResumeHeldError(t("inst.resume_held_hint"), failures);
       }
-      if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
-      this.skipResume = true; this.claudeKnowsNoConversation = true;
+      this.conversationRefused();
+      this.skipResume = true;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.
@@ -19242,15 +19243,24 @@ export class Daemon extends EventEmitter {
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
     const record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
-    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !(config.skipResume || config.conversionReference || this.config.conversion_reference) ? false : this.claudeKnowsNoConversation ? "unknown to Claude" : "asked", general });
-    this.claudeKnowsNoConversation = false;
+    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !!(config.skipResume && !this.refusedLaunch || config.conversionReference || this.config.conversion_reference), general });
+    this.refusedLaunch = false;
     writeConversationRecord(this.instanceDir, noted.record); this.notedClaudeLaunch = launch;
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
-  /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
-  private claudeKnowsNoConversation = false;
+  /**
+   * The CLI answered a resume with "No conversation found". The next launch begins a new one, and unlike after a fresh start that was asked for,
+   * the chat hears it. For Claude it is written into the record at once, to the launch it is about: AgEnD can end before the next one.
+   */
+  private conversationRefused(): void {
+    const launch = this.claudePlace() && this.notedClaudeLaunch, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (launch && record) { writeConversationRecord(this.instanceDir, refusedByClaude(record, launch)); this.refusedLaunch = true; }
+    if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
+  }
+  /** M-5980: the record has it, so the launch that follows isn't one that somebody asked to begin afresh. */
+  private refusedLaunch = false;
   /** M-5961: the launch that this daemon has written into the conversation record. */
   private notedClaudeLaunch: string | null = null;
   private recordedClaudeProfile?: string;

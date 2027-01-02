@@ -26,6 +26,8 @@ export interface LaunchNote extends Conversation {
   began: boolean;
   /** A `/clear` or `/resume` went through AgEnD in this launch. */
   switched?: true;
+  /** Claude ended it with the word that it doesn't know this conversation. */
+  refused?: true;
 }
 /** What the agent's chat hears. `back`: a later start could go on with it after all. */
 export type Notice = "copy-failed" | "unreadable" | "gone" | "may-be-missing" | "clear-unseen" | "back";
@@ -76,7 +78,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     const v = JSON.parse(readFileSync(path, "utf8"));
     if (v?.v !== 1 || !(v.own === null || isConversation(v.own)) || v.next !== "resume" && v.next !== "new" || v.next === "resume" && !v.own) return null;
     const l = v.launch, launch: LaunchNote | null = isConversation(l) && isConversationId((l as any).launch) && typeof (l as any).began === "boolean"
-      ? { account: l.account, folder: l.folder, id: l.id, launch: (l as any).launch, began: (l as any).began, ...((l as any).switched === true ? { switched: true as const } : {}) } : null;
+      ? { account: l.account, folder: l.folder, id: l.id, launch: (l as any).launch, began: (l as any).began, ...((l as any).switched === true ? { switched: true as const } : {}), ...((l as any).refused === true ? { refused: true as const } : {}) } : null;
     const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "clear-unseen", "back"].includes(x as string);
     const told = v.told ? [v.told].flat().filter((x: any) => isConversationId(x?.id) && isAccount(x.account) && isNotice(x.what)).slice(-TOLD).map((x: any): Told => ({ id: x.id, account: x.account, what: x.what })) : [], own = (o: any): Own => ({ account: o.account, folder: o.folder, id: o.id, ...(o.unseen === true ? { unseen: true as const, ...(o.named === true ? { named: true as const } : {}), ...(Array.isArray(o.rivals) ? { rivals: o.rivals.filter(isConversation).slice(0, RIVALS).map((c: Conversation) => ({ account: c.account, folder: c.folder, id: c.id })) } : {}) } : {}) });
     const behind = Array.isArray(v.behind) ? bounded(v.behind.filter(isConversation).map(own)) : [];
@@ -212,7 +214,7 @@ function onlyOpened(a: Accounts, record: ConversationRecord): boolean {
   return !!l?.began && record.next === "new" && !!record.own && !sameConversation(record.own, l) && lookAt(a, l) === "turn" && claudeOnlyOpened(conversationPath(a, l));
 }
 /** A wake or respawn in the same process copies nothing, so nothing new is known: it goes on with the opened one, while the agent's own still waits for the next start. */
-export const openedBefore = (a: Accounts, record: ConversationRecord, to: Place): string | null => record.launch && samePlace(record.launch, to) && onlyOpened(a, record) ? record.launch.id : null;
+export const openedBefore = (a: Accounts, record: ConversationRecord, to: Place): string | null => record.launch && !record.launch.refused && samePlace(record.launch, to) && onlyOpened(a, record) ? record.launch.id : null;
 /**
  * The conversation this launch is in: the one its status line names, else the last one known. An id without a file is none
  * yet: Claude forks a conversation it goes on with under another account into a new id (M-4238, measured on 2.1.339), and may
@@ -232,7 +234,16 @@ export function closeLaunch(a: Accounts, record: ConversationRecord, status: Sta
   if (!l) return !status || record.line === status.launch ? record : { ...record, ...line };
   const settled = notReadSince(a, settle(a, record, l.launch, status, !!inFlight && isLost(a, selectedIn(a, l, status), inFlight)));
   // A /clear that went through AgEnD, and nothing ever showed another conversation: the one before it was given up all the same.
-  return { ...(settled.launch?.switched ? toSay(cleared(settled), "clear-unseen") : settled), ...line, launch: null };
+  return { ...(settled.launch?.switched ? toSay(cleared(settled), "clear-unseen") : l.refused ? withoutRefused(a, settled, l) : settled), ...line, launch: null };
+}
+/** Claude refuses this launch: written down at once, so it holds whatever becomes of AgEnD before the next one. */
+export const refusedByClaude = (record: ConversationRecord, launch: string): ConversationRecord => record.launch?.launch === launch ? { ...record, launch: { ...record.launch, refused: true } } : record;
+/**
+ * It is about the conversation of that launch. That can be one with no more than AgEnD's opening: then the agent's own still waits as it did.
+ * Where AgEnD can't read the file either, it says nothing about what is in it, and the conversation stays for a later start.
+ */
+function withoutRefused(a: Accounts, record: ConversationRecord, l: LaunchNote): ConversationRecord {
+  return sameConversation(record.own, l) ? beginsNew(record, l, lookAt(a, l) === "unreadable" ? "unreadable" : "gone") : { ...record, next: "new" };
 }
 /**
  * The launch is over, and its own conversation can't be read just now. The latest work can be in it, though no checkpoint saw any:
@@ -300,18 +311,15 @@ export function beginsNew(record: ConversationRecord, to: Place, why: "copy-fail
   const one = [id, ...(why === "unreadable" ? record.behind?.map((c) => c.id) ?? [] : [])];
   return !why || record.told?.some((x) => one.includes(x.id) && x.account === to.account && x.what === why) || begun.due.some((d) => d.what === why && !!d.about && one.includes(d.about)) ? begun : toSay(begun, why, id);
 }
-/** Claude doesn't know the conversation. Where AgEnD can't read its file either, that says nothing about what is in it: it stays, for a later start. */
-const refused = (a: Accounts, record: ConversationRecord, to: Place): ConversationRecord => beginsNew(record, to, record.own && lookAt(a, record.own) === "unreadable" ? "unreadable" : "gone");
 /** Forgotten on purpose: a fresh start, a broken session set aside, another CLI. Only after settle, so no turn is lost by it. */
 export const cleared = (record: ConversationRecord): ConversationRecord => ({ ...record, own: null, behind: undefined, next: "new", due: stillTrue(record.due, null), told: undefined });
 
 /** What a start has decided. `reason`: why its conversation, last under `left`, does not go on. */
 export interface Started { record: ConversationRecord; left: Conversation | null; copied: Copied | null; reason?: string }
 export interface Copied { bytes: number; ms: number; replacedOlderCopy: boolean }
-/** Everything a start decides, once the last launch is closed; `copy` is the only thing it does. `fresh`: as in decideLaunch. */
-export async function decideStart(a: Accounts, closed: ConversationRecord, to: Place, fresh: false | "asked" | "unknown to Claude", copy: (from: Conversation, to: Conversation) => Promise<({ carried: true } & Copied) | { carried: false; reason: string }>): Promise<Started> {
+/** Everything a start decides, once the last launch is closed; `copy` is the only thing it does. `fresh`: a new one was asked for. */
+export async function decideStart(a: Accounts, closed: ConversationRecord, to: Place, fresh: boolean, copy: (from: Conversation, to: Conversation) => Promise<({ carried: true } & Copied) | { carried: false; reason: string }>): Promise<Started> {
   const record = lookInto(a, closed, to), left = record.own, plan = fresh ? null : planStart(a, record, to);
-  if (fresh === "unknown to Claude" && left) return { record: refused(a, record, to), left, copied: null, reason: "Claude does not know the conversation" };
   if (!plan) return { record: cleared(record), left, copied: null };
   if (plan.kind === "resume") return { record: goesOn(record, record.own!), left, copied: null };
   if (plan.kind === "new") return { record: beginsNew(record, to, plan.why), left, copied: null, ...(plan.why ? { reason: plan.why === "gone" ? "the conversation could no longer be found" : "the conversation could not be opened" } : {}) };
@@ -319,12 +327,12 @@ export async function decideStart(a: Accounts, closed: ConversationRecord, to: P
   return result.carried ? { record: goesOn(record, plan.to), left, copied: result } : { record: beginsNew(record, to, "copy-failed"), left, copied: null, reason: result.reason };
 }
 
-/** A fresh start waits to be used up by the daemon: asked for, or because the session is broken. A crash loop's own mark still resumes. */
+/** A fresh start that somebody asked for waits to be used up by the daemon. A crash loop's own mark still resumes, and what Claude refused stands in the record. */
 export function freshStartAsked(instanceDir: string): boolean {
   try {
     const s = JSON.parse(readFileSync(join(instanceDir, "crash-state.json"), "utf8"));
     const loop = (s?.reason === undefined || s.reason === "crash_loop") && Number.isInteger(s?.crashesInWindow) && s.crashesInWindow >= 3 && Number.isFinite(s?.lastCrashAt) && s.lastCrashAt > 0;
-    return s?.resumeFailed === true || s?.resumeDisabled === true && !loop;
+    return s?.resumeDisabled === true && !loop;
   } catch { return false; }
 }
 
@@ -387,12 +395,11 @@ export function noteLaunch(a: Accounts, record: ConversationRecord, launch: stri
   return { record: { ...record, launch: note, known: [...record.known.filter((k) => k !== launch), launch].slice(-KNOWN) }, launch: note, resume: resumed || again };
 }
 /**
- * Everything a launch decides: a start's own, a wake, a respawn. `fresh`: the daemon uses up a fresh start that was asked for, or
- * Claude itself said that it doesn't know the conversation. `general`: the conversation General is held to (general-host-sessions.ts).
+ * Everything a launch decides: a start's own, a wake, a respawn. `fresh`: the daemon uses up a fresh start that was asked for. `general`: the conversation General is held to (general-host-sessions.ts).
  */
-export function decideLaunch(a: Accounts, record: ConversationRecord, launch: string, to: Place, status: StatusLine | null, inFlight: InFlightTurnMarker | null, o: { fresh: false | "asked" | "unknown to Claude"; general?: string | null }): ReturnType<typeof noteLaunch> {
+export function decideLaunch(a: Accounts, record: ConversationRecord, launch: string, to: Place, status: StatusLine | null, inFlight: InFlightTurnMarker | null, o: { fresh: boolean; general?: string | null }): ReturnType<typeof noteLaunch> {
   const opened = openedBefore(a, record, to), closed = closeLaunch(a, record, status, inFlight);
-  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh === "asked" ? cleared(closed) : o.fresh ? refused(a, closed, to) : record.launch || closed.next === "resume" && closed.own?.unseen ? again(a, closed, to) : closed;   // the second: found just now, as no record was there, and no start has looked into it
+  const now = o.general ? goesOn(closed, { ...to, id: o.general }) : o.fresh ? cleared(closed) : record.launch || closed.next === "resume" && closed.own?.unseen ? again(a, closed, to) : closed;   // the second: found just now, as no record was there, and no start has looked into it
   return noteLaunch(a, now, launch, to, undefined, now.next === "new" ? opened : null);
 }
 /**
