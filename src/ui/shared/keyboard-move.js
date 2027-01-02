@@ -131,18 +131,22 @@ export function createLift({ isComposing = () => false } = {}) {
     }
     return 0;
   };
-  // M-6012: when data-kb-slim toggles (FLIP pre-slide open, clearSlim on close, or immediate/reduced-motion free),
-  // re-measure any multi-line/wrapped textarea synchronously before reading newBottom or restoring scrollTop.
-  // Never touches empty, single-line, unmeasured (0px), or composing fields.
+  // M-6012 (Prism P2): when data-kb-slim toggles (FLIP pre-slide open, clearSlim on close, or immediate/reduced-motion
+  // free), hold .composer-box minHeight during the auto-collapse measurement (matching fitComposerHeight) so a sibling
+  // .scroller never transiently grows and clamps an unpinned reader's scrollTop below its final valid position.
   const refitSlimField = (host) => {
     if (isComposing()) return;
     const ta = host?.querySelector?.(".composer textarea");
     if (!ta?.style || !ta.value) return;
     if ((!ta.style.height || ta.style.height === "auto") && ta.clientHeight > 0 && ta.scrollHeight <= ta.clientHeight && !ta.value.includes("\n")) return;
     if (ta.scrollHeight <= 0 && ta.clientHeight <= 0) return;
+    const box = ta.closest?.(".composer-box"), prevMin = box?.style ? box.style.minHeight : "";
+    const lockH = box?.offsetHeight;
+    if (box?.style && lockH > 0) box.style.minHeight = `${lockH}px`;
     ta.style.height = "auto";
     const h = Math.min(ta.scrollHeight, 240);
     if (h > 0) ta.style.height = `${h}px`;
+    if (box?.style) box.style.minHeight = prevMin;
   };
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
   const clearSlim = () => {
@@ -150,7 +154,8 @@ export function createLift({ isComposing = () => false } = {}) {
     if (!slimmed) return;
     const s = slimmed; slimmed = null;
     const sc = s.thread;
-    const wasBottom = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+    const prevTop = sc ? sc.scrollTop : 0;
+    const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
     s.host.removeAttribute("data-kb-dropping");
     if (s.hold) { s.hold.removeAttribute("data-kb-held"); s.hold.style.removeProperty("height"); }
     if (s.panel) {
@@ -159,7 +164,11 @@ export function createLift({ isComposing = () => false } = {}) {
       s.panel.style.removeProperty("--kb-head-h");
     }
     refitSlimField(s.host);
-    if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    if (sc) {
+      const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      if (wasBottom) sc.scrollTop = maxTop;
+      else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+    }
   };
   const stop = (keepSlim = false, keepSlide = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); if (!keepSlide) endKbSlide(slideToken); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
@@ -317,11 +326,16 @@ export function createLift({ isComposing = () => false } = {}) {
         // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
         if (on.panel && !on.hold && !reuseSlim) {
           const sc = on.thread;
-          const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+          const prevTop = sc ? sc.scrollTop : 0;
+          const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
           const oldBottom = sc ? (wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom)) : null;
           on.panel.setAttribute("data-kb-slim", "");
           refitSlimField(on.host);
-          if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+          if (sc) {
+            const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+            if (wasBottom) sc.scrollTop = maxTop;
+            else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+          }
           if (sc && oldBottom != null) {
             const newBottom = wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom);
             chatStart = Math.max(0, Math.round(newBottom - oldBottom));

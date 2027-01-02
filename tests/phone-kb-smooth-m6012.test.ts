@@ -935,6 +935,58 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       expect(ta2.style.height, "rowKey refit runs on onKbSlideEnd after slim CSS is removed, restoring 82px").toBe("82px");
 
       render(null, host);
+
+      // Part C (Prism P2): near-bottom unpinned reader with a 3-line draft must not have scrollTop clamped below
+      // the final valid position when refitSlimField measures height: "auto" (both .composer-box minHeight hold and
+      // unpinned scrollTop guard keep scrollTop intact on open and close).
+      setKbMove("chat");
+      let minHeightSeenWhileAuto = "";
+      let clampedDuringAuto = false;
+      Object.defineProperty(box, "offsetHeight", { configurable: true, get: () => (panel.hasAttribute("data-kb-slim") ? 88 : 94) });
+      // Wrap ta.scrollHeight getter so reading it while height === "auto" records box.style.minHeight and simulates
+      // browser scrollTop clamping if .composer-box were not held.
+      Object.defineProperty(ta, "scrollHeight", {
+        configurable: true,
+        get: () => {
+          if (ta.style.height === "auto") {
+            minHeightSeenWhileAuto = box.style.minHeight;
+            if (!box.style.minHeight) {
+              clampedDuringAuto = true;
+              const collapsedMax = 1800 - ((panel.hasAttribute("data-kb-slim") ? 760 : 620) + 44);
+              if (scTop > collapsedMax) scTop = collapsedMax;
+            }
+          }
+          return panel.hasAttribute("data-kb-slim") ? 76 : 82;
+        },
+      });
+      // Near-bottom unpinned reader: 10px above bottom (closed max = 1180, scTop = 1170, NOT pinned).
+      // Simulate real browser clamping to final slim max (1040) on data-kb-slim open.
+      scTop = 1170;
+      const origSetAttr = panel.setAttribute.bind(panel);
+      panel.setAttribute = (k: string, v: string) => {
+        origSetAttr(k, v);
+        if (k === "data-kb-slim" && scTop > 1800 - 760) scTop = 1800 - 760;
+      };
+      ta.style.height = "82px";
+      const lift3 = createLift();
+      lift3.raise(liftOf(ta), 480, 364, true);
+      expect(minHeightSeenWhileAuto, "refitSlimField holds .composer-box minHeight during auto measurement on open").toBe("88px");
+      expect(box.style.minHeight, "minHeight cleared after measurement").toBe("");
+      expect(clampedDuringAuto, "no unheld auto collapse during open").toBe(false);
+      expect(scTop, "near-bottom unpinned reader lands at exact valid slim max (1040), never clamped to 996").toBe(1040);
+      await settle(2);
+      anims.dock.onfinish?.(); anims.scroller.onfinish?.();
+
+      // Scroll slightly up while open (1030, unpinned 10px above slim max 1040) and close:
+      // minHeight is held during close measurement and unpinned scTop stays 1030!
+      scTop = 1030;
+      minHeightSeenWhileAuto = "";
+      lift3.drop(false);
+      anims.dock.onfinish?.(); anims.scroller.onfinish?.();
+      expect(minHeightSeenWhileAuto, "refitSlimField holds .composer-box minHeight during auto measurement on close").toBe("94px");
+      expect(box.style.minHeight, "minHeight cleared after close measurement").toBe("");
+      expect(scTop, "unpinned reader scrollTop stays at 1030 across close").toBe(1030);
+      setKbMove("push");
     } finally {
       g.matchMedia = origMatch;
     }
