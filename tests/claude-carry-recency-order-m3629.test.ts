@@ -2,7 +2,7 @@
  * M-3629 (#4408 review): the target is judged as it was BEFORE it was read. A turn written to the target while the
  * carry reads its last turn (the new profile in use at that moment) must stop the carry — not be taken as the version
  * compared, letting an older source replace a newer target. node:fs/promises.open is wrapped: the read of the target's
- * last turn (its third opening), as it closes, appends a later turn to it — after that read saw the older last turn.
+ * last turn (its second opening), as it closes, appends a later turn to it — after that read saw the older last turn.
  */
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const SID = "38875b68-1cbc-4cb3-942c-9fe07036a6db";
-/** `at`: which opening of the target fires it (1-based): the older-copy check opens it twice (start, end), then lastTurnAt. */
-const hook: { target: string | null; late: string; fired: boolean; at: number; opens: number } = { target: null, late: "", fired: false, at: 3, opens: 0 };
+/** `at`: which opening of the target fires it (1-based): the older-copy check opens it once, then lastTurnAt. */
+const hook: { target: string | null; late: string; fired: boolean; at: number; opens: number } = { target: null, late: "", fired: false, at: 2, opens: 0 };
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   return { ...real, open: vi.fn(async (path: string, flags?: string) => {
@@ -49,4 +49,19 @@ it("a later turn written to the target while it is being read: the carry stops, 
   expect(r).toEqual({ carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" });
   expect(readFileSync(join(toProj, `${SID}.jsonl`), "utf8")).toBe(theirs + late);
   expect(readdirSync(toProj).filter((n) => n.includes("agend-backup") || n.startsWith("."))).toEqual([]);
+});
+
+it("M-5980: the same while an older copy is compared, which would be replaced without one kept beside it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agend-5980o-")); dirs.push(root);
+  const work = join(root, "work"); mkdirSync(work);
+  const from = join(root, "a"), to = join(root, "b"), key = claudeProjectKey(work), toProj = join(to, "projects", key);
+  mkdirSync(join(from, "projects", key), { recursive: true }); mkdirSync(toProj, { recursive: true });
+  const theirs = turns(2, 0, "a"), late = turns(1, 30, "c");
+  writeFileSync(join(from, "projects", key, `${SID}.jsonl`), theirs + turns(2, 10, "b")); writeFileSync(join(toProj, `${SID}.jsonl`), theirs);
+  hook.target = join(toProj, `${SID}.jsonl`); hook.late = late; hook.at = 1;
+  try {
+    const r = await carryClaudeConversation({ sessionId: SID, workingDirectory: work, fromConfigDir: from, toConfigDir: to, freeBytes: async () => 1e12 });
+    expect(hook.fired).toBe(true); expect(r).toEqual({ carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" });
+    expect(readFileSync(join(toProj, `${SID}.jsonl`), "utf8")).toBe(theirs + late);
+  } finally { hook.at = 2; }
 });
