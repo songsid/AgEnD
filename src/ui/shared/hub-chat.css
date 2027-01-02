@@ -490,4 +490,7 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
     border: 0;
     background-clip: content-box;
   }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer > :is(.btn-send, .btn-stop) {
+    padding: var(--s-1);
+  }
 }

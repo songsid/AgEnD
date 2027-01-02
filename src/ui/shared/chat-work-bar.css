@@ -403,4 +403,9 @@
     border: 0;
     background-clip: content-box;
   }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > :is(.btn-send, .btn-stop),
+  .p-chat .dock[data-kb-lifted] .composer > :is(.btn-send, .btn-stop),
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer > :is(.btn-send, .btn-stop) {
+    padding: var(--s-1);
+  }
 }

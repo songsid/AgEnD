@@ -188,7 +188,7 @@ describe("M-6009: phone slim stack while typing", () => {
       expect(m, `token ${name} found`).toBeTruthy();
       return Number(m![1]);
     };
-    const tap = px("--tap"), s7 = px("--s-7"), lhMd = px("--lh-md");
+    const tap = px("--tap"), s7 = px("--s-7"), s1 = px("--s-1"), lhMd = px("--lh-md");
     // Exact integer textarea vertical padding: (32 - 24) / 2 = 4 px (no .5 px subpixel rounding on 3x Retina).
     expect((s7 - lhMd) % 2, "textarea padding-block is a whole pixel").toBe(0);
     expect((s7 - lhMd) / 2, "textarea padding-block is non-negative").toBeGreaterThanOrEqual(0);
@@ -197,12 +197,16 @@ describe("M-6009: phone slim stack while typing", () => {
     const padBlock = (tap - s7) / 2;
     const btnMarginBlock = (s7 - tap) / 2;
     expect(padBlock + btnMarginBlock, "44 px buttons never protrude below .composer/.dock/.shell").toBeGreaterThanOrEqual(0);
+    // Send drawn at 36x36 inside 44x44 tap target (44 - 2*4 = 36).
+    expect(tap - 2 * s1, "Send drawn at 36x36 inside 44x44 tap target").toBe(36);
     for (const [label, css] of [["Fleet chat-work-bar.css", barCss()], ["Hub hub-chat.css", hubCss()]] as const) {
       const block = css.slice(css.indexOf("/* M-6009"));
       expect(block, `${label}: no odd 31px --composer-line`).not.toContain("--composer-line: 31px");
       expect(block, `${label}: uses even var(--s-7) --composer-line`).toContain("--composer-line: var(--s-7);");
       expect(block, `${label}: uses var(--tap) min-height`).toContain("min-height: var(--tap);");
       expect(block, `${label}: composer padding-block balances button margin-block`).toContain("padding: calc((var(--tap) - var(--s-7)) / 2)");
+      expect(block, `${label}: Send drawn at 36x36 via var(--s-1) padding`).toContain(".composer > :is(.btn-send, .btn-stop)");
+      expect(block, `${label}: Send padding var(--s-1)`).toContain("padding: var(--s-1);");
     }
   });
 
