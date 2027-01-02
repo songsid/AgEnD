@@ -4,14 +4,14 @@
  * compared, letting an older source replace a newer target. node:fs/promises.open is wrapped: the read of the target's
  * last turn (its second opening), as it closes, appends a later turn to it — after that read saw the older last turn.
  */
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const SID = "38875b68-1cbc-4cb3-942c-9fe07036a6db";
 /** `at`: which opening of the target fires it (1-based): the older-copy check opens it once, then lastTurnAt. */
-const hook: { target: string | null; late: string; fired: boolean; at: number; opens: number; when?: "looked"; placed?: () => boolean; write?: () => void } = { target: null, late: "", fired: false, at: 2, opens: 0 };
+const hook: { target: string | null; late: string; fired: boolean; at: number; opens: number; when?: "looked"; on?: (op: string, from: string, to: string) => void; noLinks?: boolean } = { target: null, late: "", fired: false, at: 2, opens: 0 };
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   return { ...real, open: vi.fn(async (path: string, flags?: string) => {
@@ -22,15 +22,19 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     }
     return fh;
   }),
-  // M-5980: right after the first look at the target, and right before the last one: its session folder is filled by then.
-  stat: vi.fn(async (path: string, options?: object) => { const at = String(path) === hook.target; if (at && hook.placed?.()) write(); const st = await real.stat(path, options as never); if (at && hook.when === "looked") write(); return st; }) };
+  // M-5980: right after the first look at the target, and before and after every step that changes something.
+  stat: vi.fn(async (path: string, options?: object) => { const st = await real.stat(path, options as never); if (hook.when === "looked" && String(path) === hook.target) write(); return st; }),
+  ...Object.fromEntries((["rename", "link", "copyFile", "cp"] as const).map((op) => [op, vi.fn(async (from: string, to: string, o?: never) => {
+    if (op === "link" && hook.noLinks) throw Object.assign(new Error("no links here"), { code: "EPERM" });
+    hook.on?.(`before ${op}`, from, to); await (real[op] as (...a: unknown[]) => Promise<void>)(from, to, ...(o === undefined ? [] : [o])); hook.on?.(`after ${op}`, from, to);
+  })])) };
 });
-const write = () => { if (!hook.fired) { hook.fired = true; hook.write?.(); appendFileSync(hook.target!, hook.late); } };
-const { carryClaudeConversation } = await import("../src/backend/claude-carry.js");
+const write = () => { if (!hook.fired) { hook.fired = true; appendFileSync(hook.target!, hook.late); } };
+const { carryClaudeConversation, dropOlderCopies } = await import("../src/backend/claude-carry.js");
 const { claudeProjectKey } = await import("../src/backend/claude-code.js");
 
 const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); hook.target = null; hook.fired = false; hook.opens = 0; hook.when = hook.placed = hook.write = undefined; hook.at = 2; });
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); hook.target = null; hook.fired = false; hook.opens = 0; hook.when = hook.on = hook.noLinks = undefined; hook.at = 2; });
 const T0 = Date.parse("2026-11-24T08:00:00Z");
 const turns = (n: number, from: number, tag: string) => Array.from({ length: n }, (_, i) =>
   JSON.stringify({ type: "user", sessionId: SID, uuid: `${tag}${from + i}`, timestamp: new Date(T0 + (from + i) * 60_000).toISOString() }) + "\n").join("");
@@ -69,44 +73,54 @@ it("M-5980: the same while an older copy is compared, which would be replaced wi
   } finally { hook.at = 2; }
 });
 
-describe("Prism on #6287: somebody writes there while the copy is made", () => {
-  /** `folder`: what is in account two's session folder; `writes`: what somebody puts there, with a turn, right before the swap. */
-  const late = turns(1, 30, "c");
-  const run = async (o: { theirs: string | null; folder: Record<string, string> | null; writes?: Record<string, string>; when?: "looked" }) => {
+describe("#6287: whatever was there, and whatever somebody writes while a copy is made, is in some file afterwards", () => {
+  const late = turns(1, 30, "LATE"), older = turns(2, 0, "a"), another = older + turns(1, 4, "c"), whole = older + turns(2, 10, "b"), LONG_AGO = new Date("2026-12-01T00:00:00Z");
+  const ours = { "tool-results/r1.txt": "ours, grown", "tool-results/new.txt": "ours, new", "subagents/deep/a.jsonl": "ours" };
+  const setup = (theirs: string | null, folder: Record<string, string> | null) => {
     const root = mkdtempSync(join(tmpdir(), "agend-5980p-")); dirs.push(root);
     const work = join(root, "work"); mkdirSync(work);
     const from = join(root, "a"), to = join(root, "b"), key = claudeProjectKey(work), toProj = join(to, "projects", key), fromProj = join(from, "projects", key), target = join(toProj, `${SID}.jsonl`);
-    const fill = (dir: string, files: Record<string, string>) => { for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); } };
-    fill(join(fromProj, SID), { "tool-results/same.txt": "the same", "tool-results/r1.txt": "ours", "tool-results/new.txt": "ours, new", "subagents/deep/a.jsonl": "ours" }); mkdirSync(toProj, { recursive: true }); if (o.folder) fill(join(toProj, SID), o.folder);
-    writeFileSync(join(fromProj, `${SID}.jsonl`), turns(2, 0, "a") + turns(2, 10, "b")); if (o.theirs !== null) writeFileSync(target, o.theirs);
-    Object.assign(hook, { target, late, fired: false, opens: 0, at: 99, when: o.when, placed: o.writes ? () => existsSync(join(toProj, SID, "tool-results", "new.txt")) : undefined, write: () => fill(join(toProj, SID), o.writes ?? {}) });
-    const r = await carryClaudeConversation({ sessionId: SID, workingDirectory: work, fromConfigDir: from, toConfigDir: to, freeBytes: async () => 1e12, sourceIsOwn: true });
-    const all = (dir: string, at = ""): Record<string, string> => Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? Object.entries(all(dir, join(at, e.name))) : [[join(at, e.name), readFileSync(join(dir, at, e.name), "utf8")]]));
-    return { r, all: all(toProj), names: readdirSync(toProj) };
+    const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); utimesSync(path, LONG_AGO, LONG_AGO); };
+    for (const [n, x] of Object.entries(ours)) put(join(fromProj, SID, n), x); put(join(fromProj, `${SID}.jsonl`), whole); mkdirSync(toProj, { recursive: true }); if (theirs !== null) put(target, theirs); for (const [n, x] of Object.entries(folder ?? {})) put(join(toProj, SID, n), x);
+    const all = (dir = toProj, at = ""): Record<string, string> => Object.fromEntries(readdirSync(join(dir, at), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? Object.entries(all(dir, join(at, e.name))) : [[join(at, e.name), readFileSync(join(dir, at, e.name), "utf8")]]));
+    return { toProj, target, folder: join(toProj, SID), all, source: () => JSON.stringify(all(fromProj)), copy: () => carryClaudeConversation({ sessionId: SID, workingDirectory: work, fromConfigDir: from, toConfigDir: to, freeBytes: async () => 1e12, sourceIsOwn: true }), nextStart: () => dropOlderCopies(to, work, SID) };
   };
-  const older = turns(2, 0, "a"), in2 = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([n, x]) => [join(SID, n), x])), stopped = { carried: false, reason: expect.stringContaining("changed") };
-  it("right after the first look: nothing was touched", async () => {
-    const { r, all } = await run({ theirs: older, folder: { "x.txt": "theirs" }, when: "looked" }); expect(hook.fired).toBe(true); expect(r).toMatchObject(stopped); expect(all).toEqual({ [`${SID}.jsonl`]: older + late, ...in2({ "x.txt": "theirs" }) });
+  const KINDS = { "an older copy": older, "the same": whole, "another version": another, "none": null } as const;
+  const FOLDERS = { "no folder": null, "an earlier state of it": { "tool-results/r1.txt": "ours", "only-theirs.txt": "ONLY THEIRS" }, "one that differs": { "tool-results/r1.txt": "ANOTHER RESULT" }, "a folder where a file comes, and the other way round": { "tool-results/r1.txt/extra.txt": "ONLY HERE", "subagents": "A FILE, ONLY HERE" } } as const;
+  /** By name, as a program does that opens, writes and closes; or into a file it has had open all along. */
+  const WRITES = ["a turn", "a new result", "more of a result", "a turn, opened before", "more of a result, opened before"] as const;
+
+  it.each(Object.keys(KINDS) as Array<keyof typeof KINDS>)("over %s: at every step, in every way, with links and without", async (kind) => {
+    let stopped = 0, through = 0, moments = 0;
+    for (const [folderKind, folder] of Object.entries(FOLDERS)) for (const noLinks of [false, true]) for (const how of WRITES) for (let moment = 0; ; moment++) {
+      const w = setup(KINDS[kind], folder), r1 = join(w.folder, "tool-results", "r1.txt"), what = `${folderKind}, ${how}, moment ${moment}${noLinks ? ", no links" : ""}`, source = w.source(), was = w.all(); let n = 0, wrote = "", step = "";
+      const open = how === "a turn, opened before" ? w.target : how === "more of a result, opened before" ? r1 : null, fd = open && existsSync(open) && statSync(open).isFile() ? openSync(open, "a") : null; if (open && fd === null) break;
+      hook.noLinks = noLinks; hook.on = (op) => {
+        if (n++ !== moment) return; step = op; const text = how.startsWith("a turn") ? late : "LATE RESULT";
+        if (fd !== null) { writeSync(fd, text); wrote = text; return; }
+        const path = how === "a turn" ? w.target : how === "a new result" ? join(w.folder, "tool-results", "late.txt") : r1;
+        try { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, text); wrote = text; } catch { /* a folder stands there: nobody can write so */ }
+      };
+      const r = await w.copy(); hook.on = undefined; if (fd !== null) closeSync(fd); if (n <= moment) break; moments++;
+      const kept = (when: string) => { const now = Object.values(w.all()).join("\0"); for (const text of [...Object.values(was), ...(wrote ? [wrote] : [])]) expect(now.includes(text), `${what} (${step}), ${when}: ${JSON.stringify(text.slice(0, 60))}`).toBe(true); };
+      kept("after the copy"); expect(w.source(), `${what}: the source`).toBe(source); expect(readdirSync(w.toProj).filter((x) => x.startsWith(".")), `${what}: nothing staged is left`).toEqual([]);
+      if (r.carried) { through++; expect(readFileSync(w.target, "utf8").startsWith(whole), `${what}: the conversation is there`).toBe(true); } else stopped++;
+      // The next start: it cleans up, and tries again where it was stopped.
+      await w.nextStart(); kept("after the next start's clean-up");
+      if (!r.carried) { const again = await w.copy(); expect(again, `${what} (${step}): the next start`).toMatchObject({ carried: true }); kept("after the next copy"); expect(readFileSync(w.target, "utf8")).toBe(whole); await w.nextStart(); kept("after the start after that"); }
+    }
+    expect(moments).toBeGreaterThan(100); expect(stopped).toBeGreaterThan(20); expect(through).toBeGreaterThan(20);
+  }, 240_000);
+  it("nobody writes: what was replaced stays until the next start and is gone then; its own files came along; another version stays", async () => {
+    for (const [kind, theirs] of Object.entries(KINDS)) {
+      const w = setup(theirs, FOLDERS["an earlier state of it"]); expect(await w.copy(), kind).toMatchObject({ carried: true }); const names = () => readdirSync(w.toProj).map((n) => n.replace(SID, "ID").replace(/\d{4}-.*/, "")).sort();
+      const older = kind === "another version" ? [] : ["ID.agend-older-", ...(theirs === null ? [] : ["ID.jsonl.agend-older-"])], version = kind === "another version" ? ["ID.agend-backup-", "ID.jsonl.agend-backup-"] : [];
+      expect(names(), kind).toEqual(["ID", "ID.jsonl", ...older, ...version].sort()); await w.nextStart(); expect(names(), kind).toEqual(["ID", "ID.jsonl", ...version].sort());
+      const now = w.all(); expect(now[`${SID}.jsonl`]).toBe(whole); expect(now[join(SID, "tool-results/r1.txt")]).toBe("ours, grown"); expect(now[join(SID, "only-theirs.txt")], kind).toBe(kind === "another version" ? undefined : "ONLY THEIRS");
+    }
   });
-  it("no folder before: the turn and the new tool result stay, and only AgEnD's own files come out", async () => {
-    const { r, all } = await run({ theirs: older, folder: null, writes: { "tool-results/theirs.txt": "a result of the late turn" } }); expect(hook.fired).toBe(true); expect(r).toMatchObject(stopped);
-    expect(all).toEqual({ [`${SID}.jsonl`]: older + late, ...in2({ "tool-results/theirs.txt": "a result of the late turn" }) });
-  });
-  it("a folder before: what differed is back as it was, what was added stays, and a file changed after AgEnD placed it is not taken out", async () => {
-    const before = { "tool-results/same.txt": "the same", "tool-results/r1.txt": "theirs, another", "only-theirs.txt": "theirs" };
-    const { r, all } = await run({ theirs: older, folder: before, writes: { "tool-results/theirs.txt": "late", "subagents/deep/a.jsonl": "ours, and a late line" } }); expect(hook.fired).toBe(true); expect(r).toMatchObject(stopped);
-    expect(all).toEqual({ [`${SID}.jsonl`]: older + late, ...in2({ ...before, "tool-results/theirs.txt": "late", "subagents/deep/a.jsonl": "ours, and a late line" }) });
-  });
-  it("one that AgEnD had replaced is written to meanwhile: both are there afterwards", async () => {
-    const { r, all } = await run({ theirs: older, folder: { "tool-results/r1.txt": "theirs, another" }, writes: { "tool-results/r1.txt": "written just now" } }); expect(r).toMatchObject(stopped); const kept = Object.keys(all).filter((n) => n.includes("r1.txt.agend-backup-"));
-    expect(kept).toHaveLength(1); expect(all[kept[0]!]).toBe("theirs, another"); expect(all[join(SID, "tool-results/r1.txt")]).toBe("written just now");
-  });
-  it("another version, moved aside, and a new one begun meanwhile: the new one stays with its files, and the version is kept with its folder", async () => {
-    const theirs = older + turns(1, 4, "c"), { r, all } = await run({ theirs, folder: { "x.txt": "theirs" }, writes: { "tool-results/theirs.txt": "late" } }); expect(hook.fired).toBe(true); expect(r).toMatchObject(stopped);
-    const file = Object.keys(all).find((n) => n.startsWith(`${SID}.jsonl.agend-backup-`))!, folder = file.replace(".jsonl", ""); expect(all).toEqual({ [`${SID}.jsonl`]: late, ...in2({ "tool-results/theirs.txt": "late" }), [file]: theirs, [join(folder, "x.txt")]: "theirs" });
-  });
-  it("nobody writes: the copy's files are there, its own extra ones stay, and nothing else is left", async () => {
-    const ours = { "tool-results/same.txt": "the same", "tool-results/r1.txt": "ours", "tool-results/new.txt": "ours, new", "subagents/deep/a.jsonl": "ours" }, whole = turns(2, 0, "a") + turns(2, 10, "b");
-    for (const theirs of [older, null]) { const { r, all, names } = await run({ theirs, folder: { "tool-results/r1.txt": "theirs, another", "only-theirs.txt": "theirs" } }); expect(r).toMatchObject({ carried: true }); expect(all).toEqual({ [`${SID}.jsonl`]: whole, ...in2({ ...ours, "only-theirs.txt": "theirs" }) }); expect(names.sort()).toEqual([SID, `${SID}.jsonl`]); }
+  it("the clean-up leaves alone what isn't a name AgEnD gives", async () => {
+    const w = setup(whole, null), mine = [`${SID}.jsonl.agend-older-mine`, `${SID}.jsonl.agend-older-2026-13-45T00-00-00-000Z-5`, `${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z-5.txt`, `x${SID}.jsonl.agend-older-2026-12-01T00-00-00-000Z-4`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
+    await w.nextStart(); expect(readdirSync(w.toProj).sort()).toEqual([`${SID}.jsonl`, ...mine].sort());
   });
 });

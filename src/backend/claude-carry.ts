@@ -14,7 +14,7 @@
  * already in place of the older one — which the fresh start leaves unused.
  */
 import { constants as fsConstants } from "node:fs";
-import { copyFile, cp, link, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, statfs, unlink, utimes } from "node:fs/promises";
+import { copyFile, cp, link, lstat, mkdir, open, readdir, rename, rm, stat, statfs, unlink, utimes } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { claudeProjectKey } from "./claude-code.js";
 
@@ -158,35 +158,41 @@ async function pruneBackups(dir: string, sid: string, made: number): Promise<voi
   } catch { /* one too many is no harm */ }
 }
 
-/**
- * M-5980: puts a staged folder's files into `dest`, each on its own and never over another: one that differs is set aside first, in `aside`.
- * What it gives back undoes it. Somebody else can write there meanwhile, so only files that are still as they were placed come out, and only
- * empty folders. What was set aside goes back, or beside the one that stands there now.
- */
-async function placeFolder(staged: string, dest: string, aside: string, at: number): Promise<() => Promise<void>> {
-  const steps: Array<() => Promise<unknown>> = []; let n = 0;
-  const undo = async () => { for (const step of steps.splice(0).reverse()) await step().catch(() => undefined); };
-  const look = (path: string) => lstat(path).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return null; throw err; });
-  const put = async (from: string, to: string): Promise<void> => {
-    const mine = await lstat(from); let there = await look(to);
-    if (there?.isFile() && mine.isFile() && there.size === mine.size && await isOlderCopy(to, there.size, from, mine.size)) return;
-    if (there && !(there.isDirectory() && mine.isDirectory())) {
-      await mkdir(aside, { recursive: true }); const kept = join(aside, String(n++));
-      await rename(to, kept); there = null; steps.push(async () => rename(kept, await look(to) ? carryBackupName(to, at) : to));
-    }
-    if (mine.isDirectory()) {
-      if (!there) { await mkdir(to); steps.push(() => rmdir(to)); }
-      for (const name of await readdir(from)) await put(join(from, name), join(to, name));
-      return;
-    }
-    // Both of these refuse when something stands there by now.
-    await link(from, to).catch(async (err: NodeJS.ErrnoException) => { if (err.code === "EEXIST") throw err; await cp(from, to, { errorOnExist: true, force: false }); });
-    const placed = await lstat(to);
-    steps.push(async () => { const now = await look(to); if (now && now.ino === placed.ino && now.size === placed.size && now.mtimeMs === placed.mtimeMs) await unlink(to); });
-  };
-  try { await put(staged, dest); } catch (err) { await undo(); throw err; }
-  return undo;
+/** M-5980: an earlier state of a conversation that a copy took the place of. Its size is in the name: with another one, somebody has written to it since. */
+const olderName = (name: string, at: number, size: number) => `${carryBackupName(name, at).replace(".agend-backup-", ".agend-older-")}-${size}`;
+/** Puts what only `theirs` has into the staged folder. False: something in it is no earlier state of ours, so it is a version of its own. */
+async function takeIn(theirs: string, staged: string): Promise<boolean> {
+  for (const e of await readdir(theirs, { withFileTypes: true })) {
+    const from = join(theirs, e.name), to = join(staged, e.name), mine = await lstat(to).catch(() => null);
+    if (!mine) await cp(from, to, { recursive: true, errorOnExist: true, force: false });
+    else if (e.isDirectory() && mine.isDirectory()) { if (!await takeIn(from, to)) return false; }
+    else if (!e.isFile() || !mine.isFile() || !await isOlderCopy(from, (await stat(from)).size, to, mine.size)) return false;
+  }
+  return true;
 }
+/** Anything in this folder written at `since` or later. Some drives keep times to two seconds only. */
+async function writtenSince(dir: string, since: number): Promise<boolean> {
+  for (const e of await readdir(dir, { withFileTypes: true })) { const p = join(dir, e.name); if ((await lstat(p)).mtimeMs >= since - 2_000 || e.isDirectory() && await writtenSince(p, since)) return true; }
+  return false;
+}
+/**
+ * M-5980: removes the earlier states that copies before this start have set aside under this account. One that somebody has written to
+ * since is a version of its own, and is kept as those are. Best effort: what can't be told stays for the next start.
+ */
+export async function dropOlderCopies(configDir: string, workingDirectory: string, sid: string): Promise<void> {
+  if (!SESSION_ID.test(sid)) return;
+  const dir = join(configDir, "projects", claudeProjectKey(workingDirectory)), name = `${sid}.jsonl`, names = await readdir(dir).catch(() => [] as string[]);
+  const ends = new Set(names.flatMap((n) => [name, sid].flatMap((base) => n.startsWith(`${base}.agend-older-`) ? [n.slice(base.length)] : [])));
+  for (const end of ends) try {
+    const [, day, time, ms, size] = /^\.agend-older-(\d{4}-\d\d-\d\d)T(\d\d-\d\d-\d\d)-(\d{3})Z-(\d+)$/.exec(end) ?? [], at = Date.parse(`${day}T${time?.replace(/-/g, ":")}.${ms}Z`);
+    if (!Number.isFinite(at)) continue;
+    const file = join(dir, name + end), folder = join(dir, sid + end), hasFile = names.includes(name + end), hasFolder = names.includes(sid + end);
+    if ((!hasFile || (await lstat(file)).size === Number(size)) && (!hasFolder || !await writtenSince(folder, at))) { if (hasFolder) await rm(folder, { recursive: true, force: true }); if (hasFile) await unlink(file); continue; }
+    const as = Math.max(at, ...[...await backupTimes(dir, name), ...await backupTimes(dir, sid)].map((x) => x + 1));
+    if (hasFolder) await rename(folder, join(dir, carryBackupName(sid, as))); if (hasFile) await rename(file, join(dir, carryBackupName(name, as)));
+  } catch { /* next time */ }
+}
+const CHANGED = "the new profile's copy of this conversation changed during the carry", NO_LINKS = ["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EMLINK", "EXDEV"];
 
 export async function carryClaudeConversation(req: CarryRequest): Promise<CarryResult> {
   const started = performance.now();
@@ -207,7 +213,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const before = await stat(target).catch(() => null);
   const unchanged = async () => { const st = await stat(target).catch(() => null);
     return before ? !!st && st.size === before.size && st.mtimeMs === before.mtimeMs : !st; };
-  let replacedOlderCopy = false, backup: string | null = null, backupFolder: string | null = null, backupAt = 0;
+  let another = false;   // what stands there is a version of its own, not an earlier state of this one
   if (before) {
     if (!await isOlderCopy(target, before.size, source, sourceSize).catch(() => false)) {
       // M-3629: another history of this conversation (each profile went on with it). The source goes over it only when
@@ -219,16 +225,13 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
           : "the new profile already holds a version of this conversation at least as new" };
       }
       if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
-      // One time for both: they are one version. Later than any kept one, also after the clock was set back: the names say which is the newest.
-      backupAt = Math.max((req.now ?? Date.now)(), ...[...await backupTimes(toDir, name), ...await backupTimes(toDir, sid)].map((at) => at + 1));
-      backup = carryBackupName(name, backupAt); backupFolder = join(toDir, carryBackupName(sid, backupAt));
+      another = true;
     }
     else if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
-    replacedOlderCopy = true;
   }
 
   const folderBytes = await treeBytes(join(fromDir, sid));
-  const needed = sourceSize + folderBytes + SPACE_MARGIN;
+  const folder = join(toDir, sid), needed = sourceSize + folderBytes + (another ? 0 : await treeBytes(folder)) + SPACE_MARGIN;
   try {
     await mkdir(toDir, { recursive: true });
     const free = await (req.freeBytes ?? defaultFreeBytes)(toDir);
@@ -239,45 +242,41 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
 
   const tag = `.carry-${process.pid}-${Math.floor(started)}`;
   const tmpFile = join(toDir, `.${name}${tag}`);
-  const tmpFolder = join(toDir, `.${sid}${tag}`), asideFolder = `${tmpFolder}-aside`;
-  // M-3629 (#4408 review): replacing another history, the target's transcript AND its session folder are moved aside
-  // whole (never merged into), and both are put back if the source can't take their place.
+  const tmpFolder = join(toDir, `.${sid}${tag}`);
   const evidence = req.recordSource ? await stat(source, { bigint: true }).catch(() => null) : null;
-  const moved = { file: false, folder: false }; let takeOut: (() => Promise<void>) | null = null;
+  let kept = { file: "", folder: "", at: 0 }, keptFolder = false;
+  // M-5980: fail closed. The source stays as it is until all of this is through, so nothing ever has to be put back: every step that changes
+  // something in the account is one rename or link, refuses where something else stands, and removes nothing. If one can't be
+  // done, somebody else is writing there: it stops, every file stays where it is, and the next start tries again.
   try {
+    const since = (req.now ?? Date.now)();
     // A copy-on-write clone where the filesystem has one (btrfs, xfs, APFS), a plain copy elsewhere.
     await copyFile(source, tmpFile, fsConstants.COPYFILE_FICLONE);
-    const sourceFolder = await sizeOf(join(fromDir, sid)) !== null;
-    if (sourceFolder) await cp(join(fromDir, sid), tmpFolder, { recursive: true, errorOnExist: false, force: true });
-    // Fenced: a turn written since the target was compared (the new profile in use meanwhile) stops the carry, and the target stays as it is.
-    const fence = async () => { if (!(moved.file ? await sizeOf(target) === null : await unchanged())) throw new Error("the new profile's copy of this conversation changed during the carry"); };
-    await fence();
-    if (backup && backupFolder) {
-      await rename(target, join(toDir, backup)); moved.file = true;
-      if (await sizeOf(join(toDir, sid)) !== null) { await rename(join(toDir, sid), backupFolder); moved.folder = true; }
-    }
-    // The session's folder first, so the transcript never appears before the files it refers to. Switching back, it is there
-    // already: it takes the copy's files, and its own extra files stay.
-    if (sourceFolder) takeOut = await placeFolder(tmpFolder, join(toDir, sid), asideFolder, (req.now ?? Date.now)());
-    const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
-    await fence();
-    await rename(tmpFile, target);
-    if (staged) req.onTranscriptPlaced?.({ path: target, ino: staged.ino, size: staged.size });
-  } catch (err) {
-    // Never lose either: what was moved aside goes back, what was placed comes out.
-    await takeOut?.();
-    if (backup && backupFolder && await sizeOf(target) === null) {
-      // Files somebody else put there meanwhile stay. Then the folder can't go back whole: what is missing is copied in, and it stays beside it.
-      if (moved.folder) await rename(backupFolder, join(toDir, sid)).catch(() => cp(backupFolder!, join(toDir, sid), { recursive: true, errorOnExist: false, force: false }).catch(() => undefined));
-      if (moved.file) await rename(join(toDir, backup), target).catch(() => undefined);
-    }   // else a new one stands there: the version moved aside stays kept, with its folder
-    await rm(tmpFile, { force: true }).catch(() => undefined);
-    await rm(tmpFolder, { recursive: true, force: true }).catch(() => undefined);
-    await rmdir(asideFolder).catch(() => undefined);   // only when everything in it went back
-    return { carried: false, reason: `copy failed: ${(err as Error).message}` };
-  }
+    if (await sizeOf(join(fromDir, sid)) !== null) await cp(join(fromDir, sid), tmpFolder, { recursive: true, errorOnExist: false, force: true });
+    // Switching back, the folder there has files of its own: they come along.
+    if (!another && await sizeOf(folder) !== null) { await mkdir(tmpFolder, { recursive: true }); another = !await takeIn(folder, tmpFolder); }
+    // One time for both: they are one version. Later than any kept one, also after the clock was set back: the names say which is the newest.
+    let at = another ? Math.max(since, ...[...await backupTimes(toDir, name), ...await backupTimes(toDir, sid)].map((x) => x + 1)) : since;
+    const named = (base: string) => join(toDir, another ? carryBackupName(base, at) : olderName(base, at, before?.size ?? 0));
+    while (await sizeOf(named(name)) !== null || await sizeOf(named(sid)) !== null) at++;
+    kept = { file: named(name), folder: named(sid), at };
 
-  for (const left of [tmpFolder, asideFolder]) await rm(left, { recursive: true, force: true }).catch(() => undefined);
+    if (!await unchanged()) throw new Error(CHANGED);
+    if (before) { await rename(target, kept.file); const st = await lstat(kept.file); if (st.size !== before.size || st.mtimeMs !== before.mtimeMs) throw new Error(CHANGED); }
+    if (await sizeOf(folder) !== null) { await rename(folder, kept.folder); keptFolder = true; }
+    // The session's folder first, so the transcript never appears before the files it refers to.
+    if (await sizeOf(tmpFolder) !== null) await rename(tmpFolder, folder);
+    const staged = req.onTranscriptPlaced ? await stat(tmpFile) : undefined;
+    await link(tmpFile, target).catch(async (err: NodeJS.ErrnoException) => {
+      if (!NO_LINKS.includes(err.code ?? "")) throw err.code === "EEXIST" ? new Error(CHANGED) : err;
+      await copyFile(tmpFile, target, fsConstants.COPYFILE_EXCL);   // a drive without links
+    });
+    if (staged) req.onTranscriptPlaced?.({ path: target, ino: (await stat(target)).ino, size: staged.size });
+  } catch (err) {
+    return { carried: false, reason: `copy failed: ${(err as Error).message}` };
+  } finally {
+    for (const own of [tmpFile, tmpFolder]) await rm(own, { recursive: true, force: true }).catch(() => undefined);
+  }
 
   // Newest in its folder, so `--continue` picks it — even past another transcript dated ahead of this clock.
   const now = (req.now ?? Date.now)();
@@ -286,7 +285,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
-  if (backup && req.sourceIsOwn) await pruneBackups(toDir, sid, backupAt);
+  if (another && req.sourceIsOwn) await pruneBackups(toDir, sid, kept.at);
   if (evidence && req.recordSource) {
     try { await req.recordSource(source, key, sid, evidence); }
     catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }
@@ -296,6 +295,6 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   await cp(join(req.fromConfigDir, "file-history", sid), join(req.toConfigDir, "file-history", sid), { recursive: true, errorOnExist: false, force: false })
     .catch(() => undefined);
 
-  return { carried: true, sessionId: sid, bytes: sourceSize + folderBytes, ms: Math.round(performance.now() - started), replacedOlderCopy, ...(backup ? { backedUp: backup } : {}),
-    ...(moved.folder && backupFolder ? { backedUpFolder: basename(backupFolder) } : {}) };
+  return { carried: true, sessionId: sid, bytes: sourceSize + folderBytes, ms: Math.round(performance.now() - started), replacedOlderCopy: !!before, ...(another && before ? { backedUp: basename(kept.file) } : {}),
+    ...(another && keptFolder ? { backedUpFolder: basename(kept.folder) } : {}) };
 }
