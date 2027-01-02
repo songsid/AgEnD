@@ -287,7 +287,18 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     fire(ta, "blur"); await settle(2);
     expect(sent, "later blur does not fire a surprise queued send").toEqual([]);
 
-    // 3. After committing "今天找", Send works once and keeps focus.
+    // 2b. Prism P2 #3: Send pressed while composing, then compositionend fires BEFORE click -> still sends NOTHING!
+    fire(ta, "compositionstart", { data: "" });
+    ta.value = "今天ㄓ";
+    fire(ta, "input", { isComposing: true, inputType: "insertCompositionText", data: "ㄓ" });
+    fire(btn, "pointerdown", { pointerType: "touch" });
+    fire(btn, "mousedown", { button: 0 });
+    ta.value = "今天找";
+    fire(ta, "compositionend", { data: "找" }); await settle(2);
+    fire(btn, "click", { button: 0 }); await settle(2);
+    expect(sent, "Send press started during composition still sends nothing even if compositionend lands before click").toEqual([]);
+
+    // 3. After committing "今天找", a fresh Send tap works once and keeps focus.
     ta.focus();
     ta.value = "今天找";
     fire(ta, "input", { target: ta }); await settle(2);
@@ -767,7 +778,43 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       expect(thread.querySelectorAll(".msg").length, "deferred bubble flushed in one go after slide").toBe(2);
       expect(thread.textContent).toContain("new bubble mid-slide");
 
+      // Prism P2 #1: retargeting a live slide (tallChanged) and a FIX_MS correction started from onfinish keep slide freeze held (zero premature flush).
+      const lift2 = createLift();
+      let flushCount = 0;
+      const { onKbSlideEnd } = await import("/assets/keyboard-move.js" as string);
+      lift2.drop(true);
       lift.drop(true);
+      lift2.raise(liftOf(ta), 480, 364, true);
+      expect(isKbSliding()).toBe(true);
+      onKbSlideEnd(() => { flushCount++; });
+      // Retarget mid-rise (tallChanged from 844 to 860): slide freeze must stay continuously held (no premature flush).
+      lift2.raise(liftOf(ta), 496, 364, false);
+      expect(isKbSliding(), "slide freeze stays held across retarget").toBe(true);
+      expect(flushCount, "zero premature flush on retarget").toBe(0);
+      // Finish the rise after box bottom moved (triggers a FIX_MS correction inside onfinish): freeze stays held until FIX_MS finishes!
+      box.getBoundingClientRect = () => ({ top: 772, bottom: 816, height: 44, left: 0, right: 390, width: 390 });
+      const prevDock = captured.dock!, prevSc = captured.scroller!;
+      prevDock.onfinish?.();
+      prevSc.onfinish?.();
+      expect(isKbSliding(), "slide freeze stays held when onfinish starts a FIX_MS correction").toBe(true);
+      expect(flushCount, "zero flush while FIX_MS correction animates").toBe(0);
+      // Finish the FIX_MS/retarget correction with box steady at 816 -> now want === px and flush fires once!
+      captured.dock!.onfinish?.();
+      captured.scroller!.onfinish?.();
+      expect(isKbSliding(), "slide freeze releases once correction finishes").toBe(false);
+      expect(flushCount, "queued updates flush once after correction finishes").toBe(1);
+      box.getBoundingClientRect = () => ({ top: 792, bottom: 836, height: 44, left: 0, right: 390, width: 390 });
+
+      // Prism P2 #2: close slide lands .scroller at -124px (664px visual bottom -> 0px snap on clearSlim), and rapid reopen preserves -124px offset!
+      lift2.drop(false);
+      expect(captured.scroller!.frames.at(-1).transform, "close slide lands at -124px (664px) so clearSlim has 0px snap").toBe("translateY(-124px)");
+      // Rapid reopen mid-close preserves the 124px visual offset instead of resetting to 0px.
+      lift2.raise(liftOf(ta), 480, 364, true);
+      expect(captured.scroller!.frames[0].transform, "rapid reopen preserves -124px visual offset").toBe("translateY(-124px)");
+      captured.dock!.onfinish?.();
+      captured.scroller!.onfinish?.();
+
+      lift2.drop(true);
       th.dispose(true);
       setKbMove("push");
     } finally {

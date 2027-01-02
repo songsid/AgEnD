@@ -104,13 +104,15 @@ export function closeWay(px, keyboard, steps = WAY_STEPS) {
 }
 /** Lifts one thing at a time (liftOf). A held dock keeps its height, so a draft that wraps grows the box upwards and moves nothing else. */
 export function createLift({ isComposing = () => false } = {}) {
-  let on = null, px = 0, chat = 0, chatStart = 0, own = 0, tall = 0, runs = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
+  let on = null, px = 0, chat = 0, chatStart = 0, own = 0, tall = 0, runs = [], dropRuns = [], waits = [], frame = 0, opened = 0, began = null, eye = null, seen = null, deferredRefit = false;
   let slimmed = null, seenScH = -1, seenListH = -1;
   const slideToken = Symbol("kb-lift-slide");
   const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const syncSlide = () => { if (runs.length || frame) beginKbSlide(slideToken); else endKbSlide(slideToken); };
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
   const clearSlim = () => {
+    for (const run of dropRuns.splice(0)) run.cancel?.();
     if (!slimmed) return;
     const s = slimmed; slimmed = null;
     const sc = s.thread;
@@ -124,14 +126,17 @@ export function createLift({ isComposing = () => false } = {}) {
     }
     if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
   };
-  const stop = (keepSlim = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); endKbSlide(slideToken); };
+  const stop = (keepSlim = false, keepSlide = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); if (!keepSlide) endKbSlide(slideToken); };
   const drawn = (places) => places.map((y) => ({ transform: `translateY(${y ? -y : 0}px)` }));
   // M-5923 PR 2: hold the resting transform via data-kb-wait until rAF attaches the fill:"backwards" WAAPI animation and pins
   // startTime in the same frame — eliminates the 1-frame --kb-lift flash without reading stale pre-rAF document.timeline or
   // mutating startTime on an already-pending WebKit animation.
   const slide = (ways, timing, since = 0, soon = false) => {
-    stop();
-    if (still() || typeof requestAnimationFrame !== "function" || typeof ways[0][0].animate !== "function") return;
+    const canAnimate = !still() && typeof requestAnimationFrame === "function" && typeof ways[0][0].animate === "function";
+    // M-6012 (Prism P2 #1): keep slideToken continuously held across retargets so queued renders never flush mid-motion.
+    stop(false, canAnimate);
+    if (!canAnimate) return;
+    const closingRun = !on;
     const go = () => {
       // One start for all, set outright on open: started one by one, box and messages were a pixel or two apart for a frame (WebKit).
       // And one for the whole opening: worked out anew when the real height came, it was some ms off (the two clocks are read
@@ -143,26 +148,27 @@ export function createLift({ isComposing = () => false } = {}) {
       const start = since ? (began != null ? began : typeof line === "number" ? line - gone : null) : null;
       if (since) began = start;
       for (const [el, places] of ways) {
-        const mine = el.animate(drawn(places), { fill: "backwards", ...timing });
+        const mine = el.animate(drawn(places), { fill: closingRun ? "both" : "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
         runs.push({ el, run: mine });
+        if (closingRun) dropRuns.push(mine);
         mine.onfinish = () => {
           const idx = runs.findIndex((r) => r.run === mine);
           if (idx < 0) return;
           runs.splice(idx, 1);
           if (!runs.length) {
-            chatStart = 0;
-            if (!on) { clearSlim(); endKbSlide(slideToken); return; }
-            if (isComposing()) { deferredRefit = true; endKbSlide(slideToken); return; }
+            if (!on) { clearSlim(); syncSlide(); return; }
+            if (isComposing()) { deferredRefit = true; syncSlide(); return; }
             raise(on, on.view, tall - on.view); refit();
-            endKbSlide(slideToken);
+            // M-6012 (Prism P2 #1): if raise()/refit() started a FIX_MS correction slide, keep slide freeze active until it finishes.
+            syncSlide();
           }
         };
       }
-      if (runs.length) beginKbSlide(slideToken); else endKbSlide(slideToken);
+      syncSlide();
     };
     if (soon) { for (const [el] of ways) { el.setAttribute("data-kb-wait", ""); waits.push(el); } frame = requestAnimationFrame(go); } else go();
-    if (frame || runs.length) beginKbSlide(slideToken);
+    syncSlide();
   };
   const put = (el, name, to) => { el.setAttribute(name, ""); el.style.setProperty("--kb-lift", `${to}px`); };
   const free = (keepSlim = false) => {
@@ -178,7 +184,8 @@ export function createLift({ isComposing = () => false } = {}) {
   const rising = () => clock() - opened < WAIT_MS + SPRING_MS;
   const rise = (soon = false) => {
     const threadWay = way(chat, tall - on.view, true);
-    const chatWay = chatStart > 0 && chatStart < chat ? threadWay.map((y) => Math.max(chatStart, y)) : threadWay;
+    const base = Math.min(chatStart, chat);
+    const chatWay = base > 0 ? threadWay.map((y) => Math.max(base, y)) : threadWay;
     const ways = all(way(px, tall - on.view, true), chatWay), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
     if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
@@ -240,56 +247,70 @@ export function createLift({ isComposing = () => false } = {}) {
     if (first && slimmed && !reuseSlim) clearSlim();
     const holdH = first && next.hold ? (reuseSlim?.holdH ?? next.hold.getBoundingClientRect().height) : null;
     const headH = first && next.panel && next.head ? (reuseSlim?.headH ?? next.head.getBoundingClientRect().height) : null;
-    if (first) {
-      if (reuseSlim) { stop(true); slimmed = null; reuseSlim.host.removeAttribute("data-kb-dropping"); }
-      else stop();
-      if (on) free();
-      on = next; on.holdH = holdH; on.headH = headH;
-      px = 0; chat = 0; chatStart = 0; opened = at - (tapped ? 0 : WAIT_MS); began = null;
-      // M-6012 (FLIP): snapshot message bottom, apply slim layout ONCE before measuring own/freeRoom, compensate pinned
-      // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
-      if (on.panel && !on.hold && !reuseSlim) {
-        const sc = on.thread;
-        const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
-        const oldBottom = sc ? (wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom)) : null;
-        on.panel.setAttribute("data-kb-slim", "");
-        if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
-        if (sc && oldBottom != null) {
-          const newBottom = wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom);
-          chatStart = Math.max(0, Math.round(newBottom - oldBottom));
+    const wasSliding = runs.length > 0 || frame > 0;
+    try {
+      if (first) {
+        if (reuseSlim) {
+          stop(true, wasSliding);
+          for (const run of dropRuns.splice(0)) run.cancel?.();
+          slimmed = null;
+          reuseSlim.host.removeAttribute("data-kb-dropping");
+        } else stop(false, wasSliding);
+        if (on) free();
+        on = next; on.holdH = holdH; on.headH = headH;
+        px = 0; chat = 0;
+        // M-6012 (Prism P2 #2): preserve pre-slim -> slim visual bottom offset across rapid reopen and close so the thread never snaps.
+        chatStart = reuseSlim ? (reuseSlim.chatBase || 0) : 0;
+        on.chatBase = chatStart;
+        opened = at - (tapped ? 0 : WAIT_MS); began = null;
+        // M-6012 (FLIP): snapshot message bottom, apply slim layout ONCE before measuring own/freeRoom, compensate pinned
+        // scrollTop, and invert .scroller from the old visual position so messages never drop downward before sliding up.
+        if (on.panel && !on.hold && !reuseSlim) {
+          const sc = on.thread;
+          const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+          const oldBottom = sc ? (wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom)) : null;
+          on.panel.setAttribute("data-kb-slim", "");
+          if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+          if (sc && oldBottom != null) {
+            const newBottom = wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom);
+            chatStart = Math.max(0, Math.round(newBottom - oldBottom));
+            on.chatBase = chatStart;
+          }
         }
       }
-    }
-    // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
-    // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
-    // M-5923: if a tall-height jitter cancels a live rise and `want` still equals `px`, resume the rise instead of snapping.
-    const tallChanged = Math.abs(view + keyboard - tall) > 1;
-    const stopped = !first && tallChanged && (runs.length > 0 || !!frame);
-    if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
-    else if (!runs.length && !frame) own = place();
-    const want = Math.max(0, Math.round(own - view + on.gap));
-    const room = (want !== px || (deferredRefit && !runs.length && !frame)) && on.thread ? freeRoom() : null;
-    // Writes begin here: zero forced reflows after this point.
-    if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
-    if (headH != null && headH > 0) { on.panel.style.setProperty("--kb-head-h", `${headH}px`); on.panel.setAttribute("data-kb-head-held", ""); }
-    if (first && on.panel && on.hold) on.panel.setAttribute("data-kb-slim", "");
-    if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
-    if (deferredRefit && !runs.length && !frame) {
-      deferredRefit = false;
-      if (want === px && on.thread && room != null) {
-        const nextChat = Math.max(0, Math.round(px - room));
-        if (nextChat !== chat) { chat = nextChat; put(on.thread, "data-kb-follows", chat); if (rising()) rise(!!frame); }
+      // Its own place: read before it is lifted, on a page of another height (the phone was turned), and again whenever it
+      // stands still: read once, as Reply's focus made the phone scroll the page, it stayed under the keyboard (M-5877).
+      // M-5923: if a tall-height jitter cancels a live rise and `want` still equals `px`, resume the rise instead of snapping.
+      const tallChanged = Math.abs(view + keyboard - tall) > 1;
+      const stopped = !first && tallChanged && (runs.length > 0 || !!frame);
+      if (first || tallChanged) { stop(false, wasSliding); tall = view + keyboard; own = place(); }
+      else if (!runs.length && !frame) own = place();
+      const want = Math.max(0, Math.round(own - view + on.gap));
+      const room = (want !== px || (deferredRefit && !runs.length && !frame)) && on.thread ? freeRoom() : null;
+      // Writes begin here: zero forced reflows after this point.
+      if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
+      if (headH != null && headH > 0) { on.panel.style.setProperty("--kb-head-h", `${headH}px`); on.panel.setAttribute("data-kb-head-held", ""); }
+      if (first && on.panel && on.hold) on.panel.setAttribute("data-kb-slim", "");
+      if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
+      if (deferredRefit && !runs.length && !frame) {
+        deferredRefit = false;
+        if (want === px && on.thread && room != null) {
+          const nextChat = Math.max(0, Math.round(px - room));
+          if (nextChat !== chat) { chat = nextChat; put(on.thread, "data-kb-follows", chat); if (rising()) rise(!!frame); }
+        }
       }
+      if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
+      const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
+      if (on.thread) {
+        chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
+        if (on.latest) put(on.latest, "data-kb-follows", px);
+      }
+      // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
+      if (rising()) rise(soon);
+      else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
+    } finally {
+      syncSlide();
     }
-    if (want === px) { if (stopped && rising()) rise(); if (!eye) refit(); return; }
-    const from = px, chatFrom = chat, soon = first || !!frame; px = want; put(on.host, "data-kb-lifted", px);
-    if (on.thread) {
-      chat = Math.max(0, Math.round(px - (room ?? 0))); put(on.thread, "data-kb-follows", chat); watch();
-      if (on.latest) put(on.latest, "data-kb-follows", px);
-    }
-    // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-    if (rising()) rise(soon);
-    else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
   };
   return {
     raise,
@@ -299,8 +320,14 @@ export function createLift({ isComposing = () => false } = {}) {
     drop(now = false) {
       if (!on) { if (now) stop(); return; }
       const canSlide = !now && px > 0 && !still() && typeof requestAnimationFrame === "function" && typeof on.host.animate === "function";
-      const held = canSlide ? { host: on.host, hold: on.hold, panel: on.panel, thread: on.thread, holdH: on.holdH ?? null, headH: on.headH ?? null } : null;
-      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(canSlide); on = null; px = 0; chat = 0;
+      const closeBase = canSlide ? Math.min(on.chatBase || 0, chat) : 0;
+      const held = canSlide ? { host: on.host, hold: on.hold, panel: on.panel, thread: on.thread, holdH: on.holdH ?? null, headH: on.headH ?? null, chatBase: on.chatBase || 0 } : null;
+      const ways = all(closeWay(px, px), closeWay(chat, px)), moved = px > 0; free(canSlide); on = null; px = 0; chat = 0; chatStart = 0;
+      // M-6012 (Prism P2 #2): land .scroller at its closed resting visual position (-closeBase) so clearSlim() has 0 px snap.
+      if (closeBase > 0 && held?.thread) {
+        const tw = ways.find(([el]) => el === held.thread);
+        if (tw) tw[1] = tw[1].map((y) => Math.max(closeBase, y));
+      }
       if (now || !moved) stop(); else slide(ways, { duration: CLOSE_MS });
       if (held && runs.length) { slimmed = held; held.host.setAttribute("data-kb-dropping", ""); }
       else if (held) { slimmed = held; clearSlim(); }

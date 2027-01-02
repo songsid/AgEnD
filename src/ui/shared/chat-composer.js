@@ -188,11 +188,15 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   };
   // M-5887: a send can turn this very button into Stop (the Hub's: Withdraw) under the finger. The second tap of a double tap
   // is still the send's; a tap meant for Stop comes later.
-  const sentAt = useRef(-Infinity), sendBtnRef = useRef(null), disabledSendTap = useRef(null);
+  const sentAt = useRef(-Infinity), sendBtnRef = useRef(null), disabledSendTap = useRef(null), sendBlockedByIme = useRef(false);
+  const markSendImePress = () => { if (!send.stop && composing.current) sendBlockedByIme.current = true; };
+  const releaseSendImePress = () => { if (sendBlockedByIme.current) setTimeout(() => { sendBlockedByIme.current = false; }, 0); };
   const onSendClick = (e) => {
-    // M-6012 (Cairn §3 high; user policy pending): while an IME is composing, tapping Send keeps focus and sends nothing
-    // so an uncommitted candidate is never dropped or a partial prefix sent by mistake.
-    if (!send.stop && composing.current) return;
+    const blocked = sendBlockedByIme.current;
+    sendBlockedByIme.current = false;
+    // M-6012 (user policy + Prism P2 #3): a Send press started or clicked while an IME is composing keeps focus and sends
+    // nothing, even if compositionend fires between pointerdown/mousedown and click.
+    if (!send.stop && (composing.current || blocked)) return;
     if (!send.stop) sentAt.current = performance.now(); else if (performance.now() - sentAt.current < DOUBLE_TAP_MS) return;
     send.onClick?.(e);
   };
@@ -251,7 +255,10 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${tools || null}
       ${/* M-3115: `send.stop` — the button stops the reply instead (a phone's empty box while the agent works). */ ""}
       <button ref=${sendBtnRef} id=${ids.sendBtn || "sendBtn"} type="button" class=${`btn btn-primary btn-send${send.stop ? " is-stop" : ""}`} hidden=${send.hidden} disabled=${send.disabled}
-        onMouseDown=${(e) => e.preventDefault()}
+        onPointerDown=${markSendImePress} onTouchStart=${markSendImePress}
+        onMouseDown=${(e) => { markSendImePress(); e.preventDefault(); }}
+        onPointerUp=${releaseSendImePress} onMouseUp=${releaseSendImePress}
+        onPointerCancel=${() => { sendBlockedByIme.current = false; }} onTouchCancel=${() => { sendBlockedByIme.current = false; }}
         aria-label=${send.label} title=${send.title || send.label} onClick=${onSendClick}><${Icon} name=${send.stop ? "stop" : "send"} size=${16} /><span class="send-label">${send.label}</span></button>
     </div>`;
 }
