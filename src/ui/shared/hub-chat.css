@@ -468,9 +468,9 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
     overflow: visible;
   }
   .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer {
-    --composer-line: 31px;
-    min-height: 39px;
-    padding: var(--s-1) max(var(--s-2), env(safe-area-inset-right)) var(--s-1) max(var(--s-2), env(safe-area-inset-left));
+    --composer-line: var(--s-7);
+    min-height: var(--tap);
+    padding: calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-right)) calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-left));
     overflow: visible;
   }
   .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer textarea {
@@ -489,5 +489,8 @@ a.hub-launch-pill.btn-ghost:hover { color: var(--text); }
     padding: calc((var(--tap) - var(--s-7)) / 2);
     border: 0;
     background-clip: content-box;
+  }
+  .shell.kb-open:not(.sb-open) .hub-chat:has(.composer-box:focus-within) .hub-dock .composer > :is(.btn-send, .btn-stop) {
+    padding: var(--s-1);
   }
 }

@@ -354,7 +354,8 @@
     gap: 0;
   }
 
-  /* Cardless flat ~40 pt single-row composer (grows upward line by line to today's max height then scrolls inside). */
+  /* Cardless flat 44 pt single-row composer (whole-pixel 32 px line + 6 px padding = 0 px button protrusion below .shell;
+     grows upward line by line to today's max height then scrolls inside). */
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer-box,
   .p-chat .dock[data-kb-lifted] .composer-box,
   .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] {
@@ -371,9 +372,9 @@
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer,
   .p-chat .dock[data-kb-lifted] .composer,
   .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer {
-    --composer-line: 31px;
-    min-height: 39px;
-    padding: var(--s-1) max(var(--s-2), env(safe-area-inset-right)) var(--s-1) max(var(--s-2), env(safe-area-inset-left));
+    --composer-line: var(--s-7);
+    min-height: var(--tap);
+    padding: calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-right)) calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-left));
     overflow: visible;
   }
   html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer textarea,
@@ -401,5 +402,10 @@
     padding: calc((var(--tap) - var(--s-7)) / 2);
     border: 0;
     background-clip: content-box;
+  }
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still]):not(.sb-open) .p-chat:has(.composer-box:focus-within) .composer > :is(.btn-send, .btn-stop),
+  .p-chat .dock[data-kb-lifted] .composer > :is(.btn-send, .btn-stop),
+  .p-chat .dock[data-kb-held] .composer-box[data-kb-lifted] .composer > :is(.btn-send, .btn-stop) {
+    padding: var(--s-1);
   }
 }
