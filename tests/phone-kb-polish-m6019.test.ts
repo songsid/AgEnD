@@ -1,14 +1,14 @@
 /**
  * M-6019 (beta.21 real-iPhone polish, P1 / P2 / P4):
- * - P1 (push open, Fleet + Hub): touch mousedown on composer (both unfocused and already-programmatically-focused)
- *   calls focus({ preventScroll: true }) and activates data-kb-opening immediately (zero cold-focus lag, zero iOS
- *   focus-pan header drop); pointerdown never shifts the dock so taps still land; mid-rise unpan defers while
- *   visualViewport.height has not shrunk yet and runs immediately once it shrinks.
+ * - P1 (push open, Fleet + Hub): touch mousedown on empty composer (unfocused or cold-focused) calls
+ *   focus({ preventScroll: true }) and activates data-kb-opening immediately; pointerdown never shifts the dock;
+ *   M-3327 pan-first unpan runs immediately; expired opening window with no keyboard stops taking taps (noKbField)
+ *   until blur or a keyboard appears; non-empty boxes stay with the browser so caret placement lands under the finger.
  * - P2 (push close, Fleet + Hub): holds data-kb-closing + .kb-composer-focus while viewport is still moving toward
  *   baseline (zero early pop-back), then restores within ~1–2 frames (~35 ms, not 150 ms) once viewport settles.
  * - P4 (chat mode open): FLIP [data-kb-wait] preserves --kb-wait-y (= chatStart) on .scroller so frame 0 never drops
  *   the thread downward or shifts the top line before rAF attaches WAAPI, and cleans --kb-wait-y on rAF; chat open
- *   uses WAIT_MS + 12 ms delay (eliminating the ~12 px lead gap) while box mode keeps WAIT_MS.
+ *   uses WAIT_MS + 3 ms delay (closing the ~10 px lead gap within KB_TIGHT) while box mode keeps WAIT_MS.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ function makeVV(initialH = 844, initialW = 390) {
 }
 
 describe("M-6019: phone keyboard polish (P1 push open, P2 push close, P4 chat open)", () => {
-  it("P1: push open (Fleet + Hub) uses preventScroll on touch mousedown even on already-focused composer, defers mid-rise unpan, and leaves pointerdown untouched", async () => {
+  it("P1: push open (Fleet + Hub) takes empty composer mousedown with preventScroll, keeps M-3327 pan-first unpan, stops after no-kb timeout, and leaves non-empty boxes and pointerdown alone", async () => {
     const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
     mounted.push(pg);
     const g = globalThis as any, origMatch = g.matchMedia, origVV = g.window?.visualViewport, origFetch = g.fetch;
