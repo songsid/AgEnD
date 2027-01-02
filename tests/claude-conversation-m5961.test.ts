@@ -235,8 +235,9 @@ describe("an agent without a record: its first start after the update (M-5980)",
     }
   });
   it("a tie with one that can't be read: the same last turn is one state, another at the same time is taken unsaid by nobody", async () => {
-    for (const [other, same] of [["1-5", true], ["another", false]] as const) {
-      file(A, 1, said(1, 5, other) + title(1), 8); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const first = say(await start(find()), B); chmodSync(at(A, 1), 0o600);
+    // Changed later, at the very time of that turn, or a little before it, as on a drive that keeps whole seconds.
+    for (const changed of [8, 5, 5 - 1.5 / 60]) for (const [other, same] of [["1-5", true], ["another", false]] as const) {
+      file(A, 1, said(1, 5, other) + title(1), changed); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); expect(find().own, `changed at ${changed}`).toMatchObject({ ...A, unseen: true }); const first = say(await start(find()), B); chmodSync(at(A, 1), 0o600);
       expect(await start(first)).toMatchObject(same ? { own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back" }] } : { own: null, next: "new", due: [{ what: "unreadable" }] });
     }
   });
