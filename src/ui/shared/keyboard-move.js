@@ -268,13 +268,13 @@ export function createLift({ isComposing = () => false } = {}) {
     if (first || tallChanged) { stop(); tall = view + keyboard; own = place(); }
     else if (!runs.length && !frame) own = place();
     const want = Math.max(0, Math.round(own - view + on.gap));
-    const room = (want !== px || deferredRefit) && on.thread ? freeRoom() : null;
+    const room = (want !== px || (deferredRefit && !runs.length && !frame)) && on.thread ? freeRoom() : null;
     // Writes begin here: zero forced reflows after this point.
     if (holdH != null) { on.hold.style.setProperty("height", `${holdH}px`); on.hold.setAttribute("data-kb-held", ""); }
     if (headH != null && headH > 0) { on.panel.style.setProperty("--kb-head-h", `${headH}px`); on.panel.setAttribute("data-kb-head-held", ""); }
     if (first && on.panel && on.hold) on.panel.setAttribute("data-kb-slim", "");
     if (on.view !== view) { on.view = view; on.host.style.setProperty("--view-h", `${view}px`); }
-    if (deferredRefit) {
+    if (deferredRefit && !runs.length && !frame) {
       deferredRefit = false;
       if (want === px && on.thread && room != null) {
         const nextChat = Math.max(0, Math.round(px - room));

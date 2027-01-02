@@ -549,11 +549,14 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     g.matchMedia = (q: string) => ({ matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q), addEventListener() {}, removeEventListener() {} });
 
     try {
-      const { Shell } = await import("/assets/app-shell.js" as string);
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
       const { setKbMove } = await import("/assets/keyboard-move.js" as string);
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
       setKbMove("push");
 
-      const body = h("div", {},
+      const Body = () => h("div", {},
         h("div", { class: "panel p-chat", id: "paneA" },
           h("div", { class: "scroller" }),
           h("div", { class: "dock" }, h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "msgA" })))),
@@ -564,7 +567,7 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
         ),
         h("input", { id: "searchBox", type: "text" }),
       );
-      await pg.mount(h(Shell, { route: { panel: "chat", instance: "web-dev" }, viewOnly: true, children: body }));
+      await pg.mount(h(Shell, { panels: new Map([["chat", { Component: Body }]]), onNewInstance() {} }));
       await settle(3);
 
       const shell = pg.root.querySelector(".shell") as any;
@@ -636,18 +639,21 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     g.matchMedia = (q: string) => ({ matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q), addEventListener() {}, removeEventListener() {} });
 
     try {
-      const { HubShell } = await import("/assets/hub-shell.js" as string);
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { HubShell, shellStore } = await import("/assets/hub-shell.js" as string);
       const { RoomComposer } = await import("/ui/js/hub-room-composer.js" as string);
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
       const sent: string[] = [];
       const detail = { room: { id: "r1", kind: "group", name: "Ops" }, members: [], settings: { attachmentsEnabled: true } };
       const store = { send: async (text: string) => { sent.push(text); return { ok: true }; } };
       const inputRef = { current: null as any }, insertRef = { current: null };
 
-      const content = h("div", { class: "hub-chat", id: "hubPane" },
+      const HubPanelStub = () => h("div", { class: "hub-chat", id: "hubPane" },
         h("div", { class: "scroller hub-scroller" }),
         h("div", { class: "dock hub-dock" }, h(RoomComposer, { draftKey: "room\ntest\nr1", store, detail, inputRef, insertRef })),
       );
-      await pg.mount(h(HubShell, { route: { panel: "hub", tab: "ask" }, children: content }));
+      await pg.mount(h(HubShell, { panels: new Map([["hub", { Component: HubPanelStub }]]) }));
       await settle(3);
 
       const shell = pg.root.querySelector(".shell") as any;
