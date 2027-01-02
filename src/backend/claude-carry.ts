@@ -84,17 +84,24 @@ async function readAt(path: string, offset: number, length: number): Promise<Buf
 
 /**
  * Is `target` an older copy of `source` — the same conversation, cut shorter? (Switching back: A → B → A finds A's
- * original, which B's copy has since grown past.) Its start and its end must match the source at the same offsets.
+ * original, which B's copy has since grown past.) All of it must stand at the source's beginning: what differs only in the
+ * middle is another history, and is moved aside instead of overwritten.
  */
 async function isOlderCopy(target: string, targetSize: number, source: string, sourceSize: number): Promise<boolean> {
   if (targetSize > sourceSize) return false;
-  const head = Math.min(PREFIX_PROBE, targetSize);
-  const tailAt = Math.max(0, targetSize - PREFIX_PROBE);
-  const [th, sh, tt, st] = await Promise.all([
-    readAt(target, 0, head), readAt(source, 0, head),
-    readAt(target, tailAt, targetSize - tailAt), readAt(source, tailAt, targetSize - tailAt),
-  ]);
-  return th.equals(sh) && tt.equals(st);
+  const files: Array<Awaited<ReturnType<typeof open>>> = [], CHUNK = 4 << 20, x = Buffer.alloc(CHUNK), y = Buffer.alloc(CHUNK);
+  /** All of `length`, or what there is: one read can give less. */
+  const fill = async (file: typeof files[number], into: Buffer, at: number, length: number) => { let n = 0; while (n < length) { const { bytesRead } = await file.read(into, n, length - n, at + n); if (!bytesRead) break; n += bytesRead; } return n; };
+  try {
+    for (const path of [target, source]) files.push(await open(path, "r"));
+    // The end first: that is where two histories differ, and a long one needn't be read through to see it.
+    const last = Math.max(0, targetSize - CHUNK), offsets = [last]; for (let at = 0; at < last; at += CHUNK) offsets.push(at);
+    for (const at of offsets) {
+      const length = Math.min(CHUNK, targetSize - at), read = await Promise.all([fill(files[0]!, x, at, length), fill(files[1]!, y, at, length)]);
+      if (read[0] !== length || read[1] !== length || !x.subarray(0, length).equals(y.subarray(0, length))) return false;
+    }
+    return true;
+  } finally { for (const file of files) await file.close(); }
 }
 
 /**
@@ -134,12 +141,16 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
   return newest;
 }
 
-/** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, transcript and folder alike. */
+/** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, each with its folder. */
 const KEEP_BACKUPS = 3;
 async function pruneBackups(dir: string, sid: string): Promise<void> {
   try {
-    const names = await readdir(dir);
-    for (const base of [`${sid}.jsonl`, sid]) for (const old of names.filter((n) => n.startsWith(`${base}.agend-backup-`)).sort().slice(0, -KEEP_BACKUPS)) await rm(join(dir, old), { recursive: true, force: true });
+    // Only names that carryBackupName gives: whatever else somebody put beside them is not AgEnD's to remove.
+    const names = await readdir(dir), timesOf = (base: string) => names.flatMap((n) => n.startsWith(base) ? /^\.agend-backup-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z)$/.exec(n.slice(base.length))?.[1] ?? [] : []).sort();
+    const name = `${sid}.jsonl`, versions = timesOf(name), old = versions.slice(0, -KEEP_BACKUPS), remove = (base: string, time: string) => rm(join(dir, `${base}.agend-backup-${time}`), { recursive: true, force: true });
+    // A folder belongs to the version it was moved aside with. AgEnD 2.5.1 named it a moment later than its transcript.
+    for (const time of timesOf(sid)) { const of = versions.filter((v) => v <= time).at(-1); if (versions.length && (!of || old.includes(of))) await remove(sid, time); }
+    for (const time of old) await remove(name, time);
   } catch { /* one too many is no harm */ }
 }
 
@@ -158,7 +169,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   if (sourceSize === null) return { carried: false, reason: "the session's transcript is not in the old profile" };
 
   const targetSize = await sizeOf(target);
-  let replacedOlderCopy = false, backup: string | null = null;
+  let replacedOlderCopy = false, backup: string | null = null, backupFolder: string | null = null;
   /** #4408 review: the target as decided on (size, mtime); it must be the same at the swap, or the carry stops. */
   let targetStamp: { size: number; mtimeMs: number } | null = null;
   if (targetSize !== null) {
@@ -177,9 +188,10 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
           : "the new profile already holds a version of this conversation at least as new" };
       }
       if (!before || !await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
-      backup = carryBackupName(name, (req.now ?? Date.now)());
+      const at = (req.now ?? Date.now)(); backup = carryBackupName(name, at); backupFolder = join(toDir, carryBackupName(sid, at));   // one time for both: they are one version
       targetStamp = { size: before.size, mtimeMs: before.mtimeMs };
     }
+    else if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
     replacedOlderCopy = true;
   }
 
@@ -198,7 +210,6 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const tmpFolder = join(toDir, `.${sid}${tag}`);
   // M-3629 (#4408 review): replacing another history, the target's transcript AND its session folder are moved aside
   // whole (never merged into), and both are put back if the source can't take their place.
-  const backupFolder = backup ? join(toDir, carryBackupName(sid, (req.now ?? Date.now)())) : null;
   const evidence = req.recordSource ? await stat(source, { bigint: true }).catch(() => null) : null;
   const moved = { file: false, folder: false, placedFolder: false };
   try {

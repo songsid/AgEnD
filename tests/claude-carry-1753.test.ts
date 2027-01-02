@@ -547,6 +547,36 @@ describe("M-3629 another history in the new profile: the newer one by its last t
     expect(hidden(w.toProj)).toEqual([]);
   });
 
+  describe("M-5980: what is moved aside", () => {
+    const kept = (w: ReturnType<typeof setup>) => readdirSync(w.toProj).filter((n) => n.includes("agend-backup")).sort();
+    it("a copy that differs only in its middle is another history: kept beside the new one, not overwritten", async () => {
+      const pad = turns(2_000, 0, "a"), ours = pad + turns(1, 3_000, "x") + pad + turns(1, 4_000, "b"), theirs = pad + turns(1, 3_000, "y") + pad; expect(theirs.length).toBeGreaterThan(4 * 64 * 1024);
+      const w = setup(ours, theirs); expect(await carry(w, { now: () => NOW })).toMatchObject({ carried: true, backedUp: carryBackupName(`${SID}.jsonl`, NOW) });
+      expect(readFileSync(join(w.toProj, `${SID}.jsonl`), "utf8")).toBe(ours); expect(readFileSync(join(w.toProj, kept(w)[0]!), "utf8")).toBe(theirs);
+    });
+    it("a long one is compared in parts, to its last byte: an older copy is replaced, one changed byte in any part keeps it", async () => {
+      const long = Buffer.from(turns(60_000, 0, "a")), older = long.subarray(0, long.lastIndexOf("\n", long.length - 2) + 1); expect(older.length).toBeGreaterThan(9 << 20);
+      const same = setup(long.toString(), older.toString()); expect(await carry(same, { now: () => NOW })).toMatchObject({ carried: true, replacedOlderCopy: true }); expect(kept(same)).toEqual([]);
+      for (const at of [10, (4 << 20) - 1, 4 << 20, (8 << 20) + 5, older.length - 40]) {
+        const other = Buffer.from(older); other[at] = other[at] === 0x61 ? 0x62 : 0x61; const w = setup(long.toString(), ""); writeFileSync(join(w.toProj, `${SID}.jsonl`), other);
+        await carry(w, { now: () => NOW, sourceIsOwn: true }); expect(kept(w), `byte ${at}`).toEqual([carryBackupName(`${SID}.jsonl`, NOW)]); expect(readFileSync(join(w.toProj, kept(w)[0]!)).equals(other)).toBe(true);
+      }
+    });
+    it("the newest three versions stay, each with its folder, one without a folder too; a folder is never kept without its version, nor another's name removed", async () => {
+      const w = setup(turns(3, 0, "a"), turns(1, 90, "now")), at = (i: number) => NOW - (10 - i) * 60_000, file = (i: number) => carryBackupName(`${SID}.jsonl`, at(i)), folder = (i: number, later = 0) => carryBackupName(SID, at(i) + later);
+      for (const i of [1, 2, 3, 4]) writeFileSync(join(w.toProj, file(i)), String(i));
+      // 2 had no folder. 3's was named a little later than its transcript, as AgEnD 2.5.1 did; the one before 1 lost its transcript to 2.5.1's clean-up.
+      for (const name of [folder(0), folder(1), folder(3, 7), folder(4)]) mkdirSync(join(w.toProj, name));
+      const mine = [`${SID}.jsonl.agend-backup-mine`, `${SID}.agend-backup-2020`, `${file(1)}.txt`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
+      mkdirSync(join(w.toProj, SID)); expect(await carry(w, { now: () => NOW, sourceIsOwn: true })).toMatchObject({ carried: true, backedUp: carryBackupName(`${SID}.jsonl`, NOW), backedUpFolder: carryBackupName(SID, NOW) });
+      expect(kept(w)).toEqual([...mine, file(3), file(4), carryBackupName(`${SID}.jsonl`, NOW), folder(3, 7), folder(4), carryBackupName(SID, NOW)].sort());
+    });
+    it("one version has one time, though the clock goes on meanwhile", async () => {
+      const w = setup(turns(3, 0, "a"), turns(1, 90, "now")); mkdirSync(join(w.toProj, SID)); let clock = NOW; const r = await carry(w, { now: () => clock++, sourceIsOwn: true }); if (!r.carried) throw Error(r.reason);
+      expect(r.backedUp!.slice(`${SID}.jsonl`.length)).toBe(r.backedUpFolder!.slice(SID.length));
+    });
+  });
+
   it("lastTurnAt: the last line with a timestamp, past a partial last line, from the file's end", async () => {
     const d = tempDir(), f = join(d, "t.jsonl");
     writeFileSync(f, turns(2, 0, "a") + '{"type":"user","timestamp":"2026-11-24T09:00:00.000Z"}\n{"type":"assist');
