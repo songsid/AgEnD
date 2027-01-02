@@ -1474,10 +1474,46 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const unreported = (typing) => turned && typingOn(typing) && !held && tallest > 2 * KEYBOARD_MIN_PX && focusedAt > 0 && now() - focusedAt >= STALE_MS
       && coarse() && unzoomed() && affected() && tallest - vv.height <= KEYBOARD_MIN_PX && visible();
     /** The keyboard this phone last showed in this orientation, or an estimate before one was seen. */
+    const KB_OPEN_SEEN = "agend_kb_open_px";
     const seenHere = {};                                               // M-5688: read on this page, also in a Safari tab (not kept)
+    const seenOpen = {};                                               // M-6017: settled pre-IME opening height per orientation
+    let openLearned = null, settledOpenKb = null, pendingOpenKb = null, composedInEpisode = false;
+    const kbOpenLearned = () => {
+      if (openLearned) return openLearned;
+      try { const v = JSON.parse(localStorage.getItem(KB_OPEN_SEEN) || "{}"); openLearned = v && typeof v === "object" ? { ...v } : {}; } catch { openLearned = {}; }
+      return openLearned;
+    };
+    // M-6017 (Prism S-1856 P2 #2): learn the opening keyboard height only after it settles for DOWN_HOLD_MS before any IME
+    // composition in the episode — mid-rise readings (e.g. 170 of 356 px) and mid-close readings are never remembered.
+    const promoteOpenKb = () => {
+      if (pendingOpenKb && now() - pendingOpenKb.since >= DOWN_HOLD_MS) settledOpenKb = { key: pendingOpenKb.key, px: pendingOpenKb.px };
+    };
+    const noteOpenKb = (key, px) => {
+      promoteOpenKb();
+      if (!pendingOpenKb || pendingOpenKb.key !== key || Math.abs(pendingOpenKb.px - px) > NUDGE_PX) pendingOpenKb = { key, px, since: now() };
+    };
+    const retireOpenKb = () => { promoteOpenKb(); pendingOpenKb = null; };
+    const keepOpenKb = () => {
+      if (!composedInEpisode) promoteOpenKb();
+      const last = settledOpenKb; settledOpenKb = null; pendingOpenKb = null; composedInEpisode = false;
+      if (!last || !(last.px > KEYBOARD_MIN_PX)) return;
+      seenOpen[last.key] = last.px;
+      if (Number(kbOpenLearned()[last.key]) === last.px) return;
+      if (!affected() && kbMoveStore.get().mode === "push") return;
+      openLearned[last.key] = last.px;
+      try { localStorage.setItem(KB_OPEN_SEEN, JSON.stringify(openLearned)); } catch { /* storage refused: kept in memory */ }
+    };
     const kbGuess = () => {
       const seen = Number(seenHere[orientation()] ?? kbLearned()[orientation()]);
       return seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
+    };
+    // M-6017 (Prism S-1856 / dfea0ecd): for chat/box pre-rise guess, use only settled pre-IME opening height (never raw
+    // seenHere / kbLearned, which a quick compositionend could populate with an IME-expanded height), or cap portrait fallback at 364 px.
+    const kbOpenGuess = () => {
+      const ori = orientation();
+      const seen = Number(seenOpen[ori] ?? kbOpenLearned()[ori]);
+      if (seen > KEYBOARD_MIN_PX && seen < tallest * 0.75) return seen;
+      return ori === "landscape" ? Math.round(tallest * 0.6) : Math.min(364, Math.round(tallest * 0.43));
     };
     /** The view's height, or — the keyboard up but unreported (M-4054) — the tallest view less the keyboard. */
     const viewHeight = (typing) => {
@@ -1506,8 +1542,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     let deferredFit = false;
     const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
     const unpan = (top) => {
-      if (isComposingNow()) { if (top > 0) deferredFit = true; return; }
-      if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } }
+      const y = Math.max(top || 0, Math.round(Number(window.scrollY) || 0));
+      if (isComposingNow()) { if (y > 0) deferredFit = true; return; }
+      if (y > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* not scrollable */ } }
     };
     // M-3327: the keyboard going away (the field left for something that is not a text field): iOS reports the taller view
     // only once the keyboard has gone (~350 ms), so following the view held the box mid-air over the page's background, then
@@ -1515,18 +1552,48 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // down (data-kb-closing: app.css) while the keyboard slides away over it (the keyboard state is down already: no field).
     // The ease lasts its own time once started (CLOSE_MS ≥ app.css's 0.26 s), whenever iOS's late reading comes: taking the
     // attribute away mid-way would cut the transition short (a snap) — so the result never depends on the event order.
-    const CLOSE_MS = 320;
-    const closeSlide = Symbol("kb-push-close");
-    let leaving = false, closingUntil = 0, focusedChat = null;
+    const CLOSE_MS = 320, CLOSE_SETTLE_MS = 100, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
+    const closeSlide = Symbol("kb-push-close"), openSlide = Symbol("kb-push-open");
+    let leaving = false, closingUntil = 0, closeStart = 0, closeSettledAt = 0, openingUntil = 0, focusedChat = null;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".p-chat, .hub-chat") ?? null;
+    const refitSlimTextarea = (chat) => {
+      if (isComposingNow()) return;
+      const ta = chat?.querySelector?.(".composer-box .composer textarea");
+      if (!ta?.style || !ta.value) return;
+      if ((!ta.style.height || ta.style.height === "auto") && ta.clientHeight > 0 && ta.scrollHeight <= ta.clientHeight && !ta.value.includes("\n")) return;
+      if (ta.scrollHeight <= 0 && ta.clientHeight <= 0) return;
+      const box = ta.closest?.(".composer-box"), prevMin = box?.style ? box.style.minHeight : "";
+      const lockH = box?.offsetHeight;
+      if (box?.style && lockH > 0) box.style.minHeight = `${lockH}px`;
+      ta.style.height = "auto";
+      const h = Math.min(ta.scrollHeight, 240);
+      if (h > 0) ta.style.height = `${h}px`;
+      if (box?.style) box.style.minHeight = prevMin;
+    };
+    const opening = (el, on) => {
+      if (el?.setAttribute) { if (on) el.setAttribute("data-kb-opening", ""); else el.removeAttribute("data-kb-opening"); }
+      if (on && !reducedMotion()) beginKbSlide(openSlide);
+      else endKbSlide(openSlide);
+    };
+    const clearOpening = () => {
+      openingUntil = 0;
+      if (appliedOpening || root.current?.hasAttribute?.("data-kb-opening")) { opening(root.current, false); appliedOpening = false; }
+    };
     const clearComposerFocus = () => {
+      clearOpening();
       if (!focusedChat) return;
       const chat = focusedChat; focusedChat = null;
       const sc = chat.querySelector?.(".scroller");
-      const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+      const prevTop = sc ? sc.scrollTop : 0;
+      const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
       chat.classList.remove("kb-composer-focus");
-      if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      refitSlimTextarea(chat);
+      if (sc) {
+        const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (wasBottom) sc.scrollTop = maxTop;
+        else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+      }
     };
     const syncComposerFocus = (target, holdOnClosing = false) => {
       const next = composerChatOf(target);
@@ -1549,6 +1616,26 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         endKbSlide(closeSlide);
       }
     };
+    const startPushOpening = (field) => {
+      if (!coarse() || !unzoomed() || !field || keepsPage(field) || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
+      if (leaving && !closeStart) leaving = false;
+      const chat = composerChatOf(field), el = root.current;
+      if (!chat || !el) return;
+      if (appliedOpening && focusedChat === chat) { openingUntil = now() + OPEN_MS; return; }
+      syncComposerFocus(field);
+      const sc = chat.querySelector?.(".scroller");
+      const prevTop = sc ? sc.scrollTop : 0;
+      const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
+      openingUntil = now() + OPEN_MS;
+      opening(el, true); appliedOpening = true;
+      refitSlimTextarea(chat);
+      if (sc) {
+        const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (wasBottom) sc.scrollTop = maxTop;
+        else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+      }
+      follow();
+    };
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
@@ -1557,8 +1644,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // `coming`: a tap on the field brings the keyboard, until then. The focus alone says nothing: a chat focuses its box as it
     // opens, and a phone shows no keyboard for that; and a tap on a box that has the focus already sends no focus event.
     let still = false, coming = 0, tapOn = null, panLast = 0, panTimer = 0; const lift = createLift({ isComposing: isComposingNow });
-    let appliedEl = null, appliedH = -1, appliedLeft = null, appliedClosing = false, appliedStill = false;
-    const resetApplied = () => { appliedEl = null; appliedH = -1; appliedLeft = null; appliedClosing = false; appliedStill = false; };
+    let appliedEl = null, appliedH = -1, appliedLeft = null, appliedClosing = false, appliedOpening = false, appliedStill = false;
+    const resetApplied = () => { appliedEl = null; appliedH = -1; appliedLeft = null; appliedClosing = false; appliedOpening = false; appliedStill = false; };
     // M-5923: on a touch tap outside the field, focusout can fire before iOS begins moving the keyboard down. Align lift.drop()
     // to the first real dismiss signal (visualViewport resize/scroll movement, or tap release/click) instead of a fixed delay.
     let dropWait = false, dropOnUp = false, dropBaseH = 0, dropBaseTop = 0, dropTimer = 0, dropped = false, tapDown = false;
@@ -1593,7 +1680,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!panTimer) { panLast = 0; unpan(pan); }
     };
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; deferredFit = false; lift.drop(true); still = false; closingUntil = 0; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); el?.removeAttribute?.("data-kb-still"); resetApplied(); clearPan(); clearDropWait(); dropped = false; deferredFit = false; lift.drop(true); still = false; closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; };
     // M-5152 (the user, iPhone home-screen app: a keyboard-height blank under the composer with no keyboard, seen in the
     // app switcher; not reproducible): what the fit saw when it set a gap with no text field focused, or found one on the
     // way back — numbers and states only, never text. console.debug, and the last KB_DIAG_MAX in localStorage
@@ -1622,7 +1709,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // While typing (a text field focused on a touch screen) the shell keeps being the view, whatever the keyboard state
       // says for the moment: a reading that dips must not hand the height back to the stylesheet for one frame.
       const typingNow = coarse() && isTextEntry(document.activeElement);
-      const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
+      const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil || now() < openingUntil || now() < closingUntil) && Math.abs((Number(vv.scale) || 1) - 1) < 0.01;
       if (!on) {
         if (still) unpan(Math.max(Number(vv.offsetTop) || 0, Number(window.scrollY) || 0));   // the phone's own scroll, if it stayed
         unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return;
@@ -1634,9 +1721,9 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const composingNow = !!composing && composing.isConnected !== false && document.activeElement === composing;
       if (typingNow) still = keepsPage(document.activeElement);
       const up = typingNow ? liftOf(document.activeElement) : null;
-      // M-5688: no reading yet, the keyboard on its way: the box goes where this phone's keyboard was last.
+      // M-5688 / M-6017: no reading yet, the keyboard on its way: the box goes to the base opening height (no IME overshoot).
       let seen = Math.round(viewHeight(typingNow));
-      if (up && now() < coming && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbGuess(), Math.round(tallest / 4));
+      if (up && now() < coming && tallest - seen <= KEYBOARD_MIN_PX) seen = Math.max(tallest - kbOpenGuess(), Math.round(tallest / 4));
       const top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
       const h = composingNow && fitH && w === fitW && seen > fitH ? fitH : seen;
       const settled = fitH && typingNow && w === fitW && now() >= followUntil;
@@ -1666,13 +1753,53 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // grown (its reading came first) means the keyboard has gone — at once.
       const left = leaving && !typingNow && !composingNow;
       const gone = left && tallest > h;
-      if (gone && !still && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
+      // M-6017: push-mode close holds slim chrome until BOTH the 320 ms height ease AND the visual viewport have settled back
+      // to full height (+100 ms settle tail for iOS's trailing keyboard frames), capped at CLOSE_MAX_MS so it can never wedge.
+      if (gone && !still && !closeStart && tallest - fitH > KEYBOARD_MIN_PX) {
+        closeStart = now(); closeSettledAt = 0; closingUntil = closeStart + CLOSE_MS;
+      }
+      if (closeStart > 0) {
+        if (still || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (!left) { closeStart = 0; closeSettledAt = 0; }
+        else if (tallest - h <= NUDGE_PX) {
+          if (!closeSettledAt) closeSettledAt = now();
+          closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
+        } else {
+          closeSettledAt = 0;
+          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_SETTLE_MS));
+        }
+        if (now() >= closingUntil) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (followUntil < closingUntil + 20) followUntil = closingUntil + 20;
+      }
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       // M-5923 PR 2: memoize shell DOM/style writes so the 800 ms follow() rAF loop never dirties style on unchanged frames.
       const sameEl = appliedEl === el;
       const wantClosing = now() < closingUntil;
       if (!sameEl || appliedClosing !== wantClosing) { closing(el, wantClosing); appliedClosing = wantClosing; }
+      const kbReady = shellStore.get().keyboard && (!el.classList || el.classList.contains("kb-open"));
+      const wantOpening = !still && !left && !kbReady && !!focusedChat && now() < openingUntil;
+      if (!wantOpening && openingUntil > 0) {
+        const revert = !shellStore.get().keyboard && !left && focusedChat;
+        const sc = revert ? focusedChat.querySelector?.(".scroller") : null;
+        const prevTop = sc ? sc.scrollTop : 0;
+        const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
+        openingUntil = 0;
+        if (!sameEl || appliedOpening) { opening(el, false); appliedOpening = false; }
+        if (revert) {
+          refitSlimTextarea(focusedChat);
+          if (sc) {
+            const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+            if (wasBottom) sc.scrollTop = maxTop;
+            else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+          }
+        }
+      } else if (!sameEl || appliedOpening !== wantOpening) { opening(el, wantOpening); appliedOpening = wantOpening; }
+      if (wantOpening && shellStore.get().keyboard && !kbReady) {
+        Promise.resolve().then(() => Promise.resolve().then(() => {
+          if (appliedOpening && root.current?.classList?.contains?.("kb-open")) fit();
+        }));
+      }
       // M-5688: the page may be short all the same (iOS), so what data-kb-left says for the sidebar holds there too.
       const wantLeft = still ? (tallest > 500 ? "tall" : "") : left ? (fitH > 500 ? "tall" : "") : null;
       if (!sameEl || appliedLeft !== wantLeft) {
@@ -1758,7 +1885,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       // M-4054: a real keyboard reading ends the stand-in; on the affected platform it is remembered for this orientation.
       const reading = typing && tallest > 0 && tallest - h > KEYBOARD_MIN_PX;
       if (reading) turned = false;
-      if (reading && unzoomed() && kbMoveStore.get().mode !== "push") seenHere[orientation()] = Math.round(tallest - h);
+      if (reading && unzoomed()) {
+        const measured = Math.round(tallest - h);
+        if (kbMoveStore.get().mode !== "push") seenHere[orientation()] = measured;
+        if (!composing && !composedInEpisode) noteOpenKb(orientation(), measured);
+      } else retireOpenKb();
       if (reading && affected() && unzoomed()) noteKb(orientation(), Math.round(tallest - h)); else retireKb();
       const shown = viewHeight(typing);                                // what the person sees: h, or the stand-in (M-4054)
       if (held) {
@@ -1791,24 +1922,39 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
     // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
+    const PAD_CONTROL = "button, select, a, label, summary, [contenteditable], [role='button'], [role='link'], [tabindex], .cmd-card, .pending-files, .reply-bar";
+    const pressField = (target) => {
+      if (isTextEntry(target)) return target;
+      if (!target?.matches?.("[data-composer-focus]")) return null;
+      const dock = target.closest?.(".dock");
+      if (!dock) return null;
+      const control = target.closest?.(PAD_CONTROL);
+      if (control && dock.contains?.(control)) return null;
+      return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
+    };
     const tapped = (e) => {
       if (e?.type === "pointerup") { tapDown = false; if (dropOnUp) { tapAt = 0; releaseDrop(); return; } }
       else if (e?.type === "pointerdown") tapDown = true;
       if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) { tapAt = now(); tapOn = e.target; }
       took = false;
     };
-    const untapped = () => { tapDown = false; tapAt = 0; releaseDrop(); if (tapQueue.length) flushTap(); };
+    const untapped = () => { tapDown = false; tapAt = 0; if (!shellStore.get().keyboard) { clearOpening(); syncComposerFocus(document.activeElement); } releaseDrop(); if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
       const queue = tapQueue; tapQueue = [];
       for (const run of queue) run();
     };
-    // M-5688: the tap's click on a box that has the focus and no keyboard: its keyboard comes, with no focus event to say so.
+    // M-5688 / M-6017: the tap's click on a box that has the focus and no keyboard: its keyboard comes, with no focus event to say so.
     const wake = (e) => {
       const field = document.activeElement;
-      if (!coarse() || now() < coming || shellStore.get().keyboard || !isTextEntry(field) || !liftOf(field) || !tapsField(field, e?.target)) return;
-      coming = now() + FOLLOW_MS; follow(); check();
+      if (!coarse() || shellStore.get().keyboard || !isTextEntry(field) || !tapsField(field, e?.target)) return;
+      if (liftOf(field)) {
+        if (now() < coming) return;
+        coming = now() + FOLLOW_MS; follow(); check();
+      } else if (!keepsPage(field) && tapAt && now() - tapAt < TAP_MS) {
+        startPushOpening(field);
+      }
     };
     const clicked = (e) => { if (took) { took = false; e?.stopPropagation?.(); } else wake(e); if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else { tapAt = 0; releaseDrop(); } };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
@@ -1823,16 +1969,6 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // Its click then lands on what is behind the box, where a helper clears the selection and focuses the box again
     // (composer-focus.js): no caret either. That click has done its work here and goes no further.
     let taking = false, took = false;
-    const PAD_CONTROL = "button, select, a, label, summary, [contenteditable], [role='button'], [role='link'], [tabindex], .cmd-card, .pending-files, .reply-bar";
-    const pressField = (target) => {
-      if (isTextEntry(target)) return target;
-      if (!target?.matches?.("[data-composer-focus]")) return null;
-      const dock = target.closest?.(".dock");
-      if (!dock) return null;
-      const control = target.closest?.(PAD_CONTROL);
-      if (control && dock.contains?.(control)) return null;
-      return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
-    };
     const pressed = (e) => {
       const field = pressField(e?.target);
       if (!coarse() || !field || field.disabled || !isTextEntry(field) || !liftOf(field) || isComposingNow() || shellStore.get().keyboard || now() < coming || !(tapAt && now() - tapAt < TAP_MS)) return;
@@ -1860,8 +1996,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (taking) return;
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
       if (toText) {
-        if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn)) coming = now() + FOLLOW_MS;
-        if (tapQueue.length) flushTap(); focusTaken(e); return;
+        const tappedFocus = e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && tapsField(e.target, tapOn);
+        if (tapQueue.length) flushTap();
+        if (tappedFocus) {
+          coming = now() + FOLLOW_MS;
+          if (!keepsPage(e.target) && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
+        }
+        focusTaken(e); return;
       }
       const hold = e?.type === "focusout" ? holdsTap(e.target) : tapQueue.length > 0 || holdsTap(e?.relatedTarget);
       if (hold && tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
@@ -1883,13 +2024,13 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
         if (!(focusedAt > 0 && now() - focusedAt >= STALE_MS)) focusedAt = now();
         if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
         if (typeof setTimeout === "function") staleTimer = setTimeout(() => { staleTimer = 0; check(); }, STALE_MS + 20);
-      } else if (leaving) { coming = 0; focusedAt = 0; turned = false; keepKb(); }   // the episode after the turn is over
+      } else if (leaving) { coming = 0; focusedAt = 0; turned = false; keepKb(); keepOpenKb(); }   // the episode after the turn is over
       // M-5688: a field takes the focus where the page stays: the window opens first here too, so the box is lifted now, before
       // iOS looks for it.
       if (!leaving && e?.type === "focusin" && isTextEntry(e.target) && keepsPage(e.target)) follow();
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
-      if (e?.type === "focusin") syncComposerFocus(e.target);
+      if (e?.type === "focusin") syncComposerFocus(e.target, leaving);
       if (leaving) follow();
       check(); follow();
       if (e?.type !== "focusin") syncComposerFocus(e?.relatedTarget || document.activeElement, leaving);
@@ -1903,7 +2044,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (!visible()) return;
       const el = root.current, shellH = parseFloat(el?.style?.height || "");
       if (shellH > 0 && tallest - shellH > KEYBOARD_MIN_PX && !isTextEntry(document.activeElement)) kbDiag(`back-with-gap:${e?.type || "?"}`);
-      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb();
+      coming = 0; turned = false; focusedAt = 0; held = false; downSince = 0; upLowest = 0; leaving = false; retireKb(); retireOpenKb(); settledOpenKb = null; composedInEpisode = false; clearOpening();
       clearDropWait(); dropped = false;
       // An IME composition iOS ended while away (no compositionend reached the page) holds nothing either (Prism #5749).
       composing = null; implicitComposing = false; composingAt = -Infinity; composedAt = -Infinity; moveSince = 0;
@@ -1918,10 +2059,10 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const sized = () => check();
     // The window's focus can come with a text field focused and its keyboard really up: then measured, never reset.
     const refocused = (e) => (isTextEntry(document.activeElement) ? check() : resync(e));
-    const start = (e) => { composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composingAt = now(); roomSince = 0; };
+    const start = (e) => { if (!composedInEpisode) retireOpenKb(); composing = (e && e.target) || document.activeElement || null; implicitComposing = false; composedInEpisode = true; composingAt = now(); roomSince = 0; };
     const beat = (e) => {
       if (e.type === "compositionupdate" || (e.type === "input" && composingInput(e))) {
-        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { composing = e.target; implicitComposing = true; }
+        if (!composing && isTextEntry(e.target) && document.activeElement === e.target) { if (!composedInEpisode) retireOpenKb(); composing = e.target; implicitComposing = true; composedInEpisode = true; }
         if (composing) { composingAt = now(); roomSince = 0; }
       } else if (e.type === "input" && implicitComposing && e.target === composing) {
         implicitComposing = false; composing = null; composingAt = -Infinity; composedAt = now(); lift.flush(); check();
@@ -1964,7 +2105,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
       clearPan();
-      unfit(root.current); lift.drop(true); clearComposerFocus(); endKbSlide(closeSlide);
+      unfit(root.current); lift.drop(true); clearComposerFocus(); endKbSlide(closeSlide); endKbSlide(openSlide);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionupdate", beat, true); document.removeEventListener("input", beat, true); document.removeEventListener("compositionend", end, true);
     };
   }, []);

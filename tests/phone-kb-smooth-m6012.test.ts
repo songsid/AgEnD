@@ -25,11 +25,11 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
     const hub = hubCss().slice(hubCss().indexOf("/* M-6009"));
     expect(bar).not.toContain(":has(.composer-box:focus-within)");
     expect(bar).not.toContain(":has(.chat-main > .dock");
-    expect(bar).toContain(".shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head");
+    expect(bar).toContain(".shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head");
     expect(bar).toContain(".p-chat[data-kb-slim] > .panel-head");
     expect(bar).toContain(".p-chat[data-kb-slim] .dock:not([data-kb-held])::after");
     expect(hub).not.toContain(":has(.composer-box:focus-within)");
-    expect(hub).toContain(".shell:is(.kb-open, [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-chat-head");
+    expect(hub).toContain(".shell:is(.kb-open, [data-kb-opening], [data-kb-closing]):not(.sb-open) .hub-chat.kb-composer-focus .hub-chat-head");
   });
 
   it("chat & box modes apply data-kb-slim before open measurement, hold slim/held/head-held through close slide, and handle rapid reopen, stale onfinish, drop(true) & reduced motion", async () => {

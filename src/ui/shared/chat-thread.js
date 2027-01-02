@@ -1470,7 +1470,7 @@ export function createThread(list, scroller, opts) {
   const kbTransition = () => {
     const sh = scroller.closest?.(".shell");
     const panel = scroller.closest?.(".p-chat");
-    return !!(sh && (sh.classList?.contains("kb-open") || sh.hasAttribute?.("data-kb-still") || sh.hasAttribute?.("data-kb-closing")))
+    return !!(sh && (sh.classList?.contains("kb-open") || sh.hasAttribute?.("data-kb-still") || sh.hasAttribute?.("data-kb-opening") || sh.hasAttribute?.("data-kb-closing")))
       || !!panel?.hasAttribute?.("data-kb-slim")
       || !!scroller.parentNode?.querySelector?.(".dock:is([data-kb-lifted], [data-kb-dropping])");
   };
