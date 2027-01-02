@@ -777,6 +777,22 @@ export function claudeConversationContinued(path: string, hold: { session: strin
   }) === true;
 }
 
+/** Complete a short append. If storage runs out, try to isolate the damaged line
+ * from Claude's next record without ever truncating a concurrent writer. */
+export function appendClaudeTitleRow(fd: number, row: Buffer, write = (part: Buffer) => writeSync(fd, part)): boolean {
+  let offset = 0;
+  try {
+    while (offset < row.length) {
+      const n = write(row.subarray(offset));
+      if (!n) break;
+      offset += n;
+    }
+  } catch { /* best effort below */ }
+  if (offset === row.length) return true;
+  if (offset) try { write(Buffer.from("\n")); } catch { /* disk still full */ }
+  return false;
+}
+
 /**
  * The session's current title: the last `custom-title` entry in its transcript (the CLI writes it again as the session
  * goes on, so it is near the end); null when it has none; "unreadable" as lastTranscriptEntry.
@@ -3189,49 +3205,58 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
   private namedResume?: { projects: string; source: string; name: string; launch: string };
 
   /** Bind before the final key. Only a confirmed account copy can activate this checkpoint. */
-  prepareCopyTitle(): (() => boolean) | undefined {
+  prepareCopyTitle(): (() => "waiting" | "watch" | "stop") | undefined {
     const named = this.namedResume;
     if (!named || named.launch !== this.observationLaunchId) return;
     const { projects, source, name, launch } = named;
     const before = readStatusLine(this.instanceDir);
     if (before?.launch === launch && before.id !== source) return;
     const start = Date.now();
+    let pinnedId: string | undefined;
+    let pending: { dev: number; ino: number; size: number } | undefined;
     let copy: { id: string; dev: number; ino: number; size: number } | undefined;
     return () => {
-      if (this.namedResume !== named || this.observationLaunchId !== launch || (!copy && Date.now() - start > 20_000)) return false;
+      if (this.namedResume !== named || this.observationLaunchId !== launch || (!copy && Date.now() - start > 20_000)) return "stop";
       const status = readStatusLine(this.instanceDir);
       // The screen can confirm before the status line catches up. Never follow a later branch.
       if (!status || status.launch !== launch || status.id === source)
-        return !copy && Date.now() - start < 20_000;
+        return pinnedId ? "stop" : "waiting";
       const id = status.id;
-      if (id === before?.id || (copy && copy.id !== id)) return false;
+      if (id === before?.id || (pinnedId && pinnedId !== id)) return "stop";
+      pinnedId = id;
       const path = join(projects, id + ".jsonl");
       let fd: number | undefined;
       try {
-        const st = lstatSync(path);
-        if (!st.isFile() || st.nlink !== 1 || !st.ino || realpathSync(path) !== path) return false;
+        const st = lstatSync(path, { throwIfNoEntry: false });
+        if (!st) return copy || pending ? "stop" : "waiting";
+        if (!st.isFile() || st.nlink !== 1 || !st.ino || realpathSync(path) !== path) return "stop";
         if (copy) {
-          if (st.dev !== copy.dev || st.ino !== copy.ino || st.size < copy.size) return false;
-          if (st.size === copy.size) return true;
-        } else if (st.birthtimeMs < start) return false;
+          if (st.dev !== copy.dev || st.ino !== copy.ino || st.size < copy.size) return "stop";
+          if (st.size === copy.size) return "watch";
+        } else {
+          if (st.birthtimeMs < start || (pending && (st.dev !== pending.dev || st.ino !== pending.ino || st.size < pending.size))) return "stop";
+          pending = st;
+        }
         fd = openSync(path, fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0));
         const same = (now: typeof st) => now.isFile() && now.nlink === 1 && now.dev === st.dev && now.ino === st.ino &&
           now.size === st.size && now.ctimeMs === st.ctimeMs;
-        if (!same(fstatSync(fd)) || (!copy && !claudeForkedFrom(fd, source))) return false;
+        const notReady = copy ? "stop" : "waiting";
+        if (!same(fstatSync(fd)) || (!copy && !claudeForkedFrom(fd, source))) return notReady;
         const last = Buffer.alloc(1);
-        if (!st.size || readSync(fd, last, 0, 1, st.size - 1) !== 1 || last[0] !== 10) return false;
+        if (!st.size || readSync(fd, last, 0, 1, st.size - 1) !== 1 || last[0] !== 10) return notReady;
         const title = claudeSessionTitle(fd);
-        if (title === "unreadable" || (title !== name && title !== null && !AGEND_FIRST_MESSAGE_TITLE.test(title))) return false;
+        if (title === "unreadable" || (title !== name && title !== null && !AGEND_FIRST_MESSAGE_TITLE.test(title))) return "stop";
         const current = readStatusLine(this.instanceDir);
-        if (current?.launch !== launch || current.id !== id || !same(fstatSync(fd)) || !same(lstatSync(path))) return false;
+        if (current?.launch !== launch || current.id !== id) return "stop";
+        if (!same(fstatSync(fd)) || !same(lstatSync(path))) return notReady;
         copy = { id, dev: st.dev, ino: st.ino, size: st.size };
         if (title !== name) {
           const row = Buffer.from(JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id }) + "\n");
-          if (writeSync(fd, row) !== row.length) return false;
+          if (!appendClaudeTitleRow(fd, row)) return "stop";
           copy.size += row.length;
         }
-        return true;
-      } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
+        return "watch";
+      } catch { return "stop"; } finally { if (fd !== undefined) closeSync(fd); }
     };
   }
 

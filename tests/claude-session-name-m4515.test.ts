@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCliHelpCache } from "../src/backend/launch-effort.js";
-import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionResumable, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
+import { appendClaudeTitleRow, ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionResumable, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
 import { registerExecutableFixture } from "./support/process-guard.js";
 
 /** The option's row as 2.1.346 prints it (`claude --help`). */
@@ -208,7 +208,7 @@ describe("the real builder", () => {
       const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 1_000);
       const checkpoint = b.prepareCopyTitle()!;
       clock.mockRestore();
-      expect(checkpoint()).toBe(true); // screen first, status line still points at A
+      expect(checkpoint()).toBe("waiting"); // screen first, status line still points at A
       const file = write(folder, B, [
         { ...turn("hello"), sessionId: B, forkedFrom: { sessionId: scenario === "different source" ? B : A } },
         ...(scenario === "missing" ? [] : [{ ...title(scenario === "personal" ? "My plan (Branch)" : HEADERS_TITLE), sessionId: B }]),
@@ -223,13 +223,13 @@ describe("the real builder", () => {
       expect(readFileSync(file, "utf8")).toBe(before + (accepted ? row("織頁") : ""));
       expect(readFileSync(original)).toEqual(bytes);
       if (!accepted) return;
-      expect(checkpoint()).toBe(true);
+      expect(checkpoint()).toBe("watch");
       expect(readFileSync(file, "utf8")).toBe(before + row("織頁"));
       appendFileSync(file, row(HEADERS_TITLE));
-      expect(checkpoint()).toBe(true);
+      expect(checkpoint()).toBe("watch");
       expect(claudeSessionTitle(file)).toBe("織頁");
       appendFileSync(file, row("My plan"));
-      expect(checkpoint()).toBe(false);
+      expect(checkpoint()).toBe("stop");
       expect(claudeSessionTitle(file)).toBe("My plan");
     }));
 
@@ -326,4 +326,18 @@ describe("the daemon hands the display name to the launch", () => {
     expect(make({ display_name: "織頁" }).buildBackendConfig(true)).toMatchObject({ instanceName: "rep", displayName: "織頁" });
     expect(make({}).buildBackendConfig(true).displayName).toBeUndefined();
   });
+});
+
+it("finishes a short title append or tries to isolate a broken line on disk exhaustion", () => {
+  const row = Buffer.from('{"name":"織頁"}\n');
+  const parts: Buffer[] = [];
+  expect(appendClaudeTitleRow(-1, row, part => {
+    parts.push(part.subarray(0, 3));
+    return Math.min(part.length, 3);
+  })).toBe(true);
+  expect(Buffer.concat(parts)).toEqual(row);
+  const write = vi.fn((_part: Buffer) => 1).mockImplementationOnce(() => 3)
+    .mockImplementationOnce(() => { throw new Error("ENOSPC"); });
+  expect(appendClaudeTitleRow(-1, row, write)).toBe(false);
+  expect(write).toHaveBeenLastCalledWith(Buffer.from("\n"));
 });

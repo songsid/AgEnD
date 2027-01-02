@@ -13226,14 +13226,14 @@ export class Daemon extends EventEmitter {
     }
   }
 
-  /** M-4417: the proof and its scrollback baseline for the answer whose final key is about to be sent (null: none). */
-  private copiedTitle?: () => boolean;
+  private copiedTitle?: ReturnType<ClaudeCodeBackend["prepareCopyTitle"]>;
   private checkpointCopiedTitle(): void {
-    try { if (!this.copiedTitle?.()) this.copiedTitle = undefined; }
+    try { if (this.copiedTitle?.() === "stop") this.copiedTitle = undefined; }
     catch { this.copiedTitle = undefined; } // Cosmetic metadata must never affect delivery.
   }
 
-  private answerProofBaseline: { copiedTitle?: () => boolean; dialog: RuntimeDialog; proof: AnswerProof; baseline: number;
+  /** M-4417: the proof and its scrollback baseline for the answer whose final key is about to be sent (null: none). */
+  private answerProofBaseline: { copiedTitle?: ReturnType<ClaudeCodeBackend["prepareCopyTitle"]>; dialog: RuntimeDialog; proof: AnswerProof; baseline: number;
     tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number } | null = null;
 
   /**
@@ -13269,7 +13269,7 @@ export class Daemon extends EventEmitter {
    * pane (its tmux, spawn and launch fence checked again after every capture). Proof → `dialog_answer_confirmed`; none
    * in time → `dialog_answer_unconfirmed`. A capture that fails is no proof. Or, where the dialog has one, the CLI's own record (M-6008).
    */
-  private watchAnswerConfirmed(base: { copiedTitle?: () => boolean; proof: AnswerProof; baseline: number; tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number },
+  private watchAnswerConfirmed(base: NonNullable<Daemon["answerProofBaseline"]>,
     logged: { event: string; detail: Record<string, unknown> }): void {
     const { proof, baseline, tmux, spawn, fence } = base, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
     const ours = () => this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
@@ -13285,8 +13285,22 @@ export class Daemon extends EventEmitter {
       if (!ok) try { ok = proof.written?.() === true; } catch { ok = false; }
       if (ok) {
         const { spawn, fence, copiedTitle } = base;
-        this.copiedTitle = copiedTitle && (() => this.spawnGeneration === spawn && this.launchFenceEpoch === fence && copiedTitle());
-        this.checkpointCopiedTitle();
+        // Screen proof can precede both the new status line and the JSONL. Poll until
+        // ready without waiting for idle. After that, only ordinary checkpoints read it.
+        this.copiedTitle = undefined;
+        if (copiedTitle) {
+          const checkTitle = () => this.spawnGeneration === spawn && this.launchFenceEpoch === fence ? copiedTitle() : "stop";
+          const poll = () => {
+            if (this.copiedTitle !== checkTitle) return;
+            try {
+              const result = checkTitle();
+              if (result === "stop") this.copiedTitle = undefined;
+              else if (result === "waiting") setTimeout(poll, Daemon.ANSWER_CONFIRM_POLL_MS).unref();
+            } catch { this.copiedTitle = undefined; }
+          };
+          this.copiedTitle = checkTitle;
+          poll();
+        }
         this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail });
         return;
       }
