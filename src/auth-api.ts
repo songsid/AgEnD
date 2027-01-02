@@ -180,6 +180,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
   "guest-refused.js": { file: join("shared", "guest-refused.js"), type: "text/javascript; charset=utf-8" },
   "theme.js": { file: join("shared", "theme.js"), type: "text/javascript; charset=utf-8" },
   // #1408: the design tokens every panel shares, and the font they name (Inter, SIL OFL 1.1: shared/fonts/OFL.txt).
+  "s1898-controls.css": { file: join("shared", "s1898-controls.css"), type: "text/css; charset=utf-8" },   // S-1898: preview only
   "model-picker.css": { file: join("shared", "model-picker.css"), type: "text/css; charset=utf-8" },
   "preview-popout.css": { file: join("shared", "preview-popout.css"), type: "text/css; charset=utf-8" },
   "office-dialogue.css": { file: join("shared", "office-dialogue.css"), type: "text/css; charset=utf-8" },

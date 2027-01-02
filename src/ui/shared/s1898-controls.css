@@ -1,0 +1,78 @@
+/* S-1898 preview only, never merged: the chat's controls (src/ui/s1898-controls.js). Tokens as everywhere (style guide, rule 4). */
+
+/* 1A: CLI | account | model | effort in one box, right after Sub-topics. The model is what stands out. */
+.rt-box { display: inline-flex; flex: none; align-items: stretch; block-size: 28px; border: 1px solid color-mix(in srgb, var(--border-strong) 60%, var(--bg)); border-radius: var(--r-md); overflow: hidden; }
+.rt-part { display: inline-flex; align-items: center; gap: var(--s-1); flex: none; padding: 0 var(--s-2); border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); white-space: nowrap; cursor: pointer;
+  outline-offset: -2px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.rt-part + .rt-part { border-inline-start: 1px solid var(--border); }
+.rt-part:hover, .rt-part[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.rt-part-model { color: var(--text); font-weight: var(--fw-semibold); }
+.rt-part.busy, .rt-chip.busy b { color: var(--text-3); font-weight: var(--fw-regular); }
+.rt-box[data-give="logo"] .rt-cli-name, .rt-box[data-give="account"] :is(.rt-cli-name, .rt-part-account) { display: none; }
+/* The row: the name takes what is free, and gives way only when the box has nothing left to give. */
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.rt-box) h1 { flex: 0 1 auto; min-width: 0; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) { display: flex; flex: none; align-items: center; gap: var(--s-2); min-width: 0; max-width: calc(100% - 7rem); overflow: hidden; }
+.ws-pane-head .rt-box { display: none; }
+
+/* 1B: one button on the quiet line under the message box, at its right end; it takes nothing from the box. */
+.composer-row .rt-chip { order: 9; margin-inline-start: var(--s-2); }
+.rt-chip { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 28px; max-width: 26rem; padding: 0 var(--s-2); border: 0; border-radius: var(--r-full); background: none; color: var(--text-2); font: inherit;
+  font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.rt-chip:hover, .rt-chip[aria-expanded="true"] { background: var(--surface-2); }
+.rt-chip b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: var(--fw-semibold); }
+.rt-chip-acct { min-width: 0; max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+.rt-chip .chev { color: var(--text-3); }
+
+/* 3B: the account beside Usage. */
+.rt-tag { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 32px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-md); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+.rt-tag:hover { background: var(--surface-2); }
+.rt-tag b { max-width: 8em; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: var(--fw-medium, var(--fw-semibold)); }
+
+/* The menu, the same for all four. */
+.rt-scrim { position: fixed; inset: 0; z-index: 90; }
+.rt-pop { position: fixed; z-index: 91; box-sizing: border-box; width: 300px; overflow-y: auto; padding: var(--s-1); border-radius: var(--r-lg); background: var(--bg); box-shadow: var(--shadow-2), 0 0 0 1px var(--border);
+  animation: rt-in var(--t-med) var(--ease); transform-origin: top left; }
+.rt-pop[data-from="below"] { transform-origin: bottom left; }
+.rt-effort { width: auto; min-width: 220px; }
+@keyframes rt-in { from { opacity: 0; transform: scale(0.97); } }
+.rt-row { display: flex; align-items: center; gap: var(--s-2); inline-size: 100%; min-height: 40px; padding: var(--s-1) var(--s-3); border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: start; cursor: pointer; }
+.rt-row:hover:not(:disabled), .rt-row:focus-visible { background: var(--surface-2); }
+.rt-row:disabled { color: var(--text-3); cursor: default; }
+.rt-row .icon { flex: none; color: var(--accent); }
+.rt-row-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.rt-row-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-regular); }
+.rt-row.on .rt-row-text b { font-weight: var(--fw-semibold); }
+.rt-row-text small { color: var(--text-3); font-size: var(--fs-xs); }
+.rt-row-end, .rt-go { flex: none; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.rt-label { padding: var(--s-2) var(--s-3) var(--s-1); color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.rt-levels { display: flex; gap: 2px; margin: 0 var(--s-2) var(--s-2); padding: 2px; border-radius: var(--r-md); background: var(--surface-2); }
+.rt-levels button { flex: 1 1 auto; min-height: 30px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; }
+.rt-levels button:hover { color: var(--text); }
+.rt-levels button.on { background: var(--surface); color: var(--text); font-weight: var(--fw-semibold); box-shadow: var(--shadow-1); }
+.rt-back { inline-size: 100%; min-height: 32px; padding: var(--s-1) var(--s-3); border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-align: start; cursor: pointer; }
+.rt-foot { margin-top: var(--s-1); padding-top: var(--s-1); border-top: 1px solid var(--border); }
+.rt-apply { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-2); margin-top: var(--s-1); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--border); }
+.rt-apply .note { margin: 0; }
+.rt-pv-next { margin: var(--s-3) 0 0; padding-top: var(--s-2); border-top: 1px solid var(--border); color: var(--text-3); }
+.rt-wait, .rt-error { margin: 0; padding: var(--s-2) var(--s-3); }
+
+/* What a restart changed: over the message box, out of the flow. */
+.rt-note { position: absolute; inset-inline: 0; bottom: calc(100% + var(--s-1)); z-index: 19; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-1); animation: rt-in var(--t-med) var(--ease); }
+.rt-note > span { flex: 1 1 auto; min-width: 0; }
+
+/* 4: the slash list, from the left end of the message box. Opening is eased; letters filter at once. */
+.cmd-palette.rt-slash { animation: rt-in var(--t-fast) var(--ease); transform-origin: bottom left; }
+.cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: 340px; }
+.cmd-palette.rt-slash .cmd-name { flex: none; min-width: 5.5em; }
+.cmd-palette.rt-slash .rt-more { margin-top: var(--s-1); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-sm) var(--r-sm); color: var(--text-2); }
+
+/* The panel that switches the choices. */
+.rt-pv, .rt-pv-tab { position: fixed; inset-inline-end: var(--s-4); z-index: 80; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font-size: var(--fs-xs); box-shadow: var(--shadow-2); }
+.rt-pv { top: 30%; width: 220px; padding: var(--s-3); border-radius: var(--r-lg); }
+.rt-pv-tab { top: 45%; padding: var(--s-2) var(--s-3); border-radius: var(--r-full); cursor: pointer; }
+.rt-pv-head { display: flex; align-items: center; justify-content: space-between; }
+.rt-pv fieldset { margin: var(--s-2) 0 0; padding: 0; border: 0; }
+.rt-pv fieldset:disabled { color: var(--text-3); }
+.rt-pv legend { padding: 0; color: var(--text-2); font-weight: var(--fw-semibold); }
+.rt-pv label { display: flex; align-items: center; gap: var(--s-1); min-height: 22px; }
+@media (prefers-reduced-motion: reduce) { .rt-pop, .rt-note, .cmd-palette.rt-slash { animation: none; } }

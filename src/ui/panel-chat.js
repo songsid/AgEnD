@@ -109,6 +109,7 @@ const isSubTopicMenuItem = (item) => (hasSubTopics("isSubTopicMenuItem") ? subTo
 const subTopicFirstLine = (inst) => (hasSubTopics("subTopicFirstLine") ? subTopics.subTopicFirstLine(inst) : "");
 import { CliProductMark } from "./cli-picker.js";
 import { modelLabel, modelPickerStyles, mw } from "./model-picker.js";
+import * as rt from "./s1898-controls.js";   // S-1898: preview only
 /** An effort level as a word: low → Low, xhigh → XHigh (the CLIs' own names). Local: a tab on an older model-picker.js still has it. */
 const effortWord = (level) => ({ xhigh: "XHigh" }[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1));
 import * as replyPrefs from "/assets/app-prefs.js";
@@ -315,7 +316,7 @@ import "./chat-mention-strings.js";
 import { createTaskRefIndex, insertTaskRef, taskRefAt } from "./chat-task-refs.js";
 import { setPanelFeedback } from "./preview-panel-actions.js";
 import { PreviewPanel, claimPanel, openMarkdown, openPanel, openWorkspace, panelClaims, panelStore, panelVersion, shownKey } from "./preview-panel.js";
-import { isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
+import { CHAT_COMMANDS, isUpdateLine, needsArgument, paletteFor, parseCommandLine, UPDATE_COMMAND } from "./chat-commands.js";
 import { chatMentionAt, createPeopleIndex, insertChatMention, keepMentionInView, mentionDotClass, mentionListHasMore, mentionMenuHeight, mentionMenuShowsRow, mentionRows } from "./chat-mention-menu.js";
 import { installTour, refreshTourSpot } from "./chat-tour.js";
 import { LightboxHost, openLightbox } from "./image-lightbox.js";
@@ -993,7 +994,8 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   // #1269 quick actions: the model and effort it runs, each a way to /model or /effort (the same pick list).
   const pick = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const narrow = useMedia(PHONE_Q);
-  modelPickerStyles();
+  modelPickerStyles(); rt.s1898Styles();
+  const rtPlace = rt.usePlace(), rtOn = rtPlace !== "now" && !guest && supportsInstanceFeature(inst, "commands") && inst.runtime !== "windows";
   // M-5472: these tooltips have what the row may have no room for. To a screen reader one tag says it all, whichever are drawn
   // (Prism, #5910): the computer's, or its state while it is offline; the others are hidden from it, so nothing is read twice.
   const machineTitle = inst.machine_id ? `${t("chat.machineName",machineName(inst.machine_id,inst.machine_name))}${inst.runtime === "windows" ? " · Windows" : ""}` : "", offlineKey = inst.machine_status === "revoked" ? "chat.machineRevoked" : "chat.machineOffline";
@@ -1001,12 +1003,13 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
   const sub = html`<${SubTopicChildLine} name=${name} inst=${inst} /><${SubTopicChip} name=${name} inst=${inst} />
     ${inst.backend ? (narrow
       ? html`<${PhoneCliBadge} name=${name} inst=${inst} guest=${guest} />`
+      : rtOn ? rtPlace === "header" ? html`<${rt.HeaderBox} name=${name} inst=${inst} />` : null
       : html`<${HeaderCli} inst=${inst} guest=${guest} onPick=${pick} />`) : null}
     <${ExceptionTag} inst=${inst} beside=${[machineTitle || (inst.runtime === "windows" ? "Windows" : ""), inst.native_cli_verification === "unverified" ? t("nativecli.unverified") : "", adapterMode.modeBadgeText?.(inst)]} />
     <${ModeBadge} inst=${inst} className="hd-mode" />
     ${inst.runtime === "windows" ? html`<span class="tag hd-windows" aria-hidden=${inst.machine_id ? "true" : undefined}>Windows</span>` : null}
     ${nativeCliTag(inst)}${inst.machine_id ? html`<span class="tag runtime-machine-tag" title=${machineTitle} role=${offlineTitle ? undefined : "img"} aria-label=${offlineTitle ? undefined : machineTitle} aria-hidden=${offlineTitle ? "true" : undefined}>${machineName(inst.machine_id,inst.machine_name)}</span>${offlineTitle ? html`<span class="tag runtime-machine-offline" role="img" title=${offlineTitle} aria-label=${offlineTitle}>${t(offlineKey)}</span>` : null}` : null}
-    ${effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
+    ${!(rtOn && !narrow) && effortChip(inst) && supportsInstanceFeature(inst,"effort") ? (guest
       ? html`<span class="tag chat-effort-readonly" title=${t("chat.chipEffort", effortChip(inst))}>${effortChip(inst)}</span>`
       : html`<button type="button" class="hd-chip" title=${t("chat.chipEffort", effortChip(inst))} aria-label=${t("chat.chipEffort", effortChip(inst))} onClick=${() => pick("effort")}>${effortChip(inst)} ▾</button>`) : null}
     ${guestCtx != null ? html`<span class="tag chat-ctx-readonly" title=${t("chat.chipContext", guestCtx)}>${guestCtx}%</span>` : null}`;
@@ -1015,7 +1018,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
     <${PanelHeader} held=${early} title=${inst.runtime === "windows" ? inst.display_name || name : headerName(namesOf(inst || { name }, names.primary))} sub=${sub}
       pageControls=${{ CardMenu, card, navKey, usage: supportsInstanceFeature(inst,"usage"), ...(guest ? {} : { Pins: PinsButton, pins: { name, onOpen: openPins } }) }} pageActions=${[
         ...items]}
-      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} held=${early} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" held=${early} />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} /><${HeaderTools} navKey=${navKey} usage=${supportsInstanceFeature(inst,"usage")} />${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
+      nav=${guest ? (guestTrusted() ? html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" guest=${true} held=${early} />` : null) : html`<${InstanceSwitch} name=${name} instance=${inst} current="chat" held=${early} />`}>${guest ? null : html`<${PinsButton} name=${name} onOpen=${openPins} />`}<${CardMenu} card=${card} />${guest ? null : html`<${rt.AccountTag} name=${name} inst=${inst} />`}<${HeaderTools} navKey=${navKey} usage=${supportsInstanceFeature(inst,"usage")} />${guest ? null : html`<${ChatMoreMenu} items=${items} name=${name} inst=${inst} card=${card} navKey=${navKey} lease=${lease} />`}</${PanelHeader}>
     <${ChatCard} key=${name} name=${name} card=${card} />
     ${pinsOpen ? html`<${PinsDialog} name=${name} onClose=${() => setPinsOpen(false)} onJump=${jumpPin} />` : null}
     ${pinCopy ? html`<${PinCopyDialog} pin=${pinCopy} onClose=${() => setPinCopy(null)} />` : null}
@@ -1047,6 +1050,7 @@ function ChatView({ name, inst, lease, navKey, exec, awaiting, early = false }) 
     ${dialog === "archivedSubTopics" ? html`<${ArchivedSubTopicsDialog} name=${name} onClose=${() => setDialog(null)} />` : null}
     <${SubTopicStartHost} name=${name} />
     <${ForwardHost} name=${name} />
+    ${guest ? null : html`<${rt.RtMenuHost} name=${name} inst=${inst} working=${R().isBusy(exec)} /><${rt.PreviewSwitch} />`}
   </div>`;
 }
 
@@ -1707,6 +1711,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
   // M-3166 (Argon 0): a phone's one line above the box — model · effort · context, or what the agent is doing — instead of
   // the working bar; the line under the box goes with it (its Not verified is this line's right end).
   const metaLine = useMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)");
+  const rtUnder = rt.usePlace() === "composer" && !guestPage() && supportsInstanceFeature(inst, "commands") && inst.runtime !== "windows";
   // M-5473 (the user): what comes and goes while the agent works — its state and Stop, its subagents, "Waking…" — has one
   // place that is always there, so none of it moves the messages or the box: a phone's line above the box; on a desk the
   // quick replies' row, or without quick replies the reserved strip (#3724). chat-work-bar.css lays it out.
@@ -1721,7 +1726,7 @@ function Dock({ name, inst, lease, exec, awaiting, workingLabel, bindings, ids, 
     <${CommandCard} name=${name} lease=${lease} />
     ${s.waking[name] && !metaLine ? html`<p class="send-waking sr-only" role="status">${t("chat.waking", shownName(inst, name))}</p>` : null}
     <${Composer} name=${name} status=${metaLine ? null : workLine} inst=${inst} bindings=${bindings} ids=${ids} focused=${focused} label=${composerLabel(inst, name)} lease=${lease} busy=${R().isBusy(exec)} early=${early} />
-    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} /><span
+    ${metaLine ? null : html`<div class="composer-row" data-composer-focus inert=${early}><${FocusSwitch} name=${name} /><${ComposerAuth} />${rtUnder ? html`<${rt.ComposerBox} name=${name} inst=${inst} />` : null}<span
       class="hint" data-composer-focus title=${t(guestPage() || !supportsInstanceFeature(inst,"commands") ? "chat.guestMore" : "chat.composerMore")}>${composerHint(inst, R().isBusy(exec))}</span></div>`}
   </div></div></div>`;
 }
@@ -2239,7 +2244,12 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const sendingBlocked = early || machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed?.length) ? null : paletteFor(value, guest ? guestAllowed : undefined);
   // M-2738 (D3): /update is the fleet's, not the agent's: offered (never to a guest). M-3967: it opens the update card.
-  const palette = palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
+  const rtc = rt.useChoices(), [slashAll, setSlashAll] = useState(false), slashNew = rtc.p4 !== "now" && !narrow && !guest;
+  const slashOff = !commandsSupported || files.length || closedFor === value;
+  useEffect(() => { if (!value.startsWith("/")) setSlashAll(false); }, [value]);
+  const palette = slashNew ? (slashOff ? null : rt.slashRows(value, [...CHAT_COMMANDS, UPDATE_COMMAND], slashAll, rtc.p4))
+    : palette0 && !guest && UPDATE_COMMAND.name.startsWith(value.slice(1)) ? [...palette0, UPDATE_COMMAND] : palette0;
+  const rtPlaceHere = rt.usePlace();
   const pick = palette && palette.length ? palette[Math.min(sel, palette.length - 1)] : null;
   useEffect(() => { if (focused && input.current) input.current.focus(); }, [name]);
   useEffect(() => { refreshTourSpot(); });
@@ -2377,10 +2387,11 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const runLine = (cmd) => {
     if (!store.commandFree(name)) return;
     setValue("");
+    if (!narrow && !cmd.args && rtPlaceHere !== "now" && rt.ownMenuFor(cmd.command)) { rt.openMenu(name, rt.ownMenuFor(cmd.command), bindings.box?.current || input.current, true); return; }
     store.runCommand(name, cmd.command, cmd.args, { alive: () => lease.current() });
   };
   // #2342: a completion is a step Ctrl+Z goes back from (to what was typed); a command that runs consumes the line.
-  const complete = (c) => { recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
+  const complete = (c) => { if (c.more) { setSlashAll(true); setSel(4); return; } recordEdit(input.current); setValue(`/${c.name}${c.arg ? " " : ""}`); };
   // `o.steer` (#3731): Ctrl+Enter / ⌘+Enter while the agent works — the message goes into the running turn.
   const submit = (o = {}) => {
     if (early) return;
@@ -2390,6 +2401,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     if (!attachmentsSupported && files.length) { toast(t("chat.runtimeNoAttachments"),false); return; }
     if (!commandsSupported && parseCommandLine(value)) { toast(t("chat.runtimeNoCommands"),false); return; }
     if (pick) {
+      if (pick.more) { complete(pick); return; }
       if (value === `/${pick.name}` && !needsArgument(pick.name)) runLine({ command: pick.name, args: "" });
       else complete(pick);
       return;
@@ -2474,8 +2486,10 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     <div class="composer-box" data-composer-focus ref=${bindings.box}>
     ${machineUnavailable ? html`<p class="note runtime-machine-unavailable" role="status">${t(inst.machine_status === "revoked" ? "chat.machineRevokedHint" : "chat.machineUnavailable",machineName(inst.machine_id,inst.machine_name))}</p>` : null}
     ${inst?.native_busy && !busy && !inst?.native_blocked ? html`<p class="note" role="status">${t("chat.nativeBusy")}</p>` : null}
-    ${palette ? html`<ul data-trust="palette" class="cmd-palette" id=${paletteId} role="listbox" aria-label=${t("chat.cmdCommands")}>
-      ${palette.length ? palette.map((c) => html`<li key=${c.name} id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"}
+    ${rtPlaceHere !== "now" ? html`<${rt.ResultNote} name=${name} />` : null}
+    ${palette ? html`<ul data-trust="palette" class=${`cmd-palette${slashNew ? " rt-slash" : ""}`} data-slash=${slashNew ? rtc.p4 : undefined} id=${paletteId} role="listbox" aria-label=${t("chat.cmdCommands")}>
+      ${palette.length ? palette.map((c) => c.more ? html`<li key="more" id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"} class=${`rt-more${c === pick ? " on" : ""}`}
+          onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>${t("rt.more")} (${c.count})</li>` : html`<li key=${c.name} id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"}
           class=${c === pick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>
           <span class="cmd-name mono">/${c.name}${c.arg ? html` <span class="cmd-arg">${c.arg}</span>` : null}</span><span class="cmd-desc">${t(`chat.cmd_${c.name}`)}</span></li>`)
         : html`<li class="cmd-none" role="option" aria-selected="false">${t(guest ? "chat.cmdNotGuests" : "chat.cmdNotCommand")}</li>`}
@@ -2509,7 +2523,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}
       secret=${secretsHere ? { title: sx("send"), onClick: () => setSecretOpen(true) } : null}
       stop=${HIDDEN_STOP} notYet=${early}
-      tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} early=${early} />` : null}
+      tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} early=${early} ringOnly=${rtPlaceHere !== "now"} />` : null}
       send=${stopNow ? { hidden: false, stop: true, disabled: !!s.cancelling[name], label: t("chat.stopReply"), title: t("chat.stopReplyTitle"), onClick: () => store.cancelReply(name) }
         : { hidden: false, disabled: !content || sendingBlocked, label: t("chat.send"), onClick: () => submit() }} />
     ${secretOpen ? html`<${SecretDialog} instance=${name} label=${label} onClose=${() => setSecretOpen(false)} />` : null}
@@ -2522,7 +2536,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
  * name says the effort too; the row leaves the box its room). The backend stays in
  * Details. The ring's fill is painted through the CSSOM (no inline style attribute under the page's CSP).
  */
-function ComposerTools({ name, inst, lease, short = false, early = false }) {
+function ComposerTools({ name, inst, lease, short = false, early = false, ringOnly = false }) {
   const run = (command) => store.runCommand(name, command, "", { alive: () => lease.current() });
   const pct = inst?.context_pct == null ? null : Math.round(inst.context_pct);
   const effort = supportsInstanceFeature(inst, "effort") && effortChip(inst) ? effortChip(inst, effortWord) : null;
@@ -2532,7 +2546,7 @@ function ComposerTools({ name, inst, lease, short = false, early = false }) {
   return html`<span class="composer-tools" inert=${early}>
     ${pct != null && pct >= 50 ? html`<button type="button" class=${`ctx-ring${pct >= 70 ? " warn" : ""}`} ref=${(el) => el?.style?.setProperty("--pct", String(pct))}
       title=${[t("chat.chipContext", pct), ...contextWindowLines(inst, backendLabel(inst.backend))].join("\n")} aria-label=${t("chat.chipContext", pct)} onClick=${() => run("ctx")}><span class="ctx-dial" aria-hidden="true"><span class="ctx-pct">${pct}</span></span></button>` : null}
-    ${supportsInstanceFeature(inst, "commands") ? html`<button type="button" class="composer-pick" title=${t("chat.chipModel", pickLabel)} aria-label=${t("chat.chipModel", pickLabel)}
+    ${!ringOnly && supportsInstanceFeature(inst, "commands") ? html`<button type="button" class="composer-pick" title=${t("chat.chipModel", pickLabel)} aria-label=${t("chat.chipModel", pickLabel)}
       onClick=${(e) => { if (inst?.runtime === "windows") navigate(sectionPath("agents")); else { noteModelMenuAnchor(e.currentTarget); run("model"); } }}><b>${model}</b><span class="chev" aria-hidden="true">⌄</span></button>` : null}
   </span>`;
 }
