@@ -21,13 +21,16 @@ async function width(w: number) {
       const h1 = document.querySelector(".p-chat .panel-title h1") as HTMLElement, rt = document.querySelector(".rt-box");
       const title = document.querySelector(".p-chat .panel-title") as HTMLElement, next = title?.nextElementSibling as HTMLElement | null;
       const last = [...document.querySelectorAll(".p-chat p, .p-chat div, .p-chat span")].filter(e => e.textContent?.includes("已經開始。做完")).pop();
-      return { name: h1?.textContent, nameShown: h1?.clientWidth, nameFull: h1?.scrollWidth, give: rt?.getAttribute("data-give") ?? null, box: box(".rt-box"), chip: box(".rt-chip"), tag: box(".rt-tag"), title: box(".p-chat .panel-title"), nextLeft: next ? Math.round(next.getBoundingClientRect().left) : null,
+      return { name: h1?.textContent, model: document.querySelector(".rt-part-model")?.textContent ?? null, nameShown: h1?.clientWidth, nameFull: h1?.scrollWidth, give: rt?.getAttribute("data-give") ?? null, box: box(".rt-box"), chip: box(".rt-chip"), tag: box(".rt-tag"), title: box(".p-chat .panel-title"), nextLeft: next ? Math.round(next.getBoundingClientRect().left) : null,
         text: (rt ?? document.querySelector(".rt-chip"))?.textContent ?? null, pop: box(".rt-pop"), palette: box(".cmd-palette"), input: box("#msgIn"), note: box(".rt-note"), last: last ? Math.round(last.getBoundingClientRect().top) : null, sideways: document.documentElement.scrollWidth > innerWidth,
-        cut: [...document.querySelectorAll(".p-chat .panel-sub .sub-topic-hd, .rt-box .rt-part, .rt-slash .cmd-desc, .rt-tag")].filter(e => (e as HTMLElement).offsetWidth && (e.scrollWidth > e.clientWidth + 1 || (e.closest(".panel-sub")?.getBoundingClientRect().right ?? 1e9) + 1 < e.getBoundingClientRect().right)).map(e => e.textContent), usage: box(".hd-usage"), panel: box(".rt-pv"), chat: box(".p-chat") };
+        cut: [...document.querySelectorAll(".p-chat .panel-sub .sub-topic-hd, .p-chat .panel-sub .chat-exception, .rt-box .rt-part, .rt-slash .cmd-desc, .rt-tag")].filter(e => (e as HTMLElement).offsetWidth && (e.scrollWidth > e.clientWidth + 1 || (e.closest(".panel-sub")?.getBoundingClientRect().right ?? 1e9) + 1 < e.getBoundingClientRect().right)).map(e => e.textContent), modelWidth: (document.querySelector(".rt-part-model") as HTMLElement | null)?.clientWidth ?? null, hiddenRows: [...document.querySelectorAll(".rt-slash")].some(e => e.scrollHeight > e.clientHeight + 1), usage: box(".hd-usage"), panel: box(".rt-pv"), chat: box(".p-chat") };
     });
     rows.push({ w, case: name, ...m });
     if (m.box && m.nextLeft !== null && m.box.r > m.nextLeft) bad.push(`${w} ${name}: the box ends at ${m.box.r}, past ${m.nextLeft}`);
     if (m.box && m.title && m.box.r > m.title.r + 1) bad.push(`${w} ${name}: the box leaves the title area`);
+    if (m.give === "tight") m.cut = m.cut.filter(x => x !== m.model);   // the last resort: the model ends in "…"
+    if (m.give === "tight" && m.modelWidth! < 56) bad.push(`${w} ${name}: the model has ${m.modelWidth} px`);
+    if (m.hiddenRows) bad.push(`${w} ${name}: the slash list hides rows`);
     if (m.cut.length) bad.push(`${w} ${name}: cut: ${m.cut.join(", ")}`);
     if (m.tag && m.usage && (m.usage.l < m.tag.r - 1 || m.usage.l - m.tag.r > 20)) bad.push(`${w} ${name}: the account ends at ${m.tag.r}, Usage starts at ${m.usage.l}`);
     if (m.panel && m.chat && m.panel.r > m.chat.l) bad.push(`${w} ${name}: the preview panel covers the chat`);
@@ -45,9 +48,10 @@ async function width(w: number) {
     await page.keyboard.press("Escape"); await page.waitForSelector(".rt-pop", { state: "detached" });
   });
   await step("switch", async () => {
-    const before = await measure("switch-before"); await page.locator(".rt-part-model").click(); await page.locator(".rt-row", { hasText: "Sonnet 5.6" }).click();
+    const before = await measure("switch-before"), to = (await page.locator(".rt-part-model").textContent())?.includes("Sonnet") ? "Opus 5.6" : "Sonnet 5.6";   // the widths share one sample agent
+    await page.locator(".rt-part-model").click(); await page.locator(".rt-row", { hasText: to }).click();
     await page.waitForFunction(() => document.querySelector(".rt-part-model")?.textContent === "切換中…"); await snap("switching");
-    await page.waitForFunction(() => document.querySelector(".rt-part-model")?.textContent === "Sonnet 5.6"); const after = await measure("switch-after");
+    await page.waitForFunction((v) => document.querySelector(".rt-part-model")?.textContent === v, to); const after = await measure("switch-after");
     if (before.last !== after.last) bad.push(`${w} switch: the messages moved ${before.last} → ${after.last}`);
   });
   await step("refused", async () => { await page.locator(".rt-part-model").click(); await page.locator(".rt-row", { hasText: "Fable 5.2" }).click(); await page.waitForSelector(".rt-error"); await page.waitForTimeout(220); await snap("refused"); await page.keyboard.press("Escape"); });

@@ -10,11 +10,12 @@
 .rt-part.busy, .rt-chip.busy b { color: var(--text-3); font-weight: var(--fw-regular); }
 .rt-box:not([data-give=""]) .rt-cli-name, .rt-box:is([data-give="account"], [data-give="effort"], [data-give="tight"]) .rt-part-account,
 .rt-box:is([data-give="effort"], [data-give="tight"]) .rt-part-effort { display: none; }
-.rt-box[data-give="tight"] .rt-part-model { display: block; flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.rt-box[data-give="tight"] .rt-part-model { display: block; flex: 0 1 auto; min-width: 0; line-height: 26px; overflow: hidden; text-overflow: ellipsis; }
 /* The row: the name takes what is free, and gives way only when the box has nothing left to give. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title:has(.rt-box) h1 { flex: 0 1 auto; min-width: 0; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) { display: flex; flex: none; align-items: center; gap: var(--s-2); min-width: 0; max-width: calc(100% - 7rem); overflow: hidden; }
-.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box[data-give="tight"]), .rt-box[data-give="tight"] { flex: 0 1 auto; min-width: 0; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box[data-give="tight"]) { max-width: calc(100% - 5rem); }   /* then the name gives a little too, so that the model can be read */
+.rt-box[data-give="tight"] { flex: 0 1 auto; min-width: 90px; }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title .panel-sub:has(.rt-box) :is(.sub-topic-new, .sub-topic-chip, .sub-topic-hd) { flex: none; }   /* Sub-topics is never cut: the box gives way */
 .ws-pane-head .rt-box { display: none; }
 
@@ -29,6 +30,7 @@
 
 /* 3B: the account beside Usage. */
 .rt-tag { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 32px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-md); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+@media (max-width: 1279px) { .rt-tag span { display: none; } }   /* this week's use is in its menu */
 .rt-tag:hover { background: var(--surface-2); }
 .rt-tag b { max-width: 8em; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: var(--fw-medium, var(--fw-semibold)); }
 
@@ -66,7 +68,7 @@
 
 /* 4: the slash list, from the left end of the message box. Opening is eased; letters filter at once. */
 .cmd-palette.rt-slash { animation: rt-in var(--t-fast) var(--ease); transform-origin: bottom left; }
-.cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: 340px; }
+.cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: min(65vh, 600px); }
 .cmd-palette.rt-slash .cmd-name { flex: none; min-width: 6em; }
 .cmd-palette.rt-slash .cmd-arg { display: none; }   /* the line says what it takes; one column for all lines */
 .cmd-palette.rt-slash .cmd-desc { min-width: 0; white-space: normal; }
