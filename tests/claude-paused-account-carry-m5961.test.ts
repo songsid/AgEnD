@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import * as scratch from "./helpers/fleet-scratch-dir.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { Daemon } from "../src/daemon.js";
+import { Daemon, endsWithClaudeRefusal } from "../src/daemon.js";
 import { applyInstanceConfigPatch } from "../src/outbound-handlers.js";
 import { credentialProfileHome } from "../src/backend/credential-profile.js";
 import { claudeProjectKey } from "../src/backend/claude-code.js";
@@ -289,10 +289,16 @@ describe("other ways a conversation changes", () => {
     });
     it("any other end proves nothing: the wake fails as before, and the conversation is the next one's", async () => {
       // Fable on #6289: words on the screen can come from a chat or a file, and Claude can still be at work.
-      const refusal = `No conversation found with session ID: ${SID}`; for (const [pane, ended] of [["Error: something else", true], [refusal, false], ["> There was no previous session for that customer.", true], ["> It says: no conversation to resume", true], [`No conversation found with session ID: ${OTHER}`, true], [`The agent ${SID}: no conversation found`, true]] as const) {
+      const refusal = `No conversation found with session ID: ${SID}`; for (const [pane, ended] of [["Error: something else", true], [refusal, false], ["> There was no previous session for that customer.", true], ["> It says: no conversation to resume", true], [`No conversation found with session ID: ${OTHER}`, true], [`The agent ${SID}: no conversation found`, true], [`> Previous error: ${refusal}\nError: something else\nEXITED rc=1`, true], [`${refusal}\nError: something else\nPane is dead (status 1, Sat Jan  2 18:00:00 2027)`, true], [`> Previous error: ${refusal}\nPane is dead (status 1, Sat Jan  2 18:00:00 2027)`, true]] as const) {
         const { r, fm, d } = await paused(pane, ended), n = r.launches().length; r.refuses.push(true); await expect(r.wake(fm), pane).rejects.toThrow("did not become ready"); expect(r.launches(), pane).toHaveLength(n + 1); expect(d.getPauseWakeState()).toBe("paused"); expect(heard(fm), pane).toEqual([]);
         await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last(), pane).toMatchObject({ resume: true, id: SID });
       }
+    });
+    it("Claude's sentence, as its screen really ends, whole or broken by a narrow one", () => {
+      const refusal = `No conversation found with session ID: ${SID}`, dead = "Pane is dead (status 1, Sat Jan  2 18:00:00 2027)", broken = (text: string, width: number) => text.replace(new RegExp(`(.{${width}})`, "g"), "$1\n");
+      for (const before of ["", "> an earlier message\n● and its answer\n"]) for (const after of ["", `\n${dead}`, `\n\n\n${dead}\n`, "\nEXITED rc=1\n\n\n"]) { expect(endsWithClaudeRefusal(before + refusal + after, SID)).toBe(true); expect(endsWithClaudeRefusal(before + refusal + after, OTHER)).toBe(false); }
+      for (let width = 20; width <= 90; width++) expect(endsWithClaudeRefusal(`● an answer\n${broken(refusal, width)}\n${broken(dead, width)}`, SID), `${width} wide`).toBe(true);
+      for (const quoted of [`> ${refusal}`, `It said: ${refusal}`, `${refusal} and more`, `${refusal}\nsomething else`, `${refusal}\n${dead}\nsomething\nelse\nafter\nit`]) expect(endsWithClaudeRefusal(`${quoted}\n${dead}`, SID), quoted).toBe(false);
     });
     it("a narrow screen breaks the sentence: still Claude's word", async () => {
       const { r, fm } = await paused(`No conversation found with sess\nion ID: ${SID.slice(0, 20)}\n  ${SID.slice(20)}\n`); r.refuses.push(true); await r.wake(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]);

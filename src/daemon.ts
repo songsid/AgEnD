@@ -930,6 +930,17 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 /** Max actual stranded-text recovery Enters per delivery; a busy observation spends none. */
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
+/**
+ * M-5980: the screen of a Claude that is over ends with its sentence about this very conversation: on lines of its own, which a narrow screen can
+ * break anywhere, and with nothing after it but the note of its end. The same words higher up can be a chat, or a file the agent read.
+ */
+export function endsWithClaudeRefusal(screen: string, id: string): boolean {
+  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), note = lines.findLastIndex((l) => /^(?:Pane is dead\b|EXITED rc=\d+$)/.test(l));
+  if (note >= 0 && note >= lines.length - 3) lines.length = note;   // tmux's own line, broken into three at most
+  const sentence = new RegExp(`^noconversationfound[a-z:]{0,40}${id}\\.?$`, "i");
+  for (let n = 1, last = ""; n <= Math.min(8, lines.length); n++) { last = lines.at(-n)!.replace(/\s+/g, "") + last; if (sentence.test(last)) return true; }
+  return false;
+}
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
 /** #1217: the backend that owns the stored session id. */
 const SESSION_OWNER_FILE = "session-id.backend";
@@ -17371,13 +17382,10 @@ export class Daemon extends EventEmitter {
     return pattern.test(paneText);
   }
 
-  /**
-   * M-5980: Claude's own last word on the conversation of this launch. A screen can hold such words from a chat, or from a file the agent
-   * read: so Claude has to be over, and the sentence has to name the conversation. A narrow screen can break it anywhere.
-   */
+  /** M-5980: Claude is over, and its own last word is that it doesn't know the conversation of this launch. */
   private async claudeRefused(paneText: string | undefined): Promise<boolean> {
     const record = readConversationRecord(this.instanceDir), id = record?.launch?.launch === this.notedClaudeLaunch ? record?.launch?.id : undefined;
-    return !!paneText && !!id && new RegExp(`noconversationfound[a-z:]{0,40}${id}`, "i").test(paneText.replace(/\s+/g, "")) && await this.cliEnded();
+    return !!paneText && !!id && endsWithClaudeRefusal(paneText, id) && await this.cliEnded();
   }
 
   /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */
