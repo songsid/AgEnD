@@ -275,7 +275,7 @@ describe("other ways a conversation changes", () => {
   describe("M-5980: a wake goes on with a conversation that Claude refuses", () => {
     const paused = async (pane: string, ended = true) => {
       const r = await rig(), fm = r.boot("before"); await r.start(fm); r.says("mine"); const d = fm.daemons.get("worker");
-      for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => pane }; vi.spyOn(d, "cliEnded").mockResolvedValue(ended); return { r, fm, d };
+      for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => pane, capturePaneJoined: async () => pane }; vi.spyOn(d, "cliEnded").mockResolvedValue(ended); return { r, fm, d };
     };
     it("it doesn't know it: a new one begins in the same wake, the agent is there, and the chat hears it once", async () => {
       const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true); await r.wake(fm);
@@ -294,15 +294,12 @@ describe("other ways a conversation changes", () => {
         await fm.explicitWake("worker", 30_000, false, "message"); expect(r.last(), pane).toMatchObject({ resume: true, id: SID });
       }
     });
-    it("Claude's sentence, as its screen really ends, whole or broken by a narrow one", () => {
-      const refusal = `No conversation found with session ID: ${SID}`, dead = "Pane is dead (status 1, Sat Jan  2 18:00:00 2027)", broken = (text: string, width: number) => text.replace(new RegExp(`(.{${width}})`, "g"), "$1\n");
-      for (const before of ["", "> an earlier message\n● and its answer\n"]) for (const after of ["", `\n${dead}`, `\n\n\n${dead}\n`]) { expect(endsWithClaudeRefusal(before + refusal + after, SID)).toBe(true); expect(endsWithClaudeRefusal(before + refusal + after, OTHER)).toBe(false); }
-      for (let width = 20; width <= 90; width++) expect(endsWithClaudeRefusal(`● an answer\n${broken(refusal, width)}\n${broken(dead, width)}`, SID), `${width} wide`).toBe(true);
-      for (const quoted of [`> ${refusal}`, `It said: ${refusal}`, `${refusal} and more`, `${refusal}\nsomething else`, `${refusal}\n${dead}\nsomething`, `${refusal}\n${dead}\n${dead}`, `${refusal}\nEXITED rc=1\nError: something else`, `${refusal}\nPane is dead, they said`, `No conversation found for customer: ${SID}`, `No conversation found with session ID: ${SID} (archived)`, `no conversation found with session id: ${SID}`]) for (const after of ["", `\n${dead}`, "\nError: something else", `\nError: something else\n${dead}`]) expect(endsWithClaudeRefusal(quoted + after, SID), quoted + after).toBe(false);
-      for (const after of ["\nPane is dead", "\nPane is dead (status 1)", `\n${dead} or not`, "\nEXITED rc=1", "\nPane is dead (status 1, Sat Jan  2 18:00:00 2027)\nError: something else"]) expect(endsWithClaudeRefusal(refusal + after, SID), after).toBe(false);
-    });
-    it("a narrow screen breaks the sentence: still Claude's word", async () => {
-      const { r, fm } = await paused(`No conversation found with sess\nion ID: ${SID.slice(0, 20)}\n  ${SID.slice(20)}\n`); r.refuses.push(true); await r.wake(fm); expect(r.last().resume).toBe(false); expect(heard(fm)).toEqual([expect.stringContaining("could no longer be found")]);
+    it("a refusal is Claude's sentence, word for word, as the last line but for tmux's note; anything else is none", () => {
+      const refusal = `No conversation found with session ID: ${SID}`, dead = "Pane is dead (status 1, Sat Jan  2 18:00:00 2027)";
+      for (const before of ["", "> an earlier message\n● and its answer\n"]) for (const after of ["", "\n\n\n", `\n${dead}`, `\n\n\n${dead}\n\n`, "\nPane is dead (status 7, Thu Dec 31 09:05:59 2026)"]) { expect(endsWithClaudeRefusal(before + refusal + after, SID), after).toBe(true); expect(endsWithClaudeRefusal(before + refusal + after, OTHER)).toBe(false); }
+      const none = [`> ${refusal}`, `● ${refusal}`, `It said: ${refusal}`, `${refusal}.`, `${refusal} and more`, `${refusal}\nsomething else`, `No conversation found for customer: ${SID}`, `no conversation found with session id: ${SID}`, "No conversation found with session ID:", `No conversation found with session\nID: ${SID}`, "", "There was no previous session for that customer.",
+        `${refusal}\nEXITED rc=1\nError: something else`, `${refusal}\nEXITED rc=1`, `${refusal}\n${dead}\nError: something else`, `${refusal}\n${dead}\n${dead}`, `${refusal}\nPane is dead, they said`, `${refusal}\nPane is dead (status 1)`, `${refusal}\n${dead} or not`];
+      for (const text of none) for (const after of ["", `\n${dead}`]) expect(endsWithClaudeRefusal(text + after, SID), JSON.stringify(text + after)).toBe(false);
     });
     it("the new one doesn't come up either: the wake fails, and the next one begins it and says so", async () => {
       const { r, fm } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true, true); await expect(r.wake(fm)).rejects.toThrow("did not become ready"); expect(heard(fm)).toEqual([]); expect(dueNow(r)).toEqual(["gone"]);
@@ -310,7 +307,7 @@ describe("other ways a conversation changes", () => {
     });
   });
   describe("Prism on #6289: what Claude refuses is the conversation of that launch", () => {
-    const refusing = (r: Awaited<ReturnType<typeof rig>>, fm: any) => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart", "noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => `No conversation found with session ID: ${r.last().id}` }; d.backend.retriesResumeOnStartupFailure = () => false; vi.spyOn(d, "cliEnded").mockResolvedValue(true); return d; };
+    const refusing = (r: Awaited<ReturnType<typeof rig>>, fm: any) => { const d = fm.daemons.get("worker"); for (const n of ["beginSpawn", "endSpawn", "killProcessTree", "logFailedStart", "noteStartupPaneForBackendOutage", "failStartupIfBackendUnreachable"]) vi.spyOn(d, n).mockResolvedValue(undefined); d.tmux = { killWindow: vi.fn(async () => {}), capturePaneWithHistory: async () => `No conversation found with session ID: ${r.last().id}`, capturePaneJoined: async () => `No conversation found with session ID: ${r.last().id}` }; d.backend.retriesResumeOnStartupFailure = () => false; vi.spyOn(d, "cliEnded").mockResolvedValue(true); return d; };
     it("only AgEnD's opening was in it, and the agent's own waits under another account: that one still waits, another new one begins, and the next start brings it along", async () => {
       for (const readable of [true, false]) {
         const r = await rig(); await r.start(r.boot("before")); const mine = r.says("mine"); failCopy(); const fm = r.boot("after"); await r.start(fm); const opening = r.last().id; r.put("after", said(`\n\n[system:handover]\nx\n\n${HANDOVER_END}`, "2026-12-31T00:30:01.000Z"), opening); r.line(opening); expect(heard(fm)).toHaveLength(1); refusing(r, fm);

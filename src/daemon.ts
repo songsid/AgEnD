@@ -931,15 +931,14 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 /**
- * M-5980: the screen of a Claude that is over ends with its sentence about this very conversation, and tmux's note of its end: nothing before the
- * sentence on its line, nothing else after it (measured on 2.1.356 and 2.1.358). A narrow screen breaks both anywhere, so the last lines are
- * read as one. The same words anywhere else can be a chat, or a file the agent read.
+ * M-5980: whether Claude, now over, has refused this very conversation. Its sentence, word for word (measured on 2.1.356 and 2.1.358), has to be the
+ * last line on the screen but for tmux's note that the program is over. `screen`: with the lines that tmux wrapped joined again. Anything
+ * else is no refusal: missing one costs another start, and taking something else for one would cost the conversation.
  */
 export function endsWithClaudeRefusal(screen: string, id: string): boolean {
-  const lines = screen.split("\n").map((l) => l.replace(/\s+/g, "")).filter(Boolean);
-  const end = new RegExp(`^NoconversationfoundwithsessionID:${id}(?:Paneisdead\\(status\\d+,[A-Z][a-z]{2}[A-Z][a-z]{2}\\d{1,2}\\d\\d:\\d\\d:\\d\\d\\d{4}\\))?$`);
-  for (let n = 1; n <= Math.min(12, lines.length); n++) if (end.test(lines.slice(-n).join(""))) return true;
-  return false;
+  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (/^Pane is dead \(status \d+, [A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}\)$/.test(lines.at(-1) ?? "")) lines.pop();
+  return lines.at(-1) === `No conversation found with session ID: ${id}`;
 }
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
 /** #1217: the backend that owns the stored session id. */
@@ -8829,7 +8828,7 @@ export class Daemon extends EventEmitter {
   private async wakeWithoutRefusedConversation(): Promise<boolean> {
     if (!this.claudePlace() || this.backend?.launchedConversation?.() === "fresh") return false;
     let paneText: string | undefined;
-    try { paneText = await this.tmux?.capturePaneWithHistory(50); } catch { /* pane may be gone */ }
+    try { paneText = await this.tmux?.capturePaneJoined(50); } catch { /* pane may be gone */ }
     this.startupAdmission?.();
     if (!await this.claudeRefused(paneText)) return false; this.startupAdmission?.();
     await this.logFailedStart("resume", 1); this.startupAdmission?.();
