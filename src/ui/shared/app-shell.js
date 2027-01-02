@@ -1507,11 +1507,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       const seen = Number(seenHere[orientation()] ?? kbLearned()[orientation()]);
       return seen > KEYBOARD_MIN_PX && seen < tallest * 0.75 ? seen : Math.round(tallest * (orientation() === "landscape" ? 0.6 : 0.43));
     };
-    // M-6017: for chat/box pre-rise guess, prefer the non-composing base opening height and cap portrait fallback at 364 px
-    // (Pro Max 956 pt otherwise guesses 0.43 * 956 = 411 px and overshoots by ~20–45 px before visualViewport.resize arrives).
+    // M-6017 (Prism S-1856 / dfea0ecd): for chat/box pre-rise guess, use only settled pre-IME opening height (never raw
+    // seenHere / kbLearned, which a quick compositionend could populate with an IME-expanded height), or cap portrait fallback at 364 px.
     const kbOpenGuess = () => {
       const ori = orientation();
-      const seen = Number(seenOpen[ori] ?? kbOpenLearned()[ori] ?? seenHere[ori] ?? kbLearned()[ori]);
+      const seen = Number(seenOpen[ori] ?? kbOpenLearned()[ori]);
       if (seen > KEYBOARD_MIN_PX && seen < tallest * 0.75) return seen;
       return ori === "landscape" ? Math.round(tallest * 0.6) : Math.min(364, Math.round(tallest * 0.43));
     };

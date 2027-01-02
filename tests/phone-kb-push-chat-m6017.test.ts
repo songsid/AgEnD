@@ -320,6 +320,28 @@ describe("M-6017: push-mode slim swap before rise, viewport-settled close, and c
       const coldLift = parseFloat(dock.style["--kb-lift"] || "0");
       expect(coldLift, "Pro Max cold-start portrait lift capped at 364 px (eliminates 47 px overshoot)").toBe(364);
 
+      // Part A2 (Prism dfea0ecd): quick composition starts BEFORE 300 ms settle (356 px -> compositionstart at 50 ms ->
+      // 386 px -> compositionend -> blur). Raw seenHere holds 386, but no settled pre-IME sample qualified -> next open
+      // must use the capped 364 px default, NEVER raw seenHere (386 px)!
+      vv.height = 956 - 356; vv.emit("resize");
+      await new Promise((r) => setTimeout(r, 50));
+      fire(msgIn, "compositionstart", { data: "" });
+      vv.height = 956 - 386; vv.emit("resize");
+      await settle(2);
+      fire(msgIn, "compositionend", { data: "快" });
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      vv.height = 956; vv.emit("resize");
+      await new Promise((r) => setTimeout(r, 260));
+      await settle(2);
+      expect(dock.style["--kb-lift"] || "", "keyboard closed cleanly after quick composition").toBe("");
+
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      msgIn.focus(); fire(msgIn, "focusin");
+      fire(msgIn, "pointerup", { pointerType: "touch" }); fire(msgIn, "click");
+      await settle(2);
+      const quickLift = parseFloat(dock.style["--kb-lift"] || "0");
+      expect(quickLift, "after quick composition with no settled pre-IME sample, falls back to capped 364 px (never raw seenHere 386)").toBe(364);
+
       // Real keyboard fires a mid-rise reading (170 px) before reaching its resting 356 px height (Prism S-1856 P2 #2),
       // then settles for >300 ms, then Zhuyin composition expands candidate bar to 386 px (+30 px).
       vv.height = 956 - 170; vv.emit("resize");
