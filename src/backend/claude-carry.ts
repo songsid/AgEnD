@@ -143,14 +143,18 @@ async function newestOtherTranscript(dir: string, except: string): Promise<numbe
 
 /** M-5961: a start can move a version aside each time it copies: the newest few of a conversation are kept, each with its folder. */
 const KEEP_BACKUPS = 3;
-async function pruneBackups(dir: string, sid: string): Promise<void> {
+/** When these were moved aside (ms, oldest first). Only names that carryBackupName gives: whatever else somebody put beside them is not AgEnD's. */
+async function backupTimes(dir: string, base: string): Promise<number[]> {
+  const at = (n: string) => Date.parse(n.slice(`${base}.agend-backup-`.length).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3}Z)$/, "T$1:$2:$3.$4"));
+  return (await readdir(dir).catch(() => [])).filter((n) => n.startsWith(`${base}.agend-backup-`) && Number.isFinite(at(n)) && n === carryBackupName(base, at(n))).map(at).sort((x, y) => x - y);
+}
+/** `made`: the one this copy has just moved aside. It is never one of the old ones. */
+async function pruneBackups(dir: string, sid: string, made: number): Promise<void> {
   try {
-    // Only names that carryBackupName gives: whatever else somebody put beside them is not AgEnD's to remove.
-    const names = await readdir(dir), timesOf = (base: string) => names.flatMap((n) => n.startsWith(base) ? /^\.agend-backup-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z)$/.exec(n.slice(base.length))?.[1] ?? [] : []).sort();
-    const name = `${sid}.jsonl`, versions = timesOf(name), old = versions.slice(0, -KEEP_BACKUPS), remove = (base: string, time: string) => rm(join(dir, `${base}.agend-backup-${time}`), { recursive: true, force: true });
+    const name = `${sid}.jsonl`, versions = await backupTimes(dir, name), old = versions.slice(0, -KEEP_BACKUPS).filter((v) => v !== made), remove = (base: string, at: number) => rm(join(dir, carryBackupName(base, at)), { recursive: true, force: true });
     // A folder belongs to the version it was moved aside with. AgEnD 2.5.1 named it a moment later than its transcript.
-    for (const time of timesOf(sid)) { const of = versions.filter((v) => v <= time).at(-1); if (versions.length && (!of || old.includes(of))) await remove(sid, time); }
-    for (const time of old) await remove(name, time);
+    for (const at of await backupTimes(dir, sid)) { const of = versions.filter((v) => v <= at).at(-1); if (versions.length && (of === undefined || old.includes(of))) await remove(sid, at); }
+    for (const at of old) await remove(name, at);
   } catch { /* one too many is no harm */ }
 }
 
@@ -173,7 +177,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
   const before = await stat(target).catch(() => null);
   const unchanged = async () => { const st = await stat(target).catch(() => null);
     return before ? !!st && st.size === before.size && st.mtimeMs === before.mtimeMs : !st; };
-  let replacedOlderCopy = false, backup: string | null = null, backupFolder: string | null = null;
+  let replacedOlderCopy = false, backup: string | null = null, backupFolder: string | null = null, backupAt = 0;
   if (before) {
     if (!await isOlderCopy(target, before.size, source, sourceSize).catch(() => false)) {
       // M-3629: another history of this conversation (each profile went on with it). The source goes over it only when
@@ -185,7 +189,9 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
           : "the new profile already holds a version of this conversation at least as new" };
       }
       if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
-      const at = (req.now ?? Date.now)(); backup = carryBackupName(name, at); backupFolder = join(toDir, carryBackupName(sid, at));   // one time for both: they are one version
+      // One time for both: they are one version. Later than any kept one, also after the clock was set back: the names say which is the newest.
+      backupAt = Math.max((req.now ?? Date.now)(), ...[...await backupTimes(toDir, name), ...await backupTimes(toDir, sid)].map((at) => at + 1));
+      backup = carryBackupName(name, backupAt); backupFolder = join(toDir, carryBackupName(sid, backupAt));
     }
     else if (!await unchanged()) return { carried: false, reason: "the new profile's copy of this conversation changed while it was being compared" };
     replacedOlderCopy = true;
@@ -252,7 +258,7 @@ export async function carryClaudeConversation(req: CarryRequest): Promise<CarryR
     return { carried: false, reason: `could not date the copy as the newest: ${(err as Error).message}` };
   }
 
-  if (backup && req.sourceIsOwn) await pruneBackups(toDir, sid);
+  if (backup && req.sourceIsOwn) await pruneBackups(toDir, sid, backupAt);
   if (evidence && req.recordSource) {
     try { await req.recordSource(source, key, sid, evidence); }
     catch { /* A missing receipt keeps the transcript out of cleanup. Carry still succeeded. */ }

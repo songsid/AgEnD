@@ -576,9 +576,18 @@ describe("M-3629 another history in the new profile: the newer one by its last t
       for (const i of [1, 2, 3, 4]) writeFileSync(join(w.toProj, file(i)), String(i));
       // 2 had no folder. 3's was named a little later than its transcript, as AgEnD 2.5.1 did; the one before 1 lost its transcript to 2.5.1's clean-up.
       for (const name of [folder(0), folder(1), folder(3, 7), folder(4)]) mkdirSync(join(w.toProj, name));
-      const mine = [`${SID}.jsonl.agend-backup-mine`, `${SID}.agend-backup-2020`, `${file(1)}.txt`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
+      const mine = [`${SID}.jsonl.agend-backup-mine`, `${SID}.agend-backup-2020`, `${file(1)}.txt`, `${SID}.jsonl.agend-backup-2020-13-45T00-00-00-000Z`]; for (const n of mine) writeFileSync(join(w.toProj, n), "mine");
       mkdirSync(join(w.toProj, SID)); expect(await carry(w, { now: () => NOW, sourceIsOwn: true })).toMatchObject({ carried: true, backedUp: carryBackupName(`${SID}.jsonl`, NOW), backedUpFolder: carryBackupName(SID, NOW) });
       expect(kept(w)).toEqual([...mine, file(3), file(4), carryBackupName(`${SID}.jsonl`, NOW), folder(3, 7), folder(4), carryBackupName(SID, NOW)].sort());
+    });
+    it("Fable on #6287: with the clock set back, the version just moved aside is the newest all the same: kept now, and at the next times", async () => {
+      const w = setup(turns(3, 0, "a"), "1"), day = 86_400_000, back = NOW - 10 * day, read = (n: string) => readFileSync(join(w.toProj, n), "utf8"), versions = () => kept(w).filter((n) => n.includes(".jsonl."));
+      for (const i of [1, 2, 3]) { writeFileSync(join(w.toProj, carryBackupName(`${SID}.jsonl`, NOW - (3 - i) * day)), `before ${i}`); mkdirSync(join(w.toProj, carryBackupName(SID, NOW - (3 - i) * day))); }
+      for (const [i, left] of [[1, ["before 2", "before 3", "1"]], [2, ["before 3", "1", "2"]], [3, ["1", "2", "3"]], [4, ["2", "3", "4"]]] as const) {
+        writeFileSync(join(w.toProj, `${SID}.jsonl`), String(i)); rmSync(join(w.toProj, SID), { recursive: true, force: true }); mkdirSync(join(w.toProj, SID)); writeFileSync(join(w.toProj, SID, "x"), String(i));
+        const r = await carry(w, { now: () => back, sourceIsOwn: true }); if (!r.carried) throw Error(r.reason);
+        expect(read(r.backedUp!), `time ${i}`).toBe(String(i)); expect(read(join(r.backedUpFolder!, "x"))).toBe(String(i)); expect(versions().map(read)).toEqual(left); expect(kept(w).filter((n) => !n.includes(".jsonl.")).map((n) => n.slice(SID.length))).toEqual(versions().map((n) => n.slice(`${SID}.jsonl`.length)));
+      }
     });
     it("one version has one time, though the clock goes on meanwhile", async () => {
       const w = setup(turns(3, 0, "a"), turns(1, 90, "now")); mkdirSync(join(w.toProj, SID)); let clock = NOW; const r = await carry(w, { now: () => clock++, sourceIsOwn: true }); if (!r.carried) throw Error(r.reason);
