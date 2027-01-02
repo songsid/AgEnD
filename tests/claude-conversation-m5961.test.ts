@@ -254,12 +254,16 @@ describe("an agent without a record: its first start after the update (M-5980)",
     it("a link or a folder in another account's place is never read, so nothing waits for it", () => {
       file(B, 1, said(1, 5), 5); mkdirSync(dirname(at(A, 1)), { recursive: true }); symlinkSync(at(B, 1), at(A, 1)); mkdirSync(at(C, 1), { recursive: true }); expect(find()).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(find().own).not.toHaveProperty("unseen");
     });
-    it("an account whose folder can't be entered counts where Claude was last, or if no other copy can be read; else the agent goes on", async () => {
+    it("an account whose folder can't be entered sends no agent into a new conversation: the good copy goes on without a word, wherever Claude was last", async () => {
       file(B, 1, said(1, 5), 5); mkdirSync(projects(A), { recursive: true }); chmodSync(projects(A), 0); try {
-        for (const last of [null, at(B, 1), "elsewhere"]) { if (last) line(last); expect(find(), String(last)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(find().own).not.toHaveProperty("unseen"); }
-        line(at(A, 1)); const r = find(); expect(r).toMatchObject({ own: { ...A, id: id(1), unseen: true, rivals: [{ ...B, id: id(1) }] } }); expect((await start(r)).due).toMatchObject([{ what: "unreadable" }]);
-        rmSync(at(B, 1)); rmSync(join(inst, "statusline.json")); expect(find()).toMatchObject({ own: { ...A, id: id(1), unseen: true } });
+        for (const last of [null, at(B, 1), at(A, 1)]) { if (last) line(last); const r = find(); expect(r, String(last)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); }
+        // There is no other: it can be in there, and nothing is lost by looking again.
+        rmSync(at(B, 1)); expect(find()).toMatchObject({ own: { ...A, id: id(1), unseen: true } });
       } finally { chmodSync(projects(A), 0o700); }
+    });
+    it("a file that showed itself as the later one still counts when its whole folder is away at a later start", async () => {
+      file(A, 1, said(1, 7), 7); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); let r = say(await start(find()), B); chmodSync(projects(A), 0); try { r = await start(r); expect(r).toMatchObject({ own: { ...A, unseen: true }, next: "new", due: [] }); } finally { chmodSync(projects(A), 0o700); }
+      chmodSync(at(A, 1), 0o600); expect(await start(r)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back" }] }); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 7));
     });
   });
   it("one that has not changed since the last turn that can be read holds nothing later: no word, and the agent goes on", async () => {
@@ -280,15 +284,20 @@ describe("an agent without a record: its first start after the update (M-5980)",
 });
 
 describe("what the record keeps (M-5980)", () => {
-  it("Fable on #6285: launch after launch while nothing can be read: the agent's own conversation never drops out, one notice waits, and it goes on once it can be read", async () => {
+  it("Fable on #6285: launch after launch while nothing can be read: the agent's own conversation never drops out, the chat hears it once, and it goes on once it can be read", async () => {
     const nothing = async () => { throw Error("nothing to copy"); }, folder = join(credentialProfileHome(dir, "claude-code", "a"), "projects");
     for (const launches of [1, 5, 6, 7, 30]) for (const hears of [false, true]) for (const named of [false, true]) {
       put(A, 1); let r = own(A, 1); chmodSync(folder, 0); try {
-        for (let i = 0; i < launches; i++) { const launch = randomUUID(); r = (await m.decideStart(a, r, A, false, nothing)).record; const l = m.decideLaunch(a, r, launch, A, null, null, { fresh: false }); expect(l.resume).toBe(false); r = l.record; expect(r.due.map((d) => d.what)).toEqual(["unreadable"]); if (hears) r = say(r, A); r = m.closeLaunch(a, r, named ? { launch, id: l.launch.id } : null); m.writeConversationRecord(inst, r); r = m.readConversationRecord(inst)!; }
+        for (let i = 0; i < launches; i++) { const launch = randomUUID(); r = (await m.decideStart(a, r, A, false, nothing)).record; const l = m.decideLaunch(a, r, launch, A, null, null, { fresh: false }); expect(l.resume).toBe(false); r = l.record; expect(r.due.map((d) => d.what)).toEqual(hears && i ? [] : ["unreadable"]); if (hears) r = say(r, A); r = m.closeLaunch(a, r, named ? { launch, id: l.launch.id } : null); m.writeConversationRecord(inst, r); r = m.readConversationRecord(inst)!; }
       } finally { chmodSync(folder, 0o700); }
       expect(r.behind!.length).toBeLessThanOrEqual(6); const back = (await m.decideStart(a, r, A, false, nothing)).record, what = `${launches} launches, ${hears ? "heard" : "not heard"}`;
       expect(back, what).toMatchObject({ own: { ...A, id: id(1) }, next: "resume" }); expect(back.behind, what).toBeUndefined(); expect(back.due.map((d) => d.what), what).toEqual(hears ? ["back"] : []);
     }
+  });
+  it("a wake or a respawn while it can't be read at that moment: a conversation that was read before is given to Claude all the same; one that never was is not, so what waits behind it isn't lost", () => {
+    const wake = (r: m.ConversationRecord) => m.decideLaunch(a, r, L(2), A, null, null, { fresh: false }); put(A, 1); chmodSync(at(A, 1), 0);
+    expect(wake(own(A, 1, ran(A, 1, false)))).toMatchObject({ resume: true, launch: { ...A, id: id(1) }, record: { own: { ...A, id: id(1) }, next: "resume", due: [] } }); chmodSync(at(A, 1), 0o600);
+    put(A, 2); chmodSync(at(A, 2), 0); const r = wake(own(B, 1, { next: "new", ...ran(A, 2, true) })); expect(r.resume).toBe(false); expect(r.launch.id).not.toBe(id(2)); expect(r.record).toMatchObject({ own: { ...A, id: id(2), unseen: true }, behind: [{ ...B, id: id(1) }], due: [{ what: "unreadable" }] }); chmodSync(at(A, 2), 0o600);
   });
   it("Fable on #6285: one that Claude had named, couldn't be read, and is gone at the next start: the chat hears it; one that only AgEnD gave an id to wasn't there", async () => {
     const nothing = async () => { throw Error("nothing to copy"); }; put(A, 1); put(A, 2); chmodSync(at(A, 2), 0); const r = m.settle(a, own(A, 1, ran(A, 1, false)), L(1), status(2)); expect(r.own).toEqual({ ...A, id: id(2), unseen: true, named: true }); m.writeConversationRecord(inst, r); rmSync(at(A, 2), { force: true });
