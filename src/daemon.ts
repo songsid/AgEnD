@@ -8820,7 +8820,7 @@ export class Daemon extends EventEmitter {
     let paneText: string | undefined;
     try { paneText = await this.tmux?.capturePaneWithHistory(50); } catch { /* pane may be gone */ }
     this.startupAdmission?.();
-    if (!this.paneSaysNoConversation(paneText)) return false;
+    if (!await this.claudeRefused(paneText)) return false; this.startupAdmission?.();
     await this.logFailedStart("resume", 1); this.startupAdmission?.();
     this.conversationRefused();
     await this.killProcessTree("SIGTERM", "wake: Claude does not know the conversation"); this.startupAdmission?.();
@@ -17369,6 +17369,15 @@ export class Daemon extends EventEmitter {
     // phrasing this always used.
     const pattern = this.backend?.resumeMissingPattern?.() ?? LEGACY_NO_CONVERSATION;
     return pattern.test(paneText);
+  }
+
+  /**
+   * M-5980: Claude's own last word on the conversation of this launch. A screen can hold such words from a chat, or from a file the agent
+   * read: so Claude has to be over, and the sentence has to name the conversation. A narrow screen can break it anywhere.
+   */
+  private async claudeRefused(paneText: string | undefined): Promise<boolean> {
+    const record = readConversationRecord(this.instanceDir), id = record?.launch?.launch === this.notedClaudeLaunch ? record?.launch?.id : undefined;
+    return !!paneText && !!id && new RegExp(`noconversationfound[a-z:]{0,40}${id}`, "i").test(paneText.replace(/\s+/g, "")) && await this.cliEnded();
   }
 
   /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */
