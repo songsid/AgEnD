@@ -151,12 +151,11 @@ export function said(record: ConversationRecord, notice: Due, to: Place): Conver
 export interface StatusLine { launch: string; id: string }
 /** Claude's own word on which conversation a launch is in. Only the id is taken from it. */
 export function readStatusLine(instanceDir: string): StatusLine | null {
-  try {
-    const path = join(instanceDir, "statusline.json"), st = lstatSync(path);
-    if (!st.isFile() || st.size > 65_536) return null;
-    const v = JSON.parse(readFileSync(path, "utf8"));
-    return isConversationId(v?._agendLaunchId) && isConversationId(v?.session_id) ? { launch: v._agendLaunchId, id: v.session_id } : null;
-  } catch { return null; }
+  const v = statusFile(instanceDir);
+  return isConversationId(v?._agendLaunchId) && isConversationId(v?.session_id) ? { launch: v._agendLaunchId, id: v.session_id } : null;
+}
+function statusFile(instanceDir: string): any {
+  try { const path = join(instanceDir, "statusline.json"), st = lstatSync(path); return st.isFile() && st.size <= 65_536 ? JSON.parse(readFileSync(path, "utf8")) : null; } catch { return null; }
 }
 /**
  * M-6008: whether the launch that runs now has gone on in a copy of its conversation, by Claude's own files: its status line names another
@@ -338,26 +337,27 @@ export function findConversation(a: Accounts, instanceDir: string, to: Place): C
   const ids = [...new Set([named, status?.id].filter(isConversationId).map((id) => id.toLowerCase()))];
   let accounts: Array<string | null> = [];
   try { accounts = readdirSync(join(a.dataDir, "credential-profiles", "claude-code"), { withFileTypes: true }).filter((e) => e.isDirectory() && isAccount(e.name)).map((e) => e.name); } catch { /* the shared login only */ }
-  const latest = latestOf(a, ids.flatMap((id) => [to.account, ...[null, ...accounts].filter((x) => x !== to.account)].map((account) => ({ account, folder: to.folder, id }))), to, true);
+  const latest = latestOf(a, ids.flatMap((id) => [to.account, ...[null, ...accounts].filter((x) => x !== to.account)].map((account) => ({ account, folder: to.folder, id }))), to, String(statusFile(instanceDir)?.transcript_path ?? ""));   // only compared with the paths computed here, never opened: the agent can write that file
   return latest === "unclear" ? toSay(none, "unreadable") : latest ? { ...none, own: latest, next: "resume" } : none;
 }
 /**
  * Of these copies the one with the latest turn; null: none has any. One that can't be read, and changed after that turn, can have a later
  * one: then it is that one, unseen, with the others as its rivals. Claude writes more than turns into a file, so its date can only rule
  * it out. "unclear": two went on differently at the same time, or don't say when.
- * Not such a one is what can never be read, a link or a folder in its place. Nor, at the `first` look, one in a folder that hides whether
- * there is any, unless no other can be read: else one account that can't be opened would take every agent's conversation away.
+ * Not such a one is what can never be read, a link or a folder in its place. Nor, at the first look (`last`: the file Claude's status line
+ * named then), one in a folder that hides whether there is any: it counts where Claude was last, or if no other can be read. Else one
+ * account that can't be opened would take every agent's conversation away.
  */
-function latestOf(a: Accounts, copies: Conversation[], to: Place, first = false): Own | null | "unclear" {
-  const found = new Map<string, { own: Conversation; at: number | null; turn: string; size: number }>(), hidden: Array<{ own: Conversation; changed: number }> = [];
+function latestOf(a: Accounts, copies: Conversation[], to: Place, last?: string): Own | null | "unclear" {
+  const found = new Map<string, { own: Conversation; at: number | null; turn: string; size: number }>(), hidden: Array<{ own: Conversation; changed: number; path: string }> = [];
   for (const own of copies) {
     const path = conversationPath(a, own), said = lookAt(a, own) === "turn" ? claudeLastSaid(path) : null;
     if (said && said !== "unreadable") try { const real = realpathSync(path); if (!found.has(real)) found.set(real, { own, ...said, size: statSync(path).size }); continue; } catch { /* gone meanwhile */ }
-    const changed = changedAt(path); if (changed !== null && lookAt(a, own) === "unreadable" && isThere(accountRoot(a, own.account))) hidden.push({ own, changed });
+    const changed = changedAt(path); if (changed !== null && lookAt(a, own) === "unreadable" && isThere(accountRoot(a, own.account))) hidden.push({ own, changed, path });
   }
   // The same last turn: copies of one state. The one in place is as good, else the longer has the later bookkeeping lines.
   const readable = [...found.values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || Number(y.own.account === to.account) - Number(x.own.account === to.account) || y.size - x.size), best = readable[0];
-  const [newest, ...later] = hidden.filter((h) => !best || h.changed > (best.at ?? 0) && (h.changed !== Infinity || !first)).sort((x, y) => y.changed - x.changed).map((h) => h.own);
+  const [newest, ...later] = hidden.filter((h) => !best || h.changed > (best.at ?? 0) && (h.changed !== Infinity || last === undefined || h.path === last)).sort((x, y) => y.changed - x.changed).map((h) => h.own);
   if (newest) return { ...newest, unseen: true, rivals: [...readable.map((c) => c.own), ...later].slice(0, RIVALS) };
   if (!best) return null;
   return readable.length > 1 && readable.some((c) => c.at === null || c.at === best.at && c.turn !== best.turn) ? "unclear" : best.own;

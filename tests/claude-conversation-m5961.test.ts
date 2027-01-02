@@ -254,11 +254,12 @@ describe("an agent without a record: its first start after the update (M-5980)",
     it("a link or a folder in another account's place is never read, so nothing waits for it", () => {
       file(B, 1, said(1, 5), 5); mkdirSync(dirname(at(A, 1)), { recursive: true }); symlinkSync(at(B, 1), at(A, 1)); mkdirSync(at(C, 1), { recursive: true }); expect(find()).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(find().own).not.toHaveProperty("unseen");
     });
-    it("an account whose folder can't be entered sends no agent into a new conversation: the good copy goes on without a word, wherever Claude was last", async () => {
+    it("an account whose folder can't be entered sends no agent into a new conversation: the good copy goes on without a word, unless Claude was last in there", async () => {
       file(B, 1, said(1, 5), 5); mkdirSync(projects(A), { recursive: true }); chmodSync(projects(A), 0); try {
-        for (const last of [null, at(B, 1), at(A, 1)]) { if (last) line(last); const r = find(); expect(r, String(last)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); }
+        for (const last of [null, at(B, 1), "elsewhere"]) { if (last) line(last); const r = find(); expect(r, String(last)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); }
+        line(at(A, 1)); const r = find(); expect(r).toMatchObject({ own: { ...A, id: id(1), unseen: true, rivals: [{ ...B, id: id(1) }] } }); expect((await start(r)).due).toMatchObject([{ what: "unreadable" }]);
         // There is no other: it can be in there, and nothing is lost by looking again.
-        rmSync(at(B, 1)); expect(find()).toMatchObject({ own: { ...A, id: id(1), unseen: true } });
+        rmSync(at(B, 1)); rmSync(join(inst, "statusline.json")); expect(find()).toMatchObject({ own: { ...A, id: id(1), unseen: true } });
       } finally { chmodSync(projects(A), 0o700); }
     });
     it("a file that showed itself as the later one still counts when its whole folder is away at a later start", async () => {
