@@ -21,6 +21,7 @@
 /* With the controls under the message box: Sub-topics and a tag such as Paused stay whole, and the name gives way, as today. */
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title:not(:has(.rt-box, .chat-cli)) .panel-sub:has(.sub-topic-hd, .chat-exception) { display: flex; flex: none; align-items: center; gap: var(--s-2); max-width: calc(100% - 3.5rem); }
 .p-chat > .panel-head:not(.ws-pane-head) .panel-title:not(:has(.rt-box, .chat-cli)) .panel-sub > :is(.sub-topic-hd, .sub-topic-chip, .chat-exception) { flex: none; }
+.p-chat > .panel-head:not(.ws-pane-head) .panel-title:not(:has(.rt-box, .chat-cli)) h1 { flex: 0 1 auto; min-width: 0; }
 .ws-pane-head .rt-box { display: none; }
 
 /* 1B: one button on the quiet line under the message box, at its right end; it takes nothing from the box. */
