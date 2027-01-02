@@ -209,15 +209,45 @@ describe("an agent without a record: its first start after the update (M-5980)",
 
   it("a copy that can't be read and changed after the last turn of the others can be the latest: a new one, the chat hears it, and it comes back once it can be read", async () => {
     file(A, 1, said(1, 5), 5); file(B, 1, said(1, 1), 1); chmodSync(at(A, 1), 0);
-    const r = find(); expect(r).toMatchObject({ own: { ...A, id: id(1), unseen: true }, behind: [{ ...B, id: id(1) }] });
+    const r = find(); expect(r).toMatchObject({ own: { ...A, id: id(1), unseen: true, rivals: [{ ...B, id: id(1) }] } });
     m.writeConversationRecord(inst, r); expect(m.readConversationRecord(inst)).toEqual(r);
     const first = await start(r); expect(first).toMatchObject({ next: "new", due: [{ what: "unreadable", about: id(1) }] });
-    chmodSync(at(A, 1), 0o600); const second = await start(say(first, B)); expect(second).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back", about: id(1) }] }); expect(second.own).not.toHaveProperty("unseen"); expect(second.behind).toBeUndefined();
+    chmodSync(at(A, 1), 0o600); const second = await start(say(first, B)); expect(second).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back", about: id(1) }] }); expect(second.own).toEqual({ ...B, id: id(1) });
     expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 5));
   });
-  it("it turns out to hold nothing: the one behind it goes on", async () => {
+  it("it turns out to hold nothing: the one that can be read goes on", async () => {
     file(A, 1, title(1), 5); file(B, 1, said(1, 1), 1); chmodSync(at(A, 1), 0); const first = await start(find()); chmodSync(at(A, 1), 0o600);
     expect(await start(first)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect((await start(say(first, B))).due).toMatchObject([{ what: "back", about: id(1) }]); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 1));
+  });
+  it("Prism on #6285: changed later, but its last turn is the older one: once it can be read, the one with the later turn goes on, and nothing is copied over it", async () => {
+    // A: a turn at 1, Claude's own lines until 6. B: a turn at 5.
+    file(A, 1, said(1, 1) + title(1), 6); file(B, 1, said(1, 1) + said(1, 5), 5); const b = readFileSync(at(B, 1), "utf8"); chmodSync(at(A, 1), 0);
+    const first = await start(find()); expect(first).toMatchObject({ own: { ...A, id: id(1), unseen: true }, next: "new", due: [{ what: "unreadable" }] }); m.writeConversationRecord(inst, say(first, B)); chmodSync(at(A, 1), 0o600);
+    for (const to of [B, A, C]) { const s = await m.decideStart(a, m.readConversationRecord(inst)!, to, false, copy); expect(s.record).toMatchObject({ own: { ...to, id: id(1) }, next: "resume", due: [{ what: "back" }] }); expect(readFileSync(at(to, 1), "utf8")).toBe(b); file(A, 1, said(1, 1) + title(1), 6); }
+    // The same for a wake, which copies nothing: in place it goes on with B's.
+    expect(m.decideLaunch(a, { ...m.readConversationRecord(inst)!, launch: { ...B, id: id(2), launch: L(1), began: true } }, L(2), B, null, null, { fresh: false })).toMatchObject({ resume: true, launch: { ...B, id: id(1) } });
+  });
+  it("several that can't be read: each is compared once it can be, and the latest turn of all wins, whatever the order", async () => {
+    for (const order of [[A, C], [C, A]]) {
+      file(A, 1, said(1, 7), 9); file(B, 1, said(1, 5), 5); file(C, 1, said(1, 6) + title(1), 20); for (const p of [A, C]) chmodSync(at(p, 1), 0);
+      let r = await start(find()); expect(r.own!.rivals).toHaveLength(2); chmodSync(at(order[0]!, 1), 0o600); r = await start(say(r, B)); if (order[0] === C) expect(r).toMatchObject({ own: { ...A, unseen: true }, next: "new", due: [] });
+      chmodSync(at(order[1]!, 1), 0o600); r = await start(say(r, B)); expect(r).toMatchObject({ own: { ...B, id: id(1) }, next: "resume" }); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 7));
+    }
+  });
+  it("a tie with one that can't be read: the same last turn is one state, another at the same time is taken unsaid by nobody", async () => {
+    for (const [other, same] of [["1-5", true], ["another", false]] as const) {
+      file(A, 1, said(1, 5, other) + title(1), 8); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const first = say(await start(find()), B); chmodSync(at(A, 1), 0o600);
+      expect(await start(first)).toMatchObject(same ? { own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back" }] } : { own: null, next: "new", due: [{ what: "unreadable" }] });
+    }
+  });
+  it("two that went on differently can be settled by a third that can't be read yet", async () => {
+    file(A, 1, said(1, 2, "one"), 2); file(B, 1, said(1, 2, "another"), 2); file(C, 1, said(1, 9), 9); chmodSync(at(C, 1), 0); const first = say(await start(find()), B); expect(first.own).toMatchObject({ ...C, unseen: true }); chmodSync(at(C, 1), 0o600);
+    expect(await start(first)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume" }); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 9));
+  });
+  it("work in the new conversation that can't be read either: the comparison waits behind it, and is made all the same", async () => {
+    file(A, 1, said(1, 1) + title(1), 6); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const first = say(await start(find()), B); put(B, 2, title(2)); chmodSync(at(B, 2), 0);
+    const r = m.closeLaunch(a, { ...first, launch: { ...B, id: id(2), launch: L(1), began: true } }, null); expect(r).toMatchObject({ own: { ...B, id: id(2), unseen: true }, behind: [{ ...A, unseen: true, rivals: [{ ...B, id: id(1) }] }] }); m.writeConversationRecord(inst, r);
+    chmodSync(at(A, 1), 0o600); chmodSync(at(B, 2), 0o600); expect(await start(m.readConversationRecord(inst)!)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume" }); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 5));
   });
   it("one that has not changed since the last turn that can be read holds nothing later: no word, and the agent goes on", async () => {
     file(A, 1, said(1, 1), 1); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const r = find(); expect(r).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); chmodSync(at(A, 1), 0o600);

@@ -32,8 +32,9 @@ export type Notice = "copy-failed" | "unreadable" | "gone" | "may-be-missing" | 
 /** `id`: this occurrence, from here to the chat's answer. `about`: the conversation it is about, where it is about one: only that one makes it untrue, or `back` true. */
 export interface Due { id: string; what: Notice; about?: string }
 export interface Told { id: string; account: string | null; what: Notice }
-/** `unseen`: it was selected, or launched, and couldn't be read since: whether anything of anybody's is in it is not known yet. */
-export interface Own extends Conversation { unseen?: true }
+/** `unseen`: it was selected, or launched, and couldn't be read since: whether anything of anybody's is in it is not known yet.
+ * `rivals`: found without a record, so each of these can be the latest instead. Which one is, only their last turns say, once it can be read: a file's date doesn't. */
+export interface Own extends Conversation { unseen?: true; rivals?: Conversation[] }
 export interface ConversationRecord {
   v: 1;
   /** null: cleared, on purpose. */
@@ -52,7 +53,7 @@ export interface ConversationRecord {
   told?: Told[];
 }
 
-const FILE = "claude-conversation.json", MAX_BYTES = 65_536, KNOWN = 200, DUE = 20, BEHIND = 5, TOLD = 50;
+const FILE = "claude-conversation.json", MAX_BYTES = 65_536, KNOWN = 200, DUE = 20, BEHIND = 5, TOLD = 50, RIVALS = 50;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isConversationId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 const isAccount = (v: unknown): v is string | null => v === null || typeof v === "string" && isCredentialProfileName(v) && !isSharedCredentialProfile(v);
@@ -75,7 +76,7 @@ export function readConversationRecord(instanceDir: string): ConversationRecord 
     const l = v.launch, launch: LaunchNote | null = isConversation(l) && isConversationId((l as any).launch) && typeof (l as any).began === "boolean"
       ? { account: l.account, folder: l.folder, id: l.id, launch: (l as any).launch, began: (l as any).began, ...((l as any).switched === true ? { switched: true as const } : {}) } : null;
     const isNotice = (x: unknown): x is Notice => ["copy-failed", "unreadable", "gone", "may-be-missing", "clear-unseen", "back"].includes(x as string);
-    const told = v.told ? [v.told].flat().filter((x: any) => isConversationId(x?.id) && isAccount(x.account) && isNotice(x.what)).slice(-TOLD).map((x: any): Told => ({ id: x.id, account: x.account, what: x.what })) : [], own = (o: any): Own => ({ account: o.account, folder: o.folder, id: o.id, ...(o.unseen === true ? { unseen: true as const } : {}) });
+    const told = v.told ? [v.told].flat().filter((x: any) => isConversationId(x?.id) && isAccount(x.account) && isNotice(x.what)).slice(-TOLD).map((x: any): Told => ({ id: x.id, account: x.account, what: x.what })) : [], own = (o: any): Own => ({ account: o.account, folder: o.folder, id: o.id, ...(o.unseen === true ? { unseen: true as const, ...(Array.isArray(o.rivals) ? { rivals: o.rivals.filter(isConversation).slice(0, RIVALS).map((c: Conversation) => ({ account: c.account, folder: c.folder, id: c.id })) } : {}) } : {}) });
     const behind = Array.isArray(v.behind) ? v.behind.filter(isConversation).slice(0, BEHIND).map(own) : [];
     return { v: 1, own: v.own && own(v.own), ...(behind.length ? { behind } : {}), next: v.next, launch,
       known: Array.isArray(v.known) ? v.known.filter(isConversationId).slice(-KNOWN) : [], ...(isConversationId(v.line) ? { line: v.line } : {}), due: Array.isArray(v.due) ? v.due.filter((d: any) => isNotice(d?.what) && isConversationId(d.id)).slice(-DUE).map((d: any): Due => ({ id: d.id, what: d.what, ...(isConversationId(d.about) ? { about: d.about } : {}) })) : [], ...(told.length ? { told } : {}) };
@@ -236,13 +237,17 @@ function notReadSince(a: Accounts, record: ConversationRecord): ConversationReco
   return { ...record, own: { account: l.account, folder: l.folder, id: l.id, unseen: true }, behind: [...(record.own ? [record.own] : []), ...(record.behind ?? [])].slice(0, BEHIND), next: "resume" };
 }
 /** Now that it can be read: with something of anybody's in it, it is the agent's. With nothing, what waited behind it is again. */
-function lookInto(a: Accounts, record: ConversationRecord): ConversationRecord {
+function lookInto(a: Accounts, record: ConversationRecord, to: Place): ConversationRecord {
   let now = record;
   while (now.own?.unseen) {
-    const { unseen, ...own } = now.own, seen = lookAt(a, own), behind = now.behind ?? [];
-    if (seen === "unreadable") return now;
-    if (seen === "turn" && !(behind.length && claudeOnlyOpened(conversationPath(a, own)))) return { ...now, own, behind: undefined };
-    const rest: ConversationRecord = { ...now, due: now.due.filter((d) => !(d.about === own.id && didNotGoOn(d.what))), told: now.told?.filter((x) => x.id !== own.id || x.id === behind[0]?.id) };   // another account's copy of the same conversation: that it is back is still to be said
+    const { unseen, rivals, ...own } = now.own, seen = lookAt(a, own), behind = now.behind ?? [];
+    if (rivals) {
+      const latest = latestOf(a, [own, ...rivals], to);
+      if (latest === "unclear") return toSay(cleared(now), "unreadable");
+      if (latest) return { ...now, own: latest, ...(latest.unseen ? {} : { behind: undefined }) };
+    } else if (seen === "unreadable") return now;
+    else if (seen === "turn" && !(behind.length && claudeOnlyOpened(conversationPath(a, own)))) return { ...now, own, behind: undefined };
+    const rest: ConversationRecord = { ...now, due: now.due.filter((d) => !(d.about === own.id && didNotGoOn(d.what))), told: now.told?.filter((x) => x.id !== own.id) };
     now = behind.length ? { ...rest, own: behind[0]!, behind: behind.length > 1 ? behind.slice(1) : undefined, next: "new" } : cleared(rest);
   }
   return now;
@@ -293,7 +298,7 @@ export interface Started { record: ConversationRecord; left: Conversation | null
 export interface Copied { bytes: number; ms: number; replacedOlderCopy: boolean }
 /** Everything a start decides, once the last launch is closed; `copy` is the only thing it does. `fresh`: a new one was asked for. */
 export async function decideStart(a: Accounts, closed: ConversationRecord, to: Place, fresh: boolean, copy: (from: Conversation, to: Conversation) => Promise<({ carried: true } & Copied) | { carried: false; reason: string }>): Promise<Started> {
-  const record = lookInto(a, closed), left = record.own, plan = fresh ? null : planStart(a, record, to);
+  const record = lookInto(a, closed, to), left = record.own, plan = fresh ? null : planStart(a, record, to);
   if (!plan) return { record: cleared(record), left, copied: null };
   if (plan.kind === "resume") return { record: goesOn(record, record.own!), left, copied: null };
   if (plan.kind === "new") return { record: beginsNew(record, to, plan.why), left, copied: null, ...(plan.why ? { reason: plan.why === "gone" ? "the conversation could no longer be found" : "the conversation could not be opened" } : {}) };
@@ -328,19 +333,27 @@ export function findConversation(a: Accounts, instanceDir: string, to: Place): C
   const ids = [...new Set([named, status?.id].filter(isConversationId).map((id) => id.toLowerCase()))];
   let accounts: Array<string | null> = [];
   try { accounts = readdirSync(join(a.dataDir, "credential-profiles", "claude-code"), { withFileTypes: true }).filter((e) => e.isDirectory() && isAccount(e.name)).map((e) => e.name); } catch { /* the shared login only */ }
-  const found = new Map<string, { own: Conversation; at: number | null; turn: string; size: number }>(), hidden: Array<{ own: Own; changed: number }> = [];
-  for (const id of ids) for (const account of [to.account, ...[null, ...accounts].filter((x) => x !== to.account)]) {
-    const own: Conversation = { account, folder: to.folder, id };
-    const path = conversationPath(a, own), seen = lookAt(a, own), said = seen === "turn" ? claudeLastSaid(path) : null;
+  const latest = latestOf(a, ids.flatMap((id) => [to.account, ...[null, ...accounts].filter((x) => x !== to.account)].map((account) => ({ account, folder: to.folder, id }))), to);
+  return latest === "unclear" ? toSay(none, "unreadable") : latest ? { ...none, own: latest, next: "resume" } : none;
+}
+/**
+ * Of these copies the one with the latest turn; null: none has any. One that can't be read, and changed after that turn, can have a later
+ * one: then it is that one, unseen, with the others as its rivals. Claude writes more than turns into a file, so its date can only rule
+ * it out. "unclear": two went on differently at the same time, or don't say when.
+ */
+function latestOf(a: Accounts, copies: Conversation[], to: Place): Own | null | "unclear" {
+  const found = new Map<string, { own: Conversation; at: number | null; turn: string; size: number }>(), hidden: Array<{ own: Conversation; changed: number }> = [];
+  for (const own of copies) {
+    const path = conversationPath(a, own), said = lookAt(a, own) === "turn" ? claudeLastSaid(path) : null;
     if (said && said !== "unreadable") try { const real = realpathSync(path); if (!found.has(real)) found.set(real, { own, ...said, size: statSync(path).size }); continue; } catch { /* gone meanwhile */ }
-    if (lookAt(a, own) === "unreadable" && isThere(accountRoot(a, account))) hidden.push({ own: { ...own, unseen: true }, changed: changedAt(path) });
+    if (lookAt(a, own) === "unreadable" && isThere(accountRoot(a, own.account))) hidden.push({ own, changed: changedAt(path) });
   }
   // The same last turn: copies of one state. The one in place is as good, else the longer has the later bookkeeping lines.
-  const copies = [...found.values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || Number(y.own.account === to.account) - Number(x.own.account === to.account) || y.size - x.size), best = copies[0];
-  if (copies.length > 1 && copies.some((c) => c.at === null || c.at === best!.at && c.turn !== best!.turn)) return toSay(none, "unreadable");   // two went on differently at the same time
-  // One that can't be read, and changed after that turn, can hold the latest: it is looked into at every start until it shows, and the best of the others waits behind it.
-  const later = hidden.filter((h) => !best || h.changed > (best.at ?? 0)).sort((x, y) => y.changed - x.changed).map((h) => h.own), all = [...later.slice(0, BEHIND), ...(best ? [best.own] : [])];
-  return all.length ? { ...none, own: all[0]!, ...(all.length > 1 ? { behind: all.slice(1) } : {}), next: "resume" } : none;
+  const readable = [...found.values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || Number(y.own.account === to.account) - Number(x.own.account === to.account) || y.size - x.size), best = readable[0];
+  const [first, ...later] = hidden.filter((h) => !best || h.changed > (best.at ?? 0)).sort((x, y) => y.changed - x.changed).map((h) => h.own);
+  if (first) return { ...first, unseen: true, rivals: [...readable.map((c) => c.own), ...later].slice(0, RIVALS) };
+  if (!best) return null;
+  return readable.length > 1 && readable.some((c) => c.at === null || c.at === best.at && c.turn !== best.turn) ? "unclear" : best.own;
 }
 /** An account that is certainly not there hides nothing. */
 function isThere(root: string): boolean { try { statSync(root); return true; } catch (err) { return (err as NodeJS.ErrnoException).code !== "ENOENT"; } }
@@ -368,7 +381,7 @@ export function decideLaunch(a: Accounts, record: ConversationRecord, launch: st
 }
 /** No start came before this launch, so nothing was looked at or copied: a wake, a respawn. What is in place goes on if it can. */
 function again(a: Accounts, closed: ConversationRecord, to: Place): ConversationRecord {
-  const record = lookInto(a, closed), plan = planStart(a, record, to);
+  const record = lookInto(a, closed, to), plan = planStart(a, record, to);
   return plan.kind === "resume" ? record.next === "resume" ? record : goesOn(record, record.own!) : plan.kind === "new" && plan.why ? beginsNew(record, to, plan.why) : record;
 }
 /** Only with positive evidence that an AgEnD without this record ran in between: a status line that was not there before, of a launch no record named. */
