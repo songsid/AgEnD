@@ -935,7 +935,7 @@ const STRANDED_INPUT_MAX_ROUNDS = 3;
  * break anywhere, and with nothing after it but the note of its end. The same words higher up can be a chat, or a file the agent read.
  */
 export function endsWithClaudeRefusal(screen: string, id: string): boolean {
-  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), note = lines.findLastIndex((l) => /^(?:Pane is dead\b|EXITED rc=\d+$)/.test(l));
+  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), note = lines.map((l) => /^(?:Pane is dead\b|EXITED rc=\d+$)/.test(l)).lastIndexOf(true);
   if (note >= 0 && note >= lines.length - 3) lines.length = note;   // tmux's own line, broken into three at most
   const sentence = new RegExp(`^noconversationfound[a-z:]{0,40}${id}\\.?$`, "i");
   for (let n = 1, last = ""; n <= Math.min(8, lines.length); n++) { last = lines.at(-n)!.replace(/\s+/g, "") + last; if (sentence.test(last)) return true; }
