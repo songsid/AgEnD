@@ -932,12 +932,13 @@ const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
 /**
  * M-5980: whether Claude, now over, has refused this very conversation. Its sentence, word for word (measured on 2.1.356 and 2.1.358), has to be the
- * last line on the screen but for tmux's note that the program is over. `screen`: with the lines that tmux wrapped joined again. Anything
- * else is no refusal: missing one costs another start, and taking something else for one would cost the conversation.
+ * last line on the screen but for tmux's note that the program ended with 1. `screen`: with the lines that tmux wrapped joined again. Anything
+ * else is no refusal: missing one costs another start, and taking something else for one would cost the conversation. What a screen alone
+ * can't tell: an answer whose very last line is this sentence about its own conversation, and a Claude that then ends with 1 by itself.
  */
 export function endsWithClaudeRefusal(screen: string, id: string): boolean {
   const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (/^Pane is dead \(status \d+, [A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}\)$/.test(lines.at(-1) ?? "")) lines.pop();
+  if (/^Pane is dead \(status 1, [A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}\)$/.test(lines.at(-1) ?? "")) lines.pop();
   return lines.at(-1) === `No conversation found with session ID: ${id}`;
 }
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
@@ -8826,11 +8827,8 @@ export class Daemon extends EventEmitter {
    * the agent would stay paused, so a new one begins and the chat hears it, as at a start. Anything less certain stays a failed wake.
    */
   private async wakeWithoutRefusedConversation(): Promise<boolean> {
-    if (!this.claudePlace() || this.backend?.launchedConversation?.() === "fresh") return false;
-    let paneText: string | undefined;
-    try { paneText = await this.tmux?.capturePaneJoined(50); } catch { /* pane may be gone */ }
+    if (!this.claudePlace() || this.backend?.launchedConversation?.() === "fresh" || !await this.claudeRefused()) return false;
     this.startupAdmission?.();
-    if (!await this.claudeRefused(paneText)) return false; this.startupAdmission?.();
     await this.logFailedStart("resume", 1); this.startupAdmission?.();
     this.conversationRefused();
     await this.killProcessTree("SIGTERM", "wake: Claude does not know the conversation"); this.startupAdmission?.();
@@ -17382,9 +17380,11 @@ export class Daemon extends EventEmitter {
   }
 
   /** M-5980: Claude is over, and its own last word is that it doesn't know the conversation of this launch. */
-  private async claudeRefused(paneText: string | undefined): Promise<boolean> {
+  private async claudeRefused(): Promise<boolean> {
     const record = readConversationRecord(this.instanceDir), id = record?.launch?.launch === this.notedClaudeLaunch ? record?.launch?.id : undefined;
-    return !!paneText && !!id && endsWithClaudeRefusal(paneText, id) && await this.cliEnded();
+    // Over first, and read then: nothing comes after what is on the screen now.
+    if (!id || !await this.cliEnded()) return false;
+    try { return endsWithClaudeRefusal(await this.tmux!.capturePaneJoined(50), id); } catch { return false; }   // the pane is gone: nobody knows
   }
 
   /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */

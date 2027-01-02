@@ -296,10 +296,15 @@ describe("other ways a conversation changes", () => {
     });
     it("a refusal is Claude's sentence, word for word, as the last line but for tmux's note; anything else is none", () => {
       const refusal = `No conversation found with session ID: ${SID}`, dead = "Pane is dead (status 1, Sat Jan  2 18:00:00 2027)";
-      for (const before of ["", "> an earlier message\n● and its answer\n"]) for (const after of ["", "\n\n\n", `\n${dead}`, `\n\n\n${dead}\n\n`, "\nPane is dead (status 7, Thu Dec 31 09:05:59 2026)"]) { expect(endsWithClaudeRefusal(before + refusal + after, SID), after).toBe(true); expect(endsWithClaudeRefusal(before + refusal + after, OTHER)).toBe(false); }
+      for (const before of ["", "> an earlier message\n● and its answer\n"]) for (const after of ["", "\n\n\n", `\n${dead}`, `\n\n\n${dead}\n\n`, "\nPane is dead (status 1, Fri Jan  1 09:05:59 2027)"]) { expect(endsWithClaudeRefusal(before + refusal + after, SID), after).toBe(true); expect(endsWithClaudeRefusal(before + refusal + after, OTHER)).toBe(false); }
       const none = [`> ${refusal}`, `● ${refusal}`, `It said: ${refusal}`, `${refusal}.`, `${refusal} and more`, `${refusal}\nsomething else`, `No conversation found for customer: ${SID}`, `no conversation found with session id: ${SID}`, "No conversation found with session ID:", `No conversation found with session\nID: ${SID}`, "", "There was no previous session for that customer.",
-        `${refusal}\nEXITED rc=1\nError: something else`, `${refusal}\nEXITED rc=1`, `${refusal}\n${dead}\nError: something else`, `${refusal}\n${dead}\n${dead}`, `${refusal}\nPane is dead, they said`, `${refusal}\nPane is dead (status 1)`, `${refusal}\n${dead} or not`];
+        `${refusal}\nEXITED rc=1\nError: something else`, `${refusal}\nEXITED rc=1`, `${refusal}\n${dead}\nError: something else`, `${refusal}\n${dead}\n${dead}`, `${refusal}\nPane is dead, they said`, `${refusal}\nPane is dead (status 1)`, `${refusal}\n${dead} or not`, `${refusal}\nPane is dead (status 0, Fri Jan  1 09:05:59 2027)`, `${refusal}\nPane is dead (signal 9, Fri Jan  1 09:05:59 2027)`];
       for (const text of none) for (const after of ["", `\n${dead}`]) expect(endsWithClaudeRefusal(text + after, SID), JSON.stringify(text + after)).toBe(false);
+    });
+    it("Fable on #6289: the screen is read once Claude is over, not before", async () => {
+      const { r, fm, d } = await paused(`No conversation found with session ID: ${SID}`); const order: string[] = []; d.cliEnded.mockImplementation(async () => { order.push("over?"); return true; }); const read = d.tmux.capturePaneJoined; d.tmux.capturePaneJoined = async () => { order.push("read"); return read(); };
+      r.refuses.push(true); await r.wake(fm); expect(order.slice(0, 2)).toEqual(["over?", "read"]); expect(r.last().resume).toBe(false);
+      const gone = await paused(""); gone.d.tmux.capturePaneJoined = async () => { throw Error("can't find pane"); }; gone.r.refuses.push(true); await expect(gone.r.wake(gone.fm)).rejects.toThrow("did not become ready"); expect(readConversationRecord(gone.r.instance)).toMatchObject({ own: { id: SID } });
     });
     it("the new one doesn't come up either: the wake fails, and the next one begins it and says so", async () => {
       const { r, fm } = await paused(`No conversation found with session ID: ${SID}`); r.refuses.push(true, true); await expect(r.wake(fm)).rejects.toThrow("did not become ready"); expect(heard(fm)).toEqual([]); expect(dueNow(r)).toEqual(["gone"]);
