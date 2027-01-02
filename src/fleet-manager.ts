@@ -1,6 +1,6 @@
 import { peekInFlightTurnMarker } from "./turn-resume.js";
 import { resumeHeldFor } from "./resume-held.js";
-import { cleared, closeLaunch, decideStart, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
+import { cleared, closeLaunch, conversationPath, decideStart, lookAt, findConversation, freshStartAsked, placeOf, ranWithoutRecord, samePlace, readConversationRecord, readStatusLine, said, writeConversationRecord, type Conversation, type Due, type Notice, type Place } from "./claude-conversation.js";
 import {
   buildSafeguardTrimNote,
   buildSafeguardUndoNote,
@@ -9598,6 +9598,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       },
       transcript: async from => {
         if (limited || from.backend !== "claude-code" && this.cliFolderShared(name, from)) return null;
+        // The conversation that was left, not the one of the last launch: that can hold no more than an earlier handover.
+        const start = from.backend === "claude-code" && backend === "claude-code" ? this.claudeStarts.get(name) : undefined;
+        if (start?.reason && start.left) { const accounts = { dataDir: this.dataDir }; return lookAt(accounts, start.left) === "turn" ? { path: conversationPath(accounts, start.left), bytes: statSync(conversationPath(accounts, start.left)).size } : null; }
         const profile = from.profile === undefined ? this.credentialProfileOf(name, "claude-code") : from.profile;
         return oldTranscript(from.backend, from.cwd, dir, { claudeDirs: [null, ...(profile ? [credentialProfileHome(getAgendHome(), "claude-code", profile)] : [])].map(claudeConfigDirFor) });
       },
@@ -16350,7 +16353,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.returnFromFailedChange(name, config, this.launchOf(config, backend));   // before anything reads what it puts back
       // M-5961: the one place that decides which Claude conversation this agent goes on with, and the only one that copies it.
       if (backend === "claude-code" && !windows && config.cli_adapter !== "acp") {
-        await this.prepareClaudeConversation(name, config); execution?.assert();
+        // In the agent's own queue: of two starts at once the second decides on what the first has decided, and not at all once the first is up.
+        await this.lifecycle.runTransition(name, async () => { if (!this.lifecycle.daemons.has(name)) await this.prepareClaudeConversation(name, config); }, transition); execution?.assert();
         if (this.lifecycle.epochOf(name) !== epoch || (this.explicitStopGeneration.get(name) ?? 0) !== stopGen) throw new SupersededStartError(name);
       } else { this.claudeStarts.delete(name); if (backend !== "claude-code") this.closeClaudeLaunch(name); }
       if(this.prepareRequestContextOwnerRegistration){
@@ -17720,7 +17724,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   /** On another CLI the agent works on without it: back on Claude later, it begins a new one, as its other CLIs do. */
   private forgetClaudeConversation(name: string): void {
     const instanceDir = this.getInstanceDir(name), record = readConversationRecord(instanceDir);
-    // What was due is about a conversation it no longer has: on its way back to Claude it would be old news.
+    // What was due is about a conversation it no longer has: on its way back to Claude it would be old news. That goes for messages that may
+    // be missing too: the other CLI's handover is made from AgEnD's own copy of the chat, which has them.
     if (record?.own || record?.launch || record?.due.length) writeConversationRecord(instanceDir, { ...cleared(record), launch: null, due: [] });
   }
 

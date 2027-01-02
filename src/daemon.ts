@@ -1,7 +1,7 @@
 import { selectedGeneralHostSession } from "./general-binding.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
 import { recordClaudeProfile } from "./claude-profile-history.js";
-import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch } from "./claude-conversation.js";
+import { findConversation, placeOf, readConversationRecord, readStatusLine, settle, switchedByAgend, writeConversationRecord, type Place, decideLaunch, refusedByClaude } from "./claude-conversation.js";
 import { claudeSafeguardPane, type ClaudeSafeguardError } from "./claude-safeguards.js";
 import { hasSafeguardOwedWork, readSafeguardHold, saveSafeguardHold, promptDigest, type SafeguardHold } from "./claude-safeguard-recovery.js";
 import { activeSince, subTopicOf, SUB_TOPIC_IDLE_PAUSE_MS } from "./sub-topic.js";
@@ -930,6 +930,18 @@ const INPUT_TRANSIENT_POLL_MS = 250;
 /** Max actual stranded-text recovery Enters per delivery; a busy observation spends none. */
 const STRANDED_INPUT_MAX_ROUNDS = 3;
 /** The Claude phrasing every backend was judged by before #1217; still the default for a backend that names none. */
+/**
+ * M-5980: whether Claude, which has exited with 1, has refused this very conversation. Its sentence, word for word (measured on 2.1.356 and
+ * 2.1.358), has to be the last line on the screen but for tmux's note that the program is over. `screen`: with the lines that tmux wrapped
+ * joined again; its own note it cuts at the width instead. Anything else is no refusal: missing one costs another start, and taking
+ * something else for one would cost the conversation. What a screen alone can't tell: an answer whose very last line is this sentence about its
+ * own conversation, and a Claude that then exits with 1 by itself.
+ */
+export function endsWithClaudeRefusal(screen: string, id: string): boolean {
+  const lines = screen.split("\n").map((l) => l.trim()).filter(Boolean), last = lines.at(-1) ?? "", note = "Pane is dead (status 1, ";
+  if (last.startsWith("Pane is") && (note.startsWith(last) || note.trim() === last || /^Pane is dead \(status 1, [A-Z][a-z]{0,2}(?: [A-Z][a-z]{0,2}(?: {1,2}\d{1,2}(?: [\d:]{1,8}(?: \d{1,4}\)?)?)?)?)?$/.test(last))) lines.pop();
+  return lines.at(-1) === `No conversation found with session ID: ${id}`;
+}
 const LEGACY_NO_CONVERSATION = /no conversation found|no conversation to (continue|resume)|no previous (session|conversation)/i;
 /** #1217: the backend that owns the stored session id. */
 const SESSION_OWNER_FILE = "session-id.backend";
@@ -4555,7 +4567,8 @@ export class Daemon extends EventEmitter {
           if (state?.resumeFailed === true) {
             // The previous start tried resume after a crash loop but the resumed
             // session died before reaching ready. Go fresh this time.
-            this.skipResume = true;
+            // A Claude agent's record says what was refused, and the start has decided on it: nobody asked to give up more.
+            this.skipResume = !this.claudePlace();
             this.bootSkippedResume = true;
             this.recoveryCrashLoopFresh = true;
             this.recoveryFreshChoice = false;
@@ -5658,8 +5671,8 @@ export class Daemon extends EventEmitter {
           // and skip resume so the next spawn starts fresh. (skipResume also stops
           // saveSessionId below from resurrecting the id from statusline.json.)
           if (!oom && this.paneSaysNoConversation(lastOutput)) {
-            if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
-            this.skipResume = true; this.claudeKnowsNoConversation = true;
+            this.conversationRefused();
+            this.skipResume = true;
           }
 
           // Append to crash history
@@ -8765,7 +8778,7 @@ export class Daemon extends EventEmitter {
           }, budgetMs + STARTUP_DIALOG_BUDGET_MS);
           slow.unref?.();
           try {
-            const ready = await this.trySpawn(true, budgetMs);
+            const ready = await this.trySpawn(true, budgetMs) || await this.wakeWithoutRefusedConversation();
             if (!ready) throw new Error(`Wake failed: the CLI did not become ready (budget ${budgetMs}ms)`);
           } finally {
             clearTimeout(slow);
@@ -8808,6 +8821,21 @@ export class Daemon extends EventEmitter {
     try { await transition; } finally {
       if (this.pauseWakeTransition === transition) this.pauseWakeTransition = null;
     }
+  }
+
+  /**
+   * M-5980: Claude itself says that it doesn't know the conversation this wake went on with. Every later wake would hear the same and
+   * the agent would stay paused, so a new one begins and the chat hears it, as at a start. Anything less certain stays a failed wake.
+   */
+  private async wakeWithoutRefusedConversation(): Promise<boolean> {
+    if (!this.claudePlace() || this.backend?.launchedConversation?.() === "fresh" || !await this.claudeRefused()) return false;
+    this.startupAdmission?.();
+    await this.logFailedStart("resume", 1); this.startupAdmission?.();
+    this.conversationRefused();
+    await this.killProcessTree("SIGTERM", "wake: Claude does not know the conversation"); this.startupAdmission?.();
+    await this.tmux!.killWindow(); this.startupAdmission?.();
+    this.skipResume = true;
+    try { return await this.trySpawn(false, this.startupBudgetFor(false)); } finally { this.skipResume = false; }
   }
 
   /** A reset baseline must settle before a launch admits new work. */
@@ -17352,6 +17380,17 @@ export class Daemon extends EventEmitter {
     return pattern.test(paneText);
   }
 
+  /** M-5980: Claude is over, and its own last word is that it doesn't know the conversation of this launch. */
+  private async claudeRefused(): Promise<boolean> {
+    const record = readConversationRecord(this.instanceDir), id = record?.launch?.launch === this.notedClaudeLaunch ? record?.launch?.id : undefined;
+    if (!id) return false;
+    try {
+      // Over first, with the exit code of a refusal by tmux's own word, and read then: nothing comes after what is on the screen now.
+      const status = await this.tmux!.getPaneStatus();
+      return status?.alive === false && status.exitCode === 1 && endsWithClaudeRefusal(await this.tmux!.capturePaneJoined(50), id);
+    } catch { return false; }   // the pane is gone: nobody knows
+  }
+
   /** After this many, stop and ask a person (M-5996); the conversation is kept either way. */
   private static readonly MAX_UNPROVEN_RESUME_FAILURES = MAX_UNPROVEN_RESUME_FAILURES;
 
@@ -17555,8 +17594,8 @@ export class Daemon extends EventEmitter {
         this.emit("resume_held", this.name, failures);
         throw new ResumeHeldError(t("inst.resume_held_hint"), failures);
       }
-      if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
-      this.skipResume = true; this.claudeKnowsNoConversation = true;
+      this.conversationRefused();
+      this.skipResume = true;
       // If this was a crash-loop-resume attempt, the session is now proven
       // broken. Persist resumeFailed so the next restart goes fresh without
       // attempting resume again.
@@ -19224,15 +19263,24 @@ export class Daemon extends EventEmitter {
     const accounts = { dataDir: getAgendHome() }, status = readStatusLine(this.instanceDir);
     const record = readConversationRecord(this.instanceDir) ?? findConversation(accounts, this.instanceDir, place);
     const general = selectedGeneralHostSession(this.instanceDir, this.name, "claude-code", this.config.working_directory);
-    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !(config.skipResume || config.conversionReference || this.config.conversion_reference) ? false : this.claudeKnowsNoConversation ? "unknown to Claude" : "asked", general });
-    this.claudeKnowsNoConversation = false;
+    const noted = decideLaunch(accounts, record, launch, place, status, peekInFlightTurnMarker(this.instanceDir), { fresh: !!(config.skipResume && !this.refusedLaunch || config.conversionReference || this.config.conversion_reference), general });
+    this.refusedLaunch = false;
     writeConversationRecord(this.instanceDir, noted.record); this.notedClaudeLaunch = launch;
     this.logger.info({ launch, conversation: noted.launch.id, account: place.account ?? "default", begins: noted.launch.began }, "Claude launch follows the conversation record");
     return { ...config, claudeConversation: { id: noted.launch.id, resume: noted.resume } };
   }
 
-  /** M-5961: Claude answered a resume with "No conversation found": the next launch begins a new one, and unlike a fresh start that was asked for, the chat hears it. */
-  private claudeKnowsNoConversation = false;
+  /**
+   * The CLI answered a resume with "No conversation found". The next launch begins a new one, and unlike after a fresh start that was asked for,
+   * the chat hears it. For Claude it is written into the record at once, to the launch it is about: AgEnD can end before the next one.
+   */
+  private conversationRefused(): void {
+    const launch = this.claudePlace() && this.notedClaudeLaunch, record = launch ? readConversationRecord(this.instanceDir) : null;
+    if (launch && record) { writeConversationRecord(this.instanceDir, refusedByClaude(record, launch)); this.refusedLaunch = true; }
+    if (this.setSessionAside("cli_reported_no_conversation")) noteConversationGone(this.instanceDir);
+  }
+  /** M-5980: the record has it, so the launch that follows isn't one that somebody asked to begin afresh. */
+  private refusedLaunch = false;
   /** M-5961: the launch that this daemon has written into the conversation record. */
   private notedClaudeLaunch: string | null = null;
   private recordedClaudeProfile?: string;

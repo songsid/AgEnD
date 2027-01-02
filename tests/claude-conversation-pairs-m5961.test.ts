@@ -22,7 +22,8 @@ const DURING = ["nothing", "work", "a lost message", "a /clear by AgEnD", "a /cl
 /** How the agent comes up next. */
 const START = ["again", "again without a status line", "on another account", "on another account, the copy fails", "while its file can't be read", "changed once more meanwhile", "changed once more meanwhile, the second copy fails",
   "changed once more meanwhile, the first copy fails", "a start that ends early, then again", "a respawn in the same process", "afresh, as asked",
-  "on another account, the file it was in can't be read", "its CLI never comes up, then again", "Claude says it doesn't know the conversation"] as const;
+  "on another account, the file it was in can't be read", "its CLI never comes up, then again", "Claude says it doesn't know the conversation",
+  "a respawn, and Claude doesn't know the conversation", "a respawn, and Claude doesn't know it while its file can't be read", "a respawn, Claude doesn't know it, and AgEnD ends before the next launch"] as const;
 const CHAT = ["takes it", "refuses until the end", "answers after the next launch", "answers while the next start copies"] as const;
 type During = typeof DURING[number]; type Start = typeof START[number]; type Chat = typeof CHAT[number];
 const FAILED = ["copy-failed", "unreadable", "gone"];
@@ -67,18 +68,25 @@ class World {
   async start(s: Start) {
     this.now++; const other = this.at + 1, third = this.at + 2, steps: Array<{ to: number; fails?: boolean }> =
       s === "on another account" || s === "on another account, the file it was in can't be read" ? [{ to: other }] : s === "on another account, the copy fails" ? [{ to: other, fails: true }] : s === "changed once more meanwhile" ? [{ to: other }, { to: third }] : s === "changed once more meanwhile, the second copy fails" ? [{ to: other }, { to: third, fails: true }]
-      : s === "changed once more meanwhile, the first copy fails" ? [{ to: other, fails: true }, { to: third }] : s === "a start that ends early, then again" ? [{ to: other }, { to: other }] : s === "a respawn in the same process" ? [] : [{ to: this.at }];
-    if (s === "again without a status line") this.status = null; if (s === "while its file can't be read" && this.current) this.lock({ ...this.current.at, id: this.current.id }); if (s === "on another account, the file it was in can't be read") this.lock(this.launch);
+      : s === "changed once more meanwhile, the first copy fails" ? [{ to: other, fails: true }, { to: third }] : s === "a start that ends early, then again" ? [{ to: other }, { to: other }] : s.startsWith("a respawn") ? [] : [{ to: this.at }];
+    if (s === "again without a status line") this.status = null; if ((s === "while its file can't be read" || s === "a respawn, and Claude doesn't know it while its file can't be read") && this.current) this.lock({ ...this.current.at, id: this.current.id }); if (s === "on another account, the file it was in can't be read") this.lock(this.launch);
     if (s === "afresh, as asked") { this.giveUp(); if (this.left.at(-1)?.from === this.now - 1) this.left.pop(); }   // who asks for a new one needs no word of what was lost just before
     const fresh = s === "afresh, as asked"; let reason: string | undefined;
     for (const { to, fails } of steps) {
       this.at = to; const done = await m.decideStart(a, m.closeLaunch(a, this.record, this.status, this.marker as never), this.place(), fresh, async (from, into) => { if (fails) return { carried: false, reason: "no space" }; this.put(into, this.text(from)); if (this.current?.id === into.id) this.current.at = { account: into.account, folder: into.folder }; return { carried: true, bytes: 1, ms: 1, replacedOlderCopy: false }; });
       this.save(done.record); reason = done.reason; if (reason) this.troubles++; if (this.chat === "answers while the next start copies") this.answer();   // FleetManager holds an answer until the start has decided
     }
-    const launch = (why: false | "asked" | "unknown to Claude") => { const l = m.decideLaunch(a, this.record, uuid(), this.place(), this.status, this.marker as never, { fresh: why }); this.save(l.record); this.launch = l.launch; this.marker = null; return l; };
-    let noted = launch(fresh ? "asked" : false);
+    const launch = (why: boolean) => { const l = m.decideLaunch(a, this.record, uuid(), this.place(), this.status, this.marker as never, { fresh: why }); this.save(l.record); this.launch = l.launch; this.marker = null; return l; };
+    let noted = launch(fresh);
     if (s === "its CLI never comes up, then again") { this.save((await m.decideStart(a, m.closeLaunch(a, this.record, this.status, null), this.place(), false, async () => { throw Error("nothing to copy"); })).record); noted = launch(false); }
-    if (s === "Claude says it doesn't know the conversation" && noted.resume) { this.left.push({ from: this.now }); if (this.current?.id === noted.launch.id) this.giveUp(); else this.left.pop(); noted = launch("unknown to Claude"); this.troubles++; }
+    if (s.endsWith("while its file can't be read") && !noted.resume) this.troubles++;   // never read before, so it isn't given to Claude: a new one, which the chat may hear
+    if (s.includes("Claude") && noted.resume) {
+      // It is about the conversation it was given. Gone with it is the work in it, unless nobody can look into the file.
+      if (this.current?.id === noted.launch.id) { if (!(this.left.at(-1) && this.left.at(-1)!.back === undefined && this.left.at(-1)!.end === undefined)) this.left.push({ from: this.now }); if (m.lookAt(a, noted.launch) !== "unreadable") this.giveUp(); }
+      this.save(m.refusedByClaude(this.record, noted.launch.launch)); this.troubles++; this.opened = null;
+      if (s.endsWith("AgEnD ends before the next launch")) this.save((await m.decideStart(a, m.closeLaunch(a, this.record, this.status, null), this.place(), false, async (from, into) => { this.put(into, this.text(from)); if (this.current?.id === into.id) this.current.at = { account: into.account, folder: into.folder }; return { carried: true, bytes: 1, ms: 1, replacedOlderCopy: false }; })).record);
+      const refused = noted.launch.id; noted = launch(false); expect(noted.launch.id, "what Claude refused isn't tried again in the next launch").not.toBe(refused);
+    }
     for (const p of this.locked.splice(0)) chmodSync(p, 0o600);
     // A wake gives no second handover, so an agent that has one stays where it has it.
     if (s === "a respawn in the same process" && this.opened && this.opened !== this.launch.id && this.current && this.current.id !== this.launch.id && this.status !== null) expect.fail(`the conversation with the handover was left for ${noted.resume ? "another" : "a new one"}`);

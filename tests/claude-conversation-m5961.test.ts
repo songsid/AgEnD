@@ -268,6 +268,10 @@ describe("an agent without a record: its first start after the update (M-5980)",
       chmodSync(at(A, 1), 0o600); expect(await start(r)).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [{ what: "back" }] }); expect(readFileSync(at(B, 1), "utf8")).toBe(said(1, 7));
     });
   });
+  it("Fable on #6285: the record is missing at a wake, and the latest can't be read: Claude isn't given one that AgEnD never read", () => {
+    file(A, 1, said(1, 5), 9); chmodSync(at(A, 1), 0); const l = m.decideLaunch(a, find(A), L(2), A, null, null, { fresh: false }); expect(l.resume).toBe(false); expect(l.launch.id).not.toBe(id(1)); expect(l.record).toMatchObject({ own: { ...A, id: id(1), unseen: true }, next: "new", due: [{ what: "unreadable" }] });
+    chmodSync(at(A, 1), 0o600); expect(m.decideLaunch(a, find(A), L(3), A, null, null, { fresh: false })).toMatchObject({ resume: true, launch: { ...A, id: id(1) } });
+  });
   it("one that has not changed since the last turn that can be read holds nothing later: no word, and the agent goes on", async () => {
     file(A, 1, said(1, 1), 1); file(B, 1, said(1, 5), 5); chmodSync(at(A, 1), 0); const r = find(); expect(r).toMatchObject({ own: { ...B, id: id(1) }, next: "resume", due: [] }); expect(r.own).not.toHaveProperty("unseen"); expect((await start(r)).due).toEqual([]); chmodSync(at(A, 1), 0o600);
   });
