@@ -94,14 +94,11 @@ describe("M-6019: phone keyboard polish (P1 push open, P2 push close, P4 chat op
       expect(focusCalls, "Fleet push calls focus({ preventScroll: true })").toEqual([{ preventScroll: true }]);
       expect(shell.hasAttribute("data-kb-opening"), "Fleet cold-focus tap activates slim immediately on mousedown").toBe(true);
 
-      // Mid-rise pan while vv.height is still 844 must NOT slam scrollTo(0, 0); once vv.height drops to 480, unpans immediately!
+      // M-3327 pan-first regression guard: if iOS still reports offsetTop > 0 before vv.height shrinks, unpan runs at once.
       scrolls.length = 0;
       vv.offsetTop = 220; vv.emit("scroll");
       await settle(2);
-      expect(scrolls.length, "Fleet defers unpan mid-rise while vv.height has not shrunk").toBe(0);
-      vv.height = 480; vv.emit("resize");
-      await settle(3);
-      expect(scrolls.length, "Fleet unpans immediately once vv.height shrinks to 480").toBeGreaterThan(0);
+      expect(scrolls.length, "Fleet still unpans pan-first immediately (M-3327)").toBeGreaterThan(0);
 
       // Tapping Attach button is never stolen by pressed().
       fire(attachBtn, "pointerdown", { pointerType: "touch" });
@@ -143,10 +140,72 @@ describe("M-6019: phone keyboard polish (P1 push open, P2 push close, P4 chat op
 
       vv.offsetTop = 200; vv.emit("scroll");
       await settle(2);
-      expect(scrolls.length, "Hub defers unpan mid-rise while vv.height has not shrunk").toBe(0);
-      vv.height = 480; vv.emit("resize");
-      await settle(3);
-      expect(scrolls.length, "Hub unpans immediately once vv.height shrinks").toBeGreaterThan(0);
+      expect(scrolls.length, "Hub still unpans pan-first immediately (M-3327)").toBeGreaterThan(0);
+
+      // Lumen finding (hardware / floating / overlay keyboard): when an opening window expires with no viewport shrink,
+      // subsequent taps on that focused field are left to the browser (caret placement works) until blur or a real keyboard.
+      for (const which of ["fleet", "hub"] as const) {
+        await pg.unmount();
+        shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+        vv.height = 844; vv.offsetTop = 0;
+        const Stub = () => h("div", { class: which === "fleet" ? "panel p-chat" : "panel hub-chat", id: "noKbPane" },
+          h("div", { class: "scroller" }),
+          h("div", { class: which === "fleet" ? "dock" : "hub-dock" },
+            h("div", { class: "composer-box", "data-composer-focus": "" },
+              h("div", { class: "composer", "data-composer-focus": "" },
+                h("textarea", { id: "noKbIn", rows: 1 }),
+              ),
+            ),
+          ),
+        );
+        await pg.mount(h(which === "fleet" ? Shell : HubShell, { panels: new Map([["chat", { Component: Stub }]]) }));
+        await settle(3);
+        const s = pg.root.querySelector(".shell") as any;
+        const inp = pg.root.querySelector("#noKbIn") as any;
+        const rf = inp.focus.bind(inp), rb = inp.blur.bind(inp);
+        inp.focus = () => { rf(); fire(inp, "focusin"); };
+        inp.blur = () => { rb(); fire(inp, "focusout", { relatedTarget: null }); };
+
+        // First tap takes over with preventScroll + opening window.
+        fire(inp, "pointerdown", { pointerType: "touch" });
+        fire(inp, "pointerup", { pointerType: "touch" });
+        expect(fire(inp, "mousedown", { button: 0 }).defaultPrevented, `${which}: first tap intercepted`).toBe(true);
+        expect(s.hasAttribute("data-kb-opening"), `${which}: first tap opens slim`).toBe(true);
+        fire(inp, "click");
+
+        // Opening window expires (>600 ms) with NO viewport shrink (hardware / floating keyboard).
+        await new Promise((r) => setTimeout(r, 640));
+        vv.emit("resize");
+        await settle(2);
+        expect(s.hasAttribute("data-kb-opening"), `${which}: opening reverted when no keyboard appeared`).toBe(false);
+
+        // Second tap on the still-focused field must NOT be intercepted (browser places caret natively) and must not re-flash slim.
+        fire(inp, "pointerdown", { pointerType: "touch" });
+        fire(inp, "pointerup", { pointerType: "touch" });
+        expect(fire(inp, "mousedown", { button: 0 }).defaultPrevented, `${which}: second tap left to browser for caret`).toBe(false);
+        fire(inp, "click");
+        expect(s.hasAttribute("data-kb-opening"), `${which}: second tap does not re-flash slim`).toBe(false);
+
+        // After blurring, a fresh tap gets the phone opening behavior again when empty;
+        // if the box already has text, pressed() leaves it to the browser so the caret lands where the finger tapped.
+        inp.blur();
+        await settle(2);
+        inp.value = "existing draft";
+        fire(inp, "pointerdown", { pointerType: "touch" });
+        fire(inp, "pointerup", { pointerType: "touch" });
+        expect(fire(inp, "mousedown", { button: 0 }).defaultPrevented, `${which}: non-empty box left to browser for caret placement`).toBe(false);
+        // Browser focus still triggers slim opening on focusin.
+        inp.focus();
+        expect(s.hasAttribute("data-kb-opening"), `${which}: non-empty box still opens slim via focusin`).toBe(true);
+        fire(inp, "click");
+        inp.blur();
+        await settle(2);
+        inp.value = "";
+        fire(inp, "pointerdown", { pointerType: "touch" });
+        fire(inp, "pointerup", { pointerType: "touch" });
+        expect(fire(inp, "mousedown", { button: 0 }).defaultPrevented, `${which}: fresh empty tap after blur intercepted again`).toBe(true);
+        expect(s.hasAttribute("data-kb-opening"), `${which}: fresh empty tap after blur opens slim again`).toBe(true);
+      }
     } finally {
       g.matchMedia = origMatch; g.fetch = origFetch;
       if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
@@ -218,7 +277,7 @@ describe("M-6019: phone keyboard polish (P1 push open, P2 push close, P4 chat op
     }
   });
 
-  it("P4: chat-mode FLIP [data-kb-wait] sets --kb-wait-y to chatStart (zero frame-0 thread drop) and adds +12 ms chat lead delay vs box", async () => {
+  it("P4: chat-mode FLIP [data-kb-wait] sets --kb-wait-y to chatStart (zero frame-0 thread drop) and adds +3 ms chat lead delay vs box", async () => {
     const css = readFileSync(join(import.meta.dirname, "..", "src", "ui", "shared", "app.css"), "utf8");
     expect(css).toContain(".shell[data-kb-closing] { transition: height 0.18s cubic-bezier(0.32, 0.72, 0, 1); }");
     expect(css).toContain(".chat-main > [data-kb-follows][data-kb-wait] { transform: translateY(calc(-1 * var(--kb-wait-y, 0px))); }");
@@ -281,12 +340,12 @@ describe("M-6019: phone keyboard polish (P1 push open, P2 push close, P4 chat op
       expect(scroller.style["--kb-wait-y"], "chat scroller preserves chatStart (120px) during data-kb-wait").toBe("120px");
       expect(dock.style["--kb-wait-y"] || "", "dock starts at 0px").toBe("");
 
-      // Flush rAF: --kb-wait-y cleaned, WAAPI delay is WAIT_MS + 12 for chat mode!
+      // Flush rAF: --kb-wait-y cleaned, WAAPI delay is WAIT_MS + 3 for chat mode!
       while (rafs.length) rafs.shift()!();
       expect(scroller.hasAttribute("data-kb-wait"), "data-kb-wait cleared on rAF").toBe(false);
       expect(scroller.style["--kb-wait-y"] || "", "--kb-wait-y cleared on rAF").toBe("");
       const chatDelay = calls.find((c) => c.el === dock)?.opts.delay;
-      expect(chatDelay, "chat mode open delay is WAIT_MS + 12 ms").toBe(WAIT_MS + 12);
+      expect(chatDelay, "chat mode open delay is WAIT_MS + 3 ms").toBe(WAIT_MS + 3);
       lift.drop(true);
 
       // Box mode keeps WAIT_MS (unchanged).

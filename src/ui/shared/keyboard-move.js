@@ -94,8 +94,8 @@ const GAP_PX = 0;                                    // M-6009: flat phone compo
 // M-5923 PR 2: 60 steps (~5.8 ms/step over 350 ms, ~2.8 ms/step over 170 ms) is finer than 120 Hz ProMotion's 8.33 ms frame.
 export const WAIT_MS = 110, OMEGA = 24, SPRING_MS = 350, CLOSE_MS = 170, FIX_MS = 120, WAY_STEPS = 60;
 // M-6019 P4: in chat mode data-kb-slim collapses the 34 px safe-area padding before the slide starts (px === keyboard),
-// removing the ~12 ms dead-zone that box mode's tall dock naturally had; +12 ms keeps the composer flush with the rising keyboard.
-const CHAT_LEAD_MS = 12;
+// so +3 ms (~9-11 px at peak spring speed) closes the mid-rise lead gap while staying inside KB_TIGHT (<=20 px).
+const CHAT_LEAD_MS = 3;
 export const toGo = (ms) => { const x = OMEGA * Math.max(0, ms) / 1000; return ms >= SPRING_MS ? 0 : (1 + x) * Math.exp(-x); };
 /** The box's way as the keyboard pushes it: where the keyboard's edge is, never below the box's own place. In px, evenly spaced. */
 export function way(px, keyboard, up, steps = WAY_STEPS) {

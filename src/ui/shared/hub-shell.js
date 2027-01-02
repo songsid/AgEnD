@@ -146,10 +146,10 @@ function useKeyboardFit(root) {
     // undone is done once the composition is over.
     let deferredFit = false;
     const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
-    const unpan = (top) => { top = Math.max(top || 0, Math.round(Number(window.scrollY) || 0)); if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (now() < openingUntil && tallest - fitH <= KEYBOARD_MIN_PX) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
+    const unpan = (top) => { top = Math.max(top || 0, Math.round(Number(window.scrollY) || 0)); if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
     const closeSlide = Symbol("kb-hub-close"), openSlide = Symbol("kb-hub-open");
     const CLOSE_SETTLE_MS = 16, CLOSE_MOVE_GRACE_MS = 34, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
-    let focusedChat = null, closeStart = 0, closeSettledAt = 0, openingUntil = 0;
+    let focusedChat = null, closeStart = 0, closeSettledAt = 0, openingUntil = 0, noKbField = null;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".hub-chat") ?? null;
     const refitSlimTextarea = (chat) => {
@@ -177,6 +177,7 @@ function useKeyboardFit(root) {
     };
     const clearComposerFocus = () => {
       clearOpening();
+      noKbField = null;
       if (!focusedChat) return;
       const chat = focusedChat; focusedChat = null;
       const sc = chat.querySelector?.(".scroller");
@@ -222,7 +223,7 @@ function useKeyboardFit(root) {
       return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
     };
     const startPushOpening = (field) => {
-      if (!coarse() || !unzoomed() || !field || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
+      if (!coarse() || !unzoomed() || !field || field === noKbField || shellStore.get().keyboard || (leaving && closeStart > 0)) return;
       if (leaving && !closeStart) leaving = false;
       const chat = composerChatOf(field), el = root.current;
       if (!chat || !el) return;
@@ -245,7 +246,7 @@ function useKeyboardFit(root) {
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; deferredFit = false; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; noKbField = null; deferredFit = false; };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
@@ -300,6 +301,7 @@ function useKeyboardFit(root) {
         const prevTop = sc ? sc.scrollTop : 0;
         const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
         openingUntil = 0;
+        if (revert && isTextEntry(document.activeElement)) noKbField = document.activeElement;
         opening(el, false);
         if (revert) {
           refitSlimTextarea(focusedChat);
@@ -376,6 +378,7 @@ function useKeyboardFit(root) {
         }
       } else downSince = 0;
       upLowest = up ? (was ? Math.min(upLowest, h) : h) : 0;
+      if (up) noKbField = null;
       if (up !== was) shellStore.set({ keyboard: up });
       fit();
     };
@@ -394,7 +397,8 @@ function useKeyboardFit(root) {
     // M-6019 P1: match app-shell.js pressed() on Hub composer touch mousedown (focus with preventScroll + pre-rise slim).
     const pressed = (e) => {
       const field = pressField(e?.target);
-      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !field.closest?.(".composer-box") || isComposingNow() || shellStore.get().keyboard || now() < openingUntil || !(tapAt && now() - tapAt < TAP_MS)) return;
+      if (field && openingUntil > 0 && now() >= openingUntil && !shellStore.get().keyboard && document.activeElement === field) { noKbField = field; clearOpening(); }
+      if (!coarse() || !field || field.disabled || !isTextEntry(field) || !field.closest?.(".composer-box") || field === noKbField || String(field.value ?? "").length > 0 || isComposingNow() || shellStore.get().keyboard || now() < openingUntil || !(tapAt && now() - tapAt < TAP_MS)) return;
       e.preventDefault?.(); took = true;
       const had = document.activeElement === field;
       taking = true;
@@ -427,6 +431,7 @@ function useKeyboardFit(root) {
       } else if (leaving) { focusedAt = 0; turned = false; keepKb(); }
       // M-5645: leaving, the follow window opens before the fit: the full height is set now. After it, the fit still saw no
       // reason to set one, and for one frame the page's own height stood there, on iOS still a keyboard short.
+      if (noKbField && document.activeElement !== noKbField) noKbField = null;
       if (e?.type === "focusin") syncComposerFocus(e.target, leaving);
       if (leaving) follow();
       check(); follow();
