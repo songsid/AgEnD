@@ -74,11 +74,11 @@ describe("what the last launch left", () => {
     for (const s of [null, status(1), status(2)]) expect(m.closeLaunch(a, r, s)).toMatchObject({ own: null, next: "new", due: [{ what: "clear-unseen" }], launch: null }); put(A, 2, title(2)); const seen = m.closeLaunch(a, r, status(2)); expect(seen).toMatchObject({ own: null, next: "new" }); expect(seen.due).toEqual([]);
     put(A, 2); expect(m.closeLaunch(a, r, status(2))).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" }); expect(m.closeLaunch(a, S(r, status(2)), null)).toMatchObject({ own: { ...A, id: id(2) } });
   });
-  it("what a /clear selected can't be read just now: the conversation before it is retired all the same, and what is in the new one shows later", () => {
+  it("what a /clear selected can't be read just now: the conversation before it is retired all the same, and what is in the new one shows later", async () => {
     put(A, 1); put(A, 2, title(2)); chmodSync(at(A, 2), 0); const r = m.switchedByAgend(own(A, 1, ran(A, 1, false)), L(1)), then = S(r, status(2)); expect(then).toMatchObject({ own: { ...A, id: id(2) }, next: "resume" });
     // Still unreadable at the next start: a new one, and the chat hears it. Readable and empty: a new one. Never the one before.
     expect(m.planStart(a, m.closeLaunch(a, then, status(2)), A)).toEqual({ kind: "new", why: "unreadable" }); chmodSync(at(A, 2), 0o600);
-    for (const s of [status(2), null]) expect(m.planStart(a, m.closeLaunch(a, then, s), A)).toEqual({ kind: "new", why: null }); put(A, 2); expect(m.planStart(a, m.closeLaunch(a, then, null), A)).toEqual({ kind: "resume" });
+    for (const s of [status(2), null]) expect((await m.decideStart(a, m.closeLaunch(a, then, s), A, false, async () => { throw Error("nothing to copy"); })).record).toMatchObject({ own: null, next: "new", due: [] }); put(A, 2); expect(m.planStart(a, m.closeLaunch(a, then, null), A)).toEqual({ kind: "resume" });
   });
   describe("only AgEnD's own opening in the new conversation, while the earlier one waits", () => {
     const row = (type: string, content: unknown, more: object = {}) => JSON.stringify({ type, sessionId: id(2), timestamp: "2026-12-31T00:00:01.000Z", message: { role: type, content }, ...more }) + "\n", text = (x: string) => ({ type: "text", text: x });
@@ -123,7 +123,7 @@ describe("what the last launch left", () => {
     const fresh = own(A, 1, { next: "new", ...ran(B, 1, true) }); expect(await m.closeLaunch(a, fresh, null, sent(null))).toMatchObject({ own: { ...A, id: id(1) }, next: "new", due: [{ what: "may-be-missing" }], launch: null });
     put(A, 1, said(1, T - 1000)); expect(await due(m.switchedByAgend(r, L(1)), sent(null))).toMatchObject([{ what: "may-be-missing" }, { what: "clear-unseen" }]); expect(m.switchedByAgend(r, L(9))).toBe(r);
   });
-  it("one that can't be read now changes nothing; whether a message is missing from it can't be told, so the chat hears it", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r)).toBe(r); expect(m.closeLaunch(a, r, null, { version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: 1, before: null } as never)).toEqual({ ...r, launch: null, due: [{ id: expect.any(String), what: "may-be-missing" }] }); });
+  it("one that can't be read now changes nothing until the launch ends, and then it can be the latest; whether a message is missing from it can't be told, so the chat hears it", () => { put(B, 2); chmodSync(at(B, 2), 0); const r = own(A, 1, { next: "new", ...ran(B, 2, true) }); expect(S(r)).toBe(r); expect(m.closeLaunch(a, r, null, { version: 1, chatId: "c", backend: "claude-code", cwd: "/w", armedAt: 1, before: null } as never)).toEqual({ ...r, own: { ...B, id: id(2), unseen: true }, behind: [r.own], next: "resume", launch: null, due: [{ id: expect.any(String), what: "may-be-missing" }] }); });
 });
 
 describe("what a start does", () => {
@@ -131,7 +131,7 @@ describe("what a start does", () => {
     put(A, 1); put(B, 1); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "resume" }); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "copy", from: { ...A, id: id(1) }, to: { ...B, id: id(1) } });
     expect(m.planStart(a, own(A, 1, { next: "new" }), A)).toEqual({ kind: "resume" });   // a new start asks again
     expect(m.planStart(a, m.emptyRecord(), A)).toEqual({ kind: "new", why: null }); put({ ...A, folder: "-other" }, 1); expect(m.planStart(a, own(A, 1), { ...A, folder: "-other" })).toEqual({ kind: "new", why: null });
-    rmSync(at(A, 1)); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "new", why: "gone" }); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: "gone" }); put(A, 1, title(1)); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: null });
+    rmSync(at(A, 1)); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "new", why: "gone" }); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: "gone" }); for (const lost of [title(1), ""]) { put(A, 1, lost); expect(m.planStart(a, own(A, 1), A)).toEqual({ kind: "new", why: "gone" }); }   // it had turns once
     chmodSync(at(A, 1), 0); expect(m.planStart(a, own(A, 1), B)).toEqual({ kind: "new", why: "unreadable" });
   });
   it("a failed copy: the record stays, said once for each account, and taken back when it works after all", () => {
@@ -172,7 +172,7 @@ describe("what a launch does", () => {
   it("never resumes under an account or a folder that is not the recorded one, whatever is there", () => { put(A, 1); put(B, 1); for (const p of [B, { ...A, folder: "-other" }]) expect(m.noteLaunch(a, own(A, 1), L(1), p).launch.began).toBe(true); });
   it("only a launch that no record named shows an AgEnD without this record", () => { const r = own(A, 1, { known: [L(1), L(2)] }); expect(m.ranWithoutRecord(r, status(1, 2))).toBe(false); expect(m.ranWithoutRecord(r, null)).toBe(false); expect(m.ranWithoutRecord(r, status(1, 9))).toBe(true);
     // The same old line, still there after more launches than are remembered, is no news.
-    let c = m.closeLaunch(a, m.noteLaunch(a, m.emptyRecord(), L(1), A).record, status(1)); for (let i = 0; i < 30; i++) c = m.closeLaunch(a, m.noteLaunch(a, c, randomUUID(), A).record, status(1)); expect(c.known).not.toContain(L(1)); expect(m.ranWithoutRecord(c, status(1))).toBe(false); expect(m.ranWithoutRecord(c, status(1, 9))).toBe(true); });
+    let c = m.closeLaunch(a, m.noteLaunch(a, m.emptyRecord(), L(1), A).record, status(1)); for (let i = 0; i < 250; i++) c = m.closeLaunch(a, m.noteLaunch(a, c, randomUUID(), A).record, status(1)); expect(c.known).not.toContain(L(1)); expect(m.ranWithoutRecord(c, status(1))).toBe(false); expect(m.ranWithoutRecord(c, status(1, 9))).toBe(true); });
 });
 
 it("any order of events: a launch goes on with the recorded conversation or begins a new one, and a later conversation is never given up for an earlier one without a word", () => {
