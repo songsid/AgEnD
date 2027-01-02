@@ -315,7 +315,8 @@ describe("#2809 spawnClaudeWindow: resumeFailed placement and cleanup", () => {
     // that appears directly after setSessionAside — never on the throw/outage paths.
     const src = readFileSync(new URL("../src/daemon.ts", import.meta.url), "utf8");
     const fn = src.slice(src.indexOf("private async spawnClaudeWindow"));
-    const setAsidePos = fn.indexOf("this.setSessionAside(");
+    const setAsidePos = fn.indexOf("this.conversationRefused();");   // sets the session aside, and notes the refusal in a Claude agent's record
+    expect(src.slice(src.indexOf("private conversationRefused()"))).toContain("this.setSessionAside(\"cli_reported_no_conversation\")");
     const resumeFailedPos = fn.indexOf("resumeFailed: true");
     const bootCrashLoopGuardPos = fn.lastIndexOf("if (this.bootCrashLoopResume)", resumeFailedPos);
     expect(setAsidePos, "setSessionAside must be present").toBeGreaterThan(0);

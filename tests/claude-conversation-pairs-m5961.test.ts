@@ -79,6 +79,7 @@ class World {
     const launch = (why: boolean) => { const l = m.decideLaunch(a, this.record, uuid(), this.place(), this.status, this.marker as never, { fresh: why }); this.save(l.record); this.launch = l.launch; this.marker = null; return l; };
     let noted = launch(fresh);
     if (s === "its CLI never comes up, then again") { this.save((await m.decideStart(a, m.closeLaunch(a, this.record, this.status, null), this.place(), false, async () => { throw Error("nothing to copy"); })).record); noted = launch(false); }
+    if (s.endsWith("while its file can't be read") && !noted.resume) this.troubles++;   // never read before, so it isn't given to Claude: a new one, which the chat may hear
     if (s.includes("Claude") && noted.resume) {
       // It is about the conversation it was given. Gone with it is the work in it, unless nobody can look into the file.
       if (this.current?.id === noted.launch.id) { if (!(this.left.at(-1) && this.left.at(-1)!.back === undefined && this.left.at(-1)!.end === undefined)) this.left.push({ from: this.now }); if (m.lookAt(a, noted.launch) !== "unreadable") this.giveUp(); }
