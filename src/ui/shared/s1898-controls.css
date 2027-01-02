@@ -68,7 +68,7 @@
 
 /* 4: the slash list, from the left end of the message box. Opening is eased; letters filter at once. */
 .cmd-palette.rt-slash { animation: rt-in var(--t-fast) var(--ease); transform-origin: bottom left; }
-.cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: min(65vh, 600px); }
+.cmd-palette.rt-slash:is([data-slash="a"], [data-slash="b"]) { right: auto; width: 360px; max-width: 100%; max-height: min(calc(100vh - 200px), 680px); }
 .cmd-palette.rt-slash .cmd-name { flex: none; min-width: 6em; }
 .cmd-palette.rt-slash .cmd-arg { display: none; }   /* the line says what it takes; one column for all lines */
 .cmd-palette.rt-slash .cmd-desc { min-width: 0; white-space: normal; }
