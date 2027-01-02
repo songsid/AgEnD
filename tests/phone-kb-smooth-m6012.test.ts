@@ -849,4 +849,94 @@ describe("M-6012: smooth phone keyboard slides, per-composer focus, zero-write s
       g.matchMedia = origMatch;
     }
   });
+
+  it("11. Multi-line draft restores exact closed height after 4-chat/push close (no stale slim height)", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const g = globalThis as any;
+    const origMatch = g.matchMedia;
+    g.matchMedia = (q: string) => ({ matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q), addEventListener() {}, removeEventListener() {} });
+
+    try {
+      const { beginKbSlide, createLift, endKbSlide, liftOf, setKbMove } = await import("/assets/keyboard-move.js" as string);
+      const { ComposerInput } = await import("/assets/chat-composer.js" as string);
+      const { html, render, useState } = await import("/assets/app-html.js" as string);
+
+      // Part A: chat mode open/close with a 3-line draft (82px closed card vs 76px slim flat bar).
+      setKbMove("chat");
+      const panel = pg.document.createElement("div") as any; panel.setAttribute("class", "panel p-chat");
+      const main = pg.document.createElement("div") as any; main.setAttribute("class", "chat-main");
+      const scroller = pg.document.createElement("div") as any; scroller.setAttribute("class", "scroller");
+      const thread = pg.document.createElement("div") as any; thread.setAttribute("class", "thread");
+      const dock = pg.document.createElement("div") as any; dock.setAttribute("class", "dock");
+      const box = pg.document.createElement("div") as any; box.setAttribute("class", "composer-box");
+      const row = pg.document.createElement("div") as any; row.setAttribute("class", "composer");
+      const ta = pg.document.createElement("textarea") as any;
+      ta.value = "one\ntwo\nthree";
+      ta.style.height = "82px";
+      Object.defineProperty(ta, "scrollHeight", { configurable: true, get: () => (panel.hasAttribute("data-kb-slim") ? 76 : 82) });
+      Object.defineProperty(ta, "clientHeight", { configurable: true, get: () => parseInt(ta.style.height, 10) || (panel.hasAttribute("data-kb-slim") ? 76 : 82) });
+      row.appendChild(ta); box.appendChild(row); dock.appendChild(box);
+      scroller.appendChild(thread); main.appendChild(scroller); main.appendChild(dock); panel.appendChild(main); pg.document.body.appendChild(panel);
+
+      let scTop = 1800 - 620;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => (panel.hasAttribute("data-kb-slim") ? 760 : 620) });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1800 });
+      Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => scTop, set: (v: number) => { scTop = v; } });
+      scroller.getBoundingClientRect = () => ({ top: panel.hasAttribute("data-kb-slim") ? 28 : 44, bottom: panel.hasAttribute("data-kb-slim") ? 788 : 664, height: panel.hasAttribute("data-kb-slim") ? 760 : 620, left: 0, right: 390, width: 390 });
+      thread.getBoundingClientRect = () => scroller.getBoundingClientRect();
+      box.getBoundingClientRect = () => {
+        const liftPx = parseFloat(dock.style["--kb-lift"] || "0") || 0;
+        return { top: 836 - (parseInt(ta.style.height, 10) || 82) - liftPx, bottom: 836 - liftPx, height: parseInt(ta.style.height, 10) || 82, left: 0, right: 390, width: 390 };
+      };
+      const anims: Record<string, any> = {};
+      for (const [k, el] of [["dock", dock], ["scroller", scroller]] as const) {
+        el.animate = () => { const a = { cancel() {}, onfinish: null as (() => void) | null, effect: {} }; anims[k] = a; return a; };
+      }
+
+      const lift = createLift();
+      lift.raise(liftOf(ta), 480, 364, true);
+      expect(ta.style.height, "FLIP pre-slide open refits multi-line textarea to slim 76px immediately").toBe("76px");
+      await settle(2);
+      anims.dock.onfinish?.(); anims.scroller.onfinish?.();
+      lift.drop(false);
+      expect(panel.hasAttribute("data-kb-slim"), "data-kb-slim stays held during close slide").toBe(true);
+      expect(ta.style.height, "textarea stays 76px during close slide").toBe("76px");
+      anims.dock.onfinish?.(); anims.scroller.onfinish?.();
+      expect(panel.hasAttribute("data-kb-slim"), "data-kb-slim cleared on close finish").toBe(false);
+      expect(ta.style.height, "clearSlim restores exact closed 82px height before scrollTop restore").toBe("82px");
+      expect(scTop, "scrollTop restored to exact closed bottom").toBe(1800 - 620);
+      setKbMove("push");
+
+      // Part B: ComposerInput rowKey defers refit while isKbSliding() (push/Hub data-kb-closing) until slide end.
+      const host = pg.document.createElement("div") as any;
+      pg.document.body.appendChild(host);
+      let slimCss = true;
+      let setRowKey!: (v: boolean) => void;
+      function Harness() {
+        const [rk, setRk] = useState(true);
+        setRowKey = setRk;
+        return html`<div class="composer-box"><${ComposerInput} value=${"one\ntwo\nthree"} placeholder="Type" onValue=${() => {}} rowKey=${rk} send=${{ hidden: false, disabled: false, label: "Send", onClick: () => {} }} /></div>`;
+      }
+      render(html`<${Harness} />`, host);
+      await settle(2);
+      const ta2 = host.querySelector("textarea") as any;
+      Object.defineProperty(ta2, "scrollHeight", { configurable: true, get: () => (slimCss ? 76 : 82) });
+      Object.defineProperty(ta2, "clientHeight", { configurable: true, get: () => parseInt(ta2.style.height, 10) || 76 });
+      ta2.style.height = "76px";
+
+      const tok = Symbol("test-close-slide");
+      beginKbSlide(tok);
+      setRowKey(false);
+      await settle(2);
+      expect(ta2.style.height, "rowKey refit deferred while push/Hub close slide holds slim CSS").toBe("76px");
+      slimCss = false;
+      endKbSlide(tok);
+      expect(ta2.style.height, "rowKey refit runs on onKbSlideEnd after slim CSS is removed, restoring 82px").toBe("82px");
+
+      render(null, host);
+    } finally {
+      g.matchMedia = origMatch;
+    }
+  });
 });

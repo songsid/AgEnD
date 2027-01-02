@@ -131,13 +131,26 @@ export function createLift({ isComposing = () => false } = {}) {
     }
     return 0;
   };
+  // M-6012: when data-kb-slim toggles (FLIP pre-slide open, clearSlim on close, or immediate/reduced-motion free),
+  // re-measure any multi-line/wrapped textarea synchronously before reading newBottom or restoring scrollTop.
+  // Never touches empty, single-line, unmeasured (0px), or composing fields.
+  const refitSlimField = (host) => {
+    if (isComposing()) return;
+    const ta = host?.querySelector?.(".composer textarea");
+    if (!ta?.style || !ta.value) return;
+    if ((!ta.style.height || ta.style.height === "auto") && ta.clientHeight > 0 && ta.scrollHeight <= ta.clientHeight && !ta.value.includes("\n")) return;
+    if (ta.scrollHeight <= 0 && ta.clientHeight <= 0) return;
+    ta.style.height = "auto";
+    const h = Math.min(ta.scrollHeight, 240);
+    if (h > 0) ta.style.height = `${h}px`;
+  };
   const unwait = () => { for (const el of waits.splice(0)) el.removeAttribute("data-kb-wait"); };
   const clearSlim = () => {
     for (const run of dropRuns.splice(0)) run.cancel?.();
     if (!slimmed) return;
     const s = slimmed; slimmed = null;
     const sc = s.thread;
-    const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+    const wasBottom = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
     s.host.removeAttribute("data-kb-dropping");
     if (s.hold) { s.hold.removeAttribute("data-kb-held"); s.hold.style.removeProperty("height"); }
     if (s.panel) {
@@ -145,6 +158,7 @@ export function createLift({ isComposing = () => false } = {}) {
       s.panel.removeAttribute("data-kb-head-held");
       s.panel.style.removeProperty("--kb-head-h");
     }
+    refitSlimField(s.host);
     if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
   };
   const stop = (keepSlim = false, keepSlide = false) => { if (frame) cancelAnimationFrame(frame); frame = 0; unwait(); for (const { run } of runs.splice(0)) run.cancel?.(); if (!keepSlim) clearSlim(); if (!keepSlide) endKbSlide(slideToken); };
@@ -199,6 +213,7 @@ export function createLift({ isComposing = () => false } = {}) {
     if (!keepSlim) {
       if (on.hold) { on.hold.removeAttribute("data-kb-held"); on.hold.style.removeProperty("height"); }
       if (on.panel) { on.panel.removeAttribute("data-kb-slim"); on.panel.removeAttribute("data-kb-head-held"); on.panel.style.removeProperty("--kb-head-h"); }
+      refitSlimField(on.host);
     }
     for (const el of [on.thread, on.latest]) if (el) { el.removeAttribute("data-kb-follows"); el.style.removeProperty("--kb-lift"); }
   };
@@ -305,6 +320,7 @@ export function createLift({ isComposing = () => false } = {}) {
           const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
           const oldBottom = sc ? (wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom)) : null;
           on.panel.setAttribute("data-kb-slim", "");
+          refitSlimField(on.host);
           if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
           if (sc && oldBottom != null) {
             const newBottom = wasBottom ? sc.getBoundingClientRect().bottom : (sc.querySelector?.(".thread")?.getBoundingClientRect?.().bottom ?? sc.getBoundingClientRect().bottom);

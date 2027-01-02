@@ -2,7 +2,10 @@ import { QuickReplies, replyKey, useReplyLists } from "./quick-replies.js";
 import { TopNotice } from "/assets/top-notice.js";
 import { stripText } from "/assets/strip-text.js";
 import { focusComposerStrip } from "/assets/composer-focus.js";
-import { isKbSliding, liftOf, onKbSlideEnd } from "/assets/keyboard-move.js";
+import { liftOf } from "/assets/keyboard-move.js";
+import * as kbMove from "/assets/keyboard-move.js";
+const isKbSliding = () => !!kbMove.isKbSliding?.();
+const onKbSlideEnd = (fn) => (kbMove.onKbSlideEnd ? kbMove.onKbSlideEnd(fn) : (fn(), () => {}));
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
 import { confirmStopAgent } from "./stop-agent.js";   // S-1552

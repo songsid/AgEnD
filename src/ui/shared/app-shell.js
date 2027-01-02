@@ -29,7 +29,10 @@ import { UpdateLine } from "./app-update.js";
 import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
-import { beginKbSlide, createLift, endKbSlide, initKbMove, keepsPage, kbMoveStore, liftOf, tapsField } from "./keyboard-move.js";
+import { createLift, initKbMove, keepsPage, kbMoveStore, liftOf, tapsField } from "./keyboard-move.js";
+import * as kbMove from "./keyboard-move.js";
+const beginKbSlide = (token) => kbMove.beginKbSlide?.(token);
+const endKbSlide = (token) => kbMove.endKbSlide?.(token);
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SIDEBAR_W, SidebarResize as CoreSidebarResize, clampSidebarWidth, closeDialog, closeDrawer,

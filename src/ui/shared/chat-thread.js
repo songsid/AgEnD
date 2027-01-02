@@ -10,8 +10,11 @@ import "./chat-render.js";
 import "./preview.js";
 import { HTML_PREVIEW_MAX, loadHtmlAttachment, sizeLabel } from "./html-attachment.js";
 import { chatTime, chatTimeFull, dayKey, onDayChange } from "./chat-time.js";
-import { installBlankThreadTap } from "./composer-focus.js";
-import { isKbSliding, onKbSlideEnd } from "./keyboard-move.js";
+import * as composerFocus from "./composer-focus.js";
+import * as kbMove from "./keyboard-move.js";
+const installBlankThreadTap = (sc) => composerFocus.installBlankThreadTap?.(sc) ?? null;
+const isKbSliding = () => !!kbMove.isKbSliding?.();
+const onKbSlideEnd = (fn) => (kbMove.onKbSlideEnd ? kbMove.onKbSlideEnd(fn) : (fn(), () => {}));
 import { register, t as i18nT } from "./app-i18n.js";
 import { textLinkSegments } from "/assets/app-route.js";
 

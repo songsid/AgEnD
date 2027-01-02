@@ -11,6 +11,9 @@
 import { html, useEffect, useLayoutEffect, useRef } from "./app-html.js";
 import { Icon } from "./ui-icons.js";
 import { focusComposerPadding } from "./composer-focus.js";
+import * as kbMove from "./keyboard-move.js";
+const isKbSliding = () => !!kbMove.isKbSliding?.();
+const onKbSlideEnd = (fn) => (kbMove.onKbSlideEnd ? kbMove.onKbSlideEnd(fn) : (fn(), () => {}));
 import { Menu } from "./ui-menu.js";
 
 /**
@@ -141,6 +144,10 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   const refit = () => { const el = input.current; if (!el) return; remeasure.current = false; fitComposerHeight(el, el.value, null); fitted.current = el.value; };
   // M-6009 / M-6012: re-measure a wrapping or multi-line draft when the phone composer switches between closed card and
   // open flat row; skip empty and truly single-line drafts (no stale inline height, no newline, no overflow).
+  // While a keyboard slide is in flight, defer refit until onKbSlideEnd() so refit never mutates composer height
+  // mid-slide or measures against a still-slim [data-kb-slim] / [data-kb-closing] container before close restores card metrics.
+  const slideRefitOff = useRef(null);
+  useEffect(() => () => { slideRefitOff.current?.(); slideRefitOff.current = null; }, []);
   const lastRowKey = useRef(rowKey);
   useLayoutEffect(() => {
     if (lastRowKey.current === rowKey) return;
@@ -148,7 +155,19 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
     const el = input.current;
     if (!el || !el.value) return;
     if ((!el.style.height || el.style.height === "auto") && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight && !el.value.includes("\n")) return;
-    if (composing.current) remeasure.current = true; else refit();
+    if (composing.current) { remeasure.current = true; return; }
+    if (isKbSliding()) {
+      slideRefitOff.current?.();
+      slideRefitOff.current = onKbSlideEnd(() => {
+        slideRefitOff.current = null;
+        if (composing.current) remeasure.current = true;
+        else refit();
+      });
+      return;
+    }
+    slideRefitOff.current?.();
+    slideRefitOff.current = null;
+    refit();
   }, [rowKey]);
   useEffect(() => {
     if (typeof matchMedia !== "function") return undefined;

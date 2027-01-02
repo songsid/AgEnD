@@ -9,7 +9,9 @@ import { ConfirmHost } from "./ui-confirm.js";
 import { reloadPage, showCarriedNotice } from "./page-reload.js";
 import { createBuildWatch, hubBuildStore, isNewBuild, ownBuild } from "./hub-build.js";
 import { initSettingsContentWidth } from "./settings-width.js";
-import { beginKbSlide, endKbSlide } from "./keyboard-move.js";
+import * as kbMove from "./keyboard-move.js";
+const beginKbSlide = (token) => kbMove.beginKbSlide?.(token);
+const endKbSlide = (token) => kbMove.endKbSlide?.(token);
 import * as paneContext from "./app-ctx.js";
 import {
   Outlet, SidebarResize, closeDialog, closeDrawer, isMacLike, narrow, openDrawer, retryable,

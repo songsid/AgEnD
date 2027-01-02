@@ -240,18 +240,20 @@ describe("#2158: a pinned thread that gets shorter stays at the bottom (WebKit's
   it("it listens only while it is shown: none left when parked or disposed, back when attached again", () => {
     const t = threadAt();
     const count = (el: any) => [...el._listeners.values()].reduce((n: number, l: unknown[]) => n + l.length, 0);
-    const doc0 = count(t.doc) - 3, sc0 = count(t.scroller) - 5;   // the thread's own: 3 on the document, 5 on the scroller
+    // the thread's own: 3 on the document, 10 on the scroller (5 reader-scroll + 5 M-6012 blank-thread tap)
+    const scOwn = 10;
+    const doc0 = count(t.doc) - 3, sc0 = count(t.scroller) - scOwn;
     t.thread.park();
     expect([count(t.doc), count(t.scroller)], "parked").toEqual([doc0, sc0]);
     const sc2 = t.doc.createElement("div"); t.doc.body.append(sc2);
     t.thread.attach(sc2);
-    expect([count(t.doc), count(sc2), count(t.scroller)], "attached to another view").toEqual([doc0 + 3, 5, sc0]);
+    expect([count(t.doc), count(sc2), count(t.scroller)], "attached to another view").toEqual([doc0 + 3, scOwn, sc0]);
     t.thread.dispose();
     expect([count(t.doc), count(sc2)], "disposed").toEqual([doc0, 0]);
     const u = threadAt();                                     // attached straight from the scroller it was made with
     const scU = count(u.scroller), sc3 = u.doc.createElement("div"); u.doc.body.append(sc3);
     u.thread.attach(sc3);
-    expect([count(u.scroller), count(sc3)], "moved, not copied").toEqual([scU - 5, 5]);
+    expect([count(u.scroller), count(sc3)], "moved, not copied").toEqual([scU - scOwn, scOwn]);
   });
   it("a touch still down when the chat left is not held over when it is shown again", () => {
     const t = threadAt();
