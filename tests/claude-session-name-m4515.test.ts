@@ -4,10 +4,10 @@
  * terminal title. Agents now launch with `--name <display name, else instance name>`: only on a claude whose `--help`
  * lists it (2.1.76+; 2.1.75 has none), and a resumed session keeps a title a person gave it.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, linkSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCliHelpCache } from "../src/backend/launch-effort.js";
 import { ClaudeCodeBackend, claudeProjectKey, claudeSessionName, claudeTakesName, readClaudeInputBox, claudeSessionNameArg, claudeSessionResumable, claudeSessionTitle, newestClaudeSession } from "../src/backend/claude-code.js";
 import { registerExecutableFixture } from "./support/process-guard.js";
@@ -22,7 +22,7 @@ const help = (text: string | null) => (binary: string) => claudeTakesName(binary
 const HEADERS_TITLE = "[agend-human-id:hmsg-00000000-0000-4000-8000-000000000000] [system:headers] Human headers use [hid:h (Branch)";
 
 let root: string;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "agend-m4515-")); resetCliHelpCache(); });
+beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), "agend-m4515-"))); resetCliHelpCache(); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); resetCliHelpCache(); });
 
 const transcript = (name: string, entries: object[]) => {
@@ -193,6 +193,45 @@ describe("the real builder", () => {
     utimesSync(file, new Date(at), new Date(at)); return file;
   };
   const talk = (customTitle: string) => [turn("hello"), title(customTitle)];
+
+  it.each(["header", "missing", "personal", "different source", "incomplete", "linked", "stale launch"])(
+    "an account copy gets only title metadata (%s)", scenario => continuing(({ b, d, ws, folder }) => {
+      const original = write(folder, A, talk("織頁"), Date.now());
+      const bytes = readFileSync(original);
+      expect(b.buildCommand(config(ws, { displayName: "織頁", claudeConversation: { id: A, resume: true } })))
+        .toContain(" --name '織頁'");
+      const launch = b.modelObservationLaunch().id;
+      const status = (id: string) => writeFileSync(join(d, "statusline.json"),
+        JSON.stringify({ session_id: id, _agendLaunchId: scenario === "stale launch" && id === B ? A : launch }));
+      status(A);
+      // Keep the baseline clearly before creation even on a coarse filesystem clock.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 1_000);
+      const checkpoint = b.prepareCopyTitle()!;
+      clock.mockRestore();
+      expect(checkpoint()).toBe(true); // screen first, status line still points at A
+      const file = write(folder, B, [
+        { ...turn("hello"), sessionId: B, forkedFrom: { sessionId: scenario === "different source" ? B : A } },
+        ...(scenario === "missing" ? [] : [{ ...title(scenario === "personal" ? "My plan (Branch)" : HEADERS_TITLE), sessionId: B }]),
+      ], Date.now());
+      if (scenario === "linked") linkSync(file, join(folder, "alias"));
+      if (scenario === "incomplete") appendFileSync(file, '{"type":');
+      const before = readFileSync(file, "utf8");
+      status(B);
+      const accepted = scenario === "header" || scenario === "missing";
+      checkpoint();
+      const row = (name: string) => JSON.stringify({ type: "custom-title", customTitle: name, sessionId: B }) + "\n";
+      expect(readFileSync(file, "utf8")).toBe(before + (accepted ? row("織頁") : ""));
+      expect(readFileSync(original)).toEqual(bytes);
+      if (!accepted) return;
+      expect(checkpoint()).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(before + row("織頁"));
+      appendFileSync(file, row(HEADERS_TITLE));
+      expect(checkpoint()).toBe(true);
+      expect(claudeSessionTitle(file)).toBe("織頁");
+      appendFileSync(file, row("My plan"));
+      expect(checkpoint()).toBe(false);
+      expect(claudeSessionTitle(file)).toBe("My plan");
+    }));
 
   it("an AgEnD-titled newest conversation is named bound to it: --resume <its id> --name, never a bare --continue", () => {
     continuing(({ b, d, ws, folder }) => {

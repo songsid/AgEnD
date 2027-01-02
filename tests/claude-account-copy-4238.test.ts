@@ -501,7 +501,12 @@ describe("M-4238 one key per screen through the real daemon", () => {
   it("startup: the captured walk gets exactly Down, Down, Enter, Up, Enter; logged once, record spent", async () => {
     vi.useFakeTimers();
     const { daemon, dir, state, keys, logged, logger } = rig({ advance: true });
+    const checkpoint = vi.fn(() => true);
+    vi.spyOn(daemon.backend, "prepareCopyTitle").mockReturnValue(checkpoint);
     await startupScan(daemon, 30_000);
+    expect(checkpoint).toHaveBeenCalled();
+    expect(daemon.tmux.pasteText).not.toHaveBeenCalled();
+    expect(daemon.tmux.sendKeys).not.toHaveBeenCalled();
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ account: "<mail> (Example Org)", recorded: true }),   // M-6008: no address in daemon.log
@@ -538,11 +543,14 @@ describe("M-4238 one key per screen through the real daemon", () => {
 
     // Fable #5144: no baseline (its read failed): the answer goes on, and can never be proved — "not confirmed" at once.
     const noBase = rig({ advance: true });
+    const checkpoint = vi.fn(() => true);
+    vi.spyOn(noBase.daemon.backend, "prepareCopyTitle").mockReturnValue(checkpoint);
     noBase.daemon.tmux.capturePaneWithHistory = vi.fn(async () => { throw new Error("capture failed"); });
     await startupScan(noBase.daemon, 30_000);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(noBase.keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect([noBase.logged, noBase.plain, noBase.unconfirmed.length]).toEqual([[], [], 1]);
+    expect(checkpoint).not.toHaveBeenCalled();
 
     // Another spawn (or launch) after the answer: the proof on its pane is not this answer's — nothing confirmed.
     const respawned = rig({ advance: true });
