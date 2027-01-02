@@ -146,18 +146,49 @@ function useKeyboardFit(root) {
     // undone is done once the composition is over.
     let deferredFit = false;
     const isComposingNow = () => !!composing && composing.isConnected !== false && document.activeElement === composing;
-    const unpan = (top) => { if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
-    const closeSlide = Symbol("kb-hub-close");
-    let focusedChat = null;
+    const unpan = (top) => { top = Math.max(top || 0, Math.round(Number(window.scrollY) || 0)); if (isComposingNow()) { if (top > 0) deferredFit = true; return; } if (top > 0 && typeof window.scrollTo === "function") { try { window.scrollTo(0, 0); } catch { /* ignored */ } } };
+    const closeSlide = Symbol("kb-hub-close"), openSlide = Symbol("kb-hub-open");
+    const CLOSE_SETTLE_MS = 100, CLOSE_MAX_MS = FOLLOW_MS, OPEN_MS = 600;
+    let focusedChat = null, closeStart = 0, closeSettledAt = 0, openingUntil = 0;
     const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const composerChatOf = (el) => el?.closest?.(".composer-box")?.closest?.(".hub-chat") ?? null;
+    const refitSlimTextarea = (chat) => {
+      if (isComposingNow()) return;
+      const ta = chat?.querySelector?.(".composer-box .composer textarea");
+      if (!ta?.style || !ta.value) return;
+      if ((!ta.style.height || ta.style.height === "auto") && ta.clientHeight > 0 && ta.scrollHeight <= ta.clientHeight && !ta.value.includes("\n")) return;
+      if (ta.scrollHeight <= 0 && ta.clientHeight <= 0) return;
+      const box = ta.closest?.(".composer-box"), prevMin = box?.style ? box.style.minHeight : "";
+      const lockH = box?.offsetHeight;
+      if (box?.style && lockH > 0) box.style.minHeight = `${lockH}px`;
+      ta.style.height = "auto";
+      const h = Math.min(ta.scrollHeight, 240);
+      if (h > 0) ta.style.height = `${h}px`;
+      if (box?.style) box.style.minHeight = prevMin;
+    };
+    const opening = (el, on) => {
+      if (el?.setAttribute) { if (on) el.setAttribute("data-kb-opening", ""); else el.removeAttribute("data-kb-opening"); }
+      if (on && !reducedMotion()) beginKbSlide(openSlide);
+      else endKbSlide(openSlide);
+    };
+    const clearOpening = () => {
+      openingUntil = 0;
+      if (root.current?.hasAttribute?.("data-kb-opening")) opening(root.current, false);
+    };
     const clearComposerFocus = () => {
+      clearOpening();
       if (!focusedChat) return;
       const chat = focusedChat; focusedChat = null;
       const sc = chat.querySelector?.(".scroller");
-      const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 2;
+      const prevTop = sc ? sc.scrollTop : 0;
+      const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
       chat.classList.remove("kb-composer-focus");
-      if (wasBottom) sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      refitSlimTextarea(chat);
+      if (sc) {
+        const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (wasBottom) sc.scrollTop = maxTop;
+        else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+      }
     };
     const syncComposerFocus = (target, holdOnClosing = false) => {
       const next = composerChatOf(target);
@@ -180,16 +211,45 @@ function useKeyboardFit(root) {
         endKbSlide(closeSlide);
       }
     };
+    const PAD_CONTROL = "button, select, a, label, summary, [contenteditable], [role='button'], [role='link'], [tabindex], .cmd-card, .pending-files, .reply-bar";
+    const pressField = (target) => {
+      if (isTextEntry(target)) return target;
+      if (!target?.matches?.("[data-composer-focus]")) return null;
+      const dock = target.closest?.(".hub-dock, .dock");
+      if (!dock) return null;
+      const control = target.closest?.(PAD_CONTROL);
+      if (control && dock.contains?.(control)) return null;
+      return dock.querySelector?.(".composer-box .composer textarea") ?? dock.querySelector?.(".composer-box textarea") ?? null;
+    };
+    const startPushOpening = (field) => {
+      if (!coarse() || !unzoomed() || !field || shellStore.get().keyboard || leaving) return;
+      const chat = composerChatOf(field), el = root.current;
+      if (!chat || !el) return;
+      if (el.hasAttribute?.("data-kb-opening") && focusedChat === chat) { openingUntil = now() + OPEN_MS; return; }
+      syncComposerFocus(field);
+      const sc = chat.querySelector?.(".scroller");
+      const prevTop = sc ? sc.scrollTop : 0;
+      const wasBottom = sc && sc.scrollHeight > sc.clientHeight && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
+      openingUntil = now() + OPEN_MS;
+      opening(el, true);
+      refitSlimTextarea(chat);
+      if (sc) {
+        const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (wasBottom) sc.scrollTop = maxTop;
+        else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+      }
+      follow();
+    };
     // M-5645: from leaving the field until the follow window ends, the drawer takes the shell's height too (app.css): iOS sizes
     // the page itself, and so anything fixed to it, short until the keyboard has gone. "tall": the shell is no short screen
     // then (app.css's max-height: 500px), whatever that page height says.
     const kbLeft = (el, on) => { if (el?.setAttribute) { if (on) el.setAttribute("data-kb-left", fitH > 500 ? "tall" : ""); else el.removeAttribute("data-kb-left"); } };
-    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); kbLeft(el, false); closingUntil = 0; deferredFit = false; };
+    const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); opening(el, false); kbLeft(el, false); closingUntil = 0; closeStart = 0; closeSettledAt = 0; openingUntil = 0; deferredFit = false; };
     const fit = () => {
       const el = root.current;
       if (!el?.style || tapHeld()) return;
       const typingNow = coarse() && isTextEntry(document.activeElement);
-      const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil) && unzoomed();
+      const on = coarse() && (shellStore.get().keyboard || typingNow || now() < followUntil || now() < openingUntil || now() < closingUntil) && unzoomed();
       if (!on) { unfit(el); fitH = 0; fitTop = 0; fitW = -1; moveSince = 0; return; }
       const composingNow = isComposingNow();
       const seen = Math.round(viewHeight(typingNow)), top = Math.max(0, Math.round(Number(vv.offsetTop) || 0)), w = Math.round(vv.width);
@@ -212,10 +272,47 @@ function useKeyboardFit(root) {
       const pending = downSince && now() - downSince < DOWN_HOLD_MS && fitH;
       const left = leaving && !typingNow && !composingNow;
       const gone = left && tallest > h;
-      if (gone && !(now() < closingUntil) && tallest - fitH > KEYBOARD_MIN_PX) closingUntil = now() + CLOSE_MS;
+      if (gone && !closeStart && tallest - fitH > KEYBOARD_MIN_PX) {
+        closeStart = now(); closeSettledAt = 0; closingUntil = closeStart + CLOSE_MS;
+      }
+      if (closeStart > 0) {
+        if (!left || reducedMotion()) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (tallest - h <= KEYBOARD_MIN_PX) {
+          if (!closeSettledAt) closeSettledAt = now();
+          closingUntil = Math.min(closeStart + CLOSE_MAX_MS, Math.max(closeStart + CLOSE_MS, closeSettledAt + CLOSE_SETTLE_MS));
+        } else {
+          closeSettledAt = 0;
+          closingUntil = Math.max(closingUntil, Math.min(closeStart + CLOSE_MAX_MS, now() + CLOSE_SETTLE_MS));
+        }
+        if (now() >= closingUntil) { closeStart = 0; closeSettledAt = 0; closingUntil = 0; }
+        else if (followUntil < closingUntil + 20) followUntil = closingUntil + 20;
+      }
       fitH = gone ? tallest : left ? h : pending ? fitH : h;
       fitTop = top; fitW = w;
       closing(el, now() < closingUntil);
+      const kbReady = shellStore.get().keyboard && (!el.classList || el.classList.contains("kb-open"));
+      const wantOpening = !left && !kbReady && !!focusedChat && now() < openingUntil;
+      if (!wantOpening && openingUntil > 0) {
+        const revert = !shellStore.get().keyboard && !left && focusedChat;
+        const sc = revert ? focusedChat.querySelector?.(".scroller") : null;
+        const prevTop = sc ? sc.scrollTop : 0;
+        const wasBottom = !!sc && sc.scrollHeight - prevTop - sc.clientHeight <= 2;
+        openingUntil = 0;
+        opening(el, false);
+        if (revert) {
+          refitSlimTextarea(focusedChat);
+          if (sc) {
+            const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+            if (wasBottom) sc.scrollTop = maxTop;
+            else if (sc.scrollTop < Math.min(prevTop, maxTop)) sc.scrollTop = Math.min(prevTop, maxTop);
+          }
+        }
+      } else opening(el, wantOpening);
+      if (wantOpening && shellStore.get().keyboard && !kbReady) {
+        Promise.resolve().then(() => Promise.resolve().then(() => {
+          if (root.current?.hasAttribute?.("data-kb-opening") && root.current?.classList?.contains?.("kb-open")) fit();
+        }));
+      }
       kbLeft(el, left);
       el.style.setProperty("height", `${fitH}px`);
       el.style.setProperty("--view-h", `${fitH}px`);
@@ -280,14 +377,22 @@ function useKeyboardFit(root) {
       if (up !== was) shellStore.set({ keyboard: up });
       fit();
     };
-    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) tapAt = now(); };
+    const tapped = (e) => {
+      if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) {
+        tapAt = now();
+        if (e.type === "pointerdown" && !shellStore.get().keyboard) {
+          const field = pressField(e.target);
+          if (field && !field.disabled) startPushOpening(field);
+        }
+      }
+    };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
       const queue = tapQueue; tapQueue = [];
       for (const run of queue) run();
     };
-    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
+    const untapped = () => { tapAt = 0; if (!shellStore.get().keyboard) { clearOpening(); syncComposerFocus(document.activeElement); } if (tapQueue.length) flushTap(); };
     const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
     // M-5645: opening the drawer is that tap's click, so what the tap held is taken now, before the drawer is drawn: else its
     // first frame still went by the keyboard (a browser that moves the focus on the tap itself, before openDrawer can).
@@ -313,7 +418,10 @@ function useKeyboardFit(root) {
     };
     const focusChanged = (e) => {
       const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
-      if (toText) { if (tapQueue.length) flushTap(); focusTaken(e); return; }
+      if (toText) {
+        if (e.type === "focusin" && tapAt && now() - tapAt < TAP_MS && composerChatOf(e.target) && !shellStore.get().keyboard) { leaving = false; startPushOpening(e.target); }
+        if (tapQueue.length) flushTap(); focusTaken(e); return;
+      }
       if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
         tapQueue.push(() => focusTaken(e));
         if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
@@ -355,7 +463,7 @@ function useKeyboardFit(root) {
       if (roomTimer && typeof clearTimeout === "function") clearTimeout(roomTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
       if (staleTimer && typeof clearTimeout === "function") clearTimeout(staleTimer);
-      unfit(root.current); clearComposerFocus(); endKbSlide(closeSlide);
+      unfit(root.current); clearComposerFocus(); endKbSlide(closeSlide); endKbSlide(openSlide);
       document.removeEventListener("compositionstart", start, true); document.removeEventListener("compositionend", end, true);
     };
   }, []);

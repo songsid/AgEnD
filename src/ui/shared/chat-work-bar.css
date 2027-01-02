@@ -253,48 +253,48 @@
 
   /* Active phone-chat typing selectors (M-6012): push/native via per-chat .kb-composer-focus held through [data-kb-closing];
      box/chat via .p-chat[data-kb-slim] held from before open slide starts until after close slide ends (zero :has() checks). */
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head,
   .p-chat[data-kb-slim] > .panel-head {
     min-height: 28px;
     padding-top: max(calc(var(--s-1) / 2), env(safe-area-inset-top));
     padding-bottom: calc(var(--s-1) / 2);
     border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-title,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-title,
   .p-chat[data-kb-slim] > .panel-head .panel-title {
     min-height: var(--s-6);
     gap: var(--s-2);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub,
   .p-chat[data-kb-slim] > .panel-head .panel-sub {
     order: -1;
     flex: 0 0 auto;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub > :not(.status),
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .status-text,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub > :not(.status),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .status-text,
   .p-chat[data-kb-slim] > .panel-head .panel-sub > :not(.status),
   .p-chat[data-kb-slim] > .panel-head .panel-sub .status-text {
     display: none;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .status,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .status,
   .p-chat[data-kb-slim] > .panel-head .panel-sub .status {
     font-size: 0;
     gap: 0;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .dot,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-sub .dot,
   .p-chat[data-kb-slim] > .panel-head .panel-sub .dot {
     width: 6px;
     height: 6px;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-title h1,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-title h1,
   .p-chat[data-kb-slim] > .panel-head .panel-title h1 {
     font-size: var(--fs-sm);
     line-height: var(--lh-sm);
     color: var(--text-2);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-actions:not(:has(.dlg)),
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-actions > :not(.dlg),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-actions:not(:has(.dlg)),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus > .panel-head .panel-actions > :not(.dlg),
   .p-chat[data-kb-slim] > .panel-head :is(.sb-open, .sb-new, .sb-search, .inst-switch),
   .p-chat[data-kb-slim] > .panel-head .panel-actions:not(:has(.dlg)),
   .p-chat[data-kb-slim] > .panel-head .panel-actions > :not(.dlg) {
@@ -302,7 +302,7 @@
   }
 
   /* Hide model/focus (.composer-hit > .work-line on phones) and quick-reply (.qr) rows while typing (push/native/chat collapse height; box hides without moving the thread). */
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)),
   .p-chat[data-kb-slim] .dock:not([data-kb-held]) :is(.composer-hit > .work-line, .composer-shortcuts > :is(.work-line, .qr)) {
     display: none;
   }
@@ -314,10 +314,10 @@
   }
 
   /* Edge-to-edge dock & 0 px gap directly on the keyboard bar. */
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .dock {
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .dock {
     padding: 0;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-hit,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-hit,
   .p-chat[data-kb-slim] .dock:not([data-kb-held]) .composer-hit {
     padding: 0;
     margin: 0;
@@ -346,7 +346,7 @@
 
   /* Cardless flat 44 pt single-row composer (whole-pixel 32 px line + 6 px padding = 0 px button protrusion below .shell;
      grows upward line by line to today's max height then scrolls inside). */
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-box,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-box,
   .p-chat[data-kb-slim] .composer-box {
     background: var(--bg);
     border-radius: 0;
@@ -358,24 +358,24 @@
   .p-chat[data-kb-slim] .dock[data-kb-held] .composer-box {
     box-shadow: var(--shadow-2);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer,
   .p-chat[data-kb-slim] .composer {
     --composer-line: var(--s-7);
     min-height: var(--tap);
     padding: calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-right)) calc((var(--tap) - var(--s-7)) / 2) max(var(--s-2), env(safe-area-inset-left));
     overflow: visible;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer textarea,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer textarea,
   .p-chat[data-kb-slim] .composer textarea {
     padding-block: calc((var(--composer-line) - var(--lh-md)) / 2);
     min-height: var(--composer-line);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-ph,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer-ph,
   .p-chat[data-kb-slim] .composer-ph {
     top: calc((var(--composer-line) - var(--lh-md)) / 2);
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > :is(.icon-btn, .btn-send, .btn-stop),
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > .composer-attach > .icon-btn,
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > :is(.icon-btn, .btn-send, .btn-stop),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > .composer-attach > .icon-btn,
   .p-chat[data-kb-slim] .composer > :is(.icon-btn, .btn-send, .btn-stop),
   .p-chat[data-kb-slim] .composer > .composer-attach > .icon-btn {
     width: var(--tap);
@@ -387,7 +387,7 @@
     border: 0;
     background-clip: content-box;
   }
-  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > :is(.btn-send, .btn-stop),
+  html:not([data-kb-move]) .shell:is(.kb-open, [data-kb-still], [data-kb-opening], [data-kb-closing]):not(.sb-open) .p-chat.kb-composer-focus .composer > :is(.btn-send, .btn-stop),
   .p-chat[data-kb-slim] .composer > :is(.btn-send, .btn-stop) {
     padding: var(--s-1);
   }

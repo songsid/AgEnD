@@ -1,0 +1,313 @@
+/**
+ * M-6017 (real-iPhone beta.20 review m6012-verify):
+ * 1. Push mode (default) open: apply slim layout on tap/focus (`data-kb-opening` + `.kb-composer-focus`) before the
+ *    keyboard rises, never mid-rise, freezing thread updates via `isKbSliding()`, handing off seamlessly to `.kb-open`
+ *    when `visualViewport.resize` arrives, and leaving programmatic focus / desktop / closed state untouched.
+ * 2. Push mode (Fleet + Hub) close: hold `data-kb-closing` + `.kb-composer-focus` until BOTH `CLOSE_MS` (320 ms) AND
+ *    the visual viewport have settled back to full height (+100 ms settle tail for iOS's trailing keyboard frames),
+ *    capped at `FOLLOW_MS` (800 ms) so it can never wedge.
+ * 3. Chat mode open: eliminate the ~20–45 px overshoot from remembered IME-expanded keyboard height or uncapped Pro Max
+ *    portrait fallback (`kbOpenGuess` + non-composing `seenOpen` / `agend_kb_open_px`, plus smooth ease-down if a late
+ *    `visualViewport.resize` is still shorter than an already-risen animation).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } });
+
+function makeVV(initialH = 844, initialW = 390) {
+  let height = initialH, width = initialW, offsetTop = 0;
+  const listeners = new Map<string, Set<() => void>>();
+  const vv = {
+    get width() { return width; },
+    set width(v: number) { width = v; },
+    get height() { return height; },
+    set height(v: number) { height = v; },
+    get offsetTop() { return offsetTop; },
+    set offsetTop(v: number) { offsetTop = v; },
+    scale: 1,
+    addEventListener(k: string, fn: () => void) { if (!listeners.has(k)) listeners.set(k, new Set()); listeners.get(k)!.add(fn); },
+    removeEventListener(k: string, fn: () => void) { listeners.get(k)?.delete(fn); },
+    emit(k: string) { for (const fn of listeners.get(k) ?? []) fn(); },
+  };
+  return vv;
+}
+
+describe("M-6017: push-mode slim swap before rise, viewport-settled close, and chat-mode open no-overshoot", () => {
+  it("1. Push mode open applies data-kb-opening + .kb-composer-focus on touch tap before vv.resize, freezes slides, hands off to .kb-open, and ignores programmatic focus / controls / desktop", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const g = globalThis as any, origMatch = g.matchMedia, origVV = g.window?.visualViewport;
+    const vv = makeVV(844, 390);
+    g.window.innerHeight = 844;
+    Object.defineProperty(g.window, "visualViewport", { configurable: true, value: vv });
+    let coarseMatch = true;
+    g.matchMedia = (q: string) => ({
+      matches: coarseMatch && /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q),
+      addEventListener() {}, removeEventListener() {},
+    });
+
+    try {
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
+      const { isKbSliding, setKbMove } = await import("/assets/keyboard-move.js" as string);
+      setKbMove("push");
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
+
+      const ChatStub = () => h("div", { class: "panel p-chat", id: "chatPane" },
+        h("div", { class: "scroller" }),
+        h("div", { class: "dock" },
+          h("div", { class: "composer-box", "data-composer-focus": "" },
+            h("div", { class: "composer", "data-composer-focus": "" },
+              h("button", { type: "button", id: "attachBtn", class: "icon-btn" }, "📎"),
+              h("textarea", { id: "msgIn", rows: 1 }),
+              h("button", { type: "button", id: "sendBtn", class: "btn-send" }, "Send"),
+            ),
+          ),
+        ),
+      );
+      await pg.mount(h(Shell, { panels: new Map([["chat", { Component: ChatStub }]]) }));
+      await settle(3);
+
+      const shell = pg.root.querySelector(".shell") as any;
+      const chatPane = pg.root.querySelector("#chatPane") as any;
+      const msgIn = pg.root.querySelector("#msgIn") as any;
+      const attachBtn = pg.root.querySelector("#attachBtn") as any;
+
+      // Programmatic focus (e.g. chat just opened, no touch tap) must NOT activate slim layout.
+      msgIn.focus(); fire(msgIn, "focusin");
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-opening"), "programmatic focus does not set data-kb-opening").toBe(false);
+      expect(shell.classList.contains("kb-open"), "programmatic focus does not set kb-open").toBe(false);
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await settle(2);
+
+      // Tapping Attach button while keyboard is closed must NOT trigger data-kb-opening.
+      fire(attachBtn, "pointerdown", { pointerType: "touch" });
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-opening"), "tapping Attach button does not set data-kb-opening").toBe(false);
+      fire(attachBtn, "pointerup", { pointerType: "touch" });
+
+      // Cancelled touch (drag/scroll on #msgIn) clears both data-kb-opening and .kb-composer-focus.
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      expect(shell.hasAttribute("data-kb-opening")).toBe(true);
+      fire(msgIn, "pointercancel", { pointerType: "touch" });
+      expect(shell.hasAttribute("data-kb-opening"), "pointercancel clears data-kb-opening").toBe(false);
+      expect(chatPane.classList.contains("kb-composer-focus"), "pointercancel clears .kb-composer-focus").toBe(false);
+
+      // Touch tap on #msgIn applies slim layout IMMEDIATELY before vv.resize arrives!
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening set immediately on touch pointerdown before keyboard rises").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus set immediately on tap").toBe(true);
+      expect(isKbSliding(), "slide freeze active during push open").toBe(true);
+      msgIn.focus(); fire(msgIn, "focusin");
+      fire(msgIn, "pointerup", { pointerType: "touch" });
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening stays active while waiting for vv.resize").toBe(true);
+
+      // vv.resize arrives: data-kb-opening holds synchronously until Preact paints .kb-open (zero un-slimmed gap),
+      // then clears cleanly once .kb-open lands and releases openSlide!
+      vv.height = 480; vv.emit("resize");
+      expect(shell.hasAttribute("data-kb-opening") || shell.classList.contains("kb-open"), "no un-slimmed gap between data-kb-opening and .kb-open").toBe(true);
+      await settle(3);
+      expect(shell.classList.contains("kb-open"), ".kb-open now active").toBe(true);
+      expect(shell.hasAttribute("data-kb-opening"), "data-kb-opening cleared cleanly on handover to .kb-open").toBe(false);
+      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus stays active").toBe(true);
+      expect(isKbSliding(), "slide freeze released once keyboard is open").toBe(false);
+
+      // Reset to closed and verify desktop (!coarse) never sets data-kb-opening.
+      vv.height = 844; vv.emit("resize");
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await settle(2);
+      coarseMatch = false;
+      fire(msgIn, "pointerdown", { pointerType: "mouse" });
+      msgIn.focus(); fire(msgIn, "focusin");
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-opening"), "desktop never sets data-kb-opening").toBe(false);
+    } finally {
+      g.matchMedia = origMatch;
+      if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
+    }
+  });
+
+  it("2. Push mode close (Fleet + Hub) holds data-kb-closing past CLOSE_MS while viewport is still short, then waits CLOSE_SETTLE_MS after vv.height settles", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const g = globalThis as any, origMatch = g.matchMedia, origVV = g.window?.visualViewport;
+    const vv = makeVV(844, 390);
+    g.window.innerHeight = 844;
+    Object.defineProperty(g.window, "visualViewport", { configurable: true, value: vv });
+    g.matchMedia = (q: string) => ({
+      matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q),
+      addEventListener() {}, removeEventListener() {},
+    });
+
+    try {
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
+      const { setKbMove } = await import("/assets/keyboard-move.js" as string);
+      setKbMove("push");
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
+
+      const ChatStub = () => h("div", { class: "panel p-chat", id: "chatPane" },
+        h("div", { class: "scroller" }),
+        h("div", { class: "dock" },
+          h("div", { class: "composer-box" }, h("div", { class: "composer" }, h("textarea", { id: "msgIn", rows: 1 }))),
+        ),
+      );
+      await pg.mount(h(Shell, { panels: new Map([["chat", { Component: ChatStub }]]) }));
+      await settle(3);
+
+      const shell = pg.root.querySelector(".shell") as any;
+      const chatPane = pg.root.querySelector("#chatPane") as any;
+      const msgIn = pg.root.querySelector("#msgIn") as any;
+
+      // Open keyboard in push mode.
+      msgIn.focus(); fire(msgIn, "focusin");
+      vv.height = 480; vv.emit("resize");
+      await settle(2);
+      expect(chatPane.classList.contains("kb-composer-focus")).toBe(true);
+
+      // Blur while viewport stays short past CLOSE_MS (320 ms) — simulating iOS's ~370 ms dismiss.
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing")).toBe(true);
+      await new Promise((r) => setTimeout(r, 360));
+      vv.emit("resize"); // still 480!
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing"), "data-kb-closing stays held past 320 ms while vv.height is still 480").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus stays held while keyboard is still on screen").toBe(true);
+
+      // Now iOS reports full height (844): still holds through CLOSE_SETTLE_MS (~100 ms) so final keyboard frames clear.
+      vv.height = 844; vv.emit("resize");
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing"), "holds briefly for trailing keyboard frames right after vv.height returns to 844").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus")).toBe(true);
+
+      // After settle tail (>120 ms), both clear together!
+      await new Promise((r) => setTimeout(r, 140));
+      vv.emit("resize");
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing"), "data-kb-closing clears once viewport is settled").toBe(false);
+      expect(chatPane.classList.contains("kb-composer-focus"), ".kb-composer-focus clears once viewport is settled").toBe(false);
+
+      // Rapid reopen mid-close hands off from data-kb-closing to data-kb-opening with zero gap!
+      msgIn.focus(); fire(msgIn, "focusin");
+      vv.height = 480; vv.emit("resize");
+      await settle(2);
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      await settle(2);
+      expect(shell.hasAttribute("data-kb-closing")).toBe(true);
+      vv.height = 844;
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      msgIn.focus(); fire(msgIn, "focusin");
+      expect(shell.hasAttribute("data-kb-opening"), "rapid reopen mid-close sets data-kb-opening immediately").toBe(true);
+      expect(chatPane.classList.contains("kb-composer-focus"), "rapid reopen keeps .kb-composer-focus").toBe(true);
+      fire(msgIn, "pointerup", { pointerType: "touch" });
+    } finally {
+      g.matchMedia = origMatch;
+      if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
+    }
+  });
+
+  it("3. Chat mode open avoids ~20–45 px overshoot: Pro Max 956 pt caps cold-start portrait guess at 364 px, IME candidate expansion never poisons base opening height, and late shorter resize eases smoothly", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/ui/chat/web-dev", storage: { agend_tour_done: "1" }, matchNarrow: true });
+    mounted.push(pg);
+    const g = globalThis as any, origMatch = g.matchMedia, origVV = g.window?.visualViewport;
+    // Simulate iPhone 16 Pro Max logical viewport (440x956).
+    const vv = makeVV(956, 440);
+    g.window.innerHeight = 956;
+    Object.defineProperty(g.window, "visualViewport", { configurable: true, value: vv });
+    g.matchMedia = (q: string) => ({
+      matches: /pointer:\s*coarse|max-width:\s*899px/.test(q) && !/prefers-reduced-motion/.test(q),
+      addEventListener() {}, removeEventListener() {},
+    });
+
+    try {
+      const { startRouter } = await import("/assets/app-nav.js" as string);
+      const { Shell, shellStore } = await import("/assets/app-shell.js" as string);
+      const { createLift, liftOf, setKbMove, WAIT_MS } = await import("/assets/keyboard-move.js" as string);
+      setKbMove("chat");
+      shellStore.set({ keyboard: false, kbStill: false, drawer: false, collapsed: false });
+      startRouter(pg.window);
+
+      const ChatStub = () => h("div", { class: "panel p-chat", id: "chatPane" },
+        h("div", { class: "scroller" }, h("div", { class: "thread" })),
+        h("div", { class: "dock", id: "dockEl" },
+          h("div", { class: "composer-box", id: "boxEl" }, h("div", { class: "composer" }, h("textarea", { id: "msgIn", rows: 1 }))),
+        ),
+      );
+      await pg.mount(h(Shell, { panels: new Map([["chat", { Component: ChatStub }]]) }));
+      await settle(3);
+
+      const dock = pg.root.querySelector("#dockEl") as any;
+      const box = pg.root.querySelector("#boxEl") as any;
+      const msgIn = pg.root.querySelector("#msgIn") as any;
+      box.getBoundingClientRect = () => {
+        const liftPx = parseFloat(dock.style["--kb-lift"] || "0") || 0;
+        return { top: 912 - liftPx, bottom: 956 - liftPx, height: 44, left: 0, right: 440, width: 440 };
+      };
+
+      // Part A: Cold-start open on 956 pt iPhone Pro Max must guess <= 364 px (NOT 0.43 * 956 = 411 px!).
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      msgIn.focus(); fire(msgIn, "focusin");
+      await settle(2);
+      const coldLift = parseFloat(dock.style["--kb-lift"] || "0");
+      expect(coldLift, "Pro Max cold-start portrait lift capped at 364 px (eliminates 47 px overshoot)").toBe(364);
+
+      // Real keyboard opens at 356 px (base), then Zhuyin composition expands candidate bar to 386 px (+30 px).
+      vv.height = 956 - 356; vv.emit("resize");
+      await settle(2);
+      fire(msgIn, "compositionstart", { data: "" });
+      vv.height = 956 - 386; vv.emit("resize");
+      await settle(2);
+      fire(msgIn, "compositionend", { data: "測試" });
+      msgIn.blur(); fire(msgIn, "focusout", { relatedTarget: null });
+      vv.height = 956; vv.emit("resize");
+      await new Promise((r) => setTimeout(r, 260));
+      await settle(2);
+
+      // Part B: Next open must use the base opening height (356 px), NOT the 386 px IME-expanded height!
+      fire(msgIn, "pointerdown", { pointerType: "touch" });
+      msgIn.focus(); fire(msgIn, "focusin");
+      await settle(2);
+      const nextLift = parseFloat(dock.style["--kb-lift"] || "0");
+      expect(nextLift, "subsequent open uses base 356 px height, never IME-expanded 386 px").toBe(356);
+
+      // Part C: If a live rise in createLift already rose past a shorter late vv.resize, it eases smoothly down
+      // from the live sampled transform (FIX_MS) instead of snapping in 1 frame.
+      const captured: Array<{ frames: any[]; opts: any }> = [];
+      dock.animate = (frames: any[], opts: any) => {
+        captured.push({ frames, opts });
+        return { cancel() {}, onfinish: null, effect: { setKeyframes() {} } };
+      };
+      const origGetCS = g.getComputedStyle;
+      let fakeTransform = "matrix(1, 0, 0, 1, 0, -372)";
+      g.getComputedStyle = () => ({ transform: fakeTransform });
+      try {
+        const lift = createLift();
+        lift.raise(liftOf(msgIn), 956 - 386, 386, true);
+        await settle(2);
+        await new Promise((r) => setTimeout(r, WAIT_MS + 25));
+        captured.length = 0;
+        // Real keyboard arrives shorter (356 px) after animation already reached 372 px -> eases smoothly 372 -> 356!
+        lift.raise(liftOf(msgIn), 956 - 356, 356, false);
+        expect(captured.length, "overshot rise starts a smooth ease-down animation").toBeGreaterThan(0);
+        expect(captured[0]!.frames[0].transform, "ease starts from live sampled -372px (zero snap)").toBe("translateY(-372px)");
+        expect(captured[0]!.frames.at(-1).transform, "ease lands cleanly on real -356px").toBe("translateY(-356px)");
+        lift.drop(true);
+      } finally {
+        g.getComputedStyle = origGetCS;
+      }
+
+      setKbMove("push");
+    } finally {
+      g.matchMedia = origMatch;
+      if (origVV !== undefined) Object.defineProperty(g.window, "visualViewport", { configurable: true, value: origVV });
+    }
+  });
+});

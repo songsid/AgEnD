@@ -174,6 +174,7 @@ try {
       need(JSON.stringify([natClose.last.shell, natClose.last.head, natClose.last.input, natClose.last.rows]) === JSON.stringify([natOpen.before.shell, natOpen.before.head, natOpen.before.input, natOpen.before.rows]), `5-native closing: all back in place`);
       // 6-push (M-6009: page moves up, thin header, flat composer directly on keyboard)
       await pick("push"); await chat(); const push = await during(() => page.locator("#msgIn").tap()); await shot("6-push");
+      console.log(`${caseName(c)}: 6-push opening, ${await pace(push)}`);
       need(push.off.length > 0 && push.last.shell[1] === TOP && push.last.head[1] < push.before.head[1] && Math.abs(push.last.input[1] - TOP) <= 1 && (push.last.input[1] - push.last.input[0]) < (push.before.input[1] - push.before.input[0]), `6-push: page moves up with thin header + flat composer on keyboard (${JSON.stringify({ say: push.say, head: [push.before.head, push.last.head], inputBefore: push.before.input, input: push.last.input })})`);
       console.log(`${caseName(c)}: moved frames — box ${up.off.length} of ${up.seen.length}, push ${push.off.length} of ${push.seen.length} (the first at ${push.off[0]?.ms} ms)`);
       need(errs.length === 0, `page errors: ${errs.join(" | ")}`);

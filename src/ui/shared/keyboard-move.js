@@ -112,7 +112,7 @@ export function createLift({ isComposing = () => false } = {}) {
   const syncSlide = () => { if (runs.length || frame) beginKbSlide(slideToken); else endKbSlide(slideToken); };
   // M-6012 (Prism P2): sample an element's live visual lift before cancelling an in-flight close animation on rapid reopen,
   // so neither the dock nor the thread jumps back to 0 / -chatBase halfway through a close slide.
-  const sampledLift = (el, run, places, startedAt) => {
+  const sampledLift = (el, entry, places, startedAt, dur = CLOSE_MS, delay = 0) => {
     if (!el) return 0;
     if (typeof getComputedStyle === "function") {
       const tr = getComputedStyle(el)?.transform || "";
@@ -123,11 +123,15 @@ export function createLift({ isComposing = () => false } = {}) {
       const my = /translateY\(\s*([+-]?[\d.]+)px\s*\)/.exec(tr);
       if (my) { const ty = parseFloat(my[1]); if (Number.isFinite(ty)) return Math.max(0, Math.round(-ty)); }
     }
-    if (places && places.length) {
-      const t = typeof run?.currentTime === "number" && Number.isFinite(run.currentTime) ? run.currentTime : Math.max(0, clock() - startedAt);
-      const u = Math.min(1, Math.max(0, t / CLOSE_MS));
-      const idx = u * (places.length - 1), lo = Math.floor(idx), hi = Math.min(places.length - 1, Math.ceil(idx));
-      return Math.max(0, Math.round(places[lo] + (places[hi] - places[lo]) * (idx - lo)));
+    const pts = places ?? entry?.places;
+    if (pts && pts.length) {
+      const run = entry?.run ?? entry;
+      const d = entry?.dur ?? dur;
+      const dl = entry?.delay ?? delay;
+      const rawT = typeof run?.currentTime === "number" && Number.isFinite(run.currentTime) ? run.currentTime : Math.max(0, clock() - (entry?.startedAt ?? startedAt));
+      const u = Math.min(1, Math.max(0, (rawT - dl) / Math.max(1, d)));
+      const idx = u * (pts.length - 1), lo = Math.floor(idx), hi = Math.min(pts.length - 1, Math.ceil(idx));
+      return Math.max(0, Math.round(pts[lo] + (pts[hi] - pts[lo]) * (idx - lo)));
     }
     return 0;
   };
@@ -194,7 +198,7 @@ export function createLift({ isComposing = () => false } = {}) {
       for (const [el, places] of ways) {
         const mine = el.animate(drawn(places), { fill: closingRun ? "both" : "backwards", ...timing });
         if (start != null) mine.startTime = start; else if (since) mine.currentTime = gone;
-        runs.push({ el, run: mine });
+        runs.push({ el, run: mine, places, dur: timing.duration || CLOSE_MS, delay: timing.delay || 0, startedAt: since || clock() });
         if (closingRun) dropRuns.push(mine);
         mine.onfinish = () => {
           const idx = runs.findIndex((r) => r.run === mine);
@@ -235,9 +239,10 @@ export function createLift({ isComposing = () => false } = {}) {
     const threadWay = way(chat, tall - on.view, true);
     const base = Math.min(chatStart, chat);
     const chatWay = base > 0 ? threadWay.map((y) => Math.max(base, y)) : threadWay;
-    const ways = all(hostWay, chatWay), going = ways.map(([el]) => runs.find((r) => r.el === el)?.run.effect);
+    const ways = all(hostWay, chatWay), matched = ways.map(([el]) => runs.find((r) => r.el === el));
+    const going = matched.map((r) => r?.run.effect);
     // On its way already: the same movement goes on to the new place. Stopped and started anew, the box was up to a frame off once.
-    if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => e.setKeyframes(drawn(ways[i][1]))); return; }
+    if (!soon && !frame && going.every((e) => typeof e?.setKeyframes === "function")) { going.forEach((e, i) => { e.setKeyframes(drawn(ways[i][1])); matched[i].places = ways[i][1]; }); return; }
     slide(ways, { duration: SPRING_MS, delay: WAIT_MS }, opened, soon);
   };
   // How far the messages go: the room under a short chat is used up first, so they stay below the header.
@@ -371,8 +376,19 @@ export function createLift({ isComposing = () => false } = {}) {
         if (on.latest) put(on.latest, "data-kb-follows", px);
       }
       // The real height came while the box is on its way: the same way, to the right place, from where it has got to.
-      if (rising()) rise(soon);
-      else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
+      // M-6017: if the real keyboard is shorter than our guess and the live spring has already risen past `px`, ease
+      // cleanly down from the live sampled lift instead of snapping in 1 frame via setKeyframes.
+      if (rising()) {
+        if (!soon && !frame && px < from && clock() - opened > WAIT_MS) {
+          const curHost = sampledLift(on.host, runs.find((x) => x.el === on.host), null, opened, SPRING_MS, WAIT_MS);
+          if (curHost > px) {
+            const curThread = on.thread ? Math.max(on.chatBase || 0, sampledLift(on.thread, runs.find((x) => x.el === on.thread), null, opened, SPRING_MS, WAIT_MS)) : chat;
+            slide(all([curHost, px], [curThread, chat]), { duration: FIX_MS, easing: "ease-out" });
+            return;
+          }
+        }
+        rise(soon);
+      } else slide(all([from, px], [chatFrom, chat]), { duration: FIX_MS, easing: "ease-out" });
     } finally {
       syncSlide();
     }
