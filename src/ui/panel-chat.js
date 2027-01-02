@@ -2491,7 +2491,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
       ${palette.length ? palette.map((c) => c.more ? html`<li key="more" id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"} class=${`rt-more${c === pick ? " on" : ""}`}
           onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>${t("rt.more", c.count)}</li>` : html`<li key=${c.name} id=${optId(c)} role="option" aria-selected=${c === pick ? "true" : "false"}
           class=${c === pick ? "on" : ""} onMouseDown=${(e) => { e.preventDefault(); complete(c); }}>
-          <span class="cmd-name mono">/${c.name}${c.arg ? html` <span class="cmd-arg">${c.arg}</span>` : null}</span><span class="cmd-desc">${t(`chat.cmd_${c.name}`)}</span></li>`)
+          <span class="cmd-name mono">/${c.name}${c.arg ? html` <span class="cmd-arg">${c.arg}</span>` : null}</span><span class="cmd-desc">${slashNew ? rt.slashLine(c.name) : t(`chat.cmd_${c.name}`)}</span></li>`)
         : html`<li class="cmd-none" role="option" aria-selected="false">${t(guest ? "chat.cmdNotGuests" : "chat.cmdNotCommand")}</li>`}
     </ul>` : null}
     ${refOpen ? html`<ul data-trust="palette" class="cmd-palette task-ref-list" id=${refListId} role="listbox" aria-label=${t("taskref.pickHint")}>

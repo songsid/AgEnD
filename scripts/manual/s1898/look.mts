@@ -55,7 +55,7 @@ async function width(w: number) {
   await step("switch", async () => {
     const before = await measure("switch-before"), to = (await page.locator(MODEL).textContent())?.includes("Sonnet") ? "Opus 5.6" : "Sonnet 5.6";   // the widths share one sample agent
     await page.locator(MODEL).click(); await page.locator(".rt-row", { hasText: to }).click();
-    await page.waitForFunction((q) => document.querySelector(q)?.textContent === "切換中…", MODEL); await snap("switching");
+    await page.waitForFunction((q) => document.querySelector(q)?.textContent === "切換中…", MODEL); await snap("switching"); await measure("switching");
     await page.waitForFunction(([q, v]) => document.querySelector(q!)?.textContent === v, [MODEL, to]); const after = await measure("switch-after");
     if (before.last !== after.last) bad.push(`${w} switch: the messages moved ${before.last} → ${after.last}`);
   });

@@ -19,7 +19,7 @@ register("rt", {
     cli: "CLI", account: "Account", model: "Model", effort: "Effort", all: "Model, effort, CLI and account", switching: "Switching…", current: "In use",
     restartTitle: "Switch to {0}?", restarts: "{0} restarts.", interrupts: "The reply it is working on now is interrupted.", fresh: "It starts a new conversation.", goesOn: "It goes on with the same conversation.",
     yes: "Switch and restart", failed: "Not switched: {0}", now: "{0} now uses {1}.", undo: "Switch back", close: "Close", week: "{0}% this week", loading: "Loading…",
-    more: "{0} more commands",
+    more: "{0} more commands", backendLine: "Switch the CLI, model and effort (restarts)",
     pv: "Preview", pvHint: "Sample data. Nothing here reaches a real agent.", pvNow: "Now",
     p1: "1. CLI, model, effort", p1a: "A. Top bar, one box", p1b: "B. Under the message box",
     p3: "2. Account", p3a: "A. With the controls", p3b: "B. Beside Usage",
@@ -29,7 +29,7 @@ register("rt", {
     cli: "CLI", account: "帳號", model: "模型", effort: "推理強度", all: "模型、推理強度、CLI 和帳號", switching: "切換中…", current: "使用中",
     restartTitle: "要切換到 {0} 嗎？", restarts: "{0} 會重新啟動。", interrupts: "它正在進行的回覆會中斷。", fresh: "它會開始新的對話。", goesOn: "它會繼續同一段對話。",
     yes: "切換並重新啟動", failed: "沒有切換：{0}", now: "{0} 現在使用 {1}。", undo: "改回來", close: "關閉", week: "本週 {0}%", loading: "載入中…",
-    more: "其餘 {0} 個指令",
+    more: "其餘 {0} 個指令", backendLine: "換 CLI、模型和推理強度（會重新啟動）",
     pv: "預覽", pvHint: "這裡都是範例資料，不會動到真的 Agent。", pvNow: "現在",
     p1: "1. CLI、模型、推理強度", p1a: "A. 頂列，同一個框", p1b: "B. 輸入框下面那一列",
     p3: "2. 帳號", p3a: "A. 和模型放在一起", p3b: "B. 放在用量旁邊",
@@ -284,6 +284,8 @@ export function ResultNote({ name }) {
 }
 
 // ── The slash list ──
+/** A line of the list: /backend's own is too long for the narrow one. */
+export const slashLine = (name) => (name === "backend" ? r("backendLine") : t(`chat.cmd_${name}`));
 const OFTEN = ["compact", "clear", "ctx", "btw"];   // the ones used in the middle of a chat that have no button of their own (agy-2)
 /** What the list shows for a draft. `all`: the whole list was asked for. Typed letters search names, then the words of each line. */
 export function slashRows(draft, commands, all, choice) {
